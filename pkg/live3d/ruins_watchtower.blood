@@ -275,7 +275,7 @@ priv enum Lay {
 /// foot, and the window block's bevelled foot, built with that block from the edge this
 /// returns, closes its top. That edge is uneven, so the joint under the window block wanders.
 /// Returns the top edge, each corner with its side of [`chamfered`] and how far along it.
-priv fn tower_shaft(mut g: Geo, mat: Mat, shade: f32, o: math.Vec2, bounds: (f32, f32, f32, f32)) -> Vec<(math.Vec3, u64, f32)> {
+priv fn tower_shaft(mut g: Geo, mat: Mat, shade: f32, o: math.Vec2, bounds: (f32, f32, f32, f32), mended: bool) -> Vec<(math.Vec3, u64, f32)> {
     let rng = Rng.new(0x5a_af)
     // The columns round the outline: each side's first corner, then, on the faces, where the
     // planes meet; on the two faces with a seam (+x and -x), the flat strip under it.
@@ -345,6 +345,9 @@ priv fn tower_shaft(mut g: Geo, mat: Mat, shade: f32, o: math.Vec2, bounds: (f32
     let grid: Vec<Vec<math.Vec3>> = Vec.new()
     for (side, t, lay) in cols {
         let (at, depth) = tower_shaft_fracture(side.to_f32() + t, keys)
+        // Close the undercut where new stone replaces the broken beds. Keep
+        // the battered corners, the course above and the flat mineral banks.
+        let depth: f32 = if mended && lay == .Face { 0.0 } else { depth }
         let jz: f32 = bounds.2 + (bounds.3 - bounds.2) * at
         let rows: [f32; 6] = [bounds.2, (bounds.2 + jz) / 2.0, jz, jz, (jz + bounds.3) / 2.0, bounds.3]
         let col: Vec<math.Vec3> = Vec.new()
@@ -503,6 +506,8 @@ priv fn tower_shaft(mut g: Geo, mat: Mat, shade: f32, o: math.Vec2, bounds: (f32
             append(mut tris, map2(pair, { t => (t, warm, tone, rim) }))
         }
     }
+    let repairs: Vec<ShaftInlay> = if mended { shaft_inlays() } else { [] }
+    let fitted: Vec<Geo> = generate_range(0, repairs.len(), { _ => Geo.new() })
     g.one_part({ g =>
         for (t, warm, tone, rim) in tris {
             let n = unit3(t[1].sub(t[0]).cross(t[2].sub(t[0])))
@@ -525,6 +530,8 @@ priv fn tower_shaft(mut g: Geo, mat: Mat, shade: f32, o: math.Vec2, bounds: (f32
             } else {
                 n
             }
+            if mended && warm == 0.0 && tone > 0.94 && n.dot(wall) > 0.83 &&
+                shaft_set(mut g, mut fitted, repairs, o, wall, t, n, shade * tone) { continue }
             let start = g.vertices.len()
             let cuts = cuts_for([t])
             cut_tri(mut g, mat, shade * tone * (1.0 + 0.06 * warm), n, t, cuts)
@@ -538,6 +545,7 @@ priv fn tower_shaft(mut g: Geo, mat: Mat, shade: f32, o: math.Vec2, bounds: (f32
             }
         }
     })
+    for inset in fitted { g.one_part({ g => g.merge(inset) }) }
     generate_range(0, cols.len(), { i => (grid[i][last + 1], cols[i].0, cols[i].1) })
 }
 
@@ -641,7 +649,7 @@ priv fn tower_crag_height(p: math.Vec2, top: f32, c: math.Vec2, flank: math.Vec2
 
 /// Earth between the rocks and under the door. The path broadens and splits into the turf
 /// at the toe. Its colours share vertices with the surrounding earth so the edge frays away.
-priv fn tower_ground(mut g: Geo, ground: (math.Vec2) -> f32) {
+priv fn tower_ground(mut g: Geo, ground: (math.Vec2) -> f32, cleared: bool) {
     let (steps, spokes) = (17u64, 100u64)
     let from = g.vertices.len()
     g.one_part({ g =>
@@ -662,12 +670,14 @@ priv fn tower_ground(mut g: Geo, ground: (math.Vec2) -> f32) {
         let p = position(v).truncate()
         let edge: f32 = (0.7 * p.x + 0.3 * p.y).sin() * 0.48 + (0.8 * p.y - p.x * 0.33).sin() * 0.32
         let path_y: f32 = 1.55 + std.f32.max((p.x - 10.8), 0.0) * 0.13
-        let width: f32 = 1.92 + std.f32.max((p.x - 10.0), 0.0) * 0.20
+        let width: f32 = if cleared { 3.48 + std.f32.max(p.x - 13.0, 0.0) * 0.11 }
+            else { 1.92 + std.f32.max((p.x - 10.0), 0.0) * 0.20 }
         let path: f32 = std.f32.clamp((width + 1.0 + edge - (p.y - path_y).abs()), 0.0, 1.0) * std.f32.clamp(((p.x - 4.0) / 2.0), 0.0, 1.0)
         // The track peters out into the highland turf before the mesh ends.
         let verges = math.Vec3.new(106.0, 103.0, 46.0).lerp(math.Vec3.new(137.0, 126.0, 60.0), edge + 0.45)
         let grit: f32 = (0.9 * p.y + 1.4 * p.x).sin() * (p.x - 1.6 * p.y).cos()
-        let verge = std.f32.clamp(((p.length() + edge + 1.2 * grit - 20.7) / 5.3), 0.0, 1.0)
+        let verge = std.f32.clamp(((p.length() + edge + 1.2 * grit - 20.7) / 5.3), 0.0, 1.0) *
+            if cleared { 1.0 - 0.73 * path } else { 1.0 }
         let earth = rgb_vector(Mat.Gravel).scale((0.95 + 0.06 * grit))
         let rgb = verges.lerp(earth, path).lerp(math.Vec3.new(102.0, 126.0, 83.0), verge)
         set_rgb(mut v, [rgb.x.to_u8(), rgb.y.to_u8(), rgb.z.to_u8()])
@@ -687,7 +697,7 @@ priv fn tower_ground_at(i: u64, j: u64, ground: (math.Vec2) -> f32, steps: u64, 
 }
 
 /// Short, ochre-green grass grows in pockets of grit. Two triangles fold each blade.
-priv fn tower_grass(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
+priv fn tower_grass(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32, cleared: bool = false) {
     g.one_part({ g =>
         for i in 0..9 {
             let a: f32 = i.to_f32() * 2.399 + rng.range(-0.4, 0.4)
@@ -697,6 +707,8 @@ priv fn tower_grass(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
             let tip = root.add(d.scale(size).scale(rng.range(0.38, 1.0)).extend(size * rng.range(0.60, 1.22)))
             let fold = root.add(d.scale(size).scale(0.10).extend(size * 0.19))
             let shade = rng.range(0.77, 1.04)
+            // Still draw the same random numbers for the untouched banks and shelves.
+            if cleared { continue }
             for (t, light) in [([root.sub(w), fold, tip], shade), ([fold, root.add(w), tip], shade * 0.82)] {
                 let from = g.vertices.len()
                 face_to(mut g, Mat.Foliage, 1.0, unit3(d.scale(0.24).extend(1.0)), t)
@@ -774,7 +786,7 @@ priv fn tower_base_panel_at(
 
 /// The floor course and the window course. Leave a hole through the face for each opening;
 /// the return into the wall catches different light from above and from the ground.
-priv fn tower_course(mut g: Geo, o: math.Vec2, course_bounds: (f32, f32, f32, f32), windows: bool) {
+priv fn tower_course(mut g: Geo, o: math.Vec2, course_bounds: (f32, f32, f32, f32), windows: bool, threshold: Option<f32> = .None) {
     let (lo, hi, foot, head) = course_bounds
     let (a, b) = (chamfered(o, math.Vec2.splat(lo), foot, 0.1), chamfered(o, math.Vec2.splat(hi), head, 0.1))
     let stone = Mat.Basalt
@@ -808,7 +820,11 @@ priv fn tower_course(mut g: Geo, o: math.Vec2, course_bounds: (f32, f32, f32, f3
             // Across the mouth, some corners knocked back further than others. The blocks
             // beside the door stand only a hand's breadth out of the parent stone.
             let (jamb, below, above) = if windows { (0.62f32, 1.0f32, 0.65f32) } else { (1.66f32, 0.35f32, 1.96f32) }
-            let outer: [math.Vec2; 4] = tower_course_rect(half + jamb, sill - below, lintel + above, centre)
+            let outer: [math.Vec2; 4] = if threshold is .Some(z) {
+                // A new opening behind the rebuilt jambs. Overlap the bearing of
+                // the lintel and the stair bed, leaving the full reveal clear.
+                tower_course_rect(3.55, z - 4.1, z + ENTRY_HEAD + 1.0, centre)
+            } else { tower_course_rect(half + jamb, sill - below, lintel + above, centre) }
             let inner: [math.Vec2; 4] = tower_course_rect(half, sill, lintel, centre)
             let chips: [f32; 4] = if windows { [0.16, 0.31, 0.28, 0.12] } else { [0.33, 0.22, 0.62, 0.38] }
             let mouth: [math.Vec3; 8] = tower_course_ring(outer, chips, [0.0; 4], o, lo, hi, foot, head, along, n)
@@ -867,6 +883,7 @@ priv fn tower_course(mut g: Geo, o: math.Vec2, course_bounds: (f32, f32, f32, f3
                 if !windows || j % 2 == 1 { tower_rim(mut g, start, wall[j], wall[k]) }
                 face_to(mut g, stone, 1.0, n, [tower_course_corner(j, o, lo, hi, foot, head, along, n, outer), mouth[j * 2 + 1], mouth[j * 2]])
             }
+            if threshold.is_some() { continue }
             for i in 0..8 {
                 let k: u64 = (i + 1) % 8
                 face_to(
@@ -1049,9 +1066,11 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     // A little off the node, as painted.
     let o = math.Vec2.new(0.45, -0.45)
     let ch: f32 = 0.1
-    tower_course(mut g, o, TOWER_BASE, false)
+    let cleared = finished >= 1
+    let threshold: Option<f32> = if cleared { .Some(tower_threshold(ground)) } else { .None }
+    tower_course(mut g, o, TOWER_BASE, false, threshold)
     let o3 = o.extend(0.0)
-    let shaft_top: Vec<(math.Vec3, u64, f32)> = tower_shaft(mut g, stone, 0.97, o, TOWER_SHAFT)
+    let shaft_top: Vec<(math.Vec3, u64, f32)> = tower_shaft(mut g, stone, 0.97, o, TOWER_SHAFT, finished >= 2)
     // The window block overhangs the shaft, its lower edge bevelled back to it.
     let h = TOWER_BAND.1
     let top = TOWER_BAND.3
@@ -1154,6 +1173,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     // The deck and the break are one part, so no ink rules them off from each other: one mass of
     // stone, its changes of plane picked out by the light alone. The parapet's blocks are each
     // their own, so their joints show.
+    let first_stone = g.vertices.len()
     for i in deck..crown.len() {
         let _ = watchtower_piece(mut g, i, o, top, square, crown, deck, mut wear, courses)
     }
@@ -1168,6 +1188,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
             lids.push(lid)
         }
     })
+    if finished >= 3 { crown_shelter(mut g, first_stone, o) }
     // Moss in the break's troughs, as painted.
     let moss = Rng.new(0x653a)
     for i in 0..crown.len() {
@@ -1221,7 +1242,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     // of the path to the door on the +x face; medium at the back. Their pale tops slant a little
     // down and away from the tower, worn round the rim. A few stones strewn round them; all of
     // it on bare earth that fades into the grass.
-    tower_ground(mut g, ground)
+    tower_ground(mut g, ground, cleared)
     // (bearing in degrees, distance, half out, half along, top, fall outwards a unit)
     let rocks: [(f32, f32, f32, f32, f32, f32); 20] = [
         (-38.0, 15.4, 4.4, 5.2, 15.5, 0.6),
@@ -1261,6 +1282,11 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         }
         let corner: f32 = if gate { 0.36 } else { 0.54 }
         let base: Vec<math.Vec2> = squared(mut rough, c, half, turn, std.f32.min((std.f32.min(half.x, half.y) * corner), 3.35))
+        // Dress back just the edge of the crag against the left jamb to
+        // expose the stones bonded into the plinth behind it.
+        if cleared && i == 0 {
+            for p in mut base { p.y -= 0.39 * std.f32.max(p.y + 8.0, 0.0) }
+        }
         if gate {
             base[1] = base[1].lerp(base[0], 0.35)
             base[2] = base[2].lerp(base[3], 0.26)
@@ -1300,7 +1326,11 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         }
         let base: Vec<math.Vec2> = squared(mut rough, at, half, turn, size * 0.4)
         let z = ground(at)
-        ruin_outcrop(mut g, mut rough, stone, (0.95, 1.16), base, (z - 0.6, z + size * rise), tip, 0.15, 0.1)
+        // Lift the loose scree at the two lips of the track without reshuffling
+        // the stream that shapes all the other stones.
+        let scree = Geo.new()
+        ruin_outcrop(mut scree, mut rough, stone, (0.95, 1.16), base, (z - 0.6, z + size * rise), tip, 0.15, 0.1)
+        if !cleared || (bearing != 34.0 && bearing != -17.0) { g.merge(scree) }
     }
     // The bevel below the slits follows the uneven lip at the top of the shaft.
     g.one_part({ g =>
@@ -1398,7 +1428,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         for i in -2i32..=2 {
             let at = d.scale((r + bush_rng.range(-0.65, 0.65))).add(perp(d).scale((i.to_f32() * size * 0.65)))
             let height: f32 = size * bush_rng.range(0.85, 1.24) * (1.0 - 0.16 * i.to_f32().abs())
-            tower_grass(mut g, mut bush_rng, watchtower_grass_at(at, ground), height)
+            tower_grass(mut g, mut bush_rng, watchtower_grass_at(at, ground), height, cleared && tower_track(at))
         }
     }
     // Smaller tufts follow the jambs into the sheltered opening.
@@ -1413,7 +1443,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         (13.55f32, 5.0f32, 1.29f32),
         (15.8f32, 6.15f32, 1.51f32),
     ] {
-        tower_grass(mut g, mut bush_rng, watchtower_grass_at(math.Vec2.new(x, y), ground), size)
+        tower_grass(mut g, mut bush_rng, watchtower_grass_at(math.Vec2.new(x, y), ground), size, cleared)
     }
     // Along the path's edges, so it frays into the grass.
     for (x, dy) in [
@@ -1425,7 +1455,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         (25.6f32, 3.8f32),
         (27.4f32, -2.2f32),
     ] {
-        tower_grass(mut g, mut bush_rng, watchtower_grass_at(math.Vec2.new(x, door_y + 0.6 + (x - 13.6) * 0.12 + dy), ground), 1.0)
+        tower_grass(mut g, mut bush_rng, watchtower_grass_at(math.Vec2.new(x, door_y + 0.6 + (x - 13.6) * 0.12 + dy), ground), 1.0, cleared)
     }
     for _ in 0..42 {
         let a = bush_rng.range(0.0, std.f32.TAU)
@@ -1433,7 +1463,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         let p = from_angle(a).scale(r)
         if p.x < 9.0 || (p.y - (1.55 + (p.x - 10.8) * 0.13)).abs() > 2.0 {
             let size = bush_rng.range(0.65, 1.4)
-            tower_grass(mut g, mut bush_rng, watchtower_grass_at(p, ground), size)
+            tower_grass(mut g, mut bush_rng, watchtower_grass_at(p, ground), size, cleared && tower_track(p))
         }
     }
     // Short colonies cross the edge of the turf where the scree runs out.
@@ -1469,7 +1499,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         for i in -2i32..=2 {
             let at = ring_spot(angle + i.to_f32() * 2.45, distance + bush_rng.range(-0.9, 0.85))
             let size = bush_rng.range(0.55, 1.03)
-            tower_grass(mut g, mut bush_rng, watchtower_grass_at(at, ground), size)
+            tower_grass(mut g, mut bush_rng, watchtower_grass_at(at, ground), size, cleared && tower_track(at))
         }
     }
     // On the plinth's shoulder, where the shaft steps in from it.
@@ -1477,8 +1507,9 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     for (x, y) in [(shoulder, -6.6f32), (shoulder, -5.9f32), (3.6f32, shoulder), (3.0f32, shoulder), (-7.9f32, shoulder)] {
         tower_grass(mut g, mut bush_rng, math.Vec3.new(o.x + x, o.y + y, TOWER_BASE.3), 0.9)
     }
-    restoration_markers(mut g, math.Vec3.new(11.0, 5.0, 3.8), finished)
-    RuinModel { geo: g, floating: tower_fragments(mut wear), accent: math.Vec3.ZERO, halos, mist: Vec.new(), height: 0.0 }
+    if threshold is .Some(z) { tower_entry(mut g, o, z) }
+    let floating = tower_fragments(mut wear, o, finished >= 3)
+    RuinModel { geo: g, floating, accent: math.Vec3.ZERO, halos, mist: Vec.new(), height: 0.0 }
 }
 
 priv fn watchtower_cd(p: math.Vec2) -> math.Vec2 { math.Vec2.new(p.y - p.x, p.x + p.y) }
@@ -1603,7 +1634,7 @@ priv fn watchtower_grass_at(p: math.Vec2, ground: (math.Vec2) -> f32) -> math.Ve
 
 /// The floating parts of the broken deck. A transverse fracture displaces the right
 /// half of the larger slab. Its flat bed thickens towards a blunt, sheared heel.
-priv fn tower_fragments(mut wear: Rng) -> Vec<Floating> {
+priv fn tower_fragments(mut wear: Rng, o: math.Vec2, assembled: bool) -> Vec<Floating> {
     let stone = Mat.Basalt
     let across_view = math.Quat.from_rotation_z(0.7853982 * 3.0)
     let slab_at = math.Vec3.new(-0.15, 3.26, 83.91)
@@ -1675,6 +1706,9 @@ priv fn tower_fragments(mut wear: Rng) -> Vec<Floating> {
             let pair = [sections[i], sections[i + 1]]
             let entries = [1.10f32, 1.02f32, 1.16f32, 0.92f32, 0.71f32, 0.64f32, 0.88f32, 1.13f32]
             for j in 0..entries.len() {
+                // The old upper facets remain exposed in the fitted crown.
+                // Its new outer stones replace the torn sides and underside.
+                if assembled && j > 1 { continue }
                 let tone = entries[j]
                 let k: u64 = (j + 1) % 8
                 let q: [math.Vec3; 4] = [pair[0][j], pair[1][j], pair[1][k], pair[0][k]]
@@ -1695,6 +1729,7 @@ priv fn tower_fragments(mut wear: Rng) -> Vec<Floating> {
                 }
             }
         }
+        if assembled { return }
         // Split each broken end across its thickness, along the same facets as the sides.
         for (row, sign) in [(sections[0], -1.0f32), (sections[sections.len() - 1], 1.0f32)] {
             let a = tower_fragments_shoulder(row, true)
@@ -1724,8 +1759,6 @@ priv fn tower_fragments(mut wear: Rng) -> Vec<Floating> {
         let p = sections[2][side].lerp(sections[2][side + 1], t)
         tower_grass(mut piece, mut wear, p.sub(math.Vec3.Z.scale(0.04)), size)
     }
-    tilt(mut piece, across_view.mul(math.Quat.from_rotation_y((23.0f32 * 0.017453292))))
-    shift(mut piece, slab_at)
     let chip = Geo.new()
     let chip_at = slab_at.add(across_view.mul_vec3(math.Vec3.new(6.70, -2.25, 7.95)))
     // A splinter of the same slab, with a square torn end and a long feathered edge.
@@ -1754,6 +1787,9 @@ priv fn tower_fragments(mut wear: Rng) -> Vec<Floating> {
         [math.Vec3.new(-1.7, 0.37, 0.52), math.Vec3.new(1.78, 0.55, 1.02)],
         [math.Vec3.new(-1.6, -0.1, -0.58), math.Vec3.new(2.2, -0.12, -1.81)],
     )
+    if assembled { return [tower_reassembled(move piece, move chip, sections, o, mut wear)] }
+    tilt(mut piece, across_view.mul(math.Quat.from_rotation_y((23.0f32 * 0.017453292))))
+    shift(mut piece, slab_at)
     tilt(mut chip, across_view.mul(math.Quat.from_rotation_z(-0.09)).mul(tower_fragments_tip_to(math.Vec2.new(1.0, -0.45), 0.12)))
     shift(mut chip, chip_at)
     [
@@ -1800,6 +1836,24 @@ priv fn tower_split(
 }
 
 priv fn tower_platforms(tier: u8) -> Vec<Scaffold> {
-    let z: f32 = if tier == 1 { 8.5 } else if tier == 2 { 35.0 } else { 68.5 }
-    [Scaffold { center: math.Vec2.new(0.0, 12.0), along: math.Vec2.X, half: 7.5, deck: z, grounded: tier == 1 }]
+    // Straddle the track. The trestle's open bay faces the door, with
+    // the ladder on the end away from the crags.
+    if tier == 1 {
+        return [Scaffold { center: math.Vec2.new(13.78, 2.71), along: math.Vec2.Y.neg(), half: 4.93, deck: 10.64, grounded: true }]
+    }
+    // Two staggered lifts follow the ascending fracture. The ladder on
+    // the high end rests on the lower boards where the two runs overlap.
+    if tier == 2 {
+        return [
+            Scaffold { center: math.Vec2.new(2.46, 11.83), along: math.Vec2.X, half: 5.78, deck: 31.7 },
+            Scaffold { center: math.Vec2.new(-2.50, 11.83), along: math.Vec2.X, half: 5.52, deck: 41.0,
+                landing: .Some(31.7), sill: .Some(math.Vec3.new(-1.32, 8.04, 56.88)) },
+        ]
+    }
+    // Work off the broken ledge and the high deck. The crane stands
+    // beyond the sweep of the turning shard, over the sound left corner.
+    [
+        Scaffold { center: math.Vec2.new(0.54, 12.08), along: math.Vec2.X, half: 7.81, deck: 65.12 },
+        Scaffold { center: math.Vec2.new(12.99, -2.94), along: math.Vec2.Y.neg(), half: 5.26, deck: 68.33, hoist: true },
+    ]
 }

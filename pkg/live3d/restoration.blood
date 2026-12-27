@@ -10,10 +10,20 @@ priv struct Scaffold {
     deck: f32
     /// Elevated platforms are cantilevered from the stonework.
     grounded: bool = false
+    /// An end ladder can also rise from a lower deck.
+    landing: Option<f32> = .None
+    /// Optional bearing for a rope ladder let down from above.
+    sill: Option<math.Vec3> = .None
+    hoist: bool = false
 }
 
 priv fn Scaffold.at(s: Scaffold, x: f32, y: f32) -> math.Vec2 {
     s.center.add(s.along.scale(x)).add(perp(s.along).scale(y))
+}
+
+/// Along the boards, out from the wall, above the walking surface.
+priv fn Scaffold.peg(s: Scaffold, x: f32, y: f32, z: f32) -> math.Vec3 {
+    s.at(x, y).extend(s.deck + z)
 }
 
 priv fn scaffold_feet(s: Scaffold) -> [math.Vec2; 4] {
@@ -31,24 +41,240 @@ priv fn scaffold_layout(kind: sim.RuinKind, stage: sim.Restoration) -> Vec<Scaff
     }
 }
 
-priv fn scaffold(mut g: Geo, s: Scaffold, ground: math.Vec2 -> f32) {
-    for foot in scaffold_feet(s) {
-        let z = if s.grounded { ground(foot) - 0.3 } else { s.deck - 3.0 }
-        beam(mut g, .Oak, foot.extend(z), foot.extend(s.deck + 2.4), 0.6)
-    }
+/// Four wide, hand-sawn boards with staggered ends on two ledgers.
+priv fn scaffold_deck(mut g: Geo, s: Scaffold, mut rng: Rng) {
     let u = s.along.extend(0.0)
     let v = perp(s.along).extend(0.0)
-    cuboid(mut g, .Plank, 1.1, s.at(-s.half - 0.6, -2.0).extend(s.deck), u.scale(2.0 * s.half + 1.2), v.scale(4.0), math.Vec3.Z.scale(0.55), 0.08)
-    for x in [-s.half, s.half] {
-        beam(mut g, .Oak, s.at(x, -3.4).extend(s.deck - 4.0), s.at(x, 1.5).extend(s.deck), 0.6)
+    let edges: [f32; 5] = [-2.27, -1.08, -0.02, 1.14, 2.25]
+    for i in 0..4 {
+        let a = s.half + rng.range(0.51, 0.93)
+        let b = s.half + rng.range(0.52, 0.95)
+        let board = [u.scale(a + b), v.scale(edges[i + 1] - edges[i] - 0.052), math.Vec3.Z.scale(rng.range(0.43, 0.49))]
+        let cuts = make8({ _ => rng.range(0.045, 0.11) })
+        cuboid_where(mut g, .Plank, jitter(mut rng, 0.105), s.peg(-a, edges[i], -0.46), board, cuts, { _ => true })
     }
-    beam(mut g, .Oak, s.at(-s.half, 1.5).extend(s.deck + 2.2), s.at(s.half, 1.5).extend(s.deck + 2.2), 0.45)
+    for y in [-1.5f32, 1.5] {
+        beam(mut g, .Oak, s.peg(-s.half - 0.62, y, -0.77), s.peg(s.half + 0.62, y, -0.77), 0.68)
+    }
+}
+
+/// Two turns of hemp round a post, pinched in the middle.
+priv fn scaffold_binding(mut g: Geo, at: math.Vec3) {
+    lathe(mut g, .Sack, 0.98, at, math.Vec3.Z, [
+        (0.32, -0.24), (0.48, -0.17), (0.49, -0.06), (0.43, 0.0),
+        (0.49, 0.05), (0.48, 0.16), (0.32, 0.23),
+    ], 8)
+}
+
+/// Hew the flats along the trunk. Leave more bark on some corners and
+/// the marks of the saw at the slanting head. The centre of the foot
+/// stays at the position shared with the walk.
+priv fn scaffold_standard(mut g: Geo, p: math.Vec2, foot: f32, top: f32, along: math.Vec2, tone: f32) {
+    let rng = own_stream(p.extend(top))
+    let wood = squared(mut rng, math.Vec2.ZERO, math.Vec2.splat(0.365), to_angle(along), 0.19)
+    let slope = math.Vec2.new(rng.range(-0.25, 0.25), rng.range(-0.22, 0.22))
+    let end = unit3(slope.neg().extend(1.0))
+    g.one_part({ g =>
+        for i in 0..wood.len() {
+            let a = wood[i]
+            let b = wood[(i + 1) % wood.len()]
+            let lo = p.add(a).extend(foot)
+            let hi = p.add(b).extend(foot)
+            let head = p.add(a.scale(0.93)).extend(top + slope.dot(a) * 0.93)
+            let next = p.add(b.scale(0.93)).extend(top + slope.dot(b) * 0.93)
+            let n = unit3(hi.sub(lo).cross(head.sub(lo)))
+            let q = [lo, hi, next, head]
+            let grain = unit2(b.sub(a))
+            g.face(.Oak, tone * jitter(mut rng, 0.045), n, q, map4(q, { v => math.Vec2.new(v.z, v.truncate().dot(grain)) }))
+            g.face(.Endgrain, tone, end, [p.extend(top), head, next], [math.Vec2.ZERO, a.scale(2.4), b.scale(2.4)])
+            g.face(.Endgrain, 0.77, math.Vec3.Z.neg(), [p.extend(foot), hi, lo], [math.Vec2.ZERO, b.scale(2.4), a.scale(2.4)])
+        }
+    })
+}
+
+priv fn scaffold_lash(mut g: Geo, s: Scaffold, x: f32) {
+    for sign in [-1.0f32, 1.0] {
+        let a = x - sign * 0.39
+        let b = x + sign * 0.39
+        tube(mut g, .Sack, 0.94, [
+            s.peg(a, 1.34, 3.40), s.peg(a, 2.20, 3.42), s.peg(b, 2.22, 2.77), s.peg(b, 1.40, 2.70),
+        ], (0.105, 0.105), 1.0, 5)
+    }
+}
+
+/// The ends of a trestle are its ladder and its cross-braced bent. Keep
+/// the middle bay open all the way through for the approach to a door.
+priv fn scaffold_bent(mut g: Geo, s: Scaffold, ground: math.Vec2 -> f32) {
+    let h = s.half
+    for y in [-1.5f32, 1.5] {
+        let z = ground(s.at(h, y)) + 0.64
+        let side: f32 = h + sign_of(y) * 0.31
+        beam(mut g, .Oak, s.at(side, y).extend(z), s.peg(side, -y, -1.18), 0.48)
+        for x in [-h, h] {
+            beam(mut g, .Oak, s.peg(x, y, -3.64), s.peg(x * 0.68, y, -0.91), 0.52)
+        }
+    }
+}
+
+/// The ladder uses the two standards themselves as its stiles. On a
+/// stepped run both stop at the lower boards, clear of the ground.
+priv fn scaffold_ladder(mut g: Geo, s: Scaffold, x: f32, z: f32) {
+    let rise = s.deck - z
+    if rise < 1.0 { return }
+    let count = std.num.max(2, (rise / 1.09).round().to_u64())
+    let side = x + sign_of(x) * 0.28
+    for i in 1..count {
+        let at = z + rise * i.to_f32() / count.to_f32()
+        beam(mut g, .Plank, s.at(side, -1.84).extend(at), s.at(side, 1.84).extend(at), 0.34)
+    }
+}
+
+/// A timber set inside the lookout holds a hemp ladder. Both lines
+/// turn over the sill and are made fast at the inner edge of the deck.
+priv fn scaffold_drop(mut g: Geo, s: Scaffold, sill: math.Vec3) {
+    let u = s.along.extend(0.0)
+    let v = perp(s.along).extend(0.0)
+    let start = sill.add(v.scale(1.99)).sub(math.Vec3.Z.scale(0.42))
+    let end = s.peg(sill.truncate().sub(s.center).dot(s.along), -0.84, 0.14)
+    beam(mut g, .Oak, sill.sub(u.scale(1.91)), sill.add(u.scale(1.91)), 0.62)
+    let count = std.num.max(2, ((start.z - end.z) / 1.14).round().to_u64())
+    let path: Vec<math.Vec3> = [sill, sill.add(v.scale(1.54)), start]
+    for i in 1..=count {
+        let t = i.to_f32() / count.to_f32()
+        let p = start.lerp(end, t).sub(v.scale(0.98 * t * (1.0 - t)))
+        path.push(p)
+        beam(mut g, .Plank, p.sub(u.scale(1.36)), p.add(u.scale(1.36)), 0.30)
+    }
+    for x in [-1.07f32, 1.07] {
+        tube(mut g, .Sack, 0.96, mapped(path, { p => p.add(u.scale(x)) }), (0.14, 0.115), 1.0, 5)
+    }
+}
+
+/// The putlogs run into the wall, with a knee from a lower socket and
+/// an oak spreader bolted to the masonry. Cross the two bays behind them.
+priv fn scaffold_brackets(mut g: Geo, s: Scaffold) {
+    let h = s.half
+    for x in [-h, h] {
+        beam(mut g, .Oak, s.peg(x, -2.55, -5.56), s.peg(x, -2.55, -0.8), 0.87)
+        beam(mut g, .Oak, s.peg(x, -3.95, -5.0), s.peg(x, -1.65, -5.0), 0.8)
+        beam(mut g, .Oak, s.peg(x, -2.17, -4.98), s.peg(x, 1.62, -1.01), 0.66)
+        rod(mut g, .Iron, .Iron, 1.14, s.peg(x, -1.89, -5.0), s.peg(x, -1.53, -5.0), 0.21, 6)
+        let y = -2.08 + sign_of(x) * 0.17
+        beam(mut g, .Oak, s.peg(x, y, -4.89), s.peg(-x, y, -1.10), 0.42)
+    }
+}
+
+/// A little timber derrick on the outboard standard. The jib projects
+/// diagonally away from the work so a slung block clears the rail.
+priv fn scaffold_hoist(mut g: Geo, s: Scaffold) {
+    let z = math.Vec3.Z
+    let mast = s.peg(s.half, 1.5, 0.0)
+    let out = s.along.scale(0.8).add(perp(s.along).scale(0.6)).extend(0.0)
+    let axle = z.cross(out)
+    let heel = mast.sub(out.scale(1.34)).add(z.scale(8.13))
+    let point = mast.add(out.scale(5.87)).add(z.scale(9.46))
+    beam(mut g, .Oak, heel, point, 0.81)
+    beam(mut g, .Oak, mast.add(z.scale(4.02)), heel.lerp(point, 0.66), 0.63)
+    beam(mut g, .Oak, mast.add(z.scale(6.51)), s.peg(s.half, -1.5, 0.04), 0.55)
+    scaffold_binding(mut g, mast.add(z.scale(7.81)))
+    scaffold_binding(mut g, mast.add(z.scale(4.32)))
+
+    // A hand wheel, spindle and the turns paid out over the head sheave.
+    let rng = own_stream(mast)
+    let drive = mast.add(z.scale(3.84))
+    let end = drive.add(axle.scale(1.78))
+    rod(mut g, .Iron, .Steel, 0.91, drive.sub(axle.scale(0.52)), end, 0.19, 8)
+    wheel(mut g, mut rng, drive.add(axle.scale(1.40)), axle, 1.11, 0.36, 5)
+    let handle = end.sub(z.scale(0.81)).sub(axle.scale(0.38))
+    rod(mut g, .Oak, .Endgrain, 1.06, handle, handle.add(axle.scale(0.69)), 0.14, 6)
+    for i in 0..4 {
+        let start = drive.add(axle.scale(0.45 + i.to_f32() * 0.18))
+        lathe(mut g, .Sack, 1.0, start, axle, [(0.19, 0.0), (0.50, 0.02), (0.50, 0.15), (0.19, 0.18)], 10)
+    }
+    let head = heel.lerp(point, 0.89)
+    let pulley = head.sub(z.scale(1.02))
+    for sign in [-1.0f32, 1.0] {
+        let strap = axle.scale(sign * 0.33)
+        beam(mut g, .Iron, head.add(strap), pulley.add(strap).sub(z.scale(0.15)), 0.22)
+    }
+    rod(mut g, .DarkWood, .Oak, 1.0, pulley.sub(axle.scale(0.25)), pulley.add(axle.scale(0.25)), 0.63, 10)
+    rod(mut g, .Iron, .Steel, 1.05, pulley.sub(axle.scale(0.50)), pulley.add(axle.scale(0.50)), 0.15, 8)
+    rope(mut g, .Sack, drive.add(axle.scale(0.66)).add(out.scale(0.43)), pulley.sub(out.scale(0.49)).add(z.scale(0.38)), 0.12)
+
+    // Two full loops under a freshly quarried block, gathered at an iron eye.
+    let lead = pulley.add(out.scale(0.65))
+    let hook = lead.sub(z.scale(8.78))
+    rope(mut g, .Sack, lead, hook, 0.13)
+    lathe(mut g, .Iron, 1.03, hook, axle, [(0.20, -0.10), (0.40, 0.0), (0.20, 0.10), (0.20, -0.10)], 9)
+    let base = hook.sub(z.scale(4.21))
+    let block = [out.scale(3.16), axle.scale(2.06), z.scale(2.10)]
+    cuboid_where(mut g, .Basalt, 1.34, base.sub(out.scale(1.58)).sub(axle.scale(1.03)),
+        block, [0.19, 0.13, 0.23, 0.31, 0.17, 0.26, 0.35, 0.14], { _ => true })
+    for sign in [-1.0f32, 1.0] {
+        let bed = base.add(out.scale(sign * 0.91)).sub(z.scale(0.06))
+        rope(mut g, .Sack, bed.sub(axle.scale(1.08)), bed.add(axle.scale(1.08)), 0.12)
+        for side in [-1.0f32, 1.0] {
+            let foot = bed.add(axle.scale(side * 1.08))
+            let corner = foot.add(z.scale(2.18))
+            rope(mut g, .Sack, foot, corner, 0.12)
+            rope(mut g, .Sack, corner, hook.sub(z.scale(0.19)), 0.12)
+        }
+    }
+}
+
+priv fn scaffold(mut g: Geo, s: Scaffold, ground: math.Vec2 -> f32) {
+    let rng = own_stream(s.center.extend(s.deck))
+    let h = s.half
+    let feet = scaffold_feet(s)
+    for i in 0..feet.len() {
+        let p = feet[i]
+        let z = if s.grounded { ground(p) - 0.30 }
+            else if s.landing is .Some(lower) && i >= 2 { lower - 0.09 }
+            else { s.deck - 1.60 }
+        let top = if s.hoist && i == 3 { 9.18 } else { rng.range(3.46, 4.12) }
+        scaffold_standard(mut g, p, z, s.deck + top, s.along, rng.range(0.95, 1.11))
+        if s.grounded { scaffold_binding(mut g, p.extend(z + 0.85)) }
+        scaffold_binding(mut g, p.extend(s.deck - 1.27))
+        scaffold_binding(mut g, p.extend(s.deck + 2.78))
+    }
+    scaffold_deck(mut g, s, mut rng)
+    for x in [-s.half, s.half] {
+        beam(mut g, .Oak, s.peg(x, if s.grounded { -2.46 } else { -4.12 }, -1.06), s.peg(x, 2.50, -1.06), 0.76)
+        let access = if s.grounded { x < 0.0 } else { x > 0.0 && s.landing.is_some() }
+        if !access { beam(mut g, .Oak, s.peg(x, -1.87, 3.08), s.peg(x, 1.98, 3.08), 0.46) }
+    }
+    if s.grounded {
+        scaffold_bent(mut g, s, ground)
+        scaffold_ladder(mut g, s, -h, std.f32.max(ground(feet[0]), ground(feet[1])))
+    } else {
+        scaffold_brackets(mut g, s)
+        if s.landing is .Some(z) { scaffold_ladder(mut g, s, h, z) }
+    }
+    // The inside edge is open to the work. On the outside a toe board,
+    // handrail and two diagonal stays leave space to see the masonry.
+    beam(mut g, .Oak, s.peg(-h - 0.70, 1.94, 3.1), s.peg(h + 0.58, 1.94, 3.1), 0.54)
+    cuboid(mut g, .Plank, 0.89, s.peg(-h - 0.47, 1.90, 0.0), s.along.extend(0.0).scale(h * 2.0 + 1.01),
+        perp(s.along).extend(0.0).scale(0.29), math.Vec3.Z.scale(0.64), 0.06)
+    for x in [-h, h] {
+        beam(mut g, .Oak, s.peg(x, 1.86, 0.35), s.peg(x * 0.41, 1.86, 3.08), 0.39)
+        scaffold_lash(mut g, s, x)
+    }
+    if h > 5.0 {
+        beam(mut g, .Oak, s.peg(0.0, 1.62, -0.84), s.peg(0.0, 1.62, 3.53), 0.44)
+    }
+    if s.sill is .Some(sill) { scaffold_drop(mut g, s, sill) }
+    if s.hoist { scaffold_hoist(mut g, s) }
 }
 
 /// A single trestle for the tool palette. In play only the landmark draws the work.
 priv fn restoration_icon() -> Model {
     let g = Geo.new()
-    scaffold(mut g, Scaffold { center: math.Vec2.ZERO, along: math.Vec2.X, half: 4.5, deck: 5.2, grounded: true }, { _ => 0.3 })
+    let s = Scaffold { center: math.Vec2.ZERO, along: math.Vec2.Y.neg(), half: 4.6, deck: 6.05, grounded: true }
+    scaffold(mut g, s, { _ => 0.3 })
+    for x in [-s.half, s.half] {
+        let y = -1.54 + sign_of(x) * 0.20
+        beam(mut g, .Oak, s.peg(x, y, -5.42), s.peg(-x, y, -1.02), 0.48)
+    }
     Model { geo: g }
 }
 

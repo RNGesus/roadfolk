@@ -1,0 +1,83 @@
+namespace live3d
+
+// The old door is centred at y = 2 in the plinth. The splayed stones are
+// measured from that axis, with the height of the landing as their datum.
+priv const ENTRY_HEAD: f32 = 10.15
+priv const ENTRY_HALF: f32 = 2.36
+
+priv fn tower_track(p: math.Vec2) -> bool {
+    p.x > 6.0 && (p.y - (1.55 + (p.x - 10.8) * 0.13)).abs() < 5.3
+}
+
+priv fn tower_threshold(ground: math.Vec2 -> f32) -> f32 {
+    // Let the first tread bed a little deeper on the uphill side. The
+    // opening follows the landing even when the path rises towards the door.
+    let toe = ground(math.Vec2.new(18.0, 1.55))
+    let high = std.f32.max(ground(math.Vec2.new(18.0, -2.0)), ground(math.Vec2.new(18.0, 5.1)))
+    let back = ground(math.Vec2.new(8.0, 1.55))
+    std.f32.max(std.f32.max(toe, high - 0.5) + 2.94, back + 0.6)
+}
+
+/// One jointed block. Lay the dressed face upwards, then turn the entire
+/// frame out towards the path. Long jamb stones run right into the reveal.
+priv fn entry_block(mut g: Geo, mut wear: Rng, left: f32, right: f32, lo: f32, hi: f32, front: f32, cut: f32, shade: f32) {
+    let c = math.Vec2.new(left + right, lo + hi).scale(0.5)
+    let half = math.Vec2.new(right - left, hi - lo).scale(0.5)
+    // Keep the beds of the jamb stones square through their full depth.
+    // Only the facing stones and the lintel have deeply knocked-off corners.
+    let face: Vec<math.Vec2> = if cut < 0.16 {
+        [math.Vec2.new(left, lo), math.Vec2.new(right, lo), math.Vec2.new(right, hi), math.Vec2.new(left, hi)]
+    } else { squared(mut wear, c, half, 0.0, cut) }
+    let slope = math.Vec2.new(wear.range(-0.02, 0.02), wear.range(-0.038, 0.015))
+    let _ = tower_chunk(mut g, shade, face, { p => front + slope.dot(p.sub(c)) },
+        { a, b => .Some(([a.extend(9.35), b.extend(9.35)], if cut < 0.16 { cut } else { cut * 0.54 })) })
+}
+
+priv fn tower_entry(mut g: Geo, o: math.Vec2, z: f32) {
+    let axis = o.y + 2.0
+    let wear = Rng.new(0xacc355)
+    // The top tread runs unbroken through the door to the dark back wall.
+    // The other two tuck under its nose. Chip the exposed corners more
+    // deeply than the arrises along the risers.
+    for (rear, nose, width, rise, fall, shade) in [
+        (5.8f32, 13.45f32, 3.52f32, 0.0f32, 0.0f32, 1.21f32),
+        (13.18, 15.92, 3.67, -0.96, -0.012, 1.18),
+        (15.64, 18.18, 3.88, -1.88, 0.009, 1.14),
+    ] {
+        let c = math.Vec2.new((rear + nose) * 0.5, axis)
+        let plan = squared(mut wear, c, math.Vec2.new((nose - rear) * 0.5, width), 0.0, 0.34)
+        let _ = tower_chunk(mut g, shade, plan, { p => z + rise + (p.y - axis) * fall },
+            { a, b => .Some(([a.extend(z - 5.75), b.extend(z - 5.75)], if a.x > nose - 0.1 { 0.18 } else { 0.10 })) })
+    }
+    let from = g.vertices.len()
+    let h = ENTRY_HEAD
+    let w = ENTRY_HALF
+    let top = h + 0.12
+    // The shaded returns continue behind the toothed cheeks, all the way
+    // back to the floor. No earth lip or black plane across the entrance.
+    block(mut g, .Void, 0.5, math.Vec3.new(-3.9, -0.3, 5.8), math.Vec3.new(3.9, top + 0.2, 6.1), 0.04)
+    block(mut g, .Basalt, 0.52, math.Vec3.new(-3.9, top, 6.0), math.Vec3.new(3.9, top + 1.45, 10.5), 0.06)
+    for s in [-1.0f32, 1.0] {
+        let u = (w + 0.12) * s
+        block(mut g, .Basalt, 0.54, math.Vec3.new(std.f32.min(u, 4.1 * s), -0.5, 6.0),
+            math.Vec3.new(std.f32.max(u, 4.1 * s), top, 11.74), 0.07)
+        let beds: [f32; 7] = if s > 0.0 { [-4.6, -0.53, 1.97, 4.19, 6.34, 8.44, h] }
+            else { [-4.6, -0.31, 2.36, 4.62, 6.56, 8.37, h] }
+        for i in 0..6 {
+            let outer = if i % 2 == 0 { 4.59f32 } else { 4.23f32 }
+            let a = w * s
+            let b = outer * s
+            let chip = wear.range(0.08, 0.15)
+            entry_block(mut g, mut wear, std.f32.min(a, b), std.f32.max(a, b), beds[i], beds[i + 1],
+                11.96, chip, [1.19f32, 1.23, 1.36, 1.28, 1.24, 1.32][i])
+            if i > 0 && i < 5 {
+                let c = s * [6.06f32, 7.20, 6.95, 6.43][i - 1]
+                entry_block(mut g, mut wear, std.f32.min(b, c), std.f32.max(b, c), beds[i], beds[i + 1],
+                    10.99, 0.22, [1.14f32, 1.24, 1.19, 1.28][i - 1])
+            }
+        }
+    }
+    entry_block(mut g, mut wear, -5.20, 5.27, h, h + 2.42, 12.64, 0.51, 1.36)
+    let turn = math.Quat.from_rotation_z(1.5707964).mul(math.Quat.from_rotation_x(1.5707964))
+    pose(mut g, from, turn, math.Vec3.new(0.0, axis, z))
+}
