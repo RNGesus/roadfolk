@@ -32,9 +32,9 @@ priv fn Frame.add_removal(mut f: Frame, g: Game) {
     match target {
         .Building(i) => {
             let b = g.world.buildings[i]
-            let nodes = g.world.footprint(b.kind.size(), b.node)
-            nodes.push(b.node)
-            for n in nodes { push_ring(mut f.shapes, g.screen_of(n), 13.0 * z, 7.0 * z, 2.5 * z, color) }
+            // The usual tile marker is hidden under a finished building.
+            let r = (live3d.footprint_half(b.kind.size()) * 1.4142135 * live3d.UNIT + 4.0) * z
+            push_ring(mut f.shapes, g.screen_of(b.node), r, r * 0.5, 2.5 * z, color)
         }
         .Road(r) => f.mark_road(g, r, color)
         .Flag(i) => {

@@ -78,8 +78,17 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
         match target {
             .Building(i) => {
                 let b = world.buildings[i]
-                outline(mut m, map, b.node, color)
-                for tile in world.footprint(b.kind.size(), b.node) { outline(mut m, map, tile, color) }
+                // Follow the terrain just outside the footing. A tile
+                // outline would disappear inside the walls.
+                let center = point(map, b.node).truncate()
+                let half = live3d.footprint_half(b.kind.size())
+                let inner = rim(map, center, half + 0.7, MODEL_YAW)
+                let outer = rim(map, center, half + 1.5, MODEL_YAW)
+                let lift = math.Vec3.Z.scale(0.28)
+                for j in 0..outer.len() {
+                    let k = (j + 1) % outer.len()
+                    m.face3([outer[j].add(lift), outer[k].add(lift), inner[k].add(lift), inner[j].add(lift)], color)
+                }
             }
             .Road(r) => mark_road(mut m, map, world.roads[r], color)
             .Flag(i) => {
