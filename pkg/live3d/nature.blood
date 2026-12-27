@@ -646,8 +646,8 @@ priv fn heap(shape: u64, size: u64) -> (Geo, u64) {
 
 /// Lays lump `l` up to `top` (its height, or lower where it has been cut), in `tone`: rings of
 /// eight corners, each corner of the rectangle cut by its own chamfer and every ring a little
-/// off the one below, joined by triangles so each face breaks into facets. Uncut, it ends in a
-/// low ridge; cut, in a flat pale face. One part.
+/// off the one below. The bigger outcrops break into shelves. Quarry cuts leave
+/// a flat pale face. One ink part per lump.
 pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32) {
     // A ring about every one and a half units up. Every ring is drawn from the same numbers
     // whatever the cut, so the rock below a cut is the rock that stood there.
@@ -664,6 +664,10 @@ pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32) {
         (l.at.truncate().add(off), half, cut, l.height * std.f32.pow(f, 0.9), bump)
     })
     let pts: Vec<[math.Vec3; 8]> = mapped(rings, { ring => crag_corners(ring, l) })
+    if l.height >= 2.6 {
+        fractured_crag(mut g, l, top, mat, tone, pts, rings[2].2)
+        return
+    }
     let cut = top < l.height - 1e-3
     if cut {
         // Keep the rings under the cut and end in one where it was made, along the lump's sides.

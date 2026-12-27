@@ -87,6 +87,10 @@ The [Bloodshot trunks, roots and branches](tree_wood.blood) change the tree coun
 below. The original Rust totals at the top of this page remain historical. The
 crown layouts, leaf colours, model bounds and growth thresholds are unchanged.
 
+The [Bloodshot crags](heap_rock.blood) bring the 24 stone heaps to 131,964 vertices
+and 173,652 indices. The walk uses the same collision radius and picking height
+at each of the four quarry stages as before.
+
 Each row sums the indicated meshes, including all facings and poses for animals. Each map herd species has four facings with a planted frame and two stride poses. Each walk sculpt was checked at frames 0 through 4, including the grazing frame for deer.
 
 | Models | Meshes | Vertices | Indices |
@@ -95,12 +99,12 @@ Each row sums the indicated meshes, including all facings and poses for animals.
 | Map pines including sapling | 4 | 19,788 | 32,832 |
 | Walk oaks including sapling | 4 | 15,635 | 27,432 |
 | Walk pines including sapling | 4 | 19,788 | 32,832 |
-| Stone heap 0, sizes 0–3 | 4 | 22,048 | 28,584 |
-| Stone heap 1, sizes 0–3 | 4 | 21,952 | 28,488 |
-| Stone heap 2, sizes 0–3 | 4 | 22,408 | 28,944 |
-| Stone heap 3, sizes 0–3 | 4 | 20,992 | 27,528 |
-| Stone heap 4, sizes 0–3 | 4 | 21,064 | 27,600 |
-| Stone heap 5, sizes 0–3 | 4 | 21,616 | 28,152 |
+| Stone heap 0, sizes 0–3 | 4 | 22,398 | 29,394 |
+| Stone heap 1, sizes 0–3 | 4 | 22,062 | 29,022 |
+| Stone heap 2, sizes 0–3 | 4 | 22,872 | 29,976 |
+| Stone heap 3, sizes 0–3 | 4 | 21,294 | 28,098 |
+| Stone heap 4, sizes 0–3 | 4 | 21,226 | 28,110 |
+| Stone heap 5, sizes 0–3 | 4 | 22,112 | 29,052 |
 | Soil | 1 | 960 | 1,320 |
 | Wheat stage 0 | 1 | 3,888 | 3,888 |
 | Wheat stage 1 | 1 | 5,832 | 5,832 |
