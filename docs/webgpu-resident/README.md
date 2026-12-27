@@ -5,9 +5,9 @@ and [the single-pass probe](https://github.com/RNGesus/roadfolk/pull/127), not a
 The [experiment](../../tools/resident/) runs separately on localhost. No changes to the game,
 its normal web build, native GLES, dependencies or toolchain.
 
-The 95-model batch took **39% less time** with a same-device consumer. Sending the result to
-the actual game took **8% more time** than using GL throughout. The decision gates apply to
-a path that can replace the existing one:
+On Blood 0.0.25 the 95-model batch took **38% less time** with a same-device consumer.
+Sending the result to the actual game took **9% more time** than using GL throughout.
+The decision gates apply to a path that can replace the existing one:
 
 | Gate | Result |
 | --- | --- |
@@ -67,14 +67,21 @@ setup, invalidate a trial rather than trying to recover game state.
 Local AMD Radeon Graphics (Renoir), Mesa 25.0.7, headless Chromium 159, ANGLE GL/EGL
 `AMD Radeon Graphics (radeonsi renoir ACO)` and WebGPU `amd / gcn-5 / isFallbackAdapter=false`,
 with native Vulkan enabled. The series checks these identities on every applicable page.
-One machine, one browser, no software results. Base `6af0764`, Blood **0.0.24**;
-SHA-256 prefixes: Wasm `6a99108bc842`, lighting `c824969c9d72`, compute `5a111ab97442`,
-`gpu.js` `a0ba579ceee7`, `run.js` `0bd3edd1f948`.
-A clean rebuild produced identical Wasm. Fresh game/device per navigation, same browser
-session per series, warm local HTTP/compiler
+One machine, one browser, no software results. All tables below use Blood **0.0.25**
+(`main` at `e5057d6`, after [#181](https://github.com/RNGesus/roadfolk/pull/181)). A rebuild
+with an empty `BLOOD_CACHE_DIR` produced **byte-identical release Wasm** to 0.0.24 (`cmp`).
+The shaders and workload are unchanged. Don't attribute run-to-run timing variation to
+compiler code generation. The runner now rejects tabs that start hidden or report a hide
+during measurement. SHA-256 prefixes: Wasm `6a99108bc842`, lighting `c824969c9d72`, compute
+`5a111ab97442`, `gpu.js` `a0ba579ceee7`. Between the game and batch runs, `run.js` changed
+from `714e79d2f42e` to `acbbfc1973af` only to yield for queued visibility events after a
+blocking batch, outside the timer.
+
+Fresh game/device per navigation, same browser session per series, warm local HTTP/compiler
 caches after one discarded round. No persistent sprite cache. Local static HTTP, not the
-production gzip path. Wall times, not GPU timestamps. [Individual runs](runs.csv) include
-warmups and are ordered within each series. Times in ms except fps.
+production gzip path. Wall times, not GPU timestamps. [0.0.25 runs](runs-0.0.25.csv) and
+[original 0.0.24 runs](runs-0.0.24.csv) include warmups in order within each series.
+CSV times are in milliseconds.
 
 ### Full catalogue
 
@@ -91,9 +98,12 @@ not a drop-in speedup.
 
 | Path | Median ms | Range ms | Elapsed vs GL |
 | --- | ---: | ---: | ---: |
-| gl | 4,802 | 4,757–4,867 | baseline |
-| resident | 2,934 | 2,898–3,072 | −38.9% |
-| hybrid | 5,173 | 5,146–5,373 | +7.7% |
+| gl | 4,832 | 4,808–4,858 | baseline |
+| resident | 3,002 | 2,900–3,085 | −37.9% |
+| hybrid | 5,262 | 5,131–5,355 | +8.9% |
+
+For comparison, the [original experiment](https://github.com/RNGesus/roadfolk/blob/fdd71089a147a9e43aee3fd009c5af8ca97c2077/docs/webgpu-resident/README.md)
+on 0.0.24 measured 4,802 / 2,934 / 5,173 ms respectively. The ordering is unchanged.
 
 ### Browser startup and steady state
 
@@ -110,14 +120,14 @@ frames for longer freezes. Don't attribute a ready-time win to GPU throughput al
 
 | Scene / path | First ms (range) | Ready s (range) | Frames to ready | Loading p95 / max ms |
 | --- | ---: | ---: | ---: | ---: |
-| Map 2.8 / gl | 491 (465–503) | 24.85 (24.80–25.09) | 549 | 63 / 193 |
-| Map 2.8 / hybrid | 548 (515–550) | 22.79 (22.43–22.87) | 430 | 100 / 419 |
-| Walk / gl | 481 (469–486) | 38.66 (38.65–38.72) | 1,023 | 60 / 844 |
-| Walk / hybrid | 491 (490–495) | 36.11 (36.06–36.21) | 894 | 69 / 841 |
+| Map 2.8 / gl | 486 (471–494) | 24.78 (24.54–24.94) | 547 | 63 / 196 |
+| Map 2.8 / hybrid | 544 (508–553) | 22.72 (22.60–23.10) | 433 | 100 / 416 |
+| Walk / gl | 484 (473–490) | 38.37 (38.35–39.42) | 1,017 | 59 / 851 |
+| Walk / hybrid | 492 (487–493) | 36.16 (36.00–36.35) | 899 | 71 / 839 |
 
 Medians of each column, including the per-page maximum. Hybrid's first frame took **12%
-longer on the map and 2% longer on foot**. Art finished 8% and 7% sooner respectively, but
-the map showed 119 fewer frames while loading and its longest post-first gap more than doubled.
+longer on the map and 2% longer on foot**. Art finished 8% and 6% sooner respectively, but
+the map showed 114 fewer frames while loading and its longest post-first gap more than doubled.
 
 Three seconds after ready, collect 300 consecutive frame-return gaps at a fixed camera (game
 simulation running), checking the final observer mode. Report medians of per-page statistics;
@@ -125,10 +135,10 @@ refresh-limited fps and noisy tails, not GPU headroom or a traversal test.
 
 | Scene / path | fps | p50 / p95 / p99 ms | Gaps >25 ms |
 | --- | ---: | ---: | ---: |
-| Map / gl | 60.00 | 16.7 / 17.9 / 19.0 | 0 |
-| Map / hybrid | 60.01 | 16.7 / 17.9 / 18.7 | 0 |
-| Walk / gl | 60.00 | 16.7 / 27.5 / 28.4 | 20 |
-| Walk / hybrid | 59.81 | 16.7 / 27.5 / 28.4 | 19 |
+| Map / gl | 59.99 | 16.7 / 18.0 / 19.6 | 0 |
+| Map / hybrid | 60.00 | 16.7 / 17.9 / 18.3 | 0 |
+| Walk / gl | 60.00 | 16.7 / 27.5 / 28.3 | 20 |
+| Walk / hybrid | 59.73 | 16.7 / 27.3 / 28.2 | 20 |
 
 No meaningful difference detected **after** loading on this sample. Both still draw the
 scene with WebGL 2. This does not establish parity for a future WebGPU renderer.
@@ -153,19 +163,19 @@ Hybrid also copies the 57,868,640 bytes from the consumer buffer to staging on-d
 from mapped memory into Wasm. Of the GL updates, 257 are padded sprite planes (64,489,696 B),
 the rest shadows. All intermediates before the consumer stay on WebGPU outside diagnostics.
 
-One diagnostic hybrid batch, cumulative wall time across 151 poses: **3,171.0 ms** awaiting
+One diagnostic hybrid batch, cumulative wall time across 151 poses: **3,098.9 ms** awaiting
 an extra queue fence after submission (includes remaining render, compute, GPU staging copy
-and notification), **50.0 ms** for the subsequent maps, **7.7 ms** to get ranges, copy
-into Wasm and unmap. Then **7.8 ms** of Blood padding, **60.7 ms** in GL texture update
-calls (including shadows and synchronous error checks), **1.2 ms** in the final GL drain.
+and notification), **52.8 ms** for the subsequent maps, **7.7 ms** to get ranges, copy
+into Wasm and unmap. Then **10.3 ms** of Blood padding, **55.5 ms** in GL texture update
+calls (including shadows and synchronous error checks), **1.7 ms** in the final GL drain.
 These are instrumented waits, **not** pure bus or GPU times. The extra fence serializes work
 which otherwise overlaps the map; don't subtract these figures from the timed path. The
 resident arm still waits for the queue at batch end. Its advantage over hybrid includes
 pipelining as well as avoiding transfers. No isolated claim about CPU post time, command
 encoding cost, or the API alone.
 
-For comparison, one GL diagnostic batch spent 1,088.1 ms in raw reads (including resolve
-and waiting for draws), 6.4 ms padding, 58.7 ms in updates and 2.0 ms in the final drain.
+For comparison, one GL diagnostic batch spent 1,046.5 ms in raw reads (including resolve
+and waiting for draws), 7.2 ms padding, 51.0 ms in updates and 1.6 ms in the final drain.
 The GL read timer is **not** comparable to the already-fenced WebGPU map timer.
 
 ### Image checks
@@ -173,7 +183,8 @@ The GL read timer is **not** comparable to the already-fenced WebGPU map timer.
 Separate `diff` runs pair keys, dimensions and pose order. Compare actual GL/Blood bytes to
 WebGPU output after the atlas consumer but before repadding for GL. Read back the raw parts
 texture with padded rows only for diagnostics. Depth means `255 × G + B`, not a low-byte
-difference. Count RGBA texels once even if multiple channels changed.
+difference. Count RGBA texels once even if multiple channels changed. The new Well and full
+runs reproduced the 0.0.24 difference counts exactly, as well as the batch transfer counts.
 
 | Full batch | Changed / total | Changed where either alpha nonzero / such pixels |
 | --- | ---: | ---: |

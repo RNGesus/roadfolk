@@ -178,6 +178,10 @@ async function run(path, module, files, gpu, compare) {
 
 async function main() {
   if (query.has('series') && !query.has('step')) return series(query);
+  // Even a brief background pause invalidates a navigation's startup and frame gaps.
+  const hidden = () => { if (document.hidden) fail(Error('Benchmark tab was hidden')); };
+  if (document.hidden) throw Error('Benchmark tab started hidden');
+  document.addEventListener('visibilitychange', hidden);
   if (!Number.isInteger(batch) || !['gl','hybrid','resident','diff'].includes(requested) ||
       (!batch && (diff || requested === 'resident'))) throw Error('Invalid scene/path');
   const load = async url => {
@@ -220,6 +224,10 @@ async function main() {
     gpu.device.destroy();
     if (error) throw Error(error.message);
   }
+  // A blocking GL batch may have queued a visibility event. Yield outside the timer.
+  if (batch) await nextFrame();
+  document.removeEventListener('visibilitychange', hidden);
+  if (failed) throw failed;
   result = {...result, adapter, fallback, browser: navigator.userAgent};
   if (query.has('series')) {
     result = series(query, result);
