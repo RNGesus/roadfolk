@@ -927,9 +927,9 @@ priv fn ring_tuck(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
 }
 
 /// Yellow tips above the darker grass at the foot of the stones.
-priv fn golden_tuft(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
+priv fn golden_tuft(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32, cleared: bool = false) {
     let from = g.vertices.len()
-    ruin_tuft(mut g, mut rng, at.sub(math.Vec3.Z.scale(0.1)), size)
+    ruin_tuft(mut g, mut rng, at.sub(math.Vec3.Z.scale(0.1)), size, cleared)
     for vi in from..g.vertices.len() {
         let v = g.vertices[vi]
         let tip = std.f32.clamp(((v.z - at.z) / size), 0.0, 1.0)

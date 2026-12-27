@@ -1,0 +1,235 @@
+/// Work on the shrine's decks, approach and stonework.
+namespace live3d
+
+/// From the approach the shared knees line up behind the standards.
+/// Splay a heavier pair out to sockets in the two stone cheeks. The
+/// high pair can reach down the arms, the lower pair sit on the lintel.
+priv fn shrine_bearings(mut g: Geo, s: Scaffold) {
+    let from = g.vertices.len()
+    let z = if s.hoist { -7.65f32 } else { -5.08f32 }
+    for sign in [-1.0f32, 1.0] {
+        let heel = sign * if s.hoist { 6.14f32 } else { 6.4f32 }
+        let head = sign * (s.half - 2.92)
+        // A broad oak stub keyed into the slab, with an iron pin
+        // through its nose. Extend the upper spreader to meet it.
+        beam(mut g, .Oak, math.Vec3.new(heel, -4.10, z), math.Vec3.new(heel, -0.02, z), 1.33)
+        if s.hoist {
+            beam(mut g, .Oak, math.Vec3.new(heel, -2.05, z), math.Vec3.new(sign * s.half, -2.05, -4.84), 1.02)
+        }
+        rod(mut g, .Iron, .Steel, 1.02, math.Vec3.new(heel, -0.15, z), math.Vec3.new(heel, 0.13, z), 0.24, 7)
+        // Let the knee into a cleat directly under the outside ledger.
+        beam(mut g, .Oak, math.Vec3.new(head - sign * 0.84, 1.50, -1.38), math.Vec3.new(sign * s.half, 1.50, -1.38), 0.76)
+        beam(mut g, .Plank, math.Vec3.new(heel, -1.07, z + 0.3), math.Vec3.new(head, 1.50, -1.19), 1.08)
+        // Two turns of hemp over the knee and under the projecting stub.
+        for dx in [-0.16f32, 0.16] {
+            let x = heel + dx
+            tube(mut g, .Sack, 1.0, [
+                math.Vec3.new(x, -1.38, z - 0.66), math.Vec3.new(x, -0.06, z - 0.7),
+                math.Vec3.new(x, 0.03, z + 0.56), math.Vec3.new(x - sign * 0.38, -0.12, z + 1.18),
+                math.Vec3.new(x - sign * 0.62, -1.17, z + 1.37),
+            ], (0.13, 0.13), 1.0, 6)
+        }
+    }
+    pose(mut g, from, math.Quat.from_rotation_z(to_angle(s.along)), s.center.extend(s.deck))
+}
+
+/// Follow rising ground throughout the yard. Let the rear bank run
+/// downhill only as far as the buried first course can reach. Across
+/// the gate match the walk's existing track on either slope.
+priv fn shrine_tread_rise(p: math.Vec2, ground: math.Vec2 -> f32) -> f32 {
+    let edge = std.f32.clamp((13.0 - (p.x - SHRINE_AXIS).abs()) / 4.0, 0.0, 1.0)
+    let along = std.f32.clamp((26.0 - p.y.abs()) / 5.0, 0.0, 1.0)
+    let h = ground(shrine_point(p))
+    let bank = std.f32.max(h, -0.78 * std.f32.clamp((-p.y - 24.0) / 10.0, 0.0, 1.0))
+    bank + (h - bank) * edge * along + 0.075
+}
+
+/// Through the gate the old path widens to a tread with a soft grassy
+/// margin. Use the same grain inside and out so the threshold has no lip.
+priv fn shrine_tread(mut g: Geo, first: u64, ground: math.Vec2 -> f32) {
+    for vi in first..g.vertices.len() {
+        let v = g.vertices[vi]
+        let p = position(v).truncate()
+        let x = (p.x - shrine_trail_x(p.y)).abs()
+        let fleck = (p.x * 2.3 + p.y * 1.7).sin() * (p.y * 2.9 - p.x * 1.1).cos()
+        let verge = 0.36 * (p.y * 0.9 + p.x * 0.4).sin() + 0.3 * fleck
+        let width = 3.25 + 0.65 * std.f32.clamp(p.y / 17.0, 0.0, 1.0) + verge
+        let reach = std.f32.clamp((p.y + 25.0) / 8.0, 0.0, 1.0)
+        let wear = std.f32.clamp((width + 1.4 - x) / 2.9, 0.0, 1.0)
+        let tread = wear * wear * (3.0 - 2.0 * wear) * reach * (0.9 + 0.09 * (p.y * 0.63 + fleck).sin())
+        // The gravel grain catches more light than the old grassy yard.
+        // Carry ochre out in patches, shading down to hillside olive
+        // over several rings rather than tracing the rim of the mesh.
+        let patch = (p.x * 0.21 + p.y * 0.09).sin() * (p.y * 0.17 - p.x * 0.06).cos()
+        let margin = std.f32.min(p.distance(SHRINE_COURT) - SHRINE_RADIUS, p.distance(SHRINE_ORIGIN) - 22.0)
+        let edge = std.f32.clamp((margin + 3.2 + 1.5 * patch + 0.75 * fleck) / 6.5, 0.0, 1.0)
+        let grass = math.Vec3.new(128.0, 114.0, 39.0).lerp(math.Vec3.new(81.0, 94.0, 36.0), edge)
+            .scale(1.0 + 0.08 * patch + 0.045 * fleck)
+        let fray = std.f32.clamp((p.y - 20.0 + fleck) / 8.0, 0.0, 1.0)
+        let earth = math.Vec3.new(151.0, 119.0, 73.0).scale(1.0 + 0.045 * fleck)
+        let bounce = std.f32.clamp((6.2 - (p.y + 7.0).abs()) / 4.0, 0.0, 1.0) * std.f32.clamp((6.4 - x) / 2.5, 0.0, 1.0)
+        let rgb = grass.lerp(earth, tread * (1.0 - 0.68 * fray)).scale(1.0 + 0.32 * bounce)
+        set_rgb(mut v, [rgb.x.to_u8(), rgb.y.to_u8(), rgb.z.to_u8()])
+        v.nw = Grain.Gravel.code()
+        // The last ring is the feathered fringe. Sink its outer edge
+        // into the slope to hide the underside of the yard downhill.
+        v.z = if v.z < 0.05 { ground(shrine_point(p)) - 0.14 } else { v.z + shrine_tread_rise(p, ground) }
+        g.vertices[vi] = v
+    }
+}
+
+/// Five breaks in the second course. Find the end of the actual old
+/// stone on either side, not the nominal interval in the height plan.
+/// Nothing is added on the low run directly opposite the lancet.
+priv fn shrine_mend_wall(mut g: Geo, mut lids: Vec<(f32, f32, math.Vec2, f32, math.Vec2)>) {
+    let rng = Rng.new(0x5_b17d)
+    for (gap, count) in [(1.8f32, 3u64), (6.0, 5), (10.4, 4), (31.0, 4), (38.0, 3)] {
+        let (lo, hi) = (0.62f32, SHRINE_WALL_N.to_f32())
+        for (a, b, _, z, _) in lids {
+            if z < SHRINE_COURSE { continue }
+            if b <= gap { lo = std.f32.max(b, lo) }
+            if a >= gap { hi = std.f32.min(a, hi) }
+        }
+        shrine_wall_run(mut g, mut rng, mut lids, lo, hi, count, 1)
+    }
+    // Stagger the short cappings across the joins. Leave the mossy
+    // returns and both high shoulders of the original wall exposed.
+    for (lo, hi, count) in [(1.86f32, 3.32f32, 2u64), (5.26, 7.68, 3), (10.38, 12.62, 3),
+                           (29.12, 31.48, 3), (33.27, 35.8, 3), (36.91, 38.52, 2)] {
+        shrine_wall_run(mut g, mut rng, mut lids, lo, hi, count, 2)
+    }
+}
+
+priv fn shrine_wall_run(mut g: Geo, mut rng: Rng, mut lids: Vec<(f32, f32, math.Vec2, f32, math.Vec2)>,
+                        lo: f32, hi: f32, count: u64, course: u64) {
+    let unit = SHRINE_RADIUS * shrine_wall_step()
+    let bed = SHRINE_COURSE * course.to_f32()
+    let a = lo
+    for i in 1..=count {
+        let b = if i == count { hi } else { lo + (hi - lo) * (i.to_f32() + rng.range(-0.13, 0.13)) / count.to_f32() }
+        let (c, angle) = shrine_wall_at((a + b) * 0.5)
+        let u = from_angle(angle)
+        let v = perp(u)
+        let half = math.Vec2.new((b - a) * unit * 0.5 - 0.018, rng.range(1.34, 1.43))
+        // Fan the ends slightly, so joints close at the outer edge too.
+        let chip = rng.range(0.15, 0.38)
+        let base = squared(mut rng, c, half, angle, chip)
+        for p in mut base {
+            let d = p.sub(c)
+            p = p.add(u.scale(d.dot(u) * d.dot(v) / SHRINE_RADIUS))
+        }
+        let top = bed + SHRINE_COURSE + rng.range(-0.28, 0.04)
+        let tip = math.Vec2.new(rng.range(-0.075, 0.075), rng.range(-0.065, 0.065))
+        // Pick out the new coping on the upright faces. The flat tops
+        // catch more sun, so keep them close to the old wall's tan.
+        let coping = course == 2
+        let tone = if coping { rng.range(0.93, 1.01) } else { rng.range(0.85, 0.93) }
+        let wear = rng.range(0.19, 0.34)
+        // Ease the foot into the sloping course below. A recessed bed
+        // closes the underside where a stone projects over a chipped
+        // corner, with a narrow shadow joint along either elevation.
+        g.one_part({ g =>
+            outcrop_rim(mut g, mut rng, .Sandstone, (tone, if coping { 0.77 } else { 0.83 }), base, (bed - 0.03, top), tip, 0.018, 0.0, wear)
+            for j in 0..base.len() {
+                let p = base[j]
+                let q = base[(j + 1) % base.len()]
+                let u = p.lerp(c, 0.145).extend(bed - 0.41)
+                let v = q.lerp(c, 0.145).extend(bed - 0.41)
+                let normal = unit3(v.sub(u).cross(p.extend(bed - 0.03).sub(u)))
+                face_to(mut g, .Sandstone, tone * 0.88, normal, [u, v, q.extend(bed - 0.03), p.extend(bed - 0.03)])
+                face_to(mut g, .Sandstone, tone * 0.7, math.Vec3.Z.neg(), [u, v, c.extend(bed - 0.41)])
+            }
+        })
+        lids.push((a, b, c, top, tip))
+        a = b
+    }
+}
+
+priv const SHRINE_LEFT_BED: math.Vec2 = math.Vec2.new(9.8, 42.6)
+priv const SHRINE_RIGHT_BED: math.Vec2 = math.Vec2.new(-2.51, 42.0)
+priv const SHRINE_LEFT_STEP: math.Vec2 = math.Vec2.new(10.3, 39.6)
+priv const SHRINE_RIGHT_STEP: math.Vec2 = math.Vec2.new(-2.8, 39.8)
+
+/// Cut from the lancet through the ridge to the other face. The throat
+/// keeps the old reveal's exact profile, even along the new joints.
+priv fn shrine_wedge_section(p: math.Vec2, outside: math.Vec2, mid: math.Vec2, half: math.Vec2,
+                             lift: f32, joint: bool) -> [math.Vec3; 10] {
+    let rim = shrine_wide(p, mid, half)
+    let seat = outside == SHRINE_LEFT_BED || outside == SHRINE_RIGHT_BED
+    let o = if joint && !seat { outside.lerp(rim, 0.075) } else { outside }
+    let h = if seat { 0.0f32 } else if joint { 0.06 } else { lift }
+    let (d0, dz) = SHRINE_DEPTH
+    // At the foot of the run the old slab bevel meets the open bed
+    // obliquely. Use its intersection on each slope to close the join.
+    let edge = if seat {
+        let below = if o == SHRINE_LEFT_BED { SHRINE_LEFT_STEP } else { SHRINE_RIGHT_STEP }
+        let inward = unit2(perp(o.sub(below)))
+        o.lerp(rim, SHRINE_BEVEL / inward.dot(rim.sub(o)).abs())
+    } else { rim.lerp(o, 0.71) }
+    let nose = rim.lerp(o, 0.14)
+    [
+        shrine_frame_point(p, -1.6, d0, dz, false),
+        shrine_frame_point(rim, 0.0, d0, dz, false),
+        shrine_frame_point(nose, h, d0, dz, false),
+        shrine_frame_point(edge, h * 0.83, d0, dz, false),
+        shrine_frame_point(o, -SHRINE_BEVEL, d0, dz, false),
+        shrine_frame_point(o, -SHRINE_BEVEL, d0, dz, true),
+        shrine_frame_point(edge, h * 0.62, d0, dz, true),
+        shrine_frame_point(nose, h * 0.72, d0, dz, true),
+        shrine_frame_point(rim, 0.0, d0, dz, true),
+        shrine_frame_point(p, -1.6, d0, dz, true),
+    ]
+}
+
+/// Three fitted stones up each arm and one key spanning the split.
+/// The last pair of half-sections share a single arris over the point.
+/// Draw before the slab tapers so that every bed follows its rake.
+priv fn shrine_crown(mut g: Geo, top: [(f32, f32, f32)], mid: math.Vec2, half: math.Vec2) {
+    let first = g.vertices.len()
+    let peak = math.Vec2.new(SHRINE_AXIS, SHRINE_APEX)
+    let ridge = [
+        [SHRINE_LEFT_BED, math.Vec2.new(8.63, 44.13), math.Vec2.new(7.47, 45.72), math.Vec2.new(6.23, 47.05), peak],
+        [SHRINE_RIGHT_BED, math.Vec2.new(-0.94, 44.68), math.Vec2.new(0.61, 46.03), math.Vec2.new(2.16, 47.17), peak],
+    ]
+    let lifts = [[0.64f32, 0.88, 0.77, 1.26], [0.68, 0.75, 0.86, 1.26]]
+    let colour = [[1.24f32, 1.43, 1.33, 1.56], [1.34, 1.46, 1.40, 1.56]]
+    for i in 0..4 {
+        for side in 0..2 {
+            if i != 3 || side == 0 { g.next_part() }
+            let sign = if side == 0 { 1.0f32 } else { -1.0f32 }
+            let arc = make3({ j =>
+                let (z, left, right) = top[j]
+                math.Vec2.new(if side == 0 { left } else { right }, z)
+            })
+            let (a, b, point) = (arc[0], arc[1], arc[2])
+            let throat = [a, a.lerp(b, 0.53), b, b.lerp(point, 0.30), point]
+            let outer = ridge[side]
+            let lift = lifts[side][i]
+            let tone = colour[side][i]
+            let cuts = [0.0f32, 0.095, if i == 3 { 1.0 } else { 0.90 }, 1.0]
+            let sections = map4(cuts, { t =>
+                let p = throat[i].lerp(throat[i + 1], t)
+                let q = outer[i].lerp(outer[i + 1], t)
+                shrine_wedge_section(p, q, mid, half, lift, t == 0.0 || (t == 1.0 && i < 3))
+            })
+            let spans: u64 = if i == 3 { 2 } else { 3 }
+            for j in 0..spans {
+                let (u, v) = (sections[j], sections[j + 1])
+                let faces = [1.06f32, 1.05, 1.0, 0.96, 0.88, 0.96, 1.05, 1.05, 1.09, 0.93]
+                for k in 0..u.len() {
+                    let end = (k + 1) % u.len()
+                    let q = [u[k], v[k], v[end], u[end]]
+                    let normal = unit3(q[2].sub(q[0]).cross(q[3].sub(q[1]))).scale(sign)
+                    let shade = if j == 1 { faces[k] } else { 0.62 }
+                    face_to(mut g, .Brownstone, tone * shade, normal, q)
+                }
+            }
+        }
+    }
+    // Warm the new stone gently over the slab's fractured grain.
+    for vi in first..g.vertices.len() {
+        let v = g.vertices[vi]
+        v.b = (v.b.to_f32() * 0.86).to_u8()
+        g.vertices[vi] = v
+    }
+}

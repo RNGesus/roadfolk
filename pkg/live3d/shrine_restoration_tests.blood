@@ -1,0 +1,319 @@
+namespace live3d
+
+// Look straight through the actual triangles in slab coordinates. Use
+// the outermost hit, so a strip behind an uncut face cannot pass.
+priv fn shrine_hit(g: Geo, x: f32, z: f32, rear: bool = false, stone: bool = false) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    for i in 0..g.indices.len() / 3 {
+        let a = g.vertices[g.indices[3 * i]]
+        if stone && a.nw != Grain.Basalt.code() && a.nw != Grain.ChippedBasalt.code() { continue }
+        let b = g.vertices[g.indices[3 * i + 1]]
+        let c = g.vertices[g.indices[3 * i + 2]]
+        if (a.x < x && b.x < x && c.x < x) || (a.x > x && b.x > x && c.x > x) { continue }
+        if (a.z < z && b.z < z && c.z < z) || (a.z > z && b.z > z && c.z > z) { continue }
+        let p = math.Vec2.new(a.x - x, a.z - z)
+        let q = math.Vec2.new(b.x - x, b.z - z)
+        let r = math.Vec2.new(c.x - x, c.z - z)
+        let (u, v, w) = (perp_dot(q, r), perp_dot(r, p), perp_dot(p, q))
+        let area = u + v + w
+        if area.abs() < 0.00001 || u / area < -0.0001 || v / area < -0.0001 || w / area < -0.0001 { continue }
+        let y = (u * a.y + v * b.y + w * c.y) / area
+        if best is .Some((old, _)) && (y < old) != rear { continue }
+        best = .Some((y, a.nw))
+    }
+    best
+}
+
+priv fn shrine_local(mut g: Geo) {
+    pose(mut g, 0, math.Quat.from_rotation_z(-HARBOUR_TURN), SHRINE_ORIGIN.extend(0.0))
+}
+
+// Compare the planting in draw order. Grading the yard can lift it and
+// adding stone can renumber the ink IDs. Flat petals also use GrassBlade
+// on the new tread, so keep only the folded blades of the tufts.
+priv fn shrine_patch(g: Geo, grain: Grain, inside: math.Vec2 -> bool) -> Vec<(math.Vec2, [u8; 3])> {
+    let patch: Vec<(math.Vec2, [u8; 3])> = []
+    for v in g.vertices {
+        if v.nw != grain.code() || (grain == .GrassBlade && v.nz == 1.0) { continue }
+        let xy = position(v).truncate()
+        if inside(rotate2(from_angle(-HARBOUR_TURN), xy).add(SHRINE_ORIGIN)) {
+            patch.push((xy, [v.r, v.g, v.b]))
+        }
+    }
+    patch
+}
+
+test "shrine repairs: mending the returns keeps the moss at the rear wall toe" {
+    let (p, _) = shrine_wall_at(17.8)
+    let toe = p.add(unit2(p.sub(SHRINE_COURT)).scale(1.75))
+    let before = shrine({ _ => 0.0 }, 1)
+    let after = shrine({ _ => 0.0 }, 2)
+    let moss = shrine_patch(before.geo, .MatteLeaf, { q => q.distance(toe) <= 1.5 })
+    assert !moss.is_empty()
+    assert shrine_patch(after.geo, .MatteLeaf, { q => q.distance(toe) <= 1.5 }) == moss
+}
+
+priv fn shrine_fringe(p: math.Vec2) -> bool {
+    p.x >= 22.5 && p.x <= 32.0 && p.y >= 9.0 && p.y <= 28.0
+}
+
+test "shrine repairs: clearing the path keeps the meadow fringe and rear grass" {
+    let old = shrine({ _ => 0.0 }, 0)
+    let cleared = shrine({ _ => 0.0 }, 1)
+    for grain in [Grain.GrassBlade, Grain.MatteLeaf] {
+        let fringe = shrine_patch(old.geo, grain, shrine_fringe)
+        assert !fringe.is_empty()
+        assert shrine_patch(cleared.geo, grain, shrine_fringe) == fringe
+        let rear = shrine_patch(old.geo, grain, { p => p.y < -26.0 })
+        assert !rear.is_empty()
+        assert shrine_patch(cleared.geo, grain, { p => p.y < -26.0 }) == rear
+    }
+}
+
+test "shrine repairs: a trimmed or removed tuft keeps the original blade sequence" {
+    let p = math.Vec2.new(-6.0, -14.0)
+    let stream = Rng.new(0x5_7072)
+    let old = Geo.new()
+    let rng = stream
+    golden_tuft(mut old, mut rng, p.extend(shrine_hillside(p, test_slope) + 0.08), 1.04)
+    let next = rng.f()
+    for height in [0.0f32, 0.72] {
+        let cut = Geo.new()
+        let choices = stream
+        shrine_tuft(mut cut, mut choices, p, 1.04, height, test_slope, true)
+        assert choices.f() == next
+        if height == 0.0 {
+            assert cut.vertices.is_empty() && cut.indices.is_empty()
+            continue
+        }
+        assert cut.indices == old.indices && cut.vertices.len() == old.vertices.len()
+        assert cut.bounds().1.z - cut.bounds().0.z < old.bounds().1.z - old.bounds().0.z
+        for i in 0..old.vertices.len() {
+            let (a, b) = (old.vertices[i], cut.vertices[i])
+            assert a.x == b.x && a.y == b.y && a.r == b.r && a.g == b.g && a.b == b.b
+        }
+    }
+}
+
+test "shrine repairs: clearing boulders preserves the permanent stone footings" {
+    for sloped in [false, true] {
+        let before = shrine({ p => if sloped { test_slope(p) } else { 0.0 } }, 0)
+        let after = shrine({ p => if sloped { test_slope(p) } else { 0.0 } }, 1)
+        // Removing the loose rocks can renumber parts, but every remaining
+        // face must still occur in the same order, with its old weathering.
+        let old = selected(before.geo.vertices, { v => v.nw == Grain.Basalt.code() })
+        let kept = selected(after.geo.vertices, { v => v.nw == Grain.Basalt.code() })
+        assert !kept.is_empty() && kept.len() < old.len()
+        let cursor = 0u64
+        for v in kept {
+            cursor = for i in cursor..old.len() {
+                let a = old[i]
+                if position(a) == position(v) && normal(a) == normal(v) &&
+                    [a.r, a.g, a.b] == [v.r, v.g, v.b] { break i + 1 }
+            } else { fail std.NotFound {} }
+        }
+    }
+}
+
+test "shrine repairs: a graded earth path runs through the clear gate and into the yard" {
+    let m = shrine(test_slope, 1)
+    check_mesh(m.geo)
+    let sections = [false; 3]
+    for v in m.geo.vertices {
+        if v.nw != Grain.Gravel.code() { continue }
+        let at = position(v).truncate()
+        let p = rotate2(from_angle(-HARBOUR_TURN), at).add(SHRINE_ORIGIN)
+        if p.y < -18.0 || p.y > 20.0 || (p.x - shrine_trail_x(p.y)).abs() > 1.8 { continue }
+        assert (v.z - test_slope(at) - 0.125).abs() < 0.002
+        assert v.r > v.g && v.g > v.b
+        let section: u64 = if p.y > 5.0 { 0 } else if p.y < -13.0 { 2 } else { 1 }
+        sections[section] = true
+    }
+    assert sections == [true; 3]
+    shrine_local(mut m.geo)
+    assert clears(m.geo, math.Vec3.new(0.6, -13.0, 1.5), math.Vec3.new(7.8, 2.0, 6.5))
+}
+
+test "shrine repairs: short courses on both returns keep every old stone and the low rear run" {
+    let first = shrine({ _ => 0.0 }, 1)
+    let second = shrine({ _ => 0.0 }, 2)
+    let old = selected(first.geo.vertices, { v => v.nw == Grain.Stone.code() })
+    let stones = selected(second.geo.vertices, { v => v.nw == Grain.Stone.code() })
+    assert !old.is_empty() && stones.len() > old.len()
+    for i in 0..old.len() {
+        let a = old[i]
+        let b = stones[i]
+        assert position(a) == position(b) && normal(a) == normal(b)
+        assert a.r == b.r && a.g == b.g && a.b == b.b
+    }
+    let parts: [Vec<u8>; 2] = [[], []]
+    for i in old.len()..stones.len() {
+        let v = stones[i]
+        let p = rotate2(from_angle(-HARBOUR_TURN), position(v).truncate()).add(SHRINE_ORIGIN)
+        assert (p.distance(SHRINE_COURT) - 24.5).abs() < 1.6
+        assert v.z > 1.4 && v.z < 5.8 && (p.x - SHRINE_AXIS).abs() > 14.0
+        let side: u64 = if p.x < SHRINE_AXIS { 0 } else { 1 }
+        if !parts[side].contains(v.a) { parts[side].push(v.a) }
+    }
+    assert parts[0].len() >= 10 && parts[1].len() >= 10
+}
+
+test "shrine repairs: the fitted crown keeps the lancet and the original peak" {
+    let m = shrine({ _ => 0.0 }, 2)
+    check_mesh(m.geo)
+    shrine_local(mut m.geo)
+    assert (m.geo.bounds().1.z - 48.8).abs() < 0.001
+    // Both flanks have three separate wedge stones. One key crosses
+    // the centreline at the summit.
+    let wedges: Vec<u8> = []
+    let key: Vec<u8> = []
+    for v in m.geo.vertices {
+        if v.z < 43.0 || v.nw != Grain.Basalt.code() { continue }
+        if !wedges.contains(v.a) { wedges.push(v.a) }
+        if v.z > 48.0 && !key.contains(v.a) { key.push(v.a) }
+    }
+    assert wedges.len() == 7 && key.len() == 1
+    for (z, w) in [(25.25f32, 0.8f32), (26.5, 1.8), (29.0, 2.95), (32.6, 3.8),
+                   (36.8, 3.75), (40.4, 2.8), (41.8, 1.975), (43.2, 1.15), (43.8, 0.575)] {
+        assert shrine_hit(m.geo, SHRINE_AXIS, z).is_none()
+        for side in [-1.0f32, 1.0] {
+            assert shrine_hit(m.geo, SHRINE_AXIS + side * (w - 0.025), z).is_none()
+            assert shrine_hit(m.geo, SHRINE_AXIS + side * (w + 0.025), z).is_some()
+        }
+    }
+    for (z, inside) in [(24.87f32, false), (24.93, true), (44.37, true), (44.43, false)] {
+        assert shrine_hit(m.geo, SHRINE_AXIS, z).is_none() == inside
+    }
+}
+
+test "shrine repairs: the ten rear stones seat the seal only after the second repair" {
+    let samples = [
+        // The two bearings and three fan stones on each side.
+        (6.33f32, 11.30f32, true), (6.75, 13.34, true), (6.44, 21.80, true), (5.04, 23.56, true), (2.83, 24.09, true),
+        // Bare slab beside the lancet trim, the chipped edge and the groove.
+        (1.33, 24.21, false), (7.25, 14.63, false), (5.05, 21.465, false),
+    ]
+    for (finished, working) in [(1u8, true), (2, false), (2, true), (3, false)] {
+        let m = shrine({ _ => 0.0 }, finished, working)
+        shrine_local(mut m.geo)
+        for side in [-1.0f32, 1.0] {
+            for (dx, z, raised) in samples {
+                let x = SHRINE_AXIS + side * dx
+                let .Some((front, _)) = shrine_hit(m.geo, x, z, false, true) else { fail std.NotFound {} }
+                let .Some((back, _)) = shrine_hit(m.geo, x, z, true, true) else { fail std.NotFound {} }
+                assert (front - SHRINE_FRONT).abs() < 0.002
+                let relief = SHRINE_FRONT - shrine_depth(z, SHRINE_DEPTH.0, SHRINE_DEPTH.1) - back
+                if finished < 2 || !raised { assert relief.abs() < 0.002 }
+                else { assert relief > 0.25 && relief < 0.75 }
+            }
+        }
+    }
+}
+
+test "shrine repairs: the inlaid rim and full seam show on both faces in both accents" {
+    let stage = sim.Restoration { finished: 3 }
+    let violet = ruin_model(.Shrine, 0, stage)
+    let rose = ruin_model(.Shrine, 1, stage)
+    let dark = ruin_model(.Shrine, 0, sim.Restoration { finished: 2 })
+    assert dark.mist[0].at == violet.mist[0].at && dark.halos.len() < violet.halos.len()
+    // No remodelling of the arch, masonry, path or plants when lit.
+    let outside = selected(dark.geo.vertices, { v => v.z > 24.0 || v.z < 9.0 })
+    assert selected(violet.geo.vertices, { v => v.z > 24.0 || v.z < 9.0 }) == outside
+    assert violet.geo.indices == rose.geo.indices && violet.accent != rose.accent
+    assert violet.mist.len() == 1 && rose.mist.len() == 1
+    assert violet.mist[0].source == .Rim && violet.mist[0].at == rose.mist[0].at
+    check_mesh(violet.geo)
+    for i in 0..violet.geo.vertices.len() {
+        let v = violet.geo.vertices[i]
+        let r = rose.geo.vertices[i]
+        if v.nw != Grain.Rune.code() { assert v == r }
+        else { assert position(v) == position(r) && v.b > r.b && v.r < r.r }
+    }
+    shrine_local(mut violet.geo)
+    shrine_local(mut dark.geo)
+    let (cx, cz, _) = SHRINE_DOOR
+    for rear in [false, true] {
+        let (_, before) = shrine_hit(dark.geo, cx, cz, rear) ?? (0.0, -1.0)
+        assert before == Grain.Basalt.code()
+        let n = if rear { unit3(math.Vec3.new(0.0, -1.0, -SHRINE_DEPTH.1)) } else { math.Vec3.Y }
+        let up = unit3(math.Vec3.Z.sub(n.scale(n.z)))
+        let y = SHRINE_FRONT - if rear { shrine_depth(cz, SHRINE_DEPTH.0, SHRINE_DEPTH.1) } else { 0.0 }
+        let origin = math.Vec3.new(cx, y, cz)
+        let samples = generate_range(0, 96, { i => from_angle(i.to_f32() * std.f32.TAU / 96.0).scale(SEAL_RADIUS) })
+        for j in -13i32..=13 { samples.push(math.Vec2.new(0.0, j.to_f32() * 0.5)) }
+        for p in samples {
+            let at = origin.add(up.scale(p.y)).add(math.Vec3.X.scale(p.x)).add(n.scale(SEAL_BED))
+            let (depth, grain) = shrine_hit(violet.geo, at.x, at.z, rear) ?? (0.0, -1.0)
+            assert grain == Grain.Rune.code() && (depth - at.y).abs() < 0.002
+        }
+        // Sample above the two surviving ticks.
+        for x in [-0.28f32, 0.28, -6.29, 6.29] {
+            let at = origin.add(n.scale(SEAL_FACE)).add(up.scale(0.9))
+            let (depth, grain) = shrine_hit(violet.geo, cx + x, at.z, rear) ?? (0.0, -1.0)
+            assert grain == Grain.Basalt.code() && (depth - at.y).abs() < 0.002 && SEAL_FACE > SEAL_BED
+        }
+    }
+}
+
+test "shrine repairs: the walk stays open and the high platforms bear on stone" {
+    for tier in 1u8..=3 {
+        let body = shrine({ _ => 0.0 }, tier - 1)
+        shrine_local(mut body.geo)
+        for s in shrine_platforms(tier) {
+            let deck = Geo.new()
+            scaffold(mut deck, s, { _ => 0.0 })
+            shrine_local(mut deck)
+            assert clears(deck, math.Vec3.new(0.3, -34.0, -1.0), math.Vec3.new(8.1, 34.0, 7.6))
+            if s.grounded {
+                let fixed = colliders(.Shrine, sim.Restoration { finished: tier - 1 })
+                for foot in scaffold_feet(s) {
+                    assert foot.length() < 36.0
+                    assert fixed.all({ circle => foot.distance(circle.0) > circle.1 })
+                }
+            } else {
+                let sill = s.sill ?? math.Vec3.ZERO
+                let at = rotate2(from_angle(-HARBOUR_TURN), sill.truncate()).add(SHRINE_ORIGIN)
+                let (front, _) = shrine_hit(body.geo, at.x, sill.z, false, true) ?? (std.f32.MIN, 0.0)
+                assert sill.z > s.deck && (front - at.y).abs() < 0.65
+                for x in [-s.half, s.half] {
+                    let p = rotate2(from_angle(-HARBOUR_TURN), s.center.add(s.along.scale(x))).add(SHRINE_ORIGIN)
+                    for z in [s.deck - 5.0, s.deck - 1.06] {
+                        let (y, _) = shrine_hit(body.geo, p.x, z, false, true) ?? (std.f32.MIN, 0.0)
+                        assert p.y - y > 1.65 && p.y - y < 3.95
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "shrine repairs: the two splayed supports reach stone only during the high work" {
+    for finished in 0u8..=2 {
+        let still = shrine(test_slope, finished)
+        let active = shrine(test_slope, finished, true)
+        let added = still.geo.vertices.len()
+        assert active.geo.vertices[0..added] == still.geo.vertices.view_of()
+        if finished == 0 {
+            assert active.geo.vertices.len() == added
+            continue
+        }
+        check_mesh(active.geo)
+        assert active.geo.vertices.len() > added
+        shrine_local(mut still.geo)
+        shrine_local(mut active.geo)
+        let deck = for s in shrine_platforms(finished + 1) {
+            if !s.grounded { break s }
+        } else { fail std.NotFound {} }
+        let centre = rotate2(from_angle(-HARBOUR_TURN), deck.center).add(SHRINE_ORIGIN)
+        let z = deck.deck - if deck.hoist { 7.65 } else { 5.08 }
+        for sign in [-1.0f32, 1.0] {
+            let x = centre.x + sign * if deck.hoist { 6.14 } else { 6.40 }
+            let .Some((wall, _)) = shrine_hit(still.geo, x, z, false, true) else { fail std.NotFound {} }
+            let stub = selected(active.geo.vertices[added..active.geo.vertices.len()], { v =>
+                (v.x - x).abs() < 0.75 && (v.z - z).abs() < 0.75
+            })
+            assert stub.any({ v => v.y < wall }) && stub.any({ v => v.y > wall + 1.0 })
+        }
+        for i in added..active.geo.vertices.len() { assert active.geo.vertices[i].z > 7.6 }
+    }
+}

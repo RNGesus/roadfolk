@@ -197,7 +197,7 @@ pub fn ruin_on_ground(kind: sim.RuinKind, variant: u8, ground: (math.Vec2) -> f3
         // Only the painted amber crystal has its turned-away facets sunk to mahogany: on the
         // repeats' colours they read as dark wireframe.
         sim.RuinKind.HarbourLight => harbour_light(accent(kind, variant).stone == rgb_bytes(Mat.RuneAmber), ground, lake, stage.finished)
-        sim.RuinKind.Shrine => shrine(ground, stage.finished)
+        sim.RuinKind.Shrine => shrine(ground, stage.finished, stage.working)
         sim.RuinKind.StoneRing => stone_ring(ground, stage.finished)
     }
     for s in scaffold_layout(kind, stage) { scaffold(mut m.geo, s, ground) }

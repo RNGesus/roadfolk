@@ -1,0 +1,154 @@
+/// The two halves of the door stand proud of a single luminous cut.
+/// Work in the plane of the disc so the back follows the sloping slab.
+namespace live3d
+
+priv const SEAL_HALF: f32 = 0.105
+priv const SEAL_LIP: f32 = 0.185
+priv const SEAL_BED: f32 = 0.355
+priv const SEAL_FACE: f32 = 0.45
+priv const SEAL_RADIUS: f32 = SHRINE_DOOR.2 - 0.28
+priv const SEAL_FACE_RADIUS: f32 = SEAL_RADIUS - SEAL_LIP
+priv const SEAL_LIGHT: f32 = 1.49
+
+/// Two short stones bearing on each end of the lintel and three fanning
+/// up to the lancet. Each span gives the angles from the horizontal at
+/// the seal, three (x from the axis, z) points along the outside cut,
+/// the thickness from the bed and the tone.
+priv fn shrine_seal_setting(mut g: Geo, c: math.Vec3, n: math.Vec3, up: math.Vec3) {
+    let stones: [((f32, f32), [(f32, f32); 3], f32, f32); 10] = [
+        ((-46.5, -30.0), [(-5.69, 10.15), (-7.08, 9.90), (-7.14, 12.26)], 0.72, 1.32),
+        ((-30.0, -13.0), [(-7.14, 12.26), (-7.16, 13.50), (-7.18, 14.78)], 0.49, 1.22),
+        ((24.0, 42.5), [(-7.08, 19.77), (-7.15, 21.03), (-7.13, 22.94)], 0.60, 1.28),
+        ((42.5, 63.0), [(-7.13, 22.94), (-7.14, 25.54), (-4.65, 27.12)], 0.70, 1.39),
+        ((63.0, 90.0), [(-4.65, 27.12), (-2.53, 24.51), (0.0, 23.74)], 0.55, 1.26),
+        // The wider arm has a lower bearing. Start its fan above the ivy.
+        ((-46.5, -32.0), [(5.79, 10.03), (7.02, 9.66), (7.47, 11.86)], 0.67, 1.27),
+        ((-32.0, -13.0), [(7.47, 11.86), (7.38, 13.32), (7.16, 14.84)], 0.55, 1.32),
+        ((36.0, 47.0), [(7.48, 21.63), (7.58, 22.59), (7.54, 23.41)], 0.48, 1.22),
+        ((47.0, 65.5), [(7.54, 23.41), (7.33, 25.34), (4.97, 27.45)], 0.74, 1.34),
+        ((65.5, 90.0), [(4.97, 27.45), (2.80, 24.61), (0.0, 23.74)], 0.58, 1.31),
+    ]
+    let bed = c.sub(n.scale(0.08))
+    for ((a, b), outline, lift, tone) in stones {
+        let (x, z) = outline[1]
+        let sign = sign_of(x)
+        // Lay out the inner arc in the disc plane. Follow the rake
+        // of the slab out to the clipped corner of each stone.
+        let sections = map6([0.0f32, 0.10, 0.42, 0.56, 0.89, 1.0], { t =>
+            let angle = (a + (b - a) * t) * (std.f32.PI / 180.0)
+            let ray = math.Vec3.X.scale(sign * angle.cos()).add(up.scale(angle.sin()))
+            let inner = bed.add(ray.scale(SHRINE_DOOR.2 + 0.33))
+            let (end, high) = outline[if t < 0.5 { 0 } else { 2 }]
+            let f = (2.0 * t - 1.0).abs()
+            let reach = x + (end - x) * f
+            let rise = z + (high - z) * f - c.z
+            let outer = bed.add(math.Vec3.X.scale(reach)).add(up.scale(rise / up.z))
+            // Bury all four edges. Take the bevels down to a common
+            // joint at each end and wear them away at the narrow tips.
+            let width = outer.distance(inner)
+            let cut = std.f32.min(0.26, 0.29 / width)
+            let h = if t == 0.0 || t == 1.0 { 0.0 } else { std.f32.min(lift, 0.08 + width * 0.55) }
+            [inner, inner.lerp(outer, cut).add(n.scale(h)), outer.lerp(inner, cut * 1.1).add(n.scale(h * 0.84)), outer]
+        })
+        for i in 0..sections.len() - 1 {
+            let (p, q) = (sections[i], sections[i + 1])
+            for j in 0..3 {
+                let shade = if i == 0 || i + 2 == sections.len() { 0.74f32 } else if j == 0 { 0.83 } else { 1.0 }
+                for tri in [[p[j], p[j + 1], q[j + 1]], [p[j], q[j + 1], q[j]]] {
+                    let normal = unit3(tri[1].sub(tri[0]).cross(tri[2].sub(tri[0]))).scale(sign)
+                    face_to(mut g, .Brownstone, tone * shade, normal, tri)
+                }
+            }
+        }
+    }
+}
+
+/// Centre a facet at each pole. Its straight edge lets both sides of
+/// the vertical groove meet the circular one without overlapping faces.
+priv fn shrine_seal_sector(mut g: Geo, k: u64, c: math.Vec3, n: math.Vec3, up: math.Vec3, side: math.Vec3, face: f32) {
+    let half = std.f32.PI / SHRINE_SEGS.to_f32()
+    let m = k.to_f32() * 2.0 * half
+    let (a, b) = (m - half, m + half)
+    let u = shrine_rad(a, up, side)
+    let v = shrine_rad(b, up, side)
+    let radial = shrine_rad(m, up, side)
+    let inner = SEAL_RADIUS - SEAL_HALF
+    let profile = [
+        (SHRINE_DOOR.2 + 0.22, 0.025f32), (SHRINE_DOOR.2 + 0.04, 0.04),
+        (SEAL_RADIUS + SEAL_LIP, SEAL_FACE), (SEAL_RADIUS + SEAL_HALF, SEAL_BED),
+        (inner, SEAL_BED), (SEAL_FACE_RADIUS, SEAL_FACE),
+    ]
+    let surfaces = [(Mat.Brownstone, 0.4f32), (.Brownstone, face), (.RuneViolet, 0.66), (.RuneViolet, SEAL_LIGHT), (.RuneViolet, 0.66)]
+    for i in 0..surfaces.len() {
+        let (r0, h0) = profile[i]
+        let (r1, h1) = profile[i + 1]
+        let (mat, tone) = surfaces[i]
+        let normal = unit3(n.scale(r0 - r1).add(radial.scale(h1 - h0)))
+        let (lo, hi) = (c.add(n.scale(h0)), c.add(n.scale(h1)))
+        if i == 4 && k % (SHRINE_SEGS / 2) == SHRINE_SEGS / 4 {
+            // Stop the inner bank at the two mitres, leaving the full
+            // width of the bed open to the cut down the middle.
+            for sign in [-1.0f32, 1.0] {
+                let x = side.scale(sign)
+                let end = lo.add(radial.scale(r0 * half.cos()))
+                let lip = hi.add(radial.scale(r1 * half.cos()))
+                face_to(mut g, mat, tone, normal, [
+                    end.add(x.scale(SEAL_HALF)), end.add(x.scale(r0 * half.sin())),
+                    lip.add(x.scale(r1 * half.sin())), lip.add(x.scale(SEAL_LIP)),
+                ])
+            }
+        } else {
+            face_to(mut g, mat, tone, normal, [lo.add(u.scale(r0)), lo.add(v.scale(r0)), hi.add(v.scale(r1)), hi.add(u.scale(r1))])
+        }
+    }
+
+    // Clip the same small shading cells as the old door to the two
+    // shoulders. There is no stone face underneath or over the inlay.
+    let p = math.Vec2.new(-a.cos(), a.sin())
+    let q = math.Vec2.new(-b.cos(), b.sin())
+    let plane = c.add(n.scale(SEAL_FACE))
+    for j in 0..6 {
+        let r0 = SEAL_FACE_RADIUS * j.to_f32() / 6.0
+        let r1 = SEAL_FACE_RADIUS * (j + 1).to_f32() / 6.0
+        let cell = [p.scale(r0), p.scale(r1), q.scale(r1), q.scale(r0)]
+        let tone = face * shrine_disc_tone(plane.add(radial.scale((r0 + r1) * 0.5)))
+        for sign in [-1.0f32, 1.0] {
+            let part = clip(cell, { t => sign * t.x - SEAL_LIP })
+            if part.len() < 3 { continue }
+            face_to(mut g, .Brownstone, tone, n, mapped(part, { t => plane.add(side.scale(t.x)).add(up.scale(t.y)) }))
+        }
+    }
+}
+
+priv fn shrine_seal_seam(mut g: Geo, c: math.Vec3, n: math.Vec3, up: math.Vec3, side: math.Vec3) {
+    let end = (std.f32.PI / SHRINE_SEGS.to_f32()).cos()
+    let core = up.scale((SEAL_RADIUS - SEAL_HALF) * end)
+    let lip = up.scale(SEAL_FACE_RADIUS * end)
+    let bed = c.add(n.scale(SEAL_BED))
+    let face = c.add(n.scale(SEAL_FACE))
+    let edge = side.scale(SEAL_HALF)
+    face_to(mut g, .RuneViolet, SEAL_LIGHT, n, [
+        bed.sub(edge).sub(core), bed.add(edge).sub(core), bed.add(edge).add(core), bed.sub(edge).add(core),
+    ])
+    for sign in [-1.0f32, 1.0] {
+        let low = bed.add(edge.scale(sign))
+        let high = face.add(side.scale(sign * SEAL_LIP))
+        let normal = unit3(n.scale(SEAL_LIP - SEAL_HALF).sub(side.scale(sign * (SEAL_FACE - SEAL_BED))))
+        face_to(mut g, .RuneViolet, 0.66, normal, [low.sub(core), low.add(core), high.add(lip), high.sub(lip)])
+    }
+}
+
+/// Keep the spill on the visible face. On the flat map a second row
+/// behind the slab would show through the disc and the lancet.
+priv fn shrine_seal_halos(mut halos: Vec<Halo>) {
+    let (cx, cz, _) = SHRINE_DOOR
+    let c = math.Vec2.new(cx, SHRINE_FRONT + 0.61)
+    for i in 0..SHRINE_SEGS {
+        let a = i.to_f32() * std.f32.TAU / SHRINE_SEGS.to_f32()
+        let p = c.add(math.Vec2.X.scale(a.cos() * SEAL_RADIUS))
+        halos.push(Halo { at: shrine_point(p).extend(cz + a.sin() * SEAL_RADIUS), r: 1.64, strength: 0.18, tune: "" })
+    }
+    for i in -6i32..=6 {
+        halos.push(Halo { at: shrine_point(c).extend(cz + i.to_f32() * 0.92), r: 1.55, strength: 0.15, tune: "" })
+    }
+}
