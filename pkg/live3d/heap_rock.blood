@@ -1,67 +1,76 @@
 namespace live3d
 
-// The foot fixes the walk radius. Above it, skip intermediate courses to leave
-// long planes of stone. Reuse the chamfer draws for the pitch and broken side.
+// Keep the foot and summit that set the walk extents. A little of the seeded
+// chamfer variation turns each break away from the heap's common slope.
 priv fn fractured_crag(mut g: Geo, l: Lump, top: f32, mat: Mat, tone: f32, pts: [[math.Vec3; 8]], cuts: [f32; 4]) {
     let shell = Loft.new(8)
     let last = pts.len() - 1
-    let across = if cuts[0] > cuts[1] { math.Vec2.X } else { math.Vec2.Y }
-    let along = math.Vec2.new(across.y, across.x)
-    let pitch = along.scale(if cuts[2] > 0.37 { 0.58 } else { -0.5 }).add(across.scale(cuts[3] - 0.4))
+    let across = math.Vec2.new(-l.downhill.y, l.downhill.x)
+    let dip = unit2(l.downhill.add(across.scale((cuts[0] - cuts[1]) * 0.45)))
+    let width = l.half.x.min(l.half.y)
+    let rim = pts[last]
+    let mid = crag_centre(rim)
+    // Keep broad, low crags tucked into their footprint. Otherwise a
+    // displaced first ring can flare over the boulders at the foot.
+    let tuck: f32 = if l.at.z == 0.0 && l.height < width * 3.0 { 0.7 } else { 0.0 }
+    let foot = make8({ i =>
+        pts[1][i].truncate().lerp(pts[0][i].truncate(), tuck).extend(pts[1][i].z)
+    })
     if l.at.z > 0.0 {
-        // The underside of a leaning fin or overhanging capstone can show.
-        granite_ring(mut shell, make8({ i => pts[0][i].lerp(l.at, 0.32) }))
+        // Seat the fins and capstone in the rock below. A long chamfer
+        // carries their weight back into the supporting wall.
+        granite_ring(mut shell, make8({ i =>
+            pts[0][i].lerp(l.at, 0.46).sub(l.lean.scale(0.4).extend(0.48))
+        }))
         shell.cap(.Start)
         granite_ring(mut shell, make8({ i =>
-            let p = pts[0][i]
-            p.add(math.Vec3.Z.scale(0.26 + 0.14 * p.sub(l.at).truncate().dot(across)))
+            let p = pts[0][i].lerp(pts[1][i], 0.55).lerp(l.at, 0.12)
+            let fall = p.sub(l.at).truncate().dot(dip) * 0.12
+            p.truncate().extend(l.at.z + 0.55 - fall)
         }))
     } else {
         granite_ring(mut shell, pts[0])
+        granite_ring(mut shell, foot)
     }
-    granite_ring(mut shell, pts[1])
 
-    // One sloping fault. Its lip dies out into the far wall. Lean the upper
-    // slab back over the inset so the line reads even in the shade.
+    // A single sloping break. Tall walls step in over a broad facet
+    // on the downhill side, fading into the wall on the uphill side.
     let split = (last + 1) / 2
-    let ledge = pts[split]
-    let centre = crag_centre(ledge)
-    // Short crags need headroom between the shelf and the bevel.
-    let drop = if last == 3 { 0.24 } else { 0.0 }
-    let lip = make8({ i =>
-        let p = ledge[i]
-        let d = p.sub(centre).truncate().div(l.half)
-        p.add(math.Vec3.Z.scale(d.dot(pitch) * (l.height * 0.16).min(1.0) - drop))
+    let centre = crag_centre(pts[split])
+    let tall = l.height > 5.0
+    let (rise, taper) = if tall { (0.41f32, 0.22f32) } else { (0.54f32, 0.46f32) }
+    let level = l.at.z + l.height * (rise + 0.16 * cuts[2])
+    let edge = make8({ i =>
+        let p = foot[i].lerp(rim[i], taper).lerp(pts[split][i], 0.58)
+        let fall = p.sub(centre).truncate().dot(dip) * 0.21
+        p.truncate().extend(level - fall)
     })
-    granite_ring(mut shell, lip)
-    if l.at.z == 0.0 && l.height > 3.0 {
+    granite_ring(mut shell, edge)
+    if tall {
         granite_ring(mut shell, make8({ i =>
-            let d = lip[i].sub(centre).truncate()
-            let face = d.div(l.half)
-            let depth = (0.075 + 0.23 * face.dot(across) + 0.11 * face.dot(along)).max(0.02)
-            lip[i].truncate().sub(d.scale(depth)).extend(lip[i].z + 0.18)
+            let p = edge[i]
+            let side = p.sub(centre).truncate().div(l.half).dot(dip)
+            let inset = (0.32 + side * 0.34).clamp(0.14, 0.68)
+            p.truncate().lerp(rim[i].truncate(), inset).extend(p.z + l.height * 0.16)
         }))
     }
-    if last > split + 1 && l.at.z == 0.0 { granite_ring(mut shell, pts[last - 1]) }
 
-    // An oblique table with a broad broken bevel on the downhill side.
-    // Keep the summit at the height of the old eight-triangle peak.
-    let rim = pts[last]
-    let mid = crag_centre(rim)
-    let width = l.half.x.min(l.half.y)
-    let peak = mid.z + width * 0.35
-    let profile = bevel(l.half.scale(0.31), width * 0.14)
+    // One broad bevel on the downhill face. Measure the crown from its
+    // highest corner so even a diagonal slope keeps the old peak height.
     granite_ring(mut shell, make8({ i =>
         let p = rim[i]
-        let d = p.sub(mid).truncate().div(l.half)
-        let drop = width * (0.14 + 0.46 * d.dot(across) + 0.32 * d.dot(pitch))
-        p.sub(math.Vec3.Z.scale(drop.clamp(0.0, l.height.min(5.0) * 0.14)))
+        let drop = width * 0.16 + p.sub(mid).truncate().dot(dip) * 0.48
+        p.sub(math.Vec3.Z.scale(drop.clamp(0.0, l.height * 0.16)))
     }))
+    let profile = bevel(l.half.scale(0.30), width * 0.14)
+    let high = f32.MAX
+    for d in profile { high = high.min(d.dot(dip)) }
+    let peak = mid.z + width * 0.35
     granite_ring(mut shell, make8({ i =>
         // Start on the -Y edge like crag_corners.
         let d = profile[(i + 5) % 8]
-        let fall = (0.31 + d.div(l.half).dot(across)) * width * 0.56
-        mid.truncate().add(d).sub(across.scale(width * 0.06)).extend(peak - fall)
+        let fall = (d.dot(dip) - high) * (0.28 + 0.32 * cuts[3])
+        mid.truncate().add(d).sub(dip.scale(width * 0.045)).extend(peak - fall)
     }))
     shell.cap(.End)
     let mesh = shell.mesh(4.0)

@@ -390,7 +390,8 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   Each lump (`Lump`) is one ink part, so ink follows the crevices between lumps. The small
   boulders taper to low ridges. For the taller crags, [Loft](../pkg/live3d/API.md#sculpted-forms)
   joins irregular eight-sided rings into broad facets, a sloping ledge and a bevelled top.
-  The ledge fades into one side of the crag. Keep the faces angular and the ledge uninked.
+  The ledges and tops dip in the same direction across a heap, with small variations.
+  Keep each slope broad enough to catch the light and leave the ledges uninked.
   Quarrying cuts the heap down from the top (`heap_cut`, by `stone_size`). Slice the tall
   crags through their existing triangles so the stone beneath the pale cut face stays put.
   More chips gather at the foot as the heap shrinks. Every size uses the same scale.
