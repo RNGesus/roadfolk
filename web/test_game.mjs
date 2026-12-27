@@ -49,7 +49,7 @@ async function openPage(search, { wasm, slots, served = {}, record }) {
   await launch(canvas, status, search);
   assert.equal(status.hidden, true, search + ": " + status.textContent);
   return {
-    fetched, status,
+    fetched, status, canvas,
     next() {
       const [[id, callback]] = queue;
       queue.delete(id);
@@ -104,6 +104,87 @@ const cases = {
     const [meta] = Buffer.from(slots.get(AUTOSAVE), "base64").toString("latin1").split("\0");
     assert.match(meta, /7/);
     return "?seed=7 autosaves when its page goes away";
+  },
+  async demolition({ wasm }) {
+    const search = "?seed=7&agent";
+    const page = await openPage(search, { wasm, slots: new Map() });
+    const snapshot = async () => {
+      const pending = window.roadfolk.fullState();
+      page.next();
+      return await pending;
+    };
+    const key = (code, label) => {
+      window.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { code, key: label, repeat: false }));
+      window.dispatchEvent(Object.assign(new Event("keyup", { cancelable: true }), { code, key: label }));
+    };
+    const move = ({ x, y }) =>
+      window.dispatchEvent(Object.assign(new Event("mousemove"), { clientX: x, clientY: y }));
+    const click = point => {
+      move(point);
+      const mouse = type => Object.assign(new Event(type, { cancelable: true }), {
+        button: 0, clientX: point.x, clientY: point.y,
+      });
+      page.canvas.dispatchEvent(mouse("mousedown"));
+      window.dispatchEvent(mouse("mouseup"));
+    };
+    let state = await snapshot();
+    assert.equal(state.mode, "map");
+    assert.equal(state.panel, "none");
+    assert.equal(state.roads.flags, 1);
+    assert.equal(state.roads.segments, 0);
+    // Put a standalone flag on open ground with the ordinary flag tool.
+    key("Digit1", "1");
+    const flag = [34, 32];
+    const flagPoint = window.roadfolk.screen(...flag);
+    assert(flagPoint, "the standalone flag tile is on screen");
+    move(flagPoint);
+    state = await snapshot();
+    assert.equal(state.tool, "flag");
+    assert.deepEqual(state.hover, flag);
+    assert.equal(state.hoverLegal, true);
+    click(flagPoint);
+    state = await snapshot();
+    assert.equal(state.roads.flags, 2);
+    assert.equal(state.roads.segments, 0);
+    assert.equal(state.buildings.length, 1);
+    key("Digit3", "3");
+    move(flagPoint);
+    state = await snapshot();
+    assert.equal(state.tool, "demolish");
+    assert.deepEqual(state.hover, flag);
+    assert.equal(state.hoverLegal, true);
+    assert.equal(state.confirmingRemoval, false);
+    assert.equal(state.roads.flags, 2);
+    click(flagPoint);
+    state = await snapshot();
+    assert.equal(state.confirmingRemoval, true);
+    assert.equal(state.roads.flags, 2, "the first click only selects the flag");
+    assert.equal(state.roads.segments, 0);
+    key("Escape", "Escape");
+    state = await snapshot();
+    assert.equal(state.tool, "demolish", "Escape only cancels the pending removal");
+    assert.equal(state.confirmingRemoval, false);
+    assert.equal(state.roads.flags, 2);
+    click(flagPoint);
+    state = await snapshot();
+    assert.equal(state.confirmingRemoval, true);
+    assert.equal(state.roads.flags, 2);
+    click(flagPoint);
+    state = await snapshot();
+    assert.equal(state.confirmingRemoval, false);
+    assert.equal(state.roads.flags, 1);
+    assert.equal(state.roads.segments, 0);
+    const hq = state.buildings.find(building => building.kind === "Headquarters").tile;
+    const hqPoint = window.roadfolk.screen(...hq);
+    assert(hqPoint, "the headquarters tile is on screen");
+    move(hqPoint);
+    state = await snapshot();
+    assert.deepEqual(state.hover, hq);
+    assert.equal(state.hoverLegal, false);
+    assert.match(state.hoverReason, /Headquarters/);
+    assert.equal(state.confirmingRemoval, false);
+    page.leave();
+    return search + " confirms and cancels demolition of a flag, and refuses headquarters";
   },
   async capture({ wasm, search }) {
     const { slots, check } = lockedSlots(search);
@@ -197,7 +278,7 @@ if (!isMainThread) {
         "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
     }
     const jobs = [
-      { name: "play" }, { name: "tune" }, { name: "walkCapture" }, { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
+      { name: "play" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
       { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },
