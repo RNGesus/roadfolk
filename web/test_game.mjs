@@ -119,13 +119,13 @@ const cases = {
     };
     const move = ({ x, y }) =>
       window.dispatchEvent(Object.assign(new Event("mousemove"), { clientX: x, clientY: y }));
+    const mouseEvent = (type, point) => Object.assign(new Event(type, { cancelable: true }), {
+      button: 0, clientX: point.x, clientY: point.y,
+    });
     const click = point => {
       move(point);
-      const mouse = type => Object.assign(new Event(type, { cancelable: true }), {
-        button: 0, clientX: point.x, clientY: point.y,
-      });
-      page.canvas.dispatchEvent(mouse("mousedown"));
-      window.dispatchEvent(mouse("mouseup"));
+      page.canvas.dispatchEvent(mouseEvent("mousedown", point));
+      window.dispatchEvent(mouseEvent("mouseup", point));
     };
     let state = await snapshot();
     assert.equal(state.mode, "map");
@@ -165,6 +165,29 @@ const cases = {
     assert.equal(state.tool, "demolish", "Escape only cancels the pending removal");
     assert.equal(state.confirmingRemoval, false);
     assert.equal(state.roads.flags, 2);
+    const hq = state.buildings.find(building => building.kind === "Headquarters").tile;
+    const hqPoint = window.roadfolk.screen(...hq);
+    assert(hqPoint, "the headquarters tile is on screen");
+    click(flagPoint);
+    state = await snapshot();
+    assert.equal(state.confirmingRemoval, true);
+    assert.equal(state.roads.flags, 2);
+    // Leaving the flag and clicking it again in the same frame starts a fresh selection.
+    move(hqPoint);
+    click(flagPoint);
+    state = await snapshot();
+    assert.equal(state.roads.flags, 2, "leaving for headquarters keeps the flag");
+    assert.equal(state.confirmingRemoval, true, "the click selects the flag anew");
+    // A left press interrupted by the window losing focus must not confirm.
+    move(flagPoint);
+    page.canvas.dispatchEvent(mouseEvent("mousedown", flagPoint));
+    window.dispatchEvent(new Event("blur"));
+    state = await snapshot();
+    assert.equal(state.roads.flags, 2, "blur keeps the flag");
+    assert.equal(state.tool, "demolish", "Remove is still equipped");
+    assert.equal(state.confirmingRemoval, false, "no target is selected");
+    // Refocus and verify the ordinary two-click confirmation still works.
+    window.dispatchEvent(new Event("focus"));
     click(flagPoint);
     state = await snapshot();
     assert.equal(state.confirmingRemoval, true);
@@ -174,9 +197,6 @@ const cases = {
     assert.equal(state.confirmingRemoval, false);
     assert.equal(state.roads.flags, 1);
     assert.equal(state.roads.segments, 0);
-    const hq = state.buildings.find(building => building.kind === "Headquarters").tile;
-    const hqPoint = window.roadfolk.screen(...hq);
-    assert(hqPoint, "the headquarters tile is on screen");
     move(hqPoint);
     state = await snapshot();
     assert.deepEqual(state.hover, hq);
