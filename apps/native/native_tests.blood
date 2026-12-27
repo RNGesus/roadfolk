@@ -2294,3 +2294,33 @@ test "restoration: only the opaque roof in front of a ruin can intercept a click
     g.view.zoom = 3.5
     assert g.pick(g.view.to_screen(world)) == .Some(front)
 }
+
+@tag("gpu")
+test "demolition: a click on the visible roof selects the building above its ground tile" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(800, 600)?)?
+        let app = app_of("--seed 7 --size 800x600 --zoom 2.5")
+        let site = app.game.world.map.node(30, 34)
+        assert app.game.order(.PlaceBuilding { kind: .Woodcutter, node: site })
+        app.game.world.buildings[1].state = .Active
+        app.game.look_at(site)
+        let baker = bake.Baker.new(mut st.ctx)?
+        let .Some(house) = live3d.model(.Woodcutter, app.game.world.hq_size()) else { fail NotFound {} }
+        st.studio.parts.insert(.Building(.Woodcutter), baker.bake_model(mut st.ctx, move house)?)
+        baker.destroy(mut st.ctx)
+        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
+        let roof = app.game.screen_of(site).sub(math.Vec2.Y.scale(20.0 * app.game.view.z()))
+        assert app.game.pick(roof) != .Some(site)
+        press(mut app.game, .Digit3)
+        st.show(mut app)?
+        click_at(mut app.game, roof, .Left)
+        assert app.game.removal == .Some(.Building(1))
+        st.show(mut app)?
+        click_at(mut app.game, roof, .Left)
+        st.show(mut app)?
+        assert app.game.world.map.at(site) == .None && app.game.pick(roof) != .Some(site)
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}

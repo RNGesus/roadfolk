@@ -100,3 +100,33 @@ test "demolition: on foot the same click removes the building and clears the obs
     let after = g.walk_frame()
     assert !after.draws.any({ d => d.pass == .Buildings && d.node == .Some(site) })
 }
+
+test "demolition: Escape disarms the selection before closing a panel" {
+    let g = game_of("--seed 7 --size 1280x800")
+    let at = g.world.map.node(31, 34)
+    assert g.order(.PlaceFlag(at))
+    g.look_at(at)
+    press(mut g, .Digit3)
+    press(mut g, .I)
+    click_node(mut g, at)
+    assert g.removal == .Some(.Flag(1)) && g.stock_open
+    press(mut g, .Escape)
+    assert g.removal.is_none() && g.stock_open
+    click_node(mut g, at)
+    assert g.removal == .Some(.Flag(1)) && g.world.flag_at(at).is_some()
+}
+
+test "demolition: a split and removal during pause preserves other road peaks" {
+    let g = game_of("--demo long-road --seed 7")
+    press(mut g, .Space)
+    let path = g.world.roads[0].path.clone()
+    let node = path[path.len() / 2]
+    let last = g.world.roads.len() - 1
+    let route = g.world.roads[last].path.clone()
+    g.world.roads[last].load = 99
+    g.metrics = sim.TransportMetrics.new(g.world)
+    g.world.roads[last].load = 0
+    assert g.order(.PlaceFlag(node)) && g.order(.Demolish(node))
+    assert g.world.roads[last - 1].path == route
+    assert g.overview.summary.worst_road is .Some(peak) && peak.road == last - 1 && peak.load == 99
+}

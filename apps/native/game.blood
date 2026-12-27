@@ -367,6 +367,9 @@ pub fn Game.screen_size(g: Game) -> math.Vec2 { math.Vec2 { x: g.view.screen_w, 
 pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
     try {
         let target: Option<sim.Demolition> = if cmd is .Demolish(n) { .Some(g.world.demolition_at(n)?) } else { .None }
+        // A flag may have split a road since the last observed tick.
+        // Record its actual neighbours before removing the junction.
+        if target is .Some(.Flag(_)) { g.metrics.sync_roads(g.world) }
         g.world.apply(cmd)?
         if target is .Some(removed) { g.after_demolition(removed) }
         if cmd is .BuildRoad { .. } | .PlaceFlag(_) | .PlaceBuilding { .. } { g.removal = .None }
@@ -525,7 +528,9 @@ pub fn Game.cancel(mut g: Game) {
 
 /// Esc: closes what is open, one thing at a time, and then asks for the menu.
 pub fn Game.escape(mut g: Game) {
-    if g.office_open {
+    if g.removal.is_some() {
+        g.cancel()
+    } else if g.office_open {
         g.office_open = false
     } else if g.site_open.is_some() {
         g.site_open = .None

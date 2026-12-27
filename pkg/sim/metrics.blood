@@ -340,8 +340,6 @@ pub fn TransportMetrics.after_demolition(mut m: TransportMetrics, w: World, remo
             }
         }
     }
-    // A road may have split and been removed again between observations.
-    m.roads.truncate(w.roads.len())
     let gone = [id for id in m.goods.ids if !w.goods.has(id)]
     for id in gone { let _ = m.goods.remove(id) }
     snapshot_transport(mut m, w)
@@ -355,7 +353,7 @@ priv fn snapshot_transport(mut m: TransportMetrics, w: World, ticking: bool = fa
         m.flags[i].blocked_carriers = 0
         m.flags[i].max_occupancy = std.num.max(m.flags[i].max_occupancy, w.flags[i].goods.len())
     }
-    for i in 0..w.roads.len() { observe_road(mut m.roads[i], w.roads[i]) }
+    m.sync_roads(w)
     observe_carriers(mut m, w, ticking)
     update_demand_clocks(mut m, w)
 }
@@ -368,13 +366,19 @@ priv fn waited(m: TransportMetrics, w: World, b: u64, ware: Ware) -> u64 {
     if slot < m.demand_since.len() && m.demand_since[slot] is .Some(since) { w.tick.saturating_sub(since) } else { 0 }
 }
 
-priv fn sync_sizes(mut m: TransportMetrics, w: World) {
-    while m.flags.len() < w.flags.len() { m.flags.push(FlagStats {}) }
+/// A split changes one road and appends another. Before demolishing a
+/// flag, sync even while paused so last_ends identifies its exact roads.
+pub fn TransportMetrics.sync_roads(mut m: TransportMetrics, w: World) {
     while m.roads.len() < w.roads.len() {
         let r = w.roads[m.roads.len()]
         let steps = r.steps().to_u64()
         m.roads.push(RoadStats { last_ends: r.ends, last_steps: steps, max_load: 0, max_load_steps: steps })
     }
+    for i in 0..w.roads.len() { observe_road(mut m.roads[i], w.roads[i]) }
+}
+
+priv fn sync_sizes(mut m: TransportMetrics, w: World) {
+    while m.flags.len() < w.flags.len() { m.flags.push(FlagStats {}) }
     while m.building_active.len() < w.buildings.len() {
         m.building_active.push(w.buildings[m.building_active.len()].is_active())
         for _ in 0..WARE_COUNT { m.demand_since.push(.None) }
