@@ -77,6 +77,7 @@ priv fn demolish(mut w: World, target: Demolition) {
         stop_walker(mut c.walker)
         c.job = .Idle
     }
+    revisit_ruins(mut w)
 }
 
 priv fn after_removal(id: u32, removed: u32) -> u32 { if id > removed { id - 1 } else { id } }

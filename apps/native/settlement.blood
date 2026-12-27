@@ -371,8 +371,11 @@ priv fn Frame.add_bill(mut f: Frame, art: Art, s: Site) {
 /// Seven possible looks per landmark, from untouched to fully restored.
 /// A delivery changes the piles without scheduling another bake.
 priv fn landmark_state(w: sim.World) -> u64 {
-    let state: u64 = 1
+    let state = (w.ruins.hq_arch() ?? sim.UNREACHABLE).to_u64()
     for r in w.ruins.all() {
+        // Removing a legacy obstruction can restore a missing landmark
+        // or the original portal location without changing a repair tier.
+        state = sim.mix64(state ^ (r.node.to_u64() << 32) ^ (r.arch ?? sim.UNREACHABLE).to_u64())
         let stage = w.restoration(r.node)
         state = state.wrapping_mul(7).wrapping_add(stage.finished.to_u64() * 2 + (if stage.working { 1 } else { 0 }))
     }

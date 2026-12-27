@@ -91,6 +91,9 @@ pub struct Ruins {
     priv hq_arch: Option<u32>
     /// Per node, whether it is the headquarters' or a ruin's arch tile.
     priv arches: Vec<bool>
+    /// An older settlement can occupy a site before the landscape reserves
+    /// it. If demolition frees one, use the same siting rules as a reload.
+    priv obstructions: Vec<u32> = []
 }
 
 /// No ruins at all: a world still being put together.
@@ -143,6 +146,14 @@ pub fn Ruins.from_loaded(w: World) -> Ruins {
     }
 }
 
+priv fn revisit_ruins(mut w: World) {
+    // Let the siting rules distinguish planting from a hunt or fishing.
+    // A worker merely visiting a newly cleared tile needn't keep it clear.
+    if w.ruins.obstructions.any({ n => w.map.at(n) == .None && w.map.road[n].is_none() }) {
+        w.ruins = Ruins.from_loaded(w)
+    }
+}
+
 @derive(Copy)
 priv struct Taken {
     node: u32
@@ -168,6 +179,7 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
     let hq = w.buildings[w.hq].node
     let regions = w.regions()
     let planting = planting_sites(w)
+    let obstructions: Vec<u32> = []
     let list: Vec<Ruin> = []
     // Every site chosen so far, kept even when its ruin is left out below, so that what an older
     // save put on one ruin never moves another.
@@ -199,12 +211,12 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
         ruin.footprint = ruin_footprint(map, ruin.node, kind)
         // An older settlement may already use the mainland site. The
         // original island can still be seen and count as a discovery.
-        if ruin.node != original && !yard_clear(w, ruin, planting) {
+        if ruin.node != original && !yard_clear(w, ruin, planting, mut obstructions) {
             ruin.node = original
             ruin.footprint = ruin_footprint(map, original, kind)
         }
     }
-    list.retain { ruin => yard_clear(w, ruin, planting) }
+    list.retain { ruin => yard_clear(w, ruin, planting, mut obstructions) }
     let nodes = map.len().to_u64()
     let by_node: Vec<u8> = Vec.filled(nodes, NO_RUIN)
     let siting: Vec<u8> = Vec.filled(nodes, NO_RUIN)
@@ -213,7 +225,7 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
         for n in disc(map, list[i].node, list[i].kind.radius()) { siting[n] = i.to_u8() }
     }
     let arches: Vec<bool> = Vec.filled(nodes, false)
-    let hq_arch = site_hq_arch(w, pristine, siting, planting)
+    let hq_arch = site_hq_arch(w, pristine, siting, planting, mut obstructions)
     if hq_arch is .Some(n) { arches[n] = true }
     // Give every landmark its original choice first. A narrow shore
     // sometimes leaves no dry spot on the usual ring. Look farther
@@ -222,29 +234,31 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
         for ruin in mut list {
             if ruin.arch.is_some() || (extra > 0 && ruin.kind != .HarbourLight) { continue }
             let ring = ruin.kind.arch_ring() + extra
-            if site_ruin_arch(w, pristine, siting, arches, planting, ruin, ring) is .Some(n) {
+            if site_ruin_arch(w, pristine, siting, arches, planting, ruin, ring, mut obstructions) is .Some(n) {
                 ruin.arch = .Some(n)
                 arches[n] = true
             }
         }
     }
-    Ruins { list, by_node, siting, hq_arch, arches }
+    Ruins { list, by_node, siting, hq_arch, arches, obstructions }
 }
 
 /// Earlier saves can have unrelated occupants in a ruin's yard, or a forester or farmer on the way to
 /// plant. Only this ruin's own excavation and its entrance flag belong inside. A hunt in the yard
 /// leaves nothing behind, so it doesn't count (#113).
-priv fn yard_clear(w: World, ruin: Ruin, planting: [bool]) -> bool {
+priv fn yard_clear(w: World, ruin: Ruin, planting: [bool], mut obstructions: Vec<u32>) -> bool {
     let dig = w.dig_site(ruin.node)
     for n in ruin.footprint {
-        if planting[n] || w.map.road[n] is .Some(_) { return false }
         let ok = match w.map.at(n) {
             .None => true
             .Building(b) => dig == .Some(b)
             .Flag(f) => ruin.shrine_entry(w.map) == .Some(n) && dig is .Some(b) && w.buildings[b].flag == f
             _ => false
         }
-        if !ok { return false }
+        if !ok || planting[n] || w.map.road[n].is_some() {
+            obstructions.push(n)
+            return false
+        }
     }
     true
 }
@@ -263,7 +277,7 @@ priv fn planting_sites(w: World) -> Vec<bool> {
 
 /// See `Ruins.hq_arch`. Candidates come from the landscape and the headquarters alone, in a fixed
 /// order; only an older save's buildings, flags, plantings or planting sites can rule one out.
-priv fn site_hq_arch(w: World, pristine: [Object], siting: [u8], planting: [bool]) -> Option<u32> {
+priv fn site_hq_arch(w: World, pristine: [Object], siting: [u8], planting: [bool], mut obstructions: Vec<u32>) -> Option<u32> {
     let map = w.map
     let hq = w.buildings[w.hq].node
     let flag = w.flags[w.hq_flag()].node
@@ -273,7 +287,11 @@ priv fn site_hq_arch(w: World, pristine: [Object], siting: [u8], planting: [bool
     for n in disc(map, hq, 2) {
         let away = map.dist(n, flag)
         if map.dist(n, hq) != 2 || away < 2 || !map.is_interior(n) || map.terrain[n] != .Grass { continue }
-        if pristine[n] != .None || siting[n] != NO_RUIN || map.at(n) != .None || planting[n] { continue }
+        if pristine[n] != .None || siting[n] != NO_RUIN { continue }
+        if map.at(n) != .None || planting[n] {
+            obstructions.push(n)
+            continue
+        }
         // Level with the headquarters first, then far from the flag, then in node order.
         let rows = (map.xy(n).1.to_i32() - hy).abs().to_u64()
         let key = rows << 40 | (255 - away.to_u64()) << 32 | n.to_u64()
@@ -290,14 +308,18 @@ priv fn site_hq_arch(w: World, pristine: [Object], siting: [u8], planting: [bool
 /// arch and its landing stand clear of the water, outside every footprint and on no other arch's
 /// tile. Spots with no tree or rock just outside them, where the opening faces and a trip lands,
 /// come first, then the nearest the headquarters.
-priv fn site_ruin_arch(w: World, pristine: [Object], siting: [u8], arches: [bool], planting: [bool], ruin: Ruin, ring: u32) -> Option<u32> {
+priv fn site_ruin_arch(w: World, pristine: [Object], siting: [u8], arches: [bool], planting: [bool], ruin: Ruin, ring: u32, mut obstructions: Vec<u32>) -> Option<u32> {
     let map = w.map
     let hq = w.buildings[w.hq].node
     let best: Option<u32> = .None
     let best_key = std.u64.MAX
     for n in disc(map, ruin.node, ring) {
         if map.dist(n, ruin.node) != ring || !map.is_interior(n) || map.terrain[n] == .Water { continue }
-        if pristine[n] != .None || siting[n] != NO_RUIN || arches[n] || map.at(n) != .None || planting[n] { continue }
+        if pristine[n] != .None || siting[n] != NO_RUIN || arches[n] { continue }
+        if map.at(n) != .None || planting[n] {
+            obstructions.push(n)
+            continue
+        }
         let near = map.neighbors(n)
         let dry = true
         let open = true

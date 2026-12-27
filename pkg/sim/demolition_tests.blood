@@ -276,3 +276,65 @@ test "demolition: old saves resume with the same deliveries, workers and restora
         }
     }
 }
+
+test "demolition: a cut farther along the route cancels a promise even while the first leg survives" {
+    let original = woodcutter_road()?
+    let old = original.buildings[1].node
+    original.apply(.Demolish(old))?
+    original.apply(.PlaceBuilding { kind: .Well, node: original.map.node(29, 32) })?
+    original.apply(.BuildRoad { from: original.flags[1].node, to: original.flags[2].node })?
+    let cut = original.roads[1].path[1]
+    for ticks in [5u64, 18] {
+        let w = original.clone()
+        for _ in 0..ticks { w.tick() }
+        assert w.buildings[1].incoming.at(.Plank) == 2
+        w.apply(.Demolish(cut))?
+        assert !w.connected_to_hq(2) && w.connected_to_hq(1) && w.buildings[1].incoming == NO_STOCK
+        assert !w.goods.vals.any({ g => g.dest.is_some() || g.next_road.is_some() })
+        if ticks == 5 {
+            assert w.carriers[0].job == .Idle && !w.goods.vals.any({ g => g.reserved })
+        } else { assert w.carriers[0].carrying.is_some() }
+        check_replay(w)?
+        for _ in 0..160 { w.tick() }
+        assert w.stored() == original.stored() && w.goods.len() == 0
+    }
+}
+
+test "demolition: a bypass preserves promised deliveries without a second order" {
+    let w = woodcutter_road()?
+    let initial = w.stored().at(.Plank)
+    for _ in 0..5 { w.tick() }
+    let cut = w.roads[0].path[1]
+    let goods = w.goods.ids.clone()
+    w.apply(.BuildRoad { from: w.flags[0].node, to: w.flags[1].node })?
+    w.apply(.Demolish(cut))?
+    assert w.connected_to_hq(1) && w.buildings[1].incoming.at(.Plank) == 2 && w.goods.ids == goods
+    for g in w.goods.vals { assert !g.reserved && g.dest == .Some(1) && g.next_road == .Some(0) }
+    check_replay(w)?
+    for _ in 0..600 { w.tick() }
+    assert w.buildings[1].staffed && w.stored().at(.Plank) == initial - 2
+}
+
+test "demolition: releasing a legacy portal tile keeps the same arch before and after a reload" {
+    let old = World.new(7)
+    let .Some(tile) = old.ruins.hq_arch() else { fail NotFound {} }
+    old.ruins = Ruins.none()
+    old.apply(.PlaceFlag(tile))?
+    let w = World.from_bytes(old.to_bytes())?
+    assert w.ruins.hq_arch() != .Some(tile)
+    w.apply(.Demolish(tile))?
+    assert same_ruins(w.ruins, World.from_bytes(w.to_bytes())?.ruins)
+}
+
+test "demolition: a legacy flag no longer hides a stone ring once removed" {
+    let old = World.new(7)
+    let ring = stone_ring(old)?
+    old.ruins = Ruins.none()
+    old.apply(.PlaceFlag(ring))?
+    let w = World.from_bytes(old.to_bytes())?
+    assert w.ruins.at(ring).is_none()
+    w.apply(.Demolish(ring))?
+    assert w.ruins.at(ring) is .Some(r) && r.kind == .StoneRing
+    assert !w.try_apply(.Demolish(ring)) && !w.can_place_flag(ring)
+    check_replay(w)?
+}
