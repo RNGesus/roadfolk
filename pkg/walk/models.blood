@@ -33,6 +33,7 @@ pub enum Kind {
 pub struct ModelIds {
     pub mesh: u64
     pub ink: Option<u64> = .None
+    pub shade: Option<u64> = .None
 }
 
 pub struct Models {
@@ -48,7 +49,7 @@ pub struct Models {
     priv nature: Vec<(Kind, ModelIds)> = []
     // Keep warmed meshes off the numbered list until the first draw so
     // synchronous and stepped scenes allocate the same IDs in draw order.
-    priv warmed: Vec<(Kind, Mesh, Mesh)> = []
+    priv warmed: Vec<(Kind, NatureMeshes)> = []
     pub buildings: Vec<(sim.BuildingKind, Architecture)> = []
     pub yards: Vec<(live3d.Cluster, Architecture)> = []
     pub rotor: Option<(u64, u64)> = .None
@@ -64,6 +65,16 @@ priv struct NatureBake {
     geo: live3d.Geo
     ink: Mesh
     trace: Trace
+    caster: Vec<math.Vec3> = []
+    indices: u64 = 0
+    shadow: Option<sunlight.ShadeBake> = .None
+    shade: Option<sunlight.Shade> = .None
+}
+
+priv struct NatureMeshes {
+    ink: Mesh
+    lit: Mesh
+    shade: Option<sunlight.Shade>
 }
 
 priv fn start_nature(kind: Kind) -> NatureBake requires kind is .Tree { .. } | .Stones { .. } {
@@ -75,16 +86,38 @@ priv fn start_nature(kind: Kind) -> NatureBake requires kind is .Tree { .. } | .
     }
     let ink = hull(geo, if tree { 0.0 } else { 1.0 }, 1.0, { v => !tree || v.nw == 1.0 })
     let trace = if tree { Trace.new(geo, suns_round(8)) } else { stone_trace(geo, core) }
-    NatureBake { trace, geo, ink }
+    // Only the crags cast. Including the soil fan would stamp a dark disc
+    // around every heap, and the tiny loose chips are below atlas resolution.
+    let caster = [live3d.position(geo.vertices[i]) for i in 0..core]
+    let indices: u64 = 0
+    while indices < geo.indices.len() && geo.indices[indices].to_u64() < core { indices += 3 }
+    let shadow: Option<sunlight.ShadeBake> = if tree { .None } else { .Some(sunlight.ShadeBake.new(caster)) }
+    NatureBake { trace, geo, ink, caster, indices, shadow }
 }
 
-priv fn nature_meshes(mut bank: Models, kind: Kind) -> (Mesh, Mesh) {
+priv fn step_nature(mut job: NatureBake, budget: u64) -> bool {
+    if budget == 0 { return false }
+    if std.mem.take(mut job.shadow) is .Some(shadow) {
+        if shadow.step(job.caster, job.geo.indices.view_of()[0..job.indices]) {
+            job.shade = .Some(sunlight.ShadeBake.finish(move shadow))
+            job.caster = []
+        } else { job.shadow = .Some(shadow) }
+        return false
+    }
+    step_scenery(mut job.trace, job.geo, budget)
+}
+
+priv fn finish_nature(move job: NatureBake) -> NatureMeshes {
+    NatureMeshes { ink: move job.ink, lit: Trace.finish(move job.trace), shade: move job.shade }
+}
+
+priv fn nature_meshes(mut bank: Models, kind: Kind) -> NatureMeshes {
     for i in 0..bank.warmed.len() {
-        if bank.warmed[i].0 == kind && bank.warmed.try_remove(i) is .Some((_, ink, mesh)) { return (ink, mesh) }
+        if bank.warmed[i].0 == kind && bank.warmed.try_remove(i) is .Some((_, ready)) { return ready }
     }
     let b = start_nature(kind)
-    while !b.trace.step(b.geo) {}
-    (b.ink, Trace.finish(move b.trace))
+    while !step_nature(mut b, 2048) {}
+    finish_nature(move b)
 }
 
 pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
@@ -94,11 +127,16 @@ pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
     }
     for (k, ids) in bank.nature { if k == kind { return ids } }
     let ink: Option<u64> = .None
+    let shade: Option<u64> = .None
     let mesh = match kind {
         .Tree { .. } | .Stones { .. } => {
-            let (shell, lit) = nature_meshes(mut bank, kind)
-            ink = .Some(bank.store(move shell))
-            lit
+            let ready = nature_meshes(mut bank, kind)
+            if std.mem.take(mut ready.shade) is .Some(picture) {
+                shade = .Some(bank.shades.len())
+                bank.shades.push(move picture)
+            }
+            ink = .Some(bank.store(move ready.ink))
+            ready.lit
         }
         .Soil => clear(live3d.soil().geo)
         .Grain(stage) => {
@@ -108,7 +146,7 @@ pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
         }
         .Animal(a, frame) => clear(animal_mesh(a, frame))
     }
-    let ids = ModelIds { mesh: bank.store(move mesh), ink }
+    let ids = ModelIds { mesh: bank.store(move mesh), ink, shade }
     bank.nature.push((kind, ids))
     ids
 }

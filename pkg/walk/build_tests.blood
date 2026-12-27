@@ -84,6 +84,12 @@ test "stepped scene matches synchronous models layout lighting and obstacles" {
     for i in 0..s.layout.meshes.len() { assert same_mesh_bits(s.layout.meshes[i], expected.layout.meshes[i]) }
 }
 
+priv fn granite_sample(v: scene.SceneLitVertex, hour: u32) -> u32 {
+    let low = (v.nw.to_u32() >> (5 + hour)) & 1
+    if v.nw < 4194304.0 { return low * 7 }
+    low + 2 * ((v.u.to_u32() >> hour) & 1) + 4 * ((v.v.to_u32() >> hour) & 1)
+}
+
 test "granite keeps a lit plane under a clipped corner and shades a real overhang" {
     let code = live3d.Grain.Stone.code()
     for width in [0.35f32, 5.0] {
@@ -100,8 +106,8 @@ test "granite keeps a lit plane under a clipped corner and shades a real overhan
         assert lit.indices == g.indices && lit.vertices.len() == g.vertices.len()
         for i in 0..3 {
             let v = lit.vertices[i]
-            if width < 1.0 { assert v.nw > code - 0.01 && v.a > 220 }
-            else { assert v.nw < code - 0.4 && v.a < 160 }
+            if width < 1.0 { assert granite_sample(v, 8) == 7 && v.a > 220 }
+            else { assert granite_sample(v, 8) == 0 && v.a < 160 }
         }
     }
 }
@@ -110,11 +116,15 @@ test "granite light is identical for incremental and immediate walk builds" {
     for size in [1u64, 3] {
         let kind = Kind.Stones { shape: 5, size }
         let job = start_nature(kind)
-        assert !step_scenery(mut job.trace, job.geo, 0)
-        while !step_scenery(mut job.trace, job.geo, 17) {}
+        assert !step_nature(mut job, 0)
+        while !step_nature(mut job, 17) {}
         let bank = Models {}
-        let (_, expected) = nature_meshes(mut bank, kind)
-        assert same_mesh_bits(expected, Trace.finish(move job.trace))
+        let expected = nature_meshes(mut bank, kind)
+        let stepped = finish_nature(move job)
+        assert same_mesh_bits(expected.lit, stepped.lit)
+        let .Some(a) = expected.shade else { assert false; return }
+        let .Some(b) = stepped.shade else { assert false; return }
+        assert a.half == b.half && a.pixels == b.pixels
     }
 }
 
@@ -135,14 +145,70 @@ test "granite shares visibility across split vertices and leaves the soil on cor
             continue
         }
         let group = t.ids[i]
-        if t.granite.sums[group].z == 0.0 { continue }
+        if t.granite.sums[group].count == 0.0 { continue }
         if first[group] == core { first[group] = i }
         else {
             let other = t.mesh.vertices[first[group]]
-            assert v.a == other.a && v.nw == other.nw
+            assert v.a == other.a && v.nw == other.nw && v.u == other.u && v.v == other.v
             shared += 1
         }
         if v.a != w.a || v.nw != w.nw { changed += 1 }
     }
     assert shared > 0 && changed > 0
+}
+
+test "granite samples the sun across the day and reuses a shadow per quarry stage" {
+    let bank = Models {}
+    let previous: f32 = 0.0
+    for size in 0..live3d.STONE_SIZES {
+        let kind = Kind.Stones { shape: 0, size }
+        let ids = bank.get(kind)
+        let .Some(id) = ids.shade else { assert false; return }
+        assert id == size && bank.get(kind).shade == .Some(id)
+        let shade = bank.shades[id]
+        assert shade.half > previous
+        previous = shade.half
+        assert shade.pixels.len() == sunlight.WIDTH * sunlight.SIDE * 4
+        // At the two ends of the arc, the same crag casts to opposite sides.
+        let balance = [0i64; 2]
+        let contact: u64 = 0
+        for y in 0..sunlight.SIDE {
+            let delta = (2 * y).to_i64() - sunlight.SIDE.to_i64()
+            for x in 0..sunlight.SIDE {
+                let i = (y * sunlight.WIDTH + x) * 4
+                let last = i + sunlight.SIDE * 16
+                balance[0] += delta * shade.pixels[i].to_i64()
+                balance[1] += delta * shade.pixels[last].to_i64()
+                contact += shade.pixels[last + 1].to_u64()
+            }
+        }
+        assert balance[0] > 0 && balance[1] < 0 && contact > 0
+        let vertices = bank.meshes[ids.mesh].vertices
+        assert vertices.any({ v => v.nw >= 4194304.0 && granite_sample(v, 0) != granite_sample(v, 16) })
+        assert vertices.any({ v => v.nw >= 4194304.0 && granite_sample(v, 8) > 0 && granite_sample(v, 8) < 7 })
+    }
+    assert bank.shades.len() == live3d.STONE_SIZES
+}
+
+test "granite ground projection follows terrain height and keeps contact fixed" {
+    let w = sim.World.new(7)
+    let n = w.map.node(14, 14)
+    w.map.height[n] += 4
+    let at = sunk(w.map, point(w.map, n), 5.0)
+    let half = 15.0 * NATURE_SCALE
+    let a = shade_mesh(sunlight.Light.at(7900), half, at, MODEL_YAW, 0.0, w.map, .Some(n))
+    let b = shade_mesh(sunlight.Light.at(1700), half, at, MODEL_YAW, 0.0, w.map, .Some(n))
+    assert !a.vertices.is_empty() && a.indices == b.indices
+    let changed = false
+    for i in 0..a.vertices.len() {
+        let p = a.vertices[i]
+        let q = b.vertices[i]
+        assert live3d.position(p) == live3d.position(q)
+        assert p.u == q.u && p.v == q.v && p.nz == 0.0
+        if p.z > at.z + 1.0 {
+            assert p.ny < q.ny
+            changed = true
+        }
+    }
+    assert changed
 }

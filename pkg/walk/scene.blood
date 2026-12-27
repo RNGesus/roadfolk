@@ -425,8 +425,8 @@ pub fn SceneBuild.step(mut b: SceneBuild, max_verts: u64) -> bool {
             b.tracing = .Some(start_nature(kind))
             return false
         }
-        if step_scenery(mut job.trace, job.geo, budget) {
-            b.scene.models.warmed.push((kind, move job.ink, Trace.finish(move job.trace)))
+        if step_nature(mut job, budget) {
+            b.scene.models.warmed.push((kind, finish_nature(move job)))
         } else { b.tracing = .Some(job) }
         return false
     }
