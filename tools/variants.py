@@ -10,7 +10,7 @@ ones. Every variant is a native screenshot of the same view at the same moment o
 and tiled three to a row. `--with IMAGE` adds a reference tile first, e.g. the concept to match.
 
 QUERY is a game URL query as /tune.html shows it (default: the stone ring up close on seed 7).
-See docs/art-review.md. Needs ffmpeg on PATH (or FFMPEG=path) and Blood 0.0.24.
+See docs/art-review.md. Needs ffmpeg on PATH (or FFMPEG=path) and Blood 0.0.25.
 """
 
 import argparse

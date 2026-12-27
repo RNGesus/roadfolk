@@ -15,7 +15,7 @@ variant is `native`, which is also the default.
 
 ## Frontend contract
 
-Use Blood 0.0.24 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
+Use Blood 0.0.25 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
 package needs `common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }`
 in its FFI manifest. The only permitted imports are the functions implemented by
 the platform and browser bridge in module `env`. The host uses exported `memory`,
@@ -72,7 +72,7 @@ operation returns 1 for a successful copy or 0 for missing data or insufficient 
 
 ## Verification
 
-Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.24. It copies the
+Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.25. It copies the
 platform and sim packages into a temporary workspace, builds the probe, checks all
 imports against both the Blood declarations and the C implementation, and exercises
 the real Wasm module with a mock GL driver. The test removes its workspace on exit.
