@@ -91,6 +91,22 @@ priv struct LandmarkKey {
     node: Option<u32> = .None
     site: Option<u32> = .None
     stage: sim.Restoration = sim.Restoration {}
+    parts: bool = false
+}
+
+/// A flat-ground study has no in-world site, progress or delivery flag.
+@derive(Copy)
+pub struct RuinStudy {
+    pub stage: sim.Restoration = sim.Restoration {}
+    pub variant: u8 = 0
+    pub parts: bool = false
+    /// Tallest pose in a set. Zero frames this individual model.
+    pub frame_height: f32 = 0.0
+    pub frame_radius: f32 = 0.0
+}
+
+priv fn study_key(kind: sim.RuinKind, study: RuinStudy) -> LandmarkKey {
+    LandmarkKey { kind, variant: study.variant, stage: study.stage, parts: study.parts }
 }
 
 priv struct Landmark {
@@ -100,9 +116,9 @@ priv struct Landmark {
     effects: live3d.RuinModel
 }
 
-priv fn discard_stone(mut bank: Models, ids: ModelIds) {
-    bank.meshes[ids.mesh] = Mesh {}
-    if ids.ink is .Some(id) { bank.meshes[id] = Mesh {} }
+priv fn discard_stone(mut meshes: Vec<Mesh>, ids: ModelIds) {
+    meshes[ids.mesh] = Mesh {}
+    if ids.ink is .Some(id) { meshes[id] = Mesh {} }
 }
 
 /// Keep a replacement outside the live mesh bank until its ink, body,
@@ -125,6 +141,10 @@ priv fn start_landmark(key: LandmarkKey, map: Option<view sim.Map>, frame: math.
             { p => if surface(land, frame.transform_point3(p.extend(0.0)).truncate()) is .Some((_, h)) { h - z } else { 0.0 } },
             { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) }, key.stage)
     } else { live3d.ruin_model(key.kind, key.variant, key.stage) }
+    if key.parts {
+        colour_parts(mut m.geo)
+        for f in mut m.floating { colour_parts(mut f.geo) }
+    }
     let clear: Option<(math.Mat4, math.Vec2)> = if key.site is .Some(n) && map is .Some(land) {
         .Some((frame, point(land, n).truncate()))
     } else { .None }
@@ -173,8 +193,8 @@ priv fn publish_landmark(mut bank: Models, move job: LandmarkBake) -> u64 {
             if bank.landmarks[i].key.node != key.node { continue }
             if bank.landmarks.try_remove(i) is .Some(previous) {
                 bank.retired_landmarks.push(previous.body.mesh)
-                discard_stone(mut bank, previous.body)
-                for ids in previous.pieces { discard_stone(mut bank, ids) }
+                discard_stone(mut bank.meshes, previous.body)
+                for ids in previous.pieces { discard_stone(mut bank.meshes, ids) }
             }
             break
         }
@@ -259,7 +279,7 @@ priv fn Landmark.draw(m: Landmark, mut f: WalkFrame, frame: math.Mat4, seconds: 
         let transform = m.effects.floating[i].transform(frame, seconds)
         stone_draw(mut f, mut ink, m.pieces[i], .Ruins, m.key.node, transform, true)
     }
-    if mask { return }
+    if mask || m.key.parts { return }
     let toward = f.camera.forward.neg()
     let eye = if ortho { f.camera.eye.add(toward.scale(10000.0)) } else { f.camera.eye }
     glow_dots(mut dots, m.effects.dots_with(frame, seconds, eye, toward, f.camera.right, m.key.node.is_some(), knob))
@@ -313,14 +333,50 @@ priv fn ruin_study(mut f: WalkFrame, m: Landmark, radius: f32, seconds: f32, ort
     draw_dots(mut f, mut dots)
 }
 
+/// After discarding the corresponding review uploads, release the
+/// flat-ground models. In-world landmarks retain their mesh IDs.
+pub fn WalkScene.release_studies(mut s: WalkScene) {
+    for l in s.models.landmarks {
+        if l.key.node.is_some() { continue }
+        discard_stone(mut s.models.meshes, l.body)
+        for piece in l.pieces { discard_stone(mut s.models.meshes, piece) }
+    }
+    s.models.landmarks.retain { l => l.key.node.is_some() }
+}
+
+/// Minimum orbit distance for an upright cylinder seen from any side.
+/// At each end cap the closest point can project beyond the centreline.
+/// Include that depth along with the horizontal and vertical field of view.
+priv fn fit_orbit(radius: f32, height: f32, focus: f32, elevation: f32, tan_half: f32, aspect: f32) -> f32 {
+    let c = elevation.cos()
+    let s = elevation.sin()
+    let vertical = 1.0 / (0.95 * tan_half)
+    let horizontal = vertical / aspect
+    let dist: f32 = 0.0
+    for z in [-focus, height - focus] {
+        let depth = z * s
+        dist = dist.max(depth + radius * (c * c + horizontal * horizontal).sqrt())
+        for edge in [-vertical, vertical] {
+            dist = dist.max(depth + z * c * edge + radius * (c - s * edge).abs())
+        }
+    }
+    dist
+}
+
 /// Flat-ground lineup, angles in radians except the vertical FOV in degrees.
 pub fn WalkScene.ruin_portrait(mut s: WalkScene, kind: sim.RuinKind, azimuth: f32, elevation: f32,
-                               fovy: f32, size: math.Vec2, seconds: f32, knob: (str, str) -> f32) -> WalkFrame {
-    let id = s.models.landmark(LandmarkKey { kind }, .None, math.Mat4.IDENTITY)
+                               fovy: f32, size: math.Vec2, seconds: f32, knob: (str, str) -> f32,
+                               study: RuinStudy = RuinStudy {}) -> WalkFrame {
+    let id = s.models.landmark(study_key(kind, study), .None, math.Mat4.IDENTITY)
     let m = s.models.landmarks[id]
+    let height = m.effects.height.max(study.frame_height)
     let reach = ruin_reach(kind)
-    let dist = m.effects.height.max(reach * 1.5) * 0.62 / (fovy * DEG * 0.5).tan()
-    let target = math.Vec3.Z.scale(m.effects.height * 0.45)
+    let tan_half = (fovy * DEG * 0.5).tan()
+    let dist = height.max(reach * 1.5) * 0.62 / tan_half
+    let target = math.Vec3.Z.scale(height * 0.45)
+    if study.frame_radius > 0.0 {
+        dist = dist.max(fit_orbit(study.frame_radius, height, target.z, elevation, tan_half, size.x / size.y))
+    }
     let eye = target.add(axis(azimuth).scale(elevation.cos()).extend(elevation.sin()).scale(dist))
     let r = reach * 1.6
     let f = inspection(eye, target, size, fovy * DEG, dist * 0.2, dist * 3.0, 0, rgb(118, 148, 72), r, -0.02, s.revision)
@@ -330,8 +386,8 @@ pub fn WalkScene.ruin_portrait(mut s: WalkScene, kind: sim.RuinKind, azimuth: f3
 
 /// Match the painting with the node at anchor (pixels from top left).
 pub fn WalkScene.ruin_ortho(mut s: WalkScene, kind: sim.RuinKind, ppu: f32, anchor: math.Vec2, size: math.Vec2,
-                            mask: bool, seconds: f32, knob: (str, str) -> f32) -> WalkFrame requires ppu > 0.0 {
-    let id = s.models.landmark(LandmarkKey { kind }, .None, math.Mat4.IDENTITY)
+                            mask: bool, seconds: f32, knob: (str, str) -> f32, study: RuinStudy = RuinStudy {}) -> WalkFrame requires ppu > 0.0 {
+    let id = s.models.landmark(study_key(kind, study), .None, math.Mat4.IDENTITY)
     let toward = live3d.unit3(live3d.VIEW)
     let right = live3d.unit3(math.Vec3.new(-1.0, 1.0, 0.0))
     let up = toward.cross(right)

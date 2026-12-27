@@ -86,6 +86,10 @@ the first-person view, and `--screenshot-frame N` to advance N frames at a fixed
 are created at startup. Native captures use headless EGL on the GPU. They work without
 an X11 display. The interactive desktop window uses X11.
 
+For a [short motion study](docs/art-review.md#record-motion-in-the-running-game), add
+`--screenshot-count 120` to capture two seconds in one run. The first file is
+`shot-000001.png` at the requested frame. A single screenshot still uses `shot.png`.
+
 ### Walking and building in first person
 
 Press **F** or click **F Walk** to step into the settlement. Use **WASD** to walk, **Shift** to run,
@@ -271,12 +275,15 @@ game=target/release/roadfolk
 "$game" --walk-lineup target/spin --kinds Well --turntable 8 --size 640x480
 "$game" --walk-lineup target/parts --kinds Well --turntable 8 --size 640x480 --debug-parts
 python3 -I tools/turntable.py Well target/spin --parts target/parts --out target/well.html
+"$game" --walk-lineup target/repairs --ruins watchtower --ruin-stages --size 2800x1280
+"$game" --walk-lineup target/crown --ruins watchtower --dig-stage 3,4 --ruin-variant 1 --turntable 12 --size 800x800
+python3 -I tools/turntable.py Watchtower target/crown --out target/crown.html
 python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
 ```
 
 The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
 works offline. Use the same frame count (4–120) and dimensions for both passes.
-`--animals` can replace `--kinds Well` for animal turntables. The variants tool needs
+Use `--animals` for animal turntables or `--ruins` for [landmark studies](docs/ruins.md#reviewing-restoration). The variants tool needs
 ffmpeg with drawtext support.
 See [docs/art-notes.md](docs/art-notes.md),
 [docs/live3d-style.md](docs/live3d-style.md),

@@ -13,6 +13,19 @@ test "args: the defaults" {
     assert a.mode() == .Play && a.seed_value() == 42
 }
 
+test "args: consecutive native screenshots require a regular capture" {
+    let r = parse("--screenshot-count 600 --walk --screenshot-frame 20 --screenshot crown.png")
+    assert r.errors.is_empty() && r.args.mode() == .Screenshot && r.args.screenshot_count == 600
+    assert parse("--screenshot still.png").args.screenshot_count == 1
+    assert parse("--screenshot-count 2").errors.len() == 1
+    for extra in ["--walk-test", "--portal-test", "--dig-test", "--walk-lineup path", "--lineup", "--headless", "--sim-only", "--bench-frames 4"] {
+        assert !parse("--screenshot clip.png --screenshot-count 3 $extra").errors.is_empty()
+    }
+    for bad in ["0", "1", "601", "abc", "-5"] {
+        assert !parse("--screenshot clip.png --screenshot-count $bad").errors.is_empty()
+    }
+}
+
 test "args: every option" {
     let r = parse("--seed meadow --map-size 128 --warmup 3000 --zoom 2.5 --ui-scale 1.25 --size 1600x1000 --screenshot a.png --screenshot-frame 3 --palette --stock --minutes 5 --sim-only --bench-frames 600 --allow-software --demo long-road")
     assert r.errors.is_empty()
@@ -259,6 +272,24 @@ test "turntables select buildings or animals" {
         assert parse("$line $conflict").errors.len() == 1
     }
     for bad in ["--sculpts", "--animals", "--turntable 4", "--turntable 4 --walk-lineup out"] {
+        assert parse(bad).errors.len() == 1
+    }
+}
+
+test "ruin studies choose one accent or the complete progression" {
+    let line = "--walk-lineup out --ruins tower"
+    let selection = parse("$line --ruin-variant 1 --turntable 8 --dig-stage 2,3 --debug-parts")
+    assert selection.errors.is_empty() && selection.args.ruin_variant == .Some(1) && selection.args.dig_stage == .Some((2, 2))
+    assert parse("$line --ruin-variant 0").args.ruin_variant == .Some(0)
+    assert parse("$line --ruin-stages").args.ruin_stages && parse("$line --ruin-stages").errors.is_empty()
+    for conflict in ["--ruin-variant 2", "--turntable 6 --kinds Well", "--ruin-stages --turntable 8",
+                     "--ruin-stages --dig-stage 1,1", "--ruin-stages --ruin-variant 0", "--ruin-stages --headless"] {
+        assert parse("$line $conflict").errors.len() == 1
+    }
+    for flag in ["--debug-parts", "--dig-stage 1,1", "--turntable 8", "--ruin-stages", "--ruin-variant 1"] {
+        assert parse("--walk-lineup out --ruins portal $flag").errors.len() == 1
+    }
+    for bad in ["--ruin-variant 1", "--ruin-stages"] {
         assert parse(bad).errors.len() == 1
     }
 }

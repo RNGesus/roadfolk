@@ -33,7 +33,9 @@ pub const HELP: str = """
       --tune [FILE]          Watch art settings (default: assets/tune.txt)
       --walk-lineup DIR      Capture four views per model
       --ruins [NAME,...]     Capture ruins, optionally filtered by name
-      --turntable N          Capture 4-120 views with --walk-lineup and --kinds or --animals
+      --ruin-variant N       Choose accent 0 or 1 for a native ruin sheet or turntable
+      --ruin-stages          Compare all repair stages in both accents with --walk-lineup DIR --ruins
+      --turntable N          Capture 4-120 views with --walk-lineup and --kinds, --animals or --ruins
       --animals              Capture animals with --turntable
       --sculpts              Show the source models with --animals
 
@@ -46,6 +48,7 @@ pub const HELP: str = """
       --sim-only             Time the report's simulation alone, without the transport observer
       --screenshot FILE      Write a PNG and exit
       --screenshot-frame N   Capture on frame N (default: 10)
+      --screenshot-count N   Write 2-600 consecutive PNGs at 60 Hz with --screenshot
       --bench-frames N       Draw N frames off screen after the warmup and print their timings
       --allow-software       Accept a CPU renderer (llvmpipe); refused by default
 
@@ -68,6 +71,8 @@ pub struct Args {
     pub nature: bool = false
     pub ruins: bool = false
     pub ruin_names: Vec<str> = []
+    pub ruin_variant: Option<u8> = .None
+    pub ruin_stages: bool = false
     pub kinds: Vec<sim.BuildingKind> = []
     /// Tier 1..3 and zero-based stage 0..3.
     pub dig_stage: Option<(u8, u64)> = .None
@@ -94,6 +99,7 @@ pub struct Args {
     pub screenshot: Option<str> = .None
     /// Counted from 1.
     pub screenshot_frame: u32 = 10
+    pub screenshot_count: u32 = 1
     pub palette: bool = false
     pub stock: bool = false
     pub bench_frames: Option<u32> = .None
@@ -266,6 +272,12 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
             }
         }
         "--kinds" => { args.kinds.append_move(building_kinds(need_value(mut it, flag)?)?) }
+        "--ruin-variant" => {
+            let value = need_value(mut it, flag)?
+            if !(value is "0" | "1") { fail wants(flag, "an accent number, 0 or 1") }
+            args.ruin_variant = .Some(if value == "0" { 0 } else { 1 })
+        }
+        "--ruin-stages" => { args.ruin_stages = true }
         "--dig-stage" => {
             let expected = "a tier from 1 to 3 and a stage from 1 to 4"
             let (tier, stage) = unsigned_pair(need_value(mut it, flag)?, flag, expected)?
@@ -295,6 +307,11 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
         "--ui-scale" => { args.ui_scale = .Some(positive_float(mut it, flag)?) }
         "--screenshot" => { args.screenshot = .Some(need_value(mut it, flag)?) }
         "--screenshot-frame" => { args.screenshot_frame = positive_count(mut it, flag)? }
+        "--screenshot-count" => {
+            let count = positive_count(mut it, flag)?
+            if count < 2 || count > 600 { fail wants(flag, "a frame count from 2 to 600") }
+            args.screenshot_count = count
+        }
         "--bench-frames" => { args.bench_frames = .Some(positive_count(mut it, flag)?) }
         "--minutes" => {
             let text = need_value(mut it, flag)?
@@ -332,12 +349,23 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
 priv fn validate(mut a: Args, mut errors: Vec<str>) {
     // Reports and benchmarks exit before native can run a rehearsal or capture a turntable.
     let report_or_bench = a.headless || a.sim_only || a.bench_frames.is_some()
-    if a.sculpts && !a.animals {
+    if a.screenshot_count > 1 && (a.screenshot.is_none() || report_or_bench || a.lineup || a.walk_lineup.is_some() || a.walk_test) {
+        errors.push("--screenshot-count needs --screenshot FILE in a native game, without another capture or benchmark")
+    }
+    let sheets = a.walk_lineup.is_some() && !a.lineup && !report_or_bench && a.screenshot.is_none() && !a.nature
+    let turn_subjects = [a.animals, a.ruins, !a.kinds.is_empty()]
+    if (a.ruin_variant.is_some() || a.ruin_stages) && (!sheets || !a.ruins || a.animals || !a.kinds.is_empty()) {
+        errors.push("--ruin-variant and --ruin-stages need --walk-lineup DIR --ruins without another capture")
+    } else if a.ruin_stages && (a.ruin_variant.is_some() || a.turntable.is_some() || a.dig_stage.is_some()) {
+        errors.push("--ruin-stages already includes both variants and every stage in a fixed view")
+    } else if a.ruins && a.ruin_names.contains("portal") && (a.turntable.is_some() || a.ruin_stages || a.ruin_variant.is_some() || a.dig_stage.is_some() || a.debug_parts) {
+        errors.push("--ruins portal takes the standard views without a stage, variant, part colours or turntable")
+    } else if a.sculpts && !a.animals {
         errors.push("--sculpts requires --animals")
-    } else if a.animals && (a.turntable.is_none() || a.debug_parts || !a.kinds.is_empty()) {
-        errors.push("--animals needs --turntable without --kinds or --debug-parts")
-    } else if a.turntable.is_some() && (a.walk_lineup.is_none() || (!a.animals && a.kinds.is_empty()) || a.nature || a.ruins || a.lineup || report_or_bench || a.screenshot.is_some()) {
-        errors.push("--turntable requires --walk-lineup DIR with --kinds or --animals without --headless, --sim-only, --bench-frames or other captures")
+    } else if a.animals && (a.turntable.is_none() || a.debug_parts || !a.kinds.is_empty() || a.ruins) {
+        errors.push("--animals needs --turntable without --kinds, --ruins or --debug-parts")
+    } else if a.turntable.is_some() && (!sheets || [v for v in turn_subjects if v].len() != 1) {
+        errors.push("--turntable requires --walk-lineup DIR with one of --kinds, --ruins or --animals and no other capture")
     }
     if a.walk_test {
         if report_or_bench || a.lineup || a.walk_lineup.is_some() {

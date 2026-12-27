@@ -158,7 +158,16 @@ pub fn Stage.save_picture(st: Stage, path: str) needs { platform.Gpu, std.sys.Fs
 
 // ------------------------------------------------------------------- modes
 
-/// `args.screenshot_frame` frames off screen; the last goes to `path`.
+/// Number the saved frames from one, independently of the warm-up.
+priv fn sequence_path(path: str, index: u32) -> str {
+    let stem = path.strip_suffix(".png") ?? path
+    let name = "$stem-"
+    std.text.push_u64_pad_start(mut name, index.to_u64(), 6, std.text.Char('0'))
+    name.push(".png")
+    name
+}
+
+/// A still or a sequence from one scene and one fixed 60 Hz clock.
 pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     let app = App.new(args, 1.0, false)
     app.tune_once(args)?
@@ -167,8 +176,12 @@ pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std
     for _ in 0..args.warmup { app.game.step() }
     app.set_scene(args)?
     st.prepare(app)?
-    for _ in 0..args.screenshot_frame { st.play(mut app, CAPTURE_STEP, .Offline)? }
-    st.save_picture(path)?
+    for _ in 1..args.screenshot_frame { st.play(mut app, CAPTURE_STEP, .Offline)? }
+    for i in 1..=args.screenshot_count {
+        st.play(mut app, CAPTURE_STEP, .Offline)?
+        if args.screenshot_count == 1 { st.save_picture(path)? }
+        else { st.save_picture(sequence_path(path, i))? }
+    }
     st.ctx.close()
     app
 }
@@ -288,7 +301,8 @@ priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs
         .Screenshot => {
             let path = args.screenshot ?? "roadfolk.png"
             let app = capture(args, path)?
-            std.sys.Stdio.write_out("$path: ${args.width}x${args.height}, tick ${app.game.world.tick}, checksum ${sim.hex16(app.game.world.checksum())}\n")?
+            let files = if args.screenshot_count == 1 { path.clone() } else { "${sequence_path(path, 1)} to ${sequence_path(path, args.screenshot_count)}" }
+            std.sys.Stdio.write_out("$files: ${args.width}x${args.height}, tick ${app.game.world.tick}, checksum ${sim.hex16(app.game.world.checksum())}\n")?
         }
         .Bench => std.sys.Stdio.write_out(bench(args, args.bench_frames ?? 1, started)?.summary())?
         .Play => play(args)?

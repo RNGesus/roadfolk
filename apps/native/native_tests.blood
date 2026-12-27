@@ -1384,6 +1384,25 @@ test "capture: on foot at the expected tick and checksum" {
 }
 
 @tag("gpu")
+test "capture: a sequence reaches the identical frame as a single still" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-frames")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let view = "--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20 --dig-stage 3,4 --size 480x360"
+        let path = dir.join("crown.png")?
+        let series = capture(args_of("$view --screenshot crown.png --screenshot-frame 5 --screenshot-count 3"), path)?
+        let single = capture(args_of("$view --screenshot-frame 7"), dir.join("still.png")?)?
+        assert single.game.world.checksum() == series.game.world.checksum()
+        assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists(dir.join("crown-000004.png")?)?
+        let first = read_picture(dir.join("crown-000001.png")?)?
+        let last = read_picture(dir.join("crown-000003.png")?)?
+        assert std.sys.Fs.exists(dir.join("crown-000002.png")?)?
+        assert changed(first.pixels, last.pixels) > 0
+        assert last.pixels == read_picture(dir.join("still.png")?)?.pixels
+    }
+}
+
+@tag("gpu")
 test "capture: a --tune file that isn't there stops it" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let dir = std.r#test.TempDir.with_prefix("roadfolk-tune")?
@@ -1643,6 +1662,36 @@ priv fn painted(rows: [str]) -> assets.DecodedImage {
     assets.DecodedImage { width: rows[0].len().to_u32(), height: rows.len().to_u32(), rgba }
 }
 
+test "ruin lineup: added sky includes the raised crown without moving the painting relative to the model" {
+    let im = painted([".....", "..#..", "#####", "....."])
+    let c = Calibration { ppu: 5.0, anchor: math.Vec2.new(2.0, 2.0) }
+    let original = im.rgba.clone()
+    fit_painting(mut im, mut c, StudyBounds { lo: math.Vec2.Y.neg() })
+    assert c.ppu == 5.0 && c.anchor == math.Vec2.new(2.0, 6.0)
+    assert im.width == 5 && im.height == 8
+    assert im.rgba[0..80].all({ b => b == 0 }) && im.rgba[80..] == original
+    fit_painting(mut im, mut c, StudyBounds { lo: math.Vec2.Y.neg() })
+    assert im.height == 8 && c.anchor.y == 6.0
+}
+
+test "ruin lineup: side stones and the foot of the island count in the complete outline" {
+    let im = painted([".....", "..#..", "#####", "....."])
+    let c = Calibration { ppu: 5.0, anchor: math.Vec2.splat(2.0) }
+    let original = im.rgba.clone()
+    let bounds = StudyBounds {}
+    project_point(mut bounds, math.Vec3.new(-1.0, 1.0, 0.0), math.Vec3.X, math.Vec3.Y)
+    project_point(mut bounds, math.Vec3.new(0.75, -0.75, 0.0), math.Vec3.X, math.Vec3.Y, 0.25)
+    fit_painting(mut im, mut c, bounds)
+    assert im.width == 12 && im.height == 12 && c.ppu == 5.0 && c.anchor == math.Vec2.splat(6.0)
+    for y in 0..4 {
+        let start = ((4 + y) * 12 + 4) * 4
+        assert im.rgba[start..start + 20] == original[y * 20..(y + 1) * 20]
+    }
+    assert im.rgba[0..4 * 12 * 4].all({ b => b == 0 }) && im.rgba[8 * 12 * 4..].all({ b => b == 0 })
+    fit_painting(mut im, mut c, bounds)
+    assert im.width == 12 && im.height == 12 && c.anchor == math.Vec2.splat(6.0)
+}
+
 test "ruins: the island's widest row sets the scale, and outlines are scored where they differ" {
     let im = painted(["..##..", ".####.", ".#..#.", "......"])
     let .Some(c) = calibrate(.Watchtower, im) else { fail BadScene { why: "no outline" } }
@@ -1874,6 +1923,56 @@ test "restoration: retiring the first landmark preserves later GPU chunks" {
         app.game.start_walking()
         assert app.game.circle(-45.0, .Some(3.2))
         st.show(mut app)?
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+test "ruin lineup: portraits match the yard through every stage of a repair" {
+    let args = args_of("--walk-lineup out --ruins tower --ruin-variant 1")
+    let w = sim.World.new(7)
+    let tower = w.map.node(56, 44)
+    assert ruin_study(args).stage == w.restoration(tower)
+    for tier in 1u8..=sim.DIG_TIER_COUNT {
+        for step in 0..digs.STAGES {
+            args.dig_stage = .Some((tier, step))
+            digs.show_stage(mut w, tier, step)
+            let study = ruin_study(args)
+            assert study.variant == 1 && study.stage == w.restoration(tower)
+        }
+    }
+}
+
+@tag("gpu")
+test "ruin lineup: the same camera distinguishes repairs, accent variants and inspection colours" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-ruin-turn")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let args = args_of("--walk-lineup out --ruins watchtower --turntable 4 --size 480x480")
+        args.walk_lineup = .Some(dir.path().clone())
+        let st = open_stage(platform.Context.headless(args.width, args.height)?)?
+        let w = sim.World.new(7)
+        let s = walk.WalkScene.new(w, w.regions())
+        st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
+        let last: Vec<u8> = []
+        let eye = math.Vec3.ZERO
+        let bounds = repair_extents(.Watchtower)
+        for i in 0..4 {
+            if i == 1 { args.dig_stage = .Some((2, 1)) }
+            if i == 2 { args.ruin_variant = .Some(1) }
+            if i == 3 { args.debug_parts = true }
+            st.ruin_sheets(mut s, args, dir.path(), Knobs.new())?
+            let study = ruin_study(args)
+            study.frame_height = bounds.height
+            study.frame_radius = bounds.radius
+            let frame = s.ruin_portrait(.Watchtower, 0.0, 0.1, 40.0, math.Vec2.splat(480.0), 2.0, live3d.ruin_knob, study)
+            if i == 0 { eye = frame.camera.eye } else { assert eye == frame.camera.eye }
+            let front = read_picture(dir.join("watchtower-004-000.png")?)?
+            let side = read_picture(dir.join("watchtower-004-003.png")?)?
+            assert drawn(front) > 10000 && changed(front.pixels, side.pixels) > 1000
+            if !last.is_empty() { assert changed(front.pixels, last) > 35 }
+            last = front.pixels
+        }
         st.ctx.check()?
         st.ctx.close()
     }
