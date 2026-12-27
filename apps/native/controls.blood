@@ -60,6 +60,11 @@ pub fn Game.note(mut g: Game, event: platform.Event) {
 /// What the player did, after `note` has seen it.
 pub fn Game.handle(mut g: Game, event: platform.Event) {
     if g.on_foot && g.travel(event) { return }
+    // The cursor can leave the selected object and return before the
+    // next frame. Process each such event before accepting another click.
+    if g.removal.is_some() && event is .MouseMove { .. } | .MouseDown { .. } | .MouseUp { .. } {
+        update_hover(mut g)
+    }
     match event {
         .KeyDown { key, repeat: false } => g.press(key)
         .MouseMove { .. } => g.pull()
@@ -69,6 +74,10 @@ pub fn Game.handle(mut g: Game, event: platform.Event) {
             g.button_up(button)
         }
         .Wheel { y, .. } => g.wheel(y)
+        .Focus(false) => if g.tool == .Demolish {
+            g.drag = .None
+            g.removal = .None
+        }
         _ => {}
     }
 }
@@ -146,8 +155,13 @@ priv fn Game.pull(mut g: Game) {
 }
 
 priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
+    // A right click can interrupt a left press before its release.
+    if button == .Right && g.removal.is_some() { g.drag = .None }
     if button == .Right && g.on_foot {
-        g.look = Look { pressed: true, held: true }
+        // Turning the camera is deferred to stroll. Disarming must happen
+        // now, before another button in this batch can confirm the removal.
+        g.look = Look { pressed: true, held: true, disarmed: g.removal.is_some() }
+        g.removal = .None
         return
     }
     if g.drag.is_some() || button == .Middle { return }

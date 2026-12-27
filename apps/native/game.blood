@@ -279,12 +279,17 @@ pub fn Game.refresh_overview(mut g: Game) {
     g.edits += 1
 }
 
+/// Check the selection both when the pointer moves and when the view changes.
+priv fn update_hover(mut g: Game) {
+    g.hover = if is_over_hud(g, g.mouse) { .None } else { g.pick(g.mouse) }
+    if g.removal.is_some() && g.removal != removal_at_cursor(g) { g.removal = .None }
+}
+
 /// Brings everything the HUD says and where it goes up to date for the next picture.
 pub fn Game.settle(mut g: Game) {
     g.frames += 1
     g.view.ui = fit_ui_scale(g)
-    g.hover = if is_over_hud(g, g.mouse) { .None } else { g.pick(g.mouse) }
-    if g.removal.is_some() && g.removal != removal_at_cursor(g) { g.removal = .None }
+    update_hover(mut g)
     let key = WordKey {
         node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
         confirming_removal: g.removal.is_some()
@@ -521,8 +526,10 @@ pub fn Game.run(mut g: Game, action: Action) {
 
 /// Cancel a selection first, then put the tool away.
 pub fn Game.cancel(mut g: Game) {
-    if g.removal.is_some() { g.removal = .None }
-    else if g.road_start.is_some() { g.road_start = .None }
+    if g.removal.is_some() {
+        g.drag = .None
+        g.removal = .None
+    } else if g.road_start.is_some() { g.road_start = .None }
     else { g.tool = .Inspect }
 }
 

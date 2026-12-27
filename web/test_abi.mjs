@@ -198,7 +198,7 @@ const events = Array.from({ length: 8 }, (_, i) => {
   return [mem.ints[at], mem.ints[at + 1], mem.floats[at + 2], mem.floats[at + 3]];
 });
 assert.deepEqual(events, [[1, 65, 1, 0], [3, 97, 0, 0], [5, 1, 4, 6], [7, 0, 0, 1],
-  [2, 65, 0, 0], [6, 1, 4, 6], [9, 0, 0, 0], [8, 0, 16, 16]]);
+  [2, 65, 0, 0], [9, 0, 0, 0], [6, 1, 4, 6], [8, 0, 16, 16]]);
 assert.equal(api.rf_poll_events(p, 1), 0n);
 
 const slots = new Map();

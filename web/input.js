@@ -43,9 +43,11 @@ export function listen(canvas, emit, signal) {
   on(win, "blur", () => {
     for (const code of held.values()) emit(2, code);
     held.clear();
+    // Cancel pending clicks before releasing held buttons. A synthetic
+    // mouseup must never confirm a removal when the window loses focus.
+    emit(9, 0);
     for (const code of buttons) emit(6, code, x, y);
     buttons.clear();
-    emit(9, 0);
   });
   let x = 0, y = 0;
   function pointer(e, kind) {

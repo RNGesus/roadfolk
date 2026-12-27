@@ -19,6 +19,8 @@ pub struct Look {
     pub pressed: bool = false
     pub held: bool = false
     pub released: bool = false
+    /// The press already cancelled a pending removal.
+    pub disarmed: bool = false
 }
 
 pub fn walk_tool(t: Tool) -> walk.Tool {
@@ -149,11 +151,11 @@ pub fn Game.stroll(mut g: Game, dt: f32) {
         pressed: look.pressed, held: look.held, released: look.released
         over_ui: is_over_hud(g, g.mouse)
     }
-    g.look = Look { held: look.held }
+    g.look = Look { held: look.held, disarmed: look.held && look.disarmed }
     let .Ok(trek) = try g.treks.pop() else { return }
     let stepped_back = trek.player.input(g.world.map, g.regions, trek.scene.obstacles, keys, dt)
     g.treks.push(move trek)
-    if stepped_back { g.cancel() }
+    if stepped_back && !look.disarmed { g.cancel() }
 }
 
 /// A key for walking is down.
