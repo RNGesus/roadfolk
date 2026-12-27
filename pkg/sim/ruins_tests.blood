@@ -324,3 +324,24 @@ test "restoration: real deliveries still reproduce all three pre-restoration sav
         }
     }
 }
+
+test "demolition: releasing a farmer's old planting target restores an arch over a road" {
+    let old = World.new(7)
+    let .Some(arch) = old.ruins.hq_arch() else { fail NotFound {} }
+    nearby_worker(mut old, .Farm, arch)?
+    old.ruins = Ruins.none()
+    old.reserved[arch] = true
+    old.workers[0].target = .Some(arch)
+    old.workers[0].state = .GoingOut
+    let w = World.from_bytes(old.to_bytes())?
+    assert w.ruins.hq_arch() != .Some(arch)
+    let from = w.map.node(30, 31)
+    let to = w.map.node(29, 33)
+    w.apply(.PlaceFlag(from))?
+    w.apply(.BuildRoad { from, to })?
+    assert w.map.road[arch].is_some()
+    let farm = w.buildings[1].node
+    w.apply(.Demolish(farm))?
+    assert !w.reserved[arch] && w.ruins.hq_arch() == .Some(arch) && w.map.road[arch].is_some()
+    check_replay(w)?
+}
