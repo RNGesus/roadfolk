@@ -76,7 +76,7 @@ test("--screen uses the sampled terrain positions, view scale and CSS viewport, 
     walkGrid: [[2, 0], [16, 0]], buildTargets: { Farm: { x: 160, y: 224 } },
     keepAll: ["Bread"], keepAllTargets: { Bread: { x: 51.6, y: 60 }, Fish: { x: 1270, y: 30 } },
     stockTargets: { Bread: null, Fish: 16 }, stockDownTargets: { Fish: { x: 40, y: 80 } },
-    stockUpTargets: { Fish: { x: 80, y: 80 }, Meat: { x: 1400, y: 30 } },
+    stockUpTargets: { Fish: { x: 80, y: 80 }, TofuBlock: { x: 1400, y: 30 } },
   });
   assert.deepEqual(await gameState({ session, path: "buildTargets.Farm" }, run), { x: 90, y: 132 });
   assert.equal(Object.hasOwn(run(session), "walkGrid"), false);

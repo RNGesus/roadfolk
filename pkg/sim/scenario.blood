@@ -2,15 +2,15 @@
 /// runner and the game's "Demo" button (and a seed for a future AI player).
 namespace sim.scenario
 
-/// Wood and stone, a food chain (fish and bread) and the metal chain that makes new tools.
-pub const DEMO: [sim.BuildingKind; 15] = [
+/// Wood and stone, all three foods and the metal chain that makes new tools.
+pub const DEMO: [sim.BuildingKind; 17] = [
     .Woodcutter,
     .Woodcutter,
     .Forester,
     .Quarry,
     .Sawmill,
     .Fisher,
-    .Hunter,
+    .WildSoybeanGatherer,
     .Well,
     .Farm,
     .Mill,
@@ -19,13 +19,16 @@ pub const DEMO: [sim.BuildingKind; 15] = [
     .IronMine,
     .IronSmelter,
     .Toolmaker,
+    // The press can start with wild beans before the irrigated beds are ready.
+    .TofuPress,
+    .SoybeanFarm,
 ]
 
 /// Named scripted demo setups: the default balanced economy plus four transport-stress layouts
 /// designed to trigger Works Office diagnostics and delivery performance metrics.
 @derive(Copy, Eq, Show)
 pub enum Scenario {
-    /// Balanced 15-building economy with short, split roads (`DEMO_SEGMENT` steps).
+    /// Balanced economy with short, split roads (`DEMO_SEGMENT` steps).
     Economy
     /// Working starter village plus one nearby construction site whose flag has no road connection.
     Disconnected
@@ -73,9 +76,37 @@ pub fn build_scenario(mut w: sim.World, s: Scenario) -> Vec<u32> {
 pub fn build_demo_economy(mut w: sim.World) -> Vec<u32> {
     let built: Vec<u32> = []
     for kind in DEMO {
-        if auto_place(mut w, kind) is .Some(b) { built.push(b) }
+        if auto_place(mut w, kind) is .Some(b) {
+            built.push(b)
+        } else if auto_place_within(mut w, kind, 24, 64) is .Some(b) {
+            // A crowded valley can run out of medium plots or have all the
+            // closest ones cut off by trees. Look farther before skipping a link.
+            built.push(b)
+        }
     }
+    link_neighbours(mut w, built)
     built
+}
+
+/// Give the extra bean and water traffic a way around busy junctions. After
+/// placing all sites, join nearby flags where one carrier can save at least
+/// two steps. Leave the transport stress scenarios and player roads alone.
+priv fn link_neighbours(mut w: sim.World, built: [u32]) {
+    for i in 0..built.len() {
+        let a = w.buildings[built[i]].flag
+        let from = w.flags[a].node
+        for id in built[i + 1..] {
+            let b = w.buildings[id].flag
+            let to = w.flags[b].node
+            let distance = w.map.dist(from, to)
+            if distance > DEMO_SEGMENT { continue }
+            let steps = w.road_steps(a)[b]
+            if steps <= distance + 1 { continue }
+            if w.find_road_path(from, to) is .Some(path) && path.len() <= DEMO_SEGMENT && steps > path.len() + 1 {
+                let _ = w.try_apply(.BuildRoad { from, to })
+            }
+        }
+    }
 }
 
 /// Starter village plus a Works office and one nearby construction site whose flag is intentionally
@@ -133,7 +164,7 @@ pub fn build_bottleneck_demo(mut w: sim.World) -> Vec<u32> {
         .Mill,
         .Bakery,
         .Brewery,
-        .PigFarm,
+        .SoybeanFarm,
     ]
     for kind in kinds {
         if place_around_hub(mut w, kind, at) is .Some(b) { built.push(b) }
@@ -158,10 +189,10 @@ pub fn build_shortage_demo(mut w: sim.World) -> Vec<u32> {
         .Mill,
         .Brewery,
         .Brewery,
-        .Slaughterhouse,
-        .Slaughterhouse,
-        .PigFarm,
-        .PigFarm,
+        .TofuPress,
+        .TofuPress,
+        .SoybeanFarm,
+        .SoybeanFarm,
     ]
     let built: Vec<u32> = []
     for kind in kinds {
@@ -187,19 +218,19 @@ priv struct Candidate {
 priv const TRIES: u64 = 25
 
 /// The best candidates first, the lowest node of equals.
-priv fn best_first(move all: Vec<Candidate>) -> Vec<Candidate> {
+priv fn best_first(move all: Vec<Candidate>, tries: u64 = TRIES) -> Vec<Candidate> {
     all.sort_by { a, b => match b.score.cmp(a.score) {
         .Equal => a.node.cmp(b.node)
         o => o
     } }
-    all.truncate(TRIES)
+    all.truncate(tries)
     all
 }
 
 /// The nearest distance from the headquarters `auto_place` builds at.
 priv const CLOSEST: u32 = 3
 
-priv fn auto_place_within(mut w: sim.World, kind: sim.BuildingKind, reach: u32) -> Option<u32> {
+priv fn auto_place_within(mut w: sim.World, kind: sim.BuildingKind, reach: u32, tries: u64 = TRIES) -> Option<u32> {
     if kind == .Headquarters { return .None }
     let hq = w.buildings[w.hq].node
     let candidates: Vec<Candidate> = []
@@ -208,7 +239,7 @@ priv fn auto_place_within(mut w: sim.World, kind: sim.BuildingKind, reach: u32) 
         if d < CLOSEST || d > reach || !w.can_place(kind, n) { continue }
         if score_site(w, kind, n, d.to_i64()) is .Some(score) { candidates.push(Candidate { score, node: n }) }
     }
-    for c in best_first(candidates) {
+    for c in best_first(candidates, tries) {
         if !site_reachable(mut w, kind.size(), c.node, false) || !w.try_apply(.PlaceBuilding { kind, node: c.node }) { continue }
         let b = w.buildings.len() - 1
         let flag = w.buildings[b].flag
@@ -230,8 +261,24 @@ priv fn score_site(w: sim.World, kind: sim.BuildingKind, n: u32, d: i64) -> Opti
             let fish = count_near(m, n, 4) { i => m.resource[i].kind == .Fish }
             if fish == 0 { .None } else { .Some(fish * 6 - d * 3) }
         }
-        .Farm => .Some(count_near(m, n, 3) { i => bare_grass(m, i) } * 3 - d * 4)
-        .Hunter => .Some(-d * 2)
+        .Farm => {
+            let grass = count_near(m, n, 3) { i => bare_grass(m, i) }
+            let short = sim.pods.ROOM.saturating_sub(sim.pods.farm_room(w, n))
+            .Some(grass * 3 - d * 4 - short.to_i64() * 5)
+        }
+        .WildSoybeanGatherer => {
+            let patches = count_near(m, n, 4) { i => i != n && w.wild_soybeans(i) }
+            if patches == 0 { .None } else { .Some(patches * 2 - d * 4) }
+        }
+        .SoybeanFarm | .TofuPress => {
+            // The last two workshops and their flags can cut off a grain farm's
+            // remaining fields. Prefer a site outside its four-step sowing area
+            // plus one step for the flag, even if a few steps farther from HQ.
+            let crowded = w.buildings.any({ b =>
+                b.kind == .Farm && m.dist(b.node, n) <= 5 && sim.pods.farm_room(w, b.node) < sim.pods.ROOM
+            })
+            .Some(-d - (if crowded { 6 } else { 0 }))
+        }
         _ => {
             if kind.job() is .Mine { deposit, .. } {
                 let left = w.deposit_left(n, deposit).to_i64()

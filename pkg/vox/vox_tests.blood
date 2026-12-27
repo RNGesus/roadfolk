@@ -1,5 +1,4 @@
-/// Checks the Rust crate's own unit tests, then that every model, voxel and field sample is
-/// bit-identical to what the Rust `vox` crate (`crates/vox`) gives.
+/// Rust reference models and samples, with the two replacement wares from #66.
 namespace vox
 
 /// FNV-1a over the little-endian bytes of 32-bit words.
@@ -18,7 +17,7 @@ priv fn digest_all(mut d: Digest, vs: [f32]) {
     for v in vs { digest_f32(mut d, v) }
 }
 
-/// What the Rust crate gives for one model, as digests of the bits.
+/// Reference digests for one model.
 @derive(Copy)
 priv struct Golden {
     /// Every shape with its material, tone and bounding box.
@@ -52,10 +51,10 @@ priv const WARE_GOLDEN: [Golden; 20] = [
     Golden { scene: 0x06cdde99e68ac64c, turned: 0x0a79b5b03f20b72f, voxels: 0x99b2810464765e16, solid: 552, field: 0x0b4ec065cb99b322 },
     // Fish
     Golden { scene: 0xd3bf54566fae4784, turned: 0x7adc2537c07ce0f1, voxels: 0xf201936813022994, solid: 151, field: 0xf79b716a3626682d },
-    // Meat
-    Golden { scene: 0x43356051bc245c63, turned: 0x11f6b590b581dd11, voxels: 0x43546b2a7857e3e7, solid: 548, field: 0x39effdca78f1fbac },
-    // Pig
-    Golden { scene: 0x9800c4f1831492f8, turned: 0x712417b7bc5f9c0a, voxels: 0x6aa519b515d6c547, solid: 462, field: 0xe2e3dbb68b3861b4 },
+    // TofuBlock
+    Golden { scene: 0xb43c80b806f7375a, turned: 0xfaeecc9b9b7888da, voxels: 0xafef3b610c233147, solid: 1100, field: 0x8e711aad05c8ffaa },
+    // Soybeans
+    Golden { scene: 0xbbd987721cb1aae3, turned: 0x80a6f31f1d804018, voxels: 0xece6798a29048297, solid: 767, field: 0x5be92fd732ba03e3 },
     // Beer
     Golden { scene: 0x5d335c24059b92a8, turned: 0x42ae169bdf5bc973, voxels: 0x1b2dba6c4c0cc7e7, solid: 884, field: 0xb7b5bd101107ff4a },
     // Coal
@@ -307,7 +306,7 @@ priv fn assert_golden(s: Scene, want: Golden) {
     assert field_digest(s, Field.for_sprites(s)) == want.field
 }
 
-test "wares match Rust bit for bit" {
+test "wares match the reference models bit for bit" {
     for i in 0..WARES.len() { assert_golden(ware(i), WARE_GOLDEN[i]) }
 }
 
@@ -386,7 +385,8 @@ test "face light and ramps match Rust" {
     assert light.h == 0x3186_d2c7_352c_8931
 
     let ramps = Digest {}
-    for i in 1..80u8 {
+    // Original Rust palette. The leaf ramp was appended for soybeans.
+    for i in 1..Mat.Leaf.idx(0) {
         let .Some((mat, rgb)) = Mat.of(i) else { fail std.NotFound {} }
         if mat.idx(0) == i {
             for k in -4..20i32 { digest_all(mut ramps, ramp_at(mat, k.to_f32() * 0.23)) }

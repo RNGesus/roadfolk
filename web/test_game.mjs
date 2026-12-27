@@ -105,6 +105,24 @@ const cases = {
     assert.match(meta, /7/);
     return "?seed=7 autosaves when its page goes away";
   },
+  async tofu({ wasm }) {
+    const search = "?seed=7&demo=economy&warmup=3600&agent";
+    const page = await openPage(search, { wasm, slots: new Map() });
+    const pending = window.roadfolk.fullState();
+    page.next();
+    const state = await pending;
+    const trades = new Map(state.buildings.map(b => [b.kind, b]));
+    assert(trades.has("WildSoybeanGatherer"));
+    assert.deepEqual(Object.keys(trades.get("SoybeanFarm").inputs), ["Water"]);
+    assert.deepEqual(Object.keys(trades.get("TofuPress").inputs), ["Soybeans", "Water"]);
+    for (const ware of ["Soybeans", "TofuBlock"]) {
+      assert(state.produced[ware] > 0);
+      assert.equal(state.stockTargets[ware], 16);
+    }
+    assert(!("Meat" in state.stock) && !("Pig" in state.stock));
+    page.leave();
+    return search + " reports both soybean sources and a working tofu press";
+  },
   async demolition({ wasm }) {
     const search = "?seed=7&agent";
     const page = await openPage(search, { wasm, slots: new Map() });
@@ -298,8 +316,10 @@ if (!isMainThread) {
         "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
     }
     const jobs = [
-      { name: "play" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
+      { name: "play" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
+      { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
       { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
+      { name: "lineup", search: "?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress", wanted: ["forester", "farm", "brewery"] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },
       { name: "lineup", search: "?lineup&nature&zoom=2.8", wanted: ["oak", "pine", "stones", "wheat"] },

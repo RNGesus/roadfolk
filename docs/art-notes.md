@@ -34,7 +34,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
   some bare), with a weaker tile-edge shine than clay. Stone and timber darken near the
   ground (`grime` in both the map and walk shaders). Mine and quarry crags are faceted rock
   (`kit::Boulder`: cut corners, a ragged waist, tapered and tilted tops), not rounded
-  blocks. The pig pen is plain mud with soft, ragged wallows (`kit::wallow`), not discs.
+  blocks.
 - **Building weak spots** (blind reviews, 2026-12-12), and what was done about them:
   - the coal mine's pale blocks with a dotted seam read as faces: its rock is now all coal-dark,
     and seams run as a continuous wandering vein rather than a row of dots;
@@ -48,8 +48,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
     [own rack](concepts/mine-and-quarry/timbers.png), clear of the rock on all four mines.
   - moss on rocks read as round "broccoli balls": `kit::moss` lays low pads along a block's edge,
     a few hanging over it. Bushes on open ground keep `kit::bush`;
-  - the walk lineup now stands a few still pigs (or donkeys) in the pens, which the game fills
-    with its herds. The fisher's boat is hauled up on two log rollers instead of trestles;
+  - the walk lineup shows a donkey and foal in their pens. The fisher's boat is hauled up on two log rollers instead of trestles;
   - the woodcutter's slit was the log bay's board wall ending flush with the end walls' plaster.
     The storehouse's lone crate moved from in front of the steps to the stack's far end;
   - fine hatching on the castle came from 16-bit depth in headless GPU captures. The capture
@@ -96,7 +95,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
   animated poses. `pkg/fx` adds smoke, steam, sparks and dust at the model's emitter points.
   Chimney smoke is a continuous plume of soft vapour-brush puffs that curl and sway, not a row
   of beads; its `smoke.*` knobs are in `assets/tune.txt` (views "Village smoke" and "Map: village smoke").
-  Staffed pig farms and donkey breeders populate their pens; `pkg/herds` tracks the breeding
+  Staffed donkey breeders populate their pens. `pkg/herds` tracks the breeding
   cycle and animals leaving for the flag.
 
 ## How to look at the art

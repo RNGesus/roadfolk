@@ -166,7 +166,8 @@ test "outfits, poses and loads follow the trade" {
     assert walking_settler(.Carrier, 1, 0, 0, false).body.v0 == (4.0 + 1.0) * 48.0 / 1536.0
     assert walking_settler(.Carrier, 2, 0, 0, false).body.v0 == 2.0 * 48.0 / 1536.0
     assert walking_settler(.Farm, 0, STAND, 1, true).body.u0 == 29.0 * 32.0 / 1856.0
-    assert Pose.of(.Farm, true) == .Reap && Pose.of(.Farm, false) == .Sow && Pose.of(.Hunt, false) == .Shoot
+    assert Pose.of(.Farm, true) == .Reap && Pose.of(.Farm, false) == .Sow
+    assert Trade.of(.WildSoybeanGatherer) == .Farm && Pose.of(.GatherSoybeans, false) == .Sow
     assert Trade.of(.Mill) == .Carrier && Trade.of(.Fisher) == .Fisher
     assert head_top(.Farm) > head_top(.Carrier) && head_top(.Carrier) > 13.0 && PACK_TOP > 9.0
     assert worker_shirt(.Woodcutter) == (216, 68, 57) && carrier_shirt() == (89, 118, 182)

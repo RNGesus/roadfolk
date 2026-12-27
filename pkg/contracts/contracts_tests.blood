@@ -238,12 +238,12 @@ test "menus and continue respect the saved world's size" {
 }
 
 test "lineup filters accumulate, and optional arguments leave following flags alone" {
-    let r = parse_args(["--lineup", "--nature", "--kinds", "BAKERY, well", "--kinds", "PigFarm", "--dig-stage", "3, 4", "--debug-parts", "--tune", "--ruins", "--ruins", " WatchTower, ,HALL"])
+    let r = parse_args(["--lineup", "--nature", "--kinds", "BAKERY, well", "--kinds", "SoybeanFarm,WildSoybeanGatherer,TofuPress", "--dig-stage", "3, 4", "--debug-parts", "--tune", "--ruins", "--ruins", " WatchTower, ,HALL"])
     assert r.errors.is_empty()
     let a = r.args
     assert a.lineup && a.nature && a.debug_parts
     assert a.ruins && a.ruin_names == ["watchtower", "hall"] && a.tune == .Some("assets/tune.txt")
-    assert a.kinds == [.Bakery, .Well, .PigFarm] && a.dig_stage == .Some((3, 3))
+    assert a.kinds == [.Bakery, .Well, .SoybeanFarm, .WildSoybeanGatherer, .TofuPress] && a.dig_stage == .Some((3, 3))
     assert parse("--tune art.txt").args.tune == .Some("art.txt")
     assert parse("--dig-stage 1,1").args.dig_stage == .Some((1, 0))
     assert parse("--kinds Well --kinds Farm,bad").args.kinds == [.Well]

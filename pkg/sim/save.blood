@@ -1,6 +1,6 @@
-/// Saving and loading a `World`: a compact binary encoding of the whole simulation state, byte for
-/// byte the Rust version's. A loaded world continues exactly as the saved one would have (same ticks,
-/// same random draws).
+/// Saving and loading a `World`: a compact binary encoding of the whole simulation state.
+/// The tofu economy reuses the food chain's original IDs and field widths. Only an
+/// unfinished hunt needs to be cancelled on load. A returning worker keeps the load.
 ///
 /// Layout: the magic `RFWORLD`, the format version, an FNV-1a hash of the body, then the body.
 /// Integers are LEB128 varints (signed ones zig-zagged), so the mostly small numbers take a byte or
@@ -86,7 +86,6 @@ pub fn World.from_bytes(bytes: [u8]) -> World fails { LoadError } {
     let r = SaveReader { data: bytes, pos: SAVE_HEAD }
     let w = read_world(mut r)?
     if r.more() { fail corrupt("trailing bytes") }
-    validate_world(w)?
     w.ruins = Ruins.from_loaded(w)
     // Found ruins and digs refer to ruins by centre node; drop those the map no longer has.
     let centres: Vec<u32> = []
@@ -226,7 +225,7 @@ priv fn write_worker(mut out: Vec<u8>, k: Worker) {
         .None => .None
     })
     put_opt(mut out, k.target)
-    put_opt(mut out, k.prey)
+    put_opt(mut out, .None) // Format 1 stored the ID of an animal being hunted here.
 }
 
 priv fn write_world(mut out: Vec<u8>, w: World) {
@@ -271,7 +270,7 @@ priv fn write_world(mut out: Vec<u8>, w: World) {
         let a = w.animals.vals[i]
         put32(mut out, w.animals.ids[i])
         put_walker(mut out, a.walker)
-        put_bool(mut out, a.hunted)
+        put_bool(mut out, false) // Formerly the hunted flag.
         put32(mut out, a.timer)
     }
     // Reserved nodes are few: store their indices.
@@ -545,7 +544,7 @@ priv fn read_carrier(mut r: SaveReader) -> Carrier fails { LoadError } {
     Carrier { road, walker, idx, job, carrying, donkey }
 }
 
-priv fn read_worker(mut r: SaveReader) -> Worker fails { LoadError } {
+priv fn read_worker(mut r: SaveReader) -> (Worker, Option<u32>) fails { LoadError } {
     let building = r.num()?
     let kind = r.kind()?
     let walker = r.walker()?
@@ -563,7 +562,7 @@ priv fn read_worker(mut r: SaveReader) -> Worker fails { LoadError } {
     }
     let target = r.opt()?
     let prey = r.opt()?
-    Worker { building, kind, walker, state, timer, carrying, target, prey }
+    (Worker { building, kind, walker, state, timer, carrying, target }, prey)
 }
 
 priv fn read_good(mut r: SaveReader) -> Good fails { LoadError } {
@@ -604,7 +603,12 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
     let carriers: Vec<Carrier> = []
     for _ in 0..r.count()? { carriers.push(read_carrier(mut r)?) }
     let workers: Vec<Worker> = []
-    for _ in 0..r.count()? { workers.push(read_worker(mut r)?) }
+    let hunts: Vec<(u64, u32)> = []
+    for _ in 0..r.count()? {
+        let (worker, prey) = read_worker(mut r)?
+        if prey is .Some(id) { hunts.push((workers.len(), id)) }
+        workers.push(worker)
+    }
     let goods: IdMap<Good> = IdMap.new()
     for _ in 0..r.count()? {
         let id = r.num()?
@@ -615,10 +619,10 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
     for _ in 0..r.count()? {
         let id = r.num()?
         let walker = r.walker()?
-        let hunted = r.flag()?
+        let _ = r.flag()? // Release any animal held by an old hunt.
         let timer = r.counter()?
         if animals.has(id) { fail corrupt("duplicate animal") }
-        animals.insert(id, Animal { walker, hunted, timer })
+        animals.insert(id, Animal { walker, timer })
     }
     let reserved: Vec<bool> = Vec.filled(map.len().to_u64(), false)
     for n in r.nums()? {
@@ -657,6 +661,21 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
         next_animal
     }
     read_sections(mut r, mut w)?
+    validate_world(w)?
+    // Validate the old references before using them. An animal's location
+    // need not be a forage patch. Start the new worker at home, empty-handed.
+    for (i, prey) in hunts {
+        let k = w.workers[i]
+        if !w.animals.has(prey) { fail corrupt("prey") }
+        if k.kind != .WildSoybeanGatherer || !(k.state is .GoingOut | .Working) || k.carrying.is_some() { fail corrupt("hunt") }
+        let .Some(target) = k.target else { fail corrupt("hunt") }
+        let home = w.buildings[k.building].node
+        w.reserved[target] = false
+        w.workers[i].target = .None
+        w.workers[i].state = .Inside
+        w.workers[i].timer = 0
+        w.workers[i].walker = Walker.new(home)
+    }
     w
 }
 
@@ -810,7 +829,6 @@ priv fn validate_world(w: World) fails { LoadError } {
     if located.contains(false) { fail corrupt("good location") }
     for k in w.workers {
         if k.building >= buildings || !walker_ok(k.walker, nodes) || !opt_below(k.target, nodes) { fail corrupt("worker") }
-        if k.prey is .Some(id) && !w.animals.has(id) { fail corrupt("prey") }
     }
     // At most one recruit per building, and only for a trade building still waiting for its worker.
     let called: Vec<bool> = Vec.filled(buildings, false)

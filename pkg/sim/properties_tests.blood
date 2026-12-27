@@ -272,14 +272,11 @@ priv fn buildings_agree(w: World) -> bool {
         if b.worker is .Some(k) && (k >= w.workers.len() || w.workers[k].building != id) { return false }
     }
     let targets: Set<u32> = Set.new()
-    let prey: Set<u32> = Set.new()
     for i in 0..w.workers.len() {
         let k = w.workers[i]
         if k.building >= w.buildings.len() || w.buildings[k.building].worker != .Some(i.to_u32()) || w.buildings[k.building].kind != k.kind { return false }
         if k.target is .Some(t) && !targets.insert(t) { return false }
-        if k.prey is .Some(a) && (!w.animals.has(a) || !prey.insert(a)) { return false }
     }
-    for i in 0..w.animals.len() { if w.animals.vals[i].hunted != prey.contains(w.animals.ids[i]) { return false } }
     for i in 0..w.flags.len() {
         if w.flags[i].building is .Some(b) && (b >= w.buildings.len() || w.buildings[b].flag != i) { return false }
     }
@@ -401,6 +398,8 @@ test "a damaged save never panics" (seed: u64) {
             let file = std.sys.Fs.read("$FIXTURES/$name")?
             saves.push(World.from_bytes(world_part(file))?.to_bytes())
         }
+        // Keep the original hunt references so mutations also reach the migration.
+        saves.push(std.sys.Fs.read("$FIXTURES/food-chain-c047070.rfworld")?)
     }
     saves.push(World.new(7).to_bytes())
     verify.property(verify.TrialOptions { name: "damaged saves", seed, trials: 8 }) { mut t =>

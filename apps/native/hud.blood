@@ -200,7 +200,7 @@ priv fn Frame.add_palette(mut f: Frame, g: Game, art: Art) {
             let room = math.Vec2 { x: r.w - 16.0 * s, y: r.h - 44.0 * s }
             f.hud.push_image(image, bake.fit_icon(image.size, math.Vec2 { x: r.x + 8.0 * s, y: r.y + 6.0 * s }, room), scene.WHITE)
         }
-        write_centred(mut f.hud, t.kind.name(), r.center().x, r.bottom() - 27.0 * s, s, TEXT)
+        write_centred(mut f.hud, palette_name(t.kind), r.center().x, r.bottom() - 27.0 * s, s, TEXT)
         f.words.clear()
         push_price(price(t.kind), mut f.words)
         write_centred(mut f.hud, f.words, r.center().x, r.bottom() - 11.0 * s, s, DIM)
@@ -326,7 +326,7 @@ priv fn Frame.add_office(mut f: Frame, g: Game) {
 
 priv fn is_warning(line: str) -> bool {
     line.starts_with("Remove ") || line.starts_with("Click again") || line.starts_with("Not connected") || line.starts_with("Nothing left") || line.starts_with("Waiting for a worker")
-        || line.starts_with("None in storehouse") || line.starts_with("Delayed:") || line.contains("(stalled)")
+        || line.starts_with("No free soybean patch") || line.starts_with("None in storehouse") || line.starts_with("Delayed:") || line.contains("(stalled)")
 }
 
 /// What is under the mouse.

@@ -37,6 +37,11 @@ priv fn update_building(mut w: World, b: u64) {
     let flag = w.buildings[b].flag
     if !w.buildings[b].output.is_empty() && w.flags[flag].has_room() && w.buildings[b].output.try_remove(0) is .Some(ware) {
         spawn_good(mut w, ware, flag, .None)
+    } else if kind == .SoybeanFarm && w.buildings[b].stock.at(.Grain) > 0 && w.flags[flag].has_room() {
+        // A former pig farm may still have grain in store or on the road.
+        // Return each load through the flag without counting it as new grain.
+        w.buildings[b].stock.spend(.Grain)
+        spawn_good(mut w, .Grain, flag, .None)
     }
     if !w.buildings[b].staffed {
         // A tool delivered the way saves from before #39 did it staffs the building.
@@ -111,7 +116,7 @@ priv fn staff(mut w: World, b: u64) {
     if !(kind.job() is .Field { .. }) { return }
     w.buildings[b].worker = .Some(w.workers.len().to_u32())
     let walker = Walker.new(w.buildings[b].node)
-    w.workers.push(Worker { building: b.to_u32(), kind, walker, state: .Inside, timer: 20, carrying: .None, target: .None, prey: .None })
+    w.workers.push(Worker { building: b.to_u32(), kind, walker, state: .Inside, timer: 20, carrying: .None, target: .None })
 }
 
 /// Workshops and mines: wait for one of each input (and, for mines, a deposit left to dig).
@@ -167,7 +172,8 @@ priv fn update_worker(mut w: World, wi: u64) {
                 return
             }
             if w.buildings[b].output.len() >= OUTPUT_CAP || w.saturated(kind) { return }
-            let trip = if task == .Hunt { find_prey(mut w, wi, home, radius) } else { find_target(mut w, task, home, radius) }
+            let trip = find_target(mut w, task, home, radius)
+            if task == .GatherSoybeans { w.buildings[b].exhausted = trip.is_none() }
             match move trip {
                 .Some(t) => {
                     w.reserved[t.target] = true
@@ -191,7 +197,7 @@ priv fn update_worker(mut w: World, wi: u64) {
             let t = w.workers[wi].target ?? home
             w.workers[wi].target = .None
             w.reserved[t] = false
-            w.workers[wi].carrying = finish_task(mut w, wi, task, t)
+            w.workers[wi].carrying = finish_task(mut w, task, t)
             let path = walk_path(w, t, home)
             set_path(mut w.workers[wi].walker, path)
             w.workers[wi].state = .Returning
@@ -210,7 +216,7 @@ priv fn update_worker(mut w: World, wi: u64) {
 }
 
 /// The worker is done at node `t`: change the map and return what they bring home.
-priv fn finish_task(mut w: World, wi: u64, task: FieldTask, t: u32) -> Option<Ware> {
+priv fn finish_task(mut w: World, task: FieldTask, t: u32) -> Option<Ware> {
     let object = w.map.at(t)
     match task {
         .CutTree => {
@@ -245,11 +251,8 @@ priv fn finish_task(mut w: World, wi: u64, task: FieldTask, t: u32) -> Option<Wa
             }
             .None
         }
-        .Hunt => {
-            let .Some(prey) = w.workers[wi].prey else { return .None }
-            w.workers[wi].prey = .None
-            if w.animals.remove(prey) is .Some(_) { .Some(.Meat) } else { .None }
-        }
+        // A woodcutter may have felled the last neighbouring tree during the trip.
+        .GatherSoybeans => if w.wild_soybeans(t) { .Some(.Soybeans) } else { .None }
     }
 }
 
@@ -270,6 +273,18 @@ priv fn plantable(w: World, home: u32, n: u32) -> bool {
     true
 }
 
+/// A renewable patch on open grass at the forest edge. Picking beans leaves
+/// the trees and the ground intact. Workers reserve just the patch for the trip.
+pub fn World.wild_soybeans(w: World, n: u32) -> bool {
+    let m = w.map
+    if m.terrain[n] != .Grass || m.at(n) != .None || m.road[n].is_some() || w.ruins.blocks(n) { return false }
+    let near = m.neighbors(n)
+    for nb in near.items() {
+        if m.at(nb) is .Tree(age) && age >= TREE_MATURE { return true }
+    }
+    false
+}
+
 /// Whether there is something at `n` for a worker who takes things home.
 priv fn harvestable(w: World, task: FieldTask, n: u32) -> bool {
     match task {
@@ -283,7 +298,8 @@ priv fn harvestable(w: World, task: FieldTask, n: u32) -> bool {
             }
             false
         }
-        .PlantTree | .Hunt => false
+        .GatherSoybeans => w.wild_soybeans(n)
+        .PlantTree => false
     }
 }
 
@@ -311,28 +327,6 @@ priv fn find_target(mut w: World, task: FieldTask, home: u32, radius: u32) -> Op
     }
 }
 
-/// The nearest unhunted animal within `radius`; it stops where it is and waits for the hunter.
-priv fn find_prey(mut w: World, wi: u64, home: u32, radius: u32) -> Option<Trip> {
-    let best: Option<u64> = .None
-    let nearest = radius.saturating_add(1)
-    for i in 0..w.animals.len() {
-        let a = w.animals.vals[i]
-        if a.hunted || w.reserved[a.walker.stop_node()] { continue }
-        let d = w.map.dist(home, a.walker.stop_node())
-        if d < nearest {
-            best = .Some(i)
-            nearest = d
-        }
-    }
-    let .Some(i) = best else { return .None }
-    let target = w.animals.vals[i].walker.stop_node()
-    let path = walk_path(w, home, target)
-    w.animals.vals[i].hunted = true
-    clear_path(mut w.animals.vals[i].walker)
-    w.workers[wi].prey = .Some(w.animals.ids[i])
-    .Some(Trip { target, path })
-}
-
 priv fn walk_path(w: World, from: u32, to: u32) -> Vec<u32> {
     let search = bfs(w.map, [from], 64, .Some(to)) { n => n == to || walkable(w, n) }
     path_from(search.parent, from, to) ?? [to]
@@ -349,7 +343,7 @@ priv fn spawn_animal(mut w: World) {
         let id = w.next_animal
         w.next_animal += 1
         let timer = w.rng.range(100)
-        w.animals.insert(id, Animal { walker: Walker.new(n), hunted: false, timer })
+        w.animals.insert(id, Animal { walker: Walker.new(n), timer })
         return
     }
 }
@@ -360,7 +354,7 @@ priv fn update_animals(mut w: World) {
 }
 
 priv fn update_animal(mut a: Animal, map: Map, ruins: Ruins, mut rng: Rng) {
-    if !walker_tick(mut a.walker) || a.hunted { return }
+    if !walker_tick(mut a.walker) { return }
     if a.timer > 0 {
         a.timer -= 1
         return

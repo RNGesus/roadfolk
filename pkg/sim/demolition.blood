@@ -92,7 +92,6 @@ priv fn remove_building(mut w: World, id: u32) {
     if b.worker is .Some(i) {
         let k = w.workers[i]
         if k.target is .Some(n) { w.reserved[n] = false }
-        if k.prey is .Some(prey) && w.animals.find(prey) is .Some(a) { w.animals.vals[a].hunted = false }
         if k.carrying is .Some(ware) {
             salvage.gain(ware)
             w.produced.gain(ware)

@@ -273,7 +273,7 @@ test "walkers: they glide from node to node, and field workers stand beside thei
             }
         }
         for i in 0..w.workers.len() {
-            let .Some(pose) = work_pose(w, i.to_u32(), at, 0.5) else { continue }
+            let .Some(pose) = work_pose(w, i.to_u32(), at) else { continue }
             working += 1
             let .Some(target) = w.workers[i].target else { return assert false }
             assert pose.1.distance(at[target]) < 40.0 && work_frame(pose.0, i.to_u32(), 3.7) < 3

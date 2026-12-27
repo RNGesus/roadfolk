@@ -426,7 +426,12 @@ priv fn activity(w: sim.World, id: u32, b: sim.Building) -> (str, str) {
     if !b.staffed { return ("paused", if w.recruit_for(id).is_some() { "worker on the road" } else if b.kind.needs_tool() { "tools" } else { "worker" }) }
     let is_out = b.kind.job() is .Field { .. } && b.worker is .Some(n) && w.workers[n].state != .Inside
     if is_out || b.work_timer > 0 { return ("working", "") }
-    let why = if b.exhausted { "exhausted" } else if w.saturated(b.kind) { "stock target" } else if b.output.len() >= sim.OUTPUT_CAP { "output full" } else if !b.inputs_ready() { "inputs" } else { "" }
+    let why = if b.exhausted && b.kind != .WildSoybeanGatherer { "exhausted" }
+        else if w.saturated(b.kind) { "stock target" }
+        else if b.exhausted { "no free soybean patch in reach" }
+        else if b.output.len() >= sim.OUTPUT_CAP { "output full" }
+        else if !b.inputs_ready() { "inputs" }
+        else { "" }
     (if why.is_empty() { "idle" } else { "paused" }, why)
 }
 

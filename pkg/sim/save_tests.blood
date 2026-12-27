@@ -1,5 +1,5 @@
-/// Saves from format 1 (`fixtures/saves`) load here and play on to the same
-/// checksums; damaged ones are refused.
+/// Saves from format 1 (`fixtures/saves`) load here and play on to the recorded
+/// checksums. Damaged saves are refused.
 namespace sim
 
 priv const FIXTURES: str = "fixtures/saves"
@@ -33,6 +33,57 @@ priv fn check_fixture(name: str) needs { std.sys.Fs } fails { LoadError, std.sys
 }
 
 test "fixture: a slot with queues, digs and a portal cooldown" { provide { std.sys.Host } { check_fixture("dig-economy-0c73355.sav")? } }
+
+test "fixture: a hunt, live workshops and grain on the road become a working tofu chain" {
+    provide { std.sys.Host } {
+        check_fixture("food-chain-c047070.rfworld")?
+        let file = std.sys.Fs.read("$FIXTURES/food-chain-c047070.rfworld")?
+        let w = World.from_bytes(file)?
+        assert w.tick == 953 && w.buildings[1].kind == .SoybeanFarm && w.buildings[2].kind == .TofuPress
+        assert w.buildings[3].kind == .WildSoybeanGatherer && w.workers[0].kind == .WildSoybeanGatherer
+        // The hunter was pursuing deer #2 at node 285. Neither a reservation
+        // nor a free harvest should survive the cancelled hunt.
+        assert w.animals.has(2) && !w.reserved[285] && w.workers[0].target.is_none()
+        assert w.workers[0].state == .Inside && w.workers[0].walker.pos == w.buildings[3].node
+        assert w.stock_target.at(.Soybeans) == 19 && w.stock_target.at(.TofuBlock) == 31
+        assert w.buildings[2].stock.at(.Soybeans) == 2 && w.stored().at(.TofuBlock) == 5
+        assert w.buildings[1].stock.at(.Grain) == 3 && w.buildings[1].incoming.at(.Grain) == 1
+        assert w.buildings[1].work_timer == 164 && w.buildings[2].work_timer == 68
+        check_replay(w)?
+        for _ in 0..68 { w.tick() }
+        assert w.produced.at(.TofuBlock) == 6
+        for _ in 0..3000 { w.tick() }
+        // Of 20 grain, one had already been consumed. The remaining 19
+        // reach storage again, including the load delivered after migration.
+        assert w.stored().at(.Grain) == 19 && w.produced.at(.Grain) == 0
+        assert w.buildings[1].incoming.at(.Grain) == 0 && w.buildings[1].stock.at(.Grain) == 0
+        assert w.animals.has(2) && w.produced.at(.Soybeans) > 0 && w.produced.at(.TofuBlock) > 8
+        check_replay(w)?
+    }
+}
+
+test "saves: a hunter already carrying food finishes the trip as a gatherer" {
+    let w = World.new(7)
+    let .Some(id) = sim.scenario.auto_place(mut w, .WildSoybeanGatherer) else { fail NotFound {} }
+    let home = w.buildings[id].node
+    w.buildings[id].state = .Active
+    staff(mut w, id.to_u64())
+    // At the last step of the old trip, prey and target have both been cleared.
+    // The carrying slot still holds the old food ID, now a tofu block.
+    w.workers[0].state = .Returning
+    w.workers[0].carrying = .Some(WARES[9])
+    w.workers[0].walker = Walker.new(w.flags[w.buildings[id].flag].node)
+    set_path(mut w.workers[0].walker, [home])
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.workers[0].state == .Returning && loaded.workers[0].carrying == .Some(.TofuBlock)
+    for _ in 0..=STEP_TICKS {
+        loaded.tick()
+        if loaded.workers[0].state == .Inside { break }
+    }
+    assert loaded.buildings[id].output == [.TofuBlock] && loaded.produced.at(.TofuBlock) == 1
+    assert loaded.produced.at(.Soybeans) == 0 && loaded.workers[0].carrying.is_none()
+    check_replay(loaded)?
+}
 
 test "restoration: a Rust save finishes its second repair on the original road" {
     provide { std.sys.Host } {
@@ -146,7 +197,7 @@ test "saves: reject overflowing carrier, worker and recruit progress" {
         assert refusal(w.to_bytes()) == "the save is damaged (recruit)"
     }
     let w = World.new(7)
-    nearby_worker(mut w, .Hunter, stone_ring(w)?)?
+    nearby_worker(mut w, .WildSoybeanGatherer, stone_ring(w)?)?
     w.workers[0].walker.step = std.u32.MAX
     assert refusal(w.to_bytes()) == "the save is damaged (worker)"
 }

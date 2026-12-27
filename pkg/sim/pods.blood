@@ -10,7 +10,7 @@
 /// `tools/place.mjs --connect-to ... --split`) rank the `?agent` snapshot's lists, and build with the
 /// same world commands the game's input sends. `plan` tries hub pairs on a copy of the world with
 /// those functions, so the snapshot (`podPlan`), the tools that read it (`--pod N`) and the tests all
-/// follow one layout. Nothing here runs during play.
+/// follow one layout. The demo also uses `farm_room` when placing its food buildings.
 namespace sim.pods
 
 /// Farms keep this many steps from other Farms where they can (`--spread 4`).

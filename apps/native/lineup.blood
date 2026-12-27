@@ -82,8 +82,8 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts
                 if kind == .Mill && !debug { continue }
                 let key = bake.building_key(kind, .Castle)
                 st.bake_review(mut baker, key, debug)?
-                if kind == .PigFarm || kind == .DonkeyBreeder {
-                    let kinds: [pixfolk.AnimalKind; 2] = if kind == .PigFarm { [.Pig, .Piglet] } else { [.Donkey, .Foal] }
+                if kind == .DonkeyBreeder {
+                    let kinds: [pixfolk.AnimalKind; 2] = [.Donkey, .Foal]
                     for species in kinds {
                         for facing in 0..pixfolk.FACINGS {
                             for frame in 0..vox.WALK_FRAMES {
@@ -117,7 +117,7 @@ priv fn Review.draw_model(r: Review, mut batch: Batch, art: Art, key: bake.Model
             let .Some(foot) = m.facts.ground_point(pos) else { continue }
             let .Some(ahead) = m.facts.ground_point(pos.add(heading)) else { continue }
             let way = ahead.sub(foot)
-            let kind: pixfolk.AnimalKind = if key == .Building(.DonkeyBreeder) { if young { .Foal } else { .Donkey } } else if young { .Piglet } else { .Pig }
+            let kind: pixfolk.AnimalKind = if young { .Foal } else { .Donkey }
             let job = animal_job(kind, pixfolk.facing([way.x, way.y]), (phase.rem_euclid(4.0)).to_u64())
             if r.animals.lookup(job.slot()) is .Some(im) { batch.push_image(im, im.place_pixels(node.add(foot.scale(z)), z), scene.WHITE) }
         }

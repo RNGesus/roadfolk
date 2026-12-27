@@ -75,7 +75,7 @@ pub struct Building {
     pub work_timer: u32
     /// Production cycles finished (cycles through multiple outputs).
     pub cycles: u32
-    /// A mine that found nothing left to dig.
+    /// A mine has run dry, or a gatherer's most recent search found no free patch.
     pub exhausted: bool
     /// A dig site's ruin and tier. While under construction the site works on `tier`; once active,
     /// `tier` is finished. `None` for every other kind (and for a site whose ruin a loaded save no
@@ -173,8 +173,6 @@ pub struct Worker {
     pub timer: u32
     pub carrying: Option<Ware>
     pub target: Option<u32>
-    /// The animal a hunter is after.
-    pub prey: Option<u32>
 }
 
 /// A finished trade building's worker walking in from a warehouse along the roads (#39). The
@@ -185,10 +183,9 @@ pub struct Recruit {
     pub walker: Walker
 }
 
-/// Wild game. Wanders around until a hunter picks it, then stands still.
+/// Wild deer wandering over open ground.
 pub struct Animal {
     pub walker: Walker
-    pub hunted: bool
     pub timer: u32
 }
 
@@ -502,7 +499,7 @@ pub fn World.with_size(seed: u64, size: u32) -> World {
     let hq = place_building(mut world, .Headquarters, home)
     world.buildings[hq].state = .Active
     world.buildings[hq].staffed = true
-    world.buildings[hq].stock = Stock.of([(.Plank, 40), (.Stone, 30), (.Tools, 16), (.Fish, 4), (.Bread, 4), (.Meat, 2)])
+    world.buildings[hq].stock = Stock.of([(.Plank, 40), (.Stone, 30), (.Tools, 16), (.Fish, 4), (.Bread, 4), (.TofuBlock, 2)])
     world.hq = hq
     for _ in 0..MAX_ANIMALS * 3 / 4 { spawn_animal(mut world) }
     // After the first animals, which keeps the generator's draws of older versions.

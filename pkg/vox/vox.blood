@@ -34,19 +34,20 @@ pub enum Mat {
     Paper
     Coat
     Hide
+    Leaf
 }
 
 /// Every material, in palette order.
-pub const MATS: [Mat; 28] = [
+pub const MATS: [Mat; 29] = [
     .Plank, .Beam, .Stone, .Plaster, .Thatch, .Bark, .LogEnd,
     .Skin, .Hair, .Shirt, .Trousers, .Boots, .Iron, .Dark,
     .Banner, .Gold, .Dirt, .Water, .Grain, .Ore, .Pig,
-    .Copper, .Rock, .Canvas, .Lacquer, .Paper, .Coat, .Hide,
+    .Copper, .Rock, .Canvas, .Lacquer, .Paper, .Coat, .Hide, .Leaf,
 ]
 
 /// Shades of every material from dark to light (sRGB), in `MATS` order: palette index `i` is
 /// `SHADES[i - 1]`. `Mat.span` says which belong to a material.
-priv const SHADES: [[u8; 3]; 79] = [
+priv const SHADES: [[u8; 3]; 82] = [
     // Plank
     [120, 80, 46], [142, 96, 56], [162, 112, 66], [182, 130, 80],
     // Beam
@@ -103,6 +104,8 @@ priv const SHADES: [[u8; 3]; 79] = [
     [112, 66, 38], [138, 84, 48], [162, 102, 60], [184, 122, 76],
     // Hide
     [98, 92, 88], [120, 114, 108], [140, 134, 126], [160, 154, 146],
+    // Leaf
+    [60, 106, 44], [102, 150, 56], [154, 194, 80],
 ]
 
 /// Where a material's ramp starts in `SHADES`, and how many shades it has.
@@ -136,6 +139,7 @@ priv fn Mat.span(m: Mat) -> (u64, u64) {
         .Paper => (68, 3),
         .Coat => (71, 4),
         .Hide => (75, 4),
+        .Leaf => (79, 3),
     }
 }
 
@@ -170,6 +174,7 @@ priv fn shade_seed(m: Mat) -> u32 {
         .Paper => 41,
         .Coat => 43,
         .Hide => 44,
+        .Leaf => 45,
     }
 }
 

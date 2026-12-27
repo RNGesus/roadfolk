@@ -1,0 +1,92 @@
+namespace live3d
+
+// Stand-in for #174. Keep the small woodland cabin and set baskets by the door.
+priv const GATHERER_X0: f32 = -6.0
+priv const GATHERER_X1: f32 = 2.4
+priv const GATHERER_Y0: f32 = -5.4
+priv const GATHERER_Y1: f32 = 3.0
+priv const GATHERER_EAVE: f32 = 6.6
+
+pub fn soybean_gatherer() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x4E27)
+    let (deep, wide) = (GATHERER_X1 - GATHERER_X0, GATHERER_Y1 - GATHERER_Y0)
+    let front = Frame.new(math.Vec3.new(GATHERER_X1, GATHERER_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let side = Frame.new(math.Vec3.new(GATHERER_X1, GATHERER_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(GATHERER_X0, GATHERER_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(GATHERER_X0, GATHERER_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let (door_u, door_z) = (4.6f32, 0.7f32)
+    let door_hole = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.32), z: (0.0, door_z + DOOR_H + 0.42) }
+    let window_hole = Hole { u: (1.2, 3.0), z: (2.8, 4.6) }
+    let footing: f32 = 1.1
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (2.8, 4.6), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (2.8, 4.6), .Some(0.0))
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [
+        (front, wide, [window_hole, door_hole]),
+        (side, deep, []),
+        (back, wide, back_holes.clone()),
+        (rear, deep, rear_holes.clone()),
+    ]
+    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    for (f, len, holes) in walls {
+        boards(mut g, mut rng, f, len, (footing, GATHERER_EAVE - 0.5), holes, Mat.Plank)
+        // Corner posts and a wall plate.
+        for u in [-0.05f32, len - 0.55] {
+            f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.05), (u, u + 0.6), (footing, GATHERER_EAVE - 0.5), (-WALL, 0.22), BEVEL)
+        }
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (GATHERER_EAVE - 0.55, GATHERER_EAVE), (-WALL, 0.2), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    window(mut g, mut rng, front, window_hole.u.0, window_hole.z.0, window_hole.u.1 - window_hole.u.0, window_hole.z.1 - window_hole.z.0)
+    door(mut g, mut rng, front, door_u, door_z, DOOR_W, DOOR_H)
+    steps(mut g, mut rng, front, door_u - 0.6, door_u + DOOR_W + 0.6, 1, door_z, 0.9)
+    let roof = Gable {
+        centre: math.Vec2.new((GATHERER_X0 + GATHERER_X1) * 0.5, (GATHERER_Y0 + GATHERER_Y1) * 0.5),
+        ridge: math.Vec3.X,
+        half_len: deep * 0.5,
+        half_span: wide * 0.5,
+        eave: GATHERER_EAVE,
+        tile: Mat.Tile,
+    }
+    roof.build(mut g, mut rng)
+    // Plank gables, like the walls.
+    for f in [front, back] {
+        let rise = roof.rise()
+        let n = (wide / 0.95).round().to_u64()
+        let bw: f32 = wide / n.to_f32()
+        for i in 0..n {
+            let mid: f32 = (i.to_f32() + 0.5) * bw
+            let h: f32 = rise * (1.0 - ((mid - wide * 0.5).abs() / (wide * 0.5))) - 0.1
+            if h > 0.2 {
+                f.boxed(
+                    mut g,
+                    Mat.Plank,
+                    jitter(mut rng, 0.09),
+                    (i.to_f32() * bw + 0.04, (i + 1).to_f32() * bw - 0.04),
+                    (GATHERER_EAVE, GATHERER_EAVE + h),
+                    (-WALL, 0.05),
+                    0.06,
+                )
+            }
+        }
+    }
+    let ridge = roof.ridge_z()
+    let smoke = chimney(mut g, mut rng, math.Vec2.new(GATHERER_X0 + 2.0, GATHERER_Y1 - 1.4), ridge - 2.4, ridge + 1.5, 2.0, Mat.Limestone)
+    for at in [math.Vec3.new(4.0, -2.6, 0.0), math.Vec3.new(0.7, 4.6, 0.0)] {
+        harvest_basket(mut g, at, 1.15, 1.45)
+        ball(mut g, Mat.Leaf, 1.2, at.add(math.Vec3.Z.scale(1.38)), 0.98, 0.52)
+    }
+    let flame = lantern(mut g, front.at(-0.2, 5.6, 0.2), math.Vec3.X)
+    pine(mut g, mut rng, math.Vec3.new(GATHERER_X0 + 1.0, GATHERER_Y1 + 2.05, 0.0), 12.4, 1.7)
+    stone(mut g, mut rng, Mat.Rock, math.Vec3.new(GATHERER_X1 + 2.6, GATHERER_Y0 + 0.6, 0.0), math.Vec3.new(1.3, 1.1, 0.75), 0.3)
+    bush(mut g, mut rng, math.Vec3.new(GATHERER_X1 + 2.5, GATHERER_Y1 + 2.0, 0.0), 1.6)
+    bush(mut g, mut rng, math.Vec3.new(GATHERER_X0 + 1.4, GATHERER_Y0 + 0.1, 0.0), 1.3)
+    Model {
+        geo: g,
+        emitters: [(Emit.Smoke, smoke), (Emit.Glow, flame)],
+        spin: .None,
+        lamp: .Some((flame.add(math.Vec3.new(0.8, 0.0, 0.0)), 0.8)),
+    }
+}

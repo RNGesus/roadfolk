@@ -1,5 +1,4 @@
-/// Exact parity with the Rust simulation, which wrote `fixtures/sim_checkpoints.txt`: the state's
-/// checksum, its counts and the bytes it saves as, at every tick listed there.
+/// Check the exact simulation state, counts and saved bytes at each recorded tick.
 namespace sim
 
 priv const CHECKPOINTS: str = "fixtures/sim_checkpoints.txt"

@@ -137,7 +137,7 @@ pub const DEMOS: [(sim.scenario.Scenario, str, str); 5] = [
     (.Disconnected, "Disconnected site", "Starter village + unlinked Bakery (lay 1 road)"),
     (.LongRoad, "Long unsplit road", "Distant cluster over one 10+ step spine road"),
     (.Shortage, "Stock shortage", "Connected sites run HQ out of stone (no Quarry)"),
-    (.Economy, "Balanced economy", "Healthy 15-building baseline with split roads"),
+    (.Economy, "Balanced economy", "Fish, bread, tofu and tools on split roads"),
 ]
 
 priv fn demos_layout(mut l: Layout, screen: Screen) {

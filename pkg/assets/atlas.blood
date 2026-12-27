@@ -101,7 +101,7 @@ pub fn Trade.of(kind: sim.BuildingKind) -> Trade {
         .Farm => .Farm
         .Woodcutter => .Woodcutter
         .Forester => .Forester
-        .Hunter => .Hunter
+        .WildSoybeanGatherer => .Farm
         .Fisher => .Fisher
         .Quarry => .Quarry
         _ => .Carrier
@@ -127,7 +127,7 @@ pub fn Pose.of(task: sim.FieldTask, ripe: bool) -> Pose {
         .Quarry => .Pick
         .PlantTree => .Dig
         .Fish => .Fish
-        .Hunt => .Shoot
+        .GatherSoybeans => .Sow
         .Farm => if ripe { .Reap } else { .Sow }
     }
 }
@@ -203,7 +203,7 @@ pub fn worker_shirt(kind: sim.BuildingKind) -> (u8, u8, u8) {
         .Woodcutter => shirt(190.0, 60.0, 50.0)
         .Forester => shirt(60.0, 140.0, 70.0)
         .Fisher => shirt(50.0, 120.0, 150.0)
-        .Hunter => shirt(110.0, 90.0, 50.0)
+        .WildSoybeanGatherer => shirt(126.0, 158.0, 66.0)
         .Farm => shirt(215.0, 185.0, 90.0)
         _ => shirt(90.0, 110.0, 150.0)
     }

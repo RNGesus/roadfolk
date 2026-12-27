@@ -172,7 +172,7 @@ state stockTargets.Fish --wait 'state.stockTargets.Fish === 17'    # 17
 
 ## Worked example: build a Bakery and connect it
 
-`?seed=7&agent` goes straight to a fresh map with HQ only, not the menu or demo. **Pause with Space while thinking**: tools and snapshots keep working. `B` toggles the palette; pick a building by left-clicking its icon (no building hotkey). The Food rows start with Fisher, Hunter, Well, Farm, Mill, then Bakery. At 1280×720 with default display scale, use `(221,229)` for Well, `(304,229)` for Farm, `(386,229)` for Mill and `(56,309)` for Bakery. The palette shrinks with the window, so set the viewport before opening or check the layout once. Always confirm `tool`.
+`?seed=7&agent` goes straight to a fresh map with HQ only, not the menu or demo. **Pause with Space while thinking**: tools and snapshots keep working. `B` toggles the palette; pick a building by left-clicking its icon (no building hotkey). The Food rows start with Fisher, Soy gatherer, Well, Farm, Mill, then Bakery, Soybean farm, Tofu press and Brewery. The gatherer appears as `WildSoybeanGatherer` in the game state. At 1280×720 with default display scale, use `(221,229)` for Well, `(304,229)` for Farm, `(386,229)` for Mill and `(56,309)` for Bakery. The palette shrinks with the window, so set the viewport before opening or check the layout once. Always confirm `tool`.
 
 ```sh
 ab set viewport 1280 720

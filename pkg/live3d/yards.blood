@@ -45,9 +45,6 @@ pub enum Cluster {
     SawmillPlanks
     SawmillLogs
     SawmillBladeStand
-    HunterGameRack
-    HunterDressingTable
-    HunterPacking
     WellTrough
     WellPails
     WellBarrels
@@ -56,7 +53,7 @@ pub enum Cluster {
     FarmGrain
 }
 
-pub const CLUSTERS: [Cluster; 30] = [
+pub const CLUSTERS: [Cluster; 27] = [
     Cluster.WoodcutterFirewoodRack,
     Cluster.WoodcutterSawhorse,
     Cluster.WoodcutterStumps,
@@ -78,9 +75,6 @@ pub const CLUSTERS: [Cluster; 30] = [
     Cluster.SawmillPlanks,
     Cluster.SawmillLogs,
     Cluster.SawmillBladeStand,
-    Cluster.HunterGameRack,
-    Cluster.HunterDressingTable,
-    Cluster.HunterPacking,
     Cluster.WellTrough,
     Cluster.WellPails,
     Cluster.WellBarrels,
@@ -114,9 +108,6 @@ pub fn Cluster.radius(this: Cluster) -> f32 {
         Cluster.SawmillPlanks => 4.05
         Cluster.SawmillLogs => 3.70
         Cluster.SawmillBladeStand => 2.55
-        Cluster.HunterGameRack => 3.55
-        Cluster.HunterDressingTable => 2.85
-        Cluster.HunterPacking => 2.40
         Cluster.WellTrough => 3.45
         Cluster.WellPails => 2.85
         Cluster.WellBarrels => 2.65
@@ -150,9 +141,6 @@ pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
         Cluster.SawmillPlanks => (Wear.Earth, 4.80, 0.80)
         Cluster.SawmillLogs => (Wear.Earth, 4.45, 0.82)
         Cluster.SawmillBladeStand => (Wear.Earth, 3.30, 0.74)
-        Cluster.HunterGameRack => (Wear.Earth, 4.30, 0.82)
-        Cluster.HunterDressingTable => (Wear.Earth, 3.60, 0.74)
-        Cluster.HunterPacking => (Wear.Earth, 3.15, 0.68)
         Cluster.WellTrough => (Wear.Earth, 4.20, 0.78)
         Cluster.WellPails => (Wear.Earth, 3.60, 0.78)
         Cluster.WellBarrels => (Wear.Earth, 3.40, 0.71)
@@ -186,9 +174,6 @@ pub fn Cluster.build(this: Cluster) -> Geo {
         Cluster.SawmillPlanks => sawmill_planks()
         Cluster.SawmillLogs => sawmill_logs()
         Cluster.SawmillBladeStand => sawmill_blade_stand()
-        Cluster.HunterGameRack => hunter_game_rack()
-        Cluster.HunterDressingTable => hunter_dressing_table()
-        Cluster.HunterPacking => hunter_packing()
         Cluster.WellTrough => well_trough()
         Cluster.WellPails => well_pails()
         Cluster.WellBarrels => well_barrels()
@@ -767,173 +752,6 @@ priv fn sawmill_blade_stand() -> Geo {
     g
 }
 
-// ------------------------------------------------------------------ Hunter
-/// A shank cut lengthwise. The rind runs round the full pear-shaped cut on both faces.
-priv fn haunch(mut g: Geo, top: math.Vec3, lean: f32, shade: f32) {
-    let turn = math.Quat.from_rotation_z(lean).mul(math.Quat.from_rotation_y(lean * 0.56))
-    rod(mut g, Mat.Bone, Mat.Bone, 1.0, top, haunch_at(0.0, 0.0, -0.61, top, turn), 0.115, 7)
-    for x in [-0.125f32, 0.125] {
-        ball(mut g, Mat.Bone, 1.0, haunch_at(x, 0.0, -0.05, top, turn), 0.15, 1.1)
-    }
-    lathe(mut g, Mat.Bark, 0.84, top, math.Vec3.Z.neg(), [(0.145, 0.15), (0.17, 0.23), (0.145, 0.29)], 8)
-    let outline: [(f32, f32); 15] = [
-        (-0.17, 1.13),
-        (-0.29, 0.99),
-        (-0.39, 0.63),
-        (-0.64, 0.06),
-        (-0.68, -0.25),
-        (-0.59, -0.51),
-        (-0.38, -0.68),
-        (-0.05, -0.73),
-        (0.29, -0.68),
-        (0.53, -0.52),
-        (0.63, -0.28),
-        (0.62, 0.04),
-        (0.41, 0.48),
-        (0.26, 0.95),
-        (0.18, 1.13),
-    ]
-    let c = haunch_at(0.0, 0.0, -1.54, top, turn)
-    for sign in [-1.0f32, 1.0] {
-        let n = turn.mul_vec3(math.Vec3.Y).scale(sign)
-        let face = c.add(n.scale(0.32))
-        for i in 0..outline.len() {
-            let (p, q) = if sign < 0.0 {
-                (haunch_point(i, turn, outline), haunch_point(i + 1, turn, outline))
-            } else {
-                (haunch_point(i + 1, turn, outline), haunch_point(i, turn, outline))
-            }
-            let out = unit3(q.sub(p).cross(n))
-            let flank: [math.Vec3; 4] = [c.add(p), c.add(q), face.add(q.scale(0.91)), face.add(p.scale(0.91))]
-            g.face(Mat.Meat, shade * 0.82, unit3(out.add(n.scale(0.22))), flank, [math.Vec2.ZERO; 4])
-            let rim: [math.Vec3; 4] = [face.add(p.scale(0.75)), face.add(p.scale(0.91)), face.add(q.scale(0.91)), face.add(q.scale(0.75))]
-            g.face(Mat.Bone, 1.15, n, rim, [math.Vec2.ZERO; 4])
-            g.face(Mat.Meat, shade, n, [face, face.add(p.scale(0.75)), face.add(q.scale(0.75))], [math.Vec2.ZERO; 3])
-        }
-        // Tapered seams of fat separating the muscles, with no central ring.
-        for (x, z, dx, dz, w) in [
-            (-0.35f32, -0.31f32, 0.23f32, 0.32f32, 0.072f32),
-            (-0.15, -0.03, 0.13, 0.41, 0.045),
-            (-0.13, 0.01, 0.25, -0.13, 0.064),
-            (0.11, -0.10, 0.14, -0.28, 0.06),
-            (-0.06, -0.42, 0.10, 0.10, 0.058),
-            (0.20, 0.10, 0.08, -0.12, 0.04),
-        ] {
-            let a = face.add(n.scale(0.012)).add(turn.mul_vec3(math.Vec3.new(x, 0.0, z)))
-            let d = turn.mul_vec3(math.Vec3.new(dx, 0.0, dz))
-            let side = unit3(d.cross(n)).scale(w)
-            g.face(Mat.Pig, 1.23, n, [a, a.add(d.scale(0.46)).add(side), a.add(d), a.add(d.scale(0.52)).sub(side)], [math.Vec2.ZERO; 4])
-        }
-    }
-}
-
-priv fn hunter_game_rack() -> Geo {
-    let g = Geo.new()
-    let rng = Rng.new(0x00B0_7001)
-    for x in [-2.42f32, 2.42] {
-        block(mut g, Mat.Oak, 0.92, math.Vec3.new(x - 0.21, -1.32, 0.25), math.Vec3.new(x + 0.21, 1.32, 0.70), 0.06)
-        for y in [-1.2f32, 1.2] {
-            strut(mut g, Mat.Oak, math.Vec3.new(x, y, -0.22), math.Vec3.new(x, -y * 0.15, 5.85), math.Vec3.X.scale(1.6), 0.54)
-        }
-    }
-    log(mut g, mut rng, math.Vec3.new(-2.95, 0.0, 5.3), math.Vec3.new(2.95, 0.0, 5.3), 0.28)
-    for (x, z, lean, shade) in [(-1.5f32, 4.25f32, -0.13f32, 1.04f32), (0.0, 4.09, 0.07, 0.95), (1.5, 4.31, 0.20, 1.09)] {
-        let top = math.Vec3.new(x, 0.0, z)
-        for y in [-0.27f32, 0.27f32] {
-            rope(mut g, Mat.Wicker, math.Vec3.new(x, y, 5.36), top.sub(math.Vec3.Z.scale(0.23)), 0.075)
-        }
-        lathe(mut g, Mat.Wicker, 0.94, math.Vec3.new(x, 0.0, 5.3), math.Vec3.X, [(0.28, -0.10), (0.35, 0.0), (0.28, 0.10)], 10)
-        haunch(mut g, top, lean, shade)
-    }
-    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.4, -1.15), math.Vec2.new(2.45, 1.22)])
-    g
-}
-
-/// An uneven slice, cut on the bias so the marbling shows from the path.
-/// The thicker edge is at the back. Smaller offcuts fill the basket.
-priv fn steak(mut g: Geo, base: math.Vec3, size: math.Vec3, yaw: f32) {
-    let turn = math.Quat.from_rotation_z(yaw)
-    let n = turn.mul_vec3(unit3(math.Vec3.new(0.0, -0.41 * size.z, size.y)))
-    let outline: [(f32, f32); 13] = [
-        (-0.96, -0.38),
-        (-0.74, -0.80),
-        (-0.25, -0.98),
-        (0.12, -0.85),
-        (0.61, -0.79),
-        (0.95, -0.46),
-        (0.98, 0.04),
-        (0.73, 0.36),
-        (0.56, 0.77),
-        (0.07, 0.98),
-        (-0.47, 0.87),
-        (-0.86, 0.54),
-        (-1.0, 0.13),
-    ]
-    g.next_part()
-    for i in 0..outline.len() {
-        let (a, b) = (steak_edge(i, base, size, turn, outline), steak_edge((i + 1) % outline.len(), base, size, turn, outline))
-        let out = unit3(b[1].sub(a[1]).cross(math.Vec3.Z))
-        for (k, mat, shade, normal) in [
-            (0u64, Mat.Meat, 0.83f32, out.sub(math.Vec3.Z.scale(0.5f32))),
-            (1, Mat.Meat, 1.04, out),
-            (2, Mat.Bone, 0.96, out.add(n)),
-            (3, Mat.Bone, 1.0, n),
-        ] {
-            g.face(mat, shade, unit3(normal), [a[k], b[k], b[k + 1], a[k + 1]], [math.Vec2.ZERO; 4])
-        }
-        g.face(Mat.Meat, 1.08, n, [steak_cut(0.0, 0.0, base, size, turn), a[4], b[4]], [math.Vec2.ZERO; 3])
-    }
-    for (x, y, u, v) in [(-0.49f32, -0.46f32, 0.05f32, 0.12f32), (0.01, 0.05, -0.19, 0.65), (0.0, 0.1, 0.58, -0.30)] {
-        let mid = steak_vein((x + u) * 0.5, (y + v) * 0.5, base, size, turn, n)
-        let side = steak_vein(u, v, base, size, turn, n).sub(steak_vein(x, y, base, size, turn, n)).cross(n).scale(0.14)
-        g.face(Mat.Pig, 1.27, n, [steak_vein(x, y, base, size, turn, n), mid.add(side), steak_vein(u, v, base, size, turn, n), mid.sub(side)], [math.Vec2.ZERO; 4])
-    }
-}
-
-priv fn hunter_dressing_table() -> Geo {
-    let g = Geo.new()
-    let rng = Rng.new(0x00B0_7002)
-    bench(mut g, mut rng, math.Vec3.new(0.0, 0.0, -0.2), math.Vec3.X, 4.92, 2.12, 2.08)
-    for y in [-0.86f32, 0.86] {
-        block(mut g, Mat.Oak, 0.9, math.Vec3.new(-2.12, y - 0.16, 1.06), math.Vec3.new(2.12, y + 0.16, 1.51), 0.05)
-    }
-    steak(mut g, math.Vec3.new(-1.51, -0.08, 1.88), math.Vec3.new(0.76, 0.73, 0.44), -0.23)
-    steak(mut g, math.Vec3.new(-0.18, 0.08, 1.88), math.Vec3.new(0.51, 0.65, 0.38), 0.31)
-    let basket = math.Vec3.new(1.28, 0.0, 1.88)
-    harvest_basket(mut g, basket, 0.85, 0.95)
-    for (x, y, z, yaw, width) in [
-        (-0.34f32, -0.22f32, 0.86f32, 0.4f32, 0.34f32),
-        (0.25, -0.30, 0.89, -0.85, 0.29),
-        (-0.29, 0.30, 0.88, 1.1, 0.31),
-        (0.25, 0.28, 0.90, -1.2, 0.33),
-        (-0.19, 0.01, 1.06, -0.52, 0.22),
-        (0.25, 0.04, 1.08, 0.92, 0.18),
-    ] {
-        steak(mut g, basket.add(math.Vec3.new(x, y, z)), math.Vec3.new(width, 0.29, 0.21), yaw)
-    }
-    for i in 0..10 {
-        rope(
-            mut g,
-            Mat.Oak,
-            hunter_dressing_table_handle(i.to_f32() * std.f32.PI / 10.0, basket),
-            hunter_dressing_table_handle((i + 1).to_f32() * std.f32.PI / 10.0, basket),
-            0.072,
-        )
-    }
-    tuft_ring(mut g, mut rng, [math.Vec2.new(-1.52, 0.95), math.Vec2.new(1.42, -1.12)])
-    g
-}
-
-priv fn hunter_packing() -> Geo {
-    let g = Geo.new()
-    let rng = Rng.new(0x00B0_7003)
-    crate_box(mut g, mut rng, math.Vec3.new(-0.76, 0.2, -0.11), math.Vec3.X, 1.96)
-    rope_coil(mut g, math.Vec3.new(-0.76, 0.2, 1.85), 0.69)
-    creel_basket(mut g, mut rng, math.Vec3.new(1.28, -0.22, -0.12), 0.93, 1.65)
-    tuft_ring(mut g, mut rng, [math.Vec2.new(0.35, 1.25)])
-    g
-}
-
 // ------------------------------------------------------------------ Well
 priv fn pail(mut g: Geo, mut rng: Rng, at: math.Vec3) {
     // A flared stave wall with two narrow bands and a recessed water surface.
@@ -1175,33 +993,6 @@ priv fn sawmill_blade_stand_at(entry: (f32, f32), pitch: f32, i: u64) -> math.Ve
     let a: f32 = (i.to_f32() + t) * pitch
     math.Vec3.new(a.cos(), 0.0, a.sin()).scale((0.86 * r))
 }
-
-priv fn haunch_at(x: f32, y: f32, z: f32, top: math.Vec3, turn: math.Quat) -> math.Vec3 { top.add(turn.mul_vec3(math.Vec3.new(x, y, z))) }
-
-priv fn haunch_point(i: u64, turn: math.Quat, outline: [(f32, f32); 15]) -> math.Vec3 {
-    let (x, z) = outline[i % outline.len()]
-    turn.mul_vec3(math.Vec3.new(x, 0.0, z))
-}
-
-priv fn steak_at(x: f32, y: f32, z: f32, base: math.Vec3, size: math.Vec3, turn: math.Quat) -> math.Vec3 { base.add(turn.mul_vec3(math.Vec3.new(x, y, z).mul(size))) }
-
-priv fn steak_cut(x: f32, y: f32, base: math.Vec3, size: math.Vec3, turn: math.Quat) -> math.Vec3 { steak_at(x, y, 1.0 + 0.41 * y, base, size, turn) }
-
-priv fn steak_edge(j: u64, base: math.Vec3, size: math.Vec3, turn: math.Quat, outline: [(f32, f32); 13]) -> [math.Vec3; 5] {
-    let (x, y) = outline[j]
-    let inset: f32 = if j < 4 { 0.75 } else { 0.82 }
-    [
-        steak_at(x * 0.87, y * 0.87, 0.0, base, size, turn),
-        steak_at(x, y, 0.22, base, size, turn),
-        steak_at(x, y, 0.84 + y * 0.41, base, size, turn),
-        steak_cut(x * 0.93, y * 0.93, base, size, turn),
-        steak_cut(x * inset, y * inset, base, size, turn),
-    ]
-}
-
-priv fn steak_vein(x: f32, y: f32, base: math.Vec3, size: math.Vec3, turn: math.Quat, n: math.Vec3) -> math.Vec3 { steak_cut(x, y, base, size, turn).add(n.scale(0.008)) }
-
-priv fn hunter_dressing_table_handle(a: f32, basket: math.Vec3) -> math.Vec3 { basket.add(math.Vec3.new(0.82 * a.cos(), 0.17 * a.sin(), 0.91 + 0.72 * a.sin())) }
 
 priv fn pail_bail(angle: f32, at: math.Vec3) -> math.Vec3 { at.add(math.Vec3.new(0.52 * angle.cos(), 0.0, 0.74 + 0.66 * angle.sin())) }
 

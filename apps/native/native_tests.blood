@@ -188,10 +188,10 @@ priv fn spot(g: Game, far: u32, ok: u32 -> bool) -> u32 {
     best
 }
 
-test "report: an hour of the economy ends where the Rust game's does" {
+test "report: an hour of the economy matches the simulation checkpoint" {
     let out = ""
     contracts.write_report(args_of("--headless --seed 7 --map-size 64 --minutes 60"), { => 0 }, { s => out.push(s) })
-    assert out.trim().ends_with("checksum d9fccb9fa6af7c22")
+    assert out.trim().ends_with("checksum f9e80f890bdb3f51")
 }
 
 test "time: frames of a sixtieth add up to twenty ticks a second" {
@@ -1275,9 +1275,52 @@ test "layout: the palette offers every building and stays between the bars" {
     for i in 0..p.count {
         let m = p.tiles[i].rect.center()
         assert is_over_hud(g, m) && hud_hit(g, m, false) == .Some(.Tool(.Build(p.tiles[i].kind)))
-        assert text_width(p.tiles[i].kind.name(), p.s) <= p.tiles[i].rect.w
+        assert text_width(palette_name(p.tiles[i].kind), p.s) <= p.tiles[i].rect.w
         assert kind_info(p.tiles[i].kind).len() >= 2
     }
+}
+
+test "tofu: build hints identify wild patches, the press recipe and miners' food" {
+    let g = game_of("--seed 7")
+    let patch = for n in 0..g.world.map.len() { if g.world.wild_soybeans(n) { break n } } else { fail NotFound {} }
+    assert describe(g, patch)[0] == "Wild soybeans"
+    g.tool = .Build(.WildSoybeanGatherer)
+    assert help_text(g).contains("green dots")
+    let f = Frame.new()
+    f.prepare(mut g, blank_art(g.world), Life {})
+    assert f.under.vertices.any({ v => (v.r, v.g, v.b) == (SOY_PATCH.r, SOY_PATCH.g, SOY_PATCH.b) })
+    assert kind_info(.WildSoybeanGatherer).any({ line => line.contains("within 7 steps") })
+    assert kind_info(.TofuPress).any({ line => line == "Uses 1 basket of soybeans + 1 water per tofu block" })
+    assert kind_info(.CoalMine).any({ line => line.contains("fish, tofu or bread") })
+    assert sim.Ware.Soybeans.name() == "Soybeans" && sim.Ware.TofuBlock.name() == "Tofu blocks"
+}
+
+test "tofu: shipped ware cells match the sprites on the map and on foot" {
+    provide { std.sys.Host } {
+        let atlas = assets.load_image(std.path.join(assets.find_assets_root()?, assets.WARES_FILE))?
+        for w in sim.WARES {
+            let sprite = pixfolk.ware(w)
+            let cell = assets.ware(w)
+            assert sprite.width == atlas.width && sprite.height.to_f32() == cell.h
+            assert sprite.anchor_x == cell.anchor_x && sprite.anchor_y == cell.anchor_y
+            let start = w.idx() * sprite.rgba.len()
+            assert atlas.rgba.view_of()[start..start + sprite.rgba.len()] == sprite.rgba.view_of()
+        }
+    }
+}
+
+test "tofu: the inspector distinguishes a missing patch from a stock limit" {
+    let g = game_of("--demo --seed 7 --warmup 3600")
+    let i = for k in 0..g.world.workers.len() {
+        if g.world.workers[k].kind == .WildSoybeanGatherer { break k }
+    } else { fail NotFound {} }
+    let b = g.world.workers[i].building
+    g.world.workers[i].state = .Inside
+    g.world.buildings[b].exhausted = true
+    g.world.stock_target.put(.Soybeans, sim.KEEP_ALL)
+    assert activity(g, b) == "No free soybean patch in reach" && is_warning(activity(g, b))
+    g.world.stock_target.put(.Soybeans, 0)
+    assert activity(g, b) == "Paused: enough in store"
 }
 
 test "words: every node of a lively map can be described" {
@@ -1417,7 +1460,7 @@ test "pictures: models and figures only, from a folder without a single painting
         // The reference tick needs 100 updates, but only the last needs drawing.
         for _ in 0..99 { app.update(CAPTURE_STEP, false) }
         st.play(mut app, CAPTURE_STEP, .Offline)?
-        assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "0096a7961617d991"
+        assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "bc135b2ed53795ad"
         let plain = picture_of_next(mut st, mut app)?
         let map = shades(plain, 1600, 44, 970)
         assert map.green > 300_000 && map.blue > 30_000 && map.orange > 30_000 && map.black < 100

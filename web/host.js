@@ -15,10 +15,11 @@ export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "a
 // Which painting in assets/buildings/sprites/illustrated/ a building has, by its name for ?kinds.
 // test_abi.mjs holds this against pkg/assets/sprites.blood.
 export const painted = new Map([
-  ...(`armory bakery brewery coal_mine donkey_breeder farm fisher forester gold_mine granite_mine hunter
-    iron_mine iron_smelter mill mint pig_farm quarry sawmill slaughterhouse storehouse well woodcutter`)
+  ...(`armory bakery brewery coal_mine donkey_breeder farm fisher forester gold_mine granite_mine
+    iron_mine iron_smelter mill mint quarry sawmill storehouse well woodcutter`)
     .split(/\s+/).map(file => [file.replaceAll("_", ""), file]),
   ["headquarters", "castle"], ["toolmaker", "metalworks"], ["worksoffice", "storehouse"],
+  ["wildsoybeangatherer", "forester"], ["soybeanfarm", "farm"], ["tofupress", "brewery"],
 ]);
 const NATURE = ["oak", "pine", "stones", "wheat"];
 
