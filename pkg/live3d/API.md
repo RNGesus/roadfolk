@@ -10,6 +10,7 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 - The live mill draws `mill().geo` as a fixed tower. Draw `rotor()` and `sailcloth()` separately with the same `rotor_transform(angle)` in radians. It rotates about +X and translates to `HUB`. Wood has painted RGB and zero normals. Cloth carries two-sided normals with `WALK_THIN` and UVs for `assets/buildings/mill3d/linen.png`. Texture loading stays in the renderer. `FRONT_TREAD` anchors the path and `WALL_ENVELOPE` describes the two storeys.
 - A `Model` owns `geo`, `poses`, `emitters`, `lamp`, `pens`, `spin`, `fine` and `silhouette_shadow`. `footprint` and `anchor` make the Rust site size and model origin explicit. `footprint_half` gives model units, `top` gives projected pixels. Pose selection uses `bakery_phase(flour)` and `well_phase(remaining)`.
 - `Geo.vertices` contains `scene.SceneLitVertex` in Z-up model space. `Geo.indices` is a triangle list of `u32`. On model vertices, `a` is `(part % 255) + 1` and `nw` is `mat.grain().code()`. Preserve both through batching. The shader reserves codes 9 through 11. `light_courses`, `light_bevels`, `light_faces` and `light_blocks` contain vertex offsets into this mesh.
+- [Bloodshot geometry](../bloodshot/README.md) feeds indexed Y-up meshes into `Geo.bloodshot_mesh`. Each call adds one material and one ink part in model coordinates.
 - Pass `mut g` and `mut rng` to drawing functions. `g.one_part` groups primitives for ink. `g.roof_top` excludes ornaments from `roof_max_z`. The `Spin.vertices` pair is half-open. `Geo.turned` copies the mesh for a spin frame. `Geo.transform` applies a Z rotation then a translation. `Geo.merge` appends geometry and rebases lighting and indices.
 - Rust `kit::stone` is `stone`. Rust `stonework::stone` is `dressed_stone`. The wall tuple is `(Frame, f32, Vec<Hole>)`. `outcrop` takes beds with three coordinate pairs and a vector of dressings. Frame, Gable, Boulder and Arch operations use method syntax.
 - `pennant_map` and `pennant_walk` return direct-draw geometry with opacity in `a`. Pass game time in seconds. Both views use code 10 on the cloth. The map draws the cloth first and the walk draws the post first.
@@ -45,6 +46,7 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 ```blood
 pub enum Emit
 pub struct Geo
+pub fn Geo.bloodshot_mesh(mut g: Geo, mat: Mat, shade: f32, origin: math.Vec3, mesh: bloodshot.Mesh3D)
 pub fn Geo.bounds(g: Geo) -> (math.Vec3, math.Vec3)
 pub fn Geo.face(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, points: [math.Vec3], uv: [math.Vec2])
 pub fn Geo.finer<T>(mut g: Geo, pivot: math.Vec3, scale: f32, draw: (mut Geo) -> T) -> T

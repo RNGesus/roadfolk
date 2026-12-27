@@ -1256,3 +1256,22 @@ test "restoration: the rising crown moves its picking surface while the air belo
     s.obstacles.buildings.push(BuildingBox { node: front, origin: high.eye.add(math.Vec3.Y.scale(20.0)), half: 3.0, height: 8.0 })
     assert s.pick_stone(w.map, high, mouse, 0.0) == .Some(front)
 }
+
+test "Bloodshot shared vertices survive walk lighting and form a complete ink shell" {
+    let cage = bloodshot.QuadMesh.box(bloodshot.v3(4.0, 6.0, 2.0))
+    let g = live3d.Geo.new()
+    g.bloodshot_mesh(.Limestone, 1.0, math.Vec3.Z.scale(3.0), cage.subdivide(2).to_mesh(180.0))
+    let mesh = bake_building(g)
+    valid(mesh)
+    assert mesh.vertices.len() == 98 && mesh.indices == g.indices
+    for i in 0..mesh.vertices.len() {
+        let v = mesh.vertices[i]
+        assert live3d.position(v) == live3d.position(g.vertices[i])
+        assert (v.nw.to_u32() & 31) == g.vertices[i].nw.to_u32()
+        assert v.a >= 100
+    }
+    let shell = hull(g, 1.0, 0.6, { _ => true })
+    valid(shell)
+    assert shell.indices.len() == g.indices.len()
+    for v in shell.vertices { assert v.nw == INK && live3d.normal(v).length() > 0.99 }
+}

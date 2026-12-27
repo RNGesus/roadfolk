@@ -70,7 +70,7 @@ pub struct WallMark {
     pub what: str
 }
 
-/// Model-space triangles. Each face has its own vertices and grain coordinates.
+/// Model-space triangles. A smooth part can share vertices with matching normals and grain coordinates.
 pub struct Geo {
     pub vertices: Vec<scene.SceneLitVertex> = []
     pub indices: Vec<u32> = []
@@ -172,23 +172,30 @@ pub fn Geo.smooth(mut g: Geo, mat: Mat, shade: f32, normals: [math.Vec3], points
     polygon(mut g, mat, shade, normals, points, uv)
 }
 
+priv fn vertex_paint(g: Geo, mat: Mat, shade: f32) -> scene.SceneLitVertex {
+    let rgb = mat.rgb()
+    scene.SceneLitVertex {
+        x: 0.0, y: 0.0,
+        r: channel(rgb.0, shade), g: channel(rgb.1, shade), b: channel(rgb.2, shade),
+        a: (g.part % 255 + 1).to_u8(), nw: mat.grain().code(),
+    }
+}
+
+@inline
+priv fn lit_point(mut g: Geo, paint: scene.SceneLitVertex, p: math.Vec3, normal: math.Vec3, uv: math.Vec2) {
+    let n = unit3(normal)
+    if g.roof_top_depth == 0 { g.roof_height = std.f32.max(g.roof_height, p.z) }
+    g.vertices.push(scene.SceneLitVertex {
+        x: p.x, y: p.y, z: p.z, u: uv.x, v: uv.y, nx: n.x, ny: n.y, nz: n.z, ..paint
+    })
+}
+
 priv fn polygon(mut g: Geo, mat: Mat, shade: f32, normals: [math.Vec3], points: [math.Vec3], uv: [math.Vec2]) {
     assert points.len() == uv.len() && points.len() >= 3
-    let rgb = mat.rgb()
-    let r = channel(rgb.0, shade)
-    let green = channel(rgb.1, shade)
-    let b = channel(rgb.2, shade)
-    let a = (g.part % 255 + 1).to_u8()
-    let nw = mat.grain().code()
+    let paint = vertex_paint(g, mat, shade)
     let base = g.vertices.len().to_u32()
     for i in 0..points.len() {
-        let p = points[i]
-        let n = unit3(normals[if normals.len() == 1 { 0 } else { i }])
-        if g.roof_top_depth == 0 { g.roof_height = std.f32.max(g.roof_height, p.z) }
-        g.vertices.push(scene.SceneLitVertex {
-            x: p.x, y: p.y, z: p.z, u: uv[i].x, v: uv[i].y,
-            r, g: green, b, a, nx: n.x, ny: n.y, nz: n.z, nw,
-        })
+        lit_point(mut g, paint, points[i], normals[if normals.len() == 1 { 0 } else { i }], uv[i])
     }
     for i in 1..points.len().to_u32() - 1 {
         g.indices.push(base)

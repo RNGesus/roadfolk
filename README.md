@@ -291,6 +291,7 @@ warehouse, works office, field worker, workshop, mine or restoration).
 - `pkg/sim/` owns the deterministic 20 Hz simulation, commands, saves and reports.
   `pkg/contracts/` parses launch arguments and formats benchmark results.
 - `pkg/live3d/`, `pkg/bake/`, `pkg/vox/` and `pkg/pixfolk/` build models and sprites.
+  [Bloodshot geometry](pkg/bloodshot/README.md) adds subdivision, crease normals and solid carving.
   `pkg/scene/` and `pkg/walk/` prepare map and first-person scenes.
 - `pkg/platform/` provides EGL, GLES and X11. `pkg/page/` provides browser services.
 
