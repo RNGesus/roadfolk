@@ -1,0 +1,77 @@
+namespace shrine
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let w = sim.World.new(7)
+        let map = w.map
+        for r in w.ruins.all() {
+            if r.node != map.node(36,55) { continue }
+            let (at, yaw) = walk.place(map,r)
+            let frame = live3d.landmark_frame(at,yaw)
+            let z = at.z
+            let model = live3d.ruin_on_ground(r.kind, r.variant,
+                { p => if walk.surface(map, frame.transform_point3(p.extend(0.0)).truncate()) is .Some((_, h)) { h - z } else { 0.0 } },
+                { p => walk.water(map, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) })
+            let g = model.geo
+            let b = std.bytes.Bytes.new()
+            b.push_u32_le(g.vertices.len().to_u32())
+            b.push_u32_le(g.indices.len().to_u32())
+            for q in g.vertices {
+                let p = frame.transform_point3(live3d.position(q)).sub(at)
+                let n = math.Quat.from_rotation_z(yaw).mul_vec3(live3d.normal(q))
+                for x in [p.x,p.z,-p.y,n.x,n.z,-n.y,q.u,q.v] { b.push_u32_le(x.to_bits()) }
+                for c in [q.r,q.g,q.b,q.nw.to_u8()] { b.push_byte(c) }
+            }
+            for i in g.indices { b.push_u32_le(i) }
+            for j in 0..151 {
+                for i in 0..151 {
+                    let p = at.truncate().add(math.Vec2.new(i.to_f32()*2.0-150.0,150.0-j.to_f32()*2.0))
+                    let h = if walk.surface(map,p) is .Some((_,a)) { a - z } else { 0.0 }
+                    b.push_u32_le(h.to_bits())
+                }
+            }
+            std.sys.Fs.write("roadfolk.bin", b.into_vec())?
+            let path=walk.shrine_approach(map,at.truncate(),yaw)
+            let path_data=std.bytes.Bytes.new()
+            path_data.push_u32_le(path.vertices.len().to_u32())
+            path_data.push_u32_le(path.indices.len().to_u32())
+            for q in path.vertices {
+                let p=live3d.position(q).sub(at)
+                for x in [p.x,p.z,-p.y,0.0,1.0,0.0,0.0,0.0] { path_data.push_u32_le(x.to_bits()) }
+                for c in [q.r,q.g,q.b,97u8] { path_data.push_byte(c) }
+            }
+            for i in path.indices { path_data.push_u32_le(i) }
+            std.sys.Fs.write("path.bin",path_data.into_vec())?
+            let land = std.bytes.Bytes.new()
+            let palette = walk.looks(map,w.regions())
+            for node in 0..map.len() {
+                let rel = walk.point(map,node).sub(at)
+                if rel.y < -7.0 || rel.y > 119.0 || rel.x.abs()>115.0 { continue }
+                let turn=scene.hash01(node)*std.f32.TAU
+                let pick = (node.wrapping_mul(2654435761) >> 7).to_u64()
+                let (obj,size,rotation) = match map.at(node) {
+                    .Tree(age) => {
+                        let fir=scene.hash01(node.wrapping_mul(7).wrapping_add(3)) < palette[node].fir_share
+                        let young=age.to_f32()<sim.TREE_MATURE.to_f32()*live3d.YOUNG_UNTIL
+                        let age_factor=std.num.min(age,sim.TREE_MATURE).to_f32()/sim.TREE_MATURE.to_f32()
+                        let scale=walk.NATURE_SCALE*(0.3+0.7*age_factor)*(0.85+0.3*scene.hash01(node))
+                        (live3d.walk_tree(if fir { .Pine } else { .Oak },pick%3,young),if young {scale/live3d.YOUNG_SIZE} else {scale},turn)
+                    }
+                    .Rock(amount) => (live3d.stone_heap((pick>>3)%live3d.STONE_SHAPES,live3d.stone_size(amount)),walk.NATURE_SCALE,live3d.MODEL_YAW)
+                    _ => continue
+                }
+                let rot=math.Quat.from_rotation_z(rotation)
+                land.push_u32_le(obj.geo.vertices.len().to_u32())
+                land.push_u32_le(obj.geo.indices.len().to_u32())
+                for q in obj.geo.vertices {
+                    let p=rot.mul_vec3(live3d.position(q)).scale(size).add(rel).sub(math.Vec3.Z.scale(0.39))
+                    let n=rot.mul_vec3(live3d.normal(q))
+                    for x in [p.x,p.z,-p.y,n.x,n.z,-n.y,0.0,0.0] { land.push_u32_le(x.to_bits()) }
+                    for c in [q.r,q.g,q.b,96u8] { land.push_byte(c) }
+                }
+                for i in obj.geo.indices { land.push_u32_le(i) }
+            }
+            std.sys.Fs.write("grove.bin",land.into_vec())?
+            std.sys.Stdio.write_out("shrine ${r.variant} at ${at.x} ${at.y} ${at.z} yaw $yaw, ${g.vertices.len()} vertices and ${g.indices.len()} indices\n")?
+        }
+    }
+}
