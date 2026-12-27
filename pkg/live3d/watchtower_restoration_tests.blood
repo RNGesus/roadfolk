@@ -118,71 +118,21 @@ test "watchtower repairs: two rising treads, a continuous landing and headroom o
     }
 }
 
-// Project along a putlog and find the face hit between its buried end
-// and its brace. This catches supports left in air over a broken ledge.
-priv fn scaffold_hits_stone(g: Geo, s: Scaffold, x: f32, z: f32) -> bool {
-    let center = s.center.add(s.along.scale(x)).extend(s.deck + z)
-    let out = perp(s.along).extend(0.0)
-    for i in 0..g.indices.len() / 3 {
-        let v = g.vertices[g.indices[3 * i]]
-        if v.nw != Grain.HewnBasalt.code() && v.nw != Grain.HewnBasaltRim.code() { continue }
-        if normal(v).dot(out) < 0.5 { continue }
-        let a = position(v).sub(center)
-        let b = position(g.vertices[g.indices[3 * i + 1]]).sub(center)
-        let c = position(g.vertices[g.indices[3 * i + 2]]).sub(center)
-        let u = b.cross(c).dot(out)
-        let v = c.cross(a).dot(out)
-        let w = a.cross(b).dot(out)
-        if u < -0.0001 || v < -0.0001 || w < -0.0001 || u + v + w < 1e-5 { continue }
-        let depth = -(u * a.dot(out) + v * b.dot(out) + w * c.dot(out)) / (u + v + w)
-        if depth > 1.65 && depth < 3.95 { return true }
-    }
-    false
-}
-
-test "restoration: ground posts meet their collision feet and tower brackets bear in stone" {
-    for kind in sim.RUIN_KINDS {
-        for tier in 1u8..=3 {
-            let stage = sim.Restoration { finished: tier - 1, working: true }
-            for s in scaffold_layout(kind, stage) {
-                let g = Geo.new()
-                scaffold(mut g, s, test_slope)
-                check_mesh(g)
-                if s.grounded {
-                    for p in scaffold_feet(s) {
-                        let foot = p.extend(test_slope(p) - 0.30)
-                        assert g.vertices.any({ v => v.nw == Grain.Rings.code() && position(v).distance(foot) < 0.001 })
-                    }
-                    if kind == .Watchtower {
-                        assert clears(g, math.Vec3.new(10.0, -0.35, 0.0), math.Vec3.new(18.5, 3.45, 8.3))
-                    }
-                } else {
-                    assert g.bounds().0.z > 0.0
-                }
-            }
+test "watchtower repairs: the hoist stays clear of the turning crown" {
+    let tower = ruin_model(.Watchtower, 0, sim.Restoration { finished: 2 })
+    let hoists = selected(tower_platforms(3), { s => s.hoist })
+    assert hoists.len() == 1 && !tower.floating.is_empty()
+    let gear = Geo.new()
+    scaffold(mut gear, hoists[0], test_slope)
+    assert !gear.vertices.is_empty()
+    for piece in tower.floating {
+        let bottom = piece.geo.bounds().0.z - piece.bob.0
+        let radius: f32 = 0.0
+        for v in piece.geo.vertices {
+            radius = std.f32.max(radius, position(v).truncate().distance(piece.pivot.truncate()))
         }
-    }
-    for tier in [2u8, 3] {
-        let tower = ruin_model(.Watchtower, 0, sim.Restoration { finished: tier - 1 })
-        for s in tower_platforms(tier) {
-            for x in [-s.half, s.half] {
-                assert scaffold_hits_stone(tower.geo, s, x, -1.06)
-                assert scaffold_hits_stone(tower.geo, s, x, -5.0)
-            }
-            if s.hoist {
-                let gear = Geo.new()
-                scaffold(mut gear, s, test_slope)
-                for piece in tower.floating {
-                    let bottom = piece.geo.bounds().0.z - piece.bob.0
-                    let radius: f32 = 0.0
-                    for v in piece.geo.vertices {
-                        radius = std.f32.max(radius, position(v).truncate().distance(piece.pivot.truncate()))
-                    }
-                    for v in gear.vertices {
-                        assert v.z < bottom || position(v).truncate().distance(piece.pivot.truncate()) > radius
-                    }
-                }
-            }
+        for v in gear.vertices {
+            assert v.z < bottom || position(v).truncate().distance(piece.pivot.truncate()) > radius
         }
     }
 }

@@ -185,6 +185,17 @@ what catches each one:
 | NaN vertices | The fisher's boat (`powf` on a negative sine) | Finite-vertex test |
 | Floating or buried parts, overlapping faces that flicker, slivers too thin to read | — | The parts view (below) and the eye |
 
+**Restoration supports.** Run `blood test --release -k 'restoration: ground posts'` to
+check each work platform against the stone that exists **before** its repair. The
+[support tests](../pkg/live3d/restoration_support_tests.blood) trace into the
+nearest stone face at both ends of each deck, at the crossbeam and the lower brace.
+A floating bracket misses the wall. A buried one meets the wall before its knee.
+The same probe can check a landing, a tread or the underside of a floating slab.
+
+When adding a platform, include it in `scaffold_layout` and check that `stone_hit`
+recognises the material it rests on. Look from below and from the side in the walk
+as well. A bracket can reach the stone and still disappear in shadow from the road.
+
 **The openings test.** The kit records each opening and each piece of wall dressing it lays
 (quoins, sill beams, wall plates, posts) in `Geo::walls`, using `Geo::mark`. The test fails if a
 piece on the same wall overlaps an opening by more than 0.03. A new wall builder should mark

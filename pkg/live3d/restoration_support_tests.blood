@@ -1,0 +1,113 @@
+namespace live3d
+
+// Project onto the fitted stone, including the chamfers. Return the
+// distance and ink part of the first surface facing the probe.
+priv fn stone_hit(g: Geo, kind: sim.RuinKind, pos: math.Vec3, out: math.Vec3) -> (f32, u8) {
+    let hit = std.f32.MAX
+    let part: u8 = 0
+    for i in 0..g.indices.len() / 3 {
+        let vertex = g.vertices[g.indices[3 * i]]
+        let grain = vertex.nw
+        let stone = match kind {
+            .HarbourLight => grain == Grain.Stone.code()
+            .Shrine => grain == Grain.Basalt.code() || grain == Grain.ChippedBasalt.code()
+            .StoneRing => grain == Grain.Megalith.code() || grain == Grain.MossyMegalith.code()
+            .Watchtower => (grain == Grain.HewnBasalt.code() || grain == Grain.HewnBasaltRim.code()) && normal(vertex).dot(out) >= 0.5
+        }
+        if !stone { continue }
+        let a = position(vertex).sub(pos)
+        let b = position(g.vertices[g.indices[3 * i + 1]]).sub(pos)
+        let c = position(g.vertices[g.indices[3 * i + 2]]).sub(pos)
+        let u = b.cross(c).dot(out)
+        let v = c.cross(a).dot(out)
+        let w = a.cross(b).dot(out)
+        if u < -0.00001 || v < -0.00001 || w < -0.00001 || u + v + w < 1e-6 { continue }
+        let depth = -(u * a.dot(out) + v * b.dot(out) + w * c.dot(out)) / (u + v + w)
+        if depth > 0.0 && depth < hit {
+            hit = depth
+            part = vertex.a
+        }
+    }
+    (hit, part)
+}
+
+// The ends of both putlogs and their lower braces need stone between
+// the buried end and the outside knee, across the full width of a deck.
+priv fn seated(g: Geo, kind: sim.RuinKind, s: Scaffold) -> bool {
+    let out = perp(s.along).extend(0.0)
+    // Start just past the outer end of the crossbeam (+2.50). A face
+    // beyond the centre of the deck can bury its knee as well.
+    let reach = 2.6f32
+    for x in [-s.half, s.half] {
+        for z in [-1.06f32, -5.0] {
+            let at = s.center.add(s.along.scale(x)).extend(s.deck + z)
+            let (distance, _) = stone_hit(g, kind, at.add(out.scale(reach)), out)
+            let depth = distance - reach
+            if !(depth > 1.65 && depth < 3.95) { return false }
+        }
+    }
+    true
+}
+
+test "restoration: the support probe ignores timber and rejects a buried or displaced bracket" {
+    let g = Geo.new()
+    let deck = Scaffold { center: math.Vec2.ZERO, along: math.Vec2.X, half: 4.0, deck: 12.0 }
+    let lo = math.Vec3.new(-6.0, -4.0, 0.0)
+    let hi = math.Vec3.new(6.0, -2.5, 15.0)
+    block(mut g, .Oak, 1.0, lo, hi, 0.1)
+    assert !seated(g, .StoneRing, deck)
+    block(mut g, .Megalith, 1.0, lo, hi, 0.1)
+    assert seated(g, .StoneRing, deck)
+    // Only the right end misses. A deck shifted in or out misses on both sides.
+    for offset in [math.Vec2.new(3.0, 0.0), math.Vec2.new(0.0, -1.5), math.Vec2.new(0.0, 2.0)] {
+        assert !seated(g, .StoneRing, Scaffold { center: offset, ..deck })
+    }
+    // A low wall supports the lower brace but misses the crossbeam.
+    let low = Geo.new()
+    block(mut low, .Megalith, 1.0, lo, math.Vec3.new(6.0, -2.5, 9.0), 0.1)
+    assert !seated(low, .StoneRing, deck)
+    // A nearer face buries the knee even with a good bearing behind it.
+    for front in [-1.0f32, 0.5] {
+        let wall = Geo.new()
+        block(mut wall, .Megalith, 1.0, lo, hi, 0.1)
+        block(mut wall, .Megalith, 1.0, math.Vec3.new(3.0, -1.7, 5.0), math.Vec3.new(5.0, front, 9.0), 0.1)
+        assert !seated(wall, .StoneRing, deck)
+    }
+}
+
+test "restoration: ground posts meet their collision feet and all cantilevers bear in stone" {
+    for kind in sim.RUIN_KINDS {
+        for tier in 1u8..=3 {
+            let stage = sim.Restoration { finished: tier - 1, working: true }
+            let layouts = scaffold_layout(kind, stage)
+            assert !layouts.is_empty()
+            if kind == .StoneRing && tier == 3 {
+                assert layouts.len() == 2 && layouts.all({ s => !s.grounded })
+            }
+            if layouts.any({ s => !s.grounded }) {
+                // Use the stone as it stands during the work, without
+                // the platform itself or the following repair.
+                let body = ruin_model(kind, 0, sim.Restoration { finished: stage.finished })
+                for s in layouts {
+                    if !s.grounded { assert seated(body.geo, kind, s) }
+                }
+            }
+            for s in layouts {
+                let g = Geo.new()
+                scaffold(mut g, s, test_slope)
+                check_mesh(g)
+                if s.grounded {
+                    for p in scaffold_feet(s) {
+                        let foot = p.extend(test_slope(p) - 0.30)
+                        assert g.vertices.any({ v => v.nw == Grain.Rings.code() && position(v).distance(foot) < 0.001 })
+                    }
+                    if kind == .Watchtower {
+                        assert clears(g, math.Vec3.new(10.0, -0.35, 0.0), math.Vec3.new(18.5, 3.45, 8.3))
+                    }
+                } else {
+                    assert g.bounds().0.z > 0.0
+                }
+            }
+        }
+    }
+}
