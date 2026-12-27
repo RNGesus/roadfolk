@@ -1,0 +1,89 @@
+namespace live3d
+
+// The course is laid in the same frame as the broken wall. Distances
+// run from the elbow along the long arm, +y leads in from the lake.
+priv const QUAY_STAIR: (f32, f32) = (22.45, 34.45)
+priv const QUAY_TOE: f32 = 0.035
+
+/// A broad water stair cut out of both courses. Each slab carries the
+/// next all the way back to the bank. Cut a small arris along the nosing
+/// and leave a broad, pale flat above a darker, sheltered riser.
+priv fn harbour_steps(mut g: Geo) {
+    let (a, b) = QUAY_STAIR
+    let height: f32 = (QUAY_HIGH - 1.45) / 3.0
+    for i in 0..4 {
+        let level: f32 = QUAY_HIGH - (3 - i).to_f32() * height
+        let toe = [QUAY_TOE, 1.62, 3.15, 4.69][i]
+        let heel: f32 = QUAY_DEEP - 0.05 - i.to_f32() * 0.02
+        let centre = math.Vec2.new((a + b) * 0.5, (heel + toe) * 0.5)
+        let half = math.Vec2.new((b - a) * 0.5 - 0.034 - 0.028 * i.to_f32(), (heel - toe) * 0.5)
+        let base: f32 = if i == 0 { QUAY_COURSES[0].1 } else { level - height - 0.04 }
+        let lean = math.Vec2.new([0.002f32, -0.004, -0.001, 0.002][i], -0.003)
+        let from = g.vertices.len()
+        harbour_pillow(mut g, .Sandstone, [1.08f32, 1.12, 1.10, 1.15][i], centre, half,
+            (base, level), ([0.10f32, 0.08, 0.07, 0.12][i], lean, [0.07f32, 0.04, 0.05, 0.09][i]), true)
+        for j in from..g.vertices.len() {
+            let v = g.vertices[j]
+            if v.nz > 0.25 { continue }
+            let k: f32 = if v.z < base + 0.13 { 0.57 } else { 0.76 }
+            set_rgb(mut g.vertices[j], map3([v.r, v.g, v.b], { c => (c.to_f32() * k).round().to_u8() }))
+        }
+    }
+}
+
+/// Reset the old stock in broken bond, with the longer slabs across the
+/// breach. Only a few replacements still have pale, freshly dressed edges.
+priv fn harbour_reset(mut g: Geo, mut feet: Vec<(f32, f32, f32)>, arm: u64, course: u64, len: f32, ground: math.Vec2 -> f32) {
+    let (stair, end) = QUAY_STAIR
+    let cuts: [f32] = if arm == 0 {
+        if course == 0 { [0.0, 4.87, 9.0, 12.58, 15.87, 19.5, stair, end, len] }
+        else { [0.0, 5.75, 12.21, 17.24, stair, end, len] }
+    } else if course == 0 { [0.0, 4.97, len] }
+    else { [0.0, 3.78, len] }
+    let (_, z0, z1) = QUAY_COURSES[course]
+    for i in 0..cuts.len() - 1 {
+        let (a, b) = (cuts[i], cuts[i + 1])
+        if arm == 0 && a == stair {
+            if course == 0 {
+                harbour_steps(mut g)
+                feet.push((a, b, QUAY_TOE))
+            }
+            continue
+        }
+        let fresh = course == 1 && ((arm == 0 && (i == 1 || i == 3)) || (arm == 1 && i == 0))
+        let seed = quay_seed(a, course, arm)
+        let gap: f32 = 0.025 + 0.022 * hash01(seed + 11)
+        // Return the cheeks behind the first two treads. The stair
+        // projects towards the water without moving past the old wall.
+        let inset: f32 = if arm != 0 { 0.0 } else if a >= end { 2.70 }
+            else if b == stair { 1.32 } else { 0.0 }
+        let face: f32 = inset + (if course == 0 { 0.04 } else { 0.40 }) + 0.15 * hash01(seed + 6)
+        let back: f32 = QUAY_DEEP - 0.06
+        let centre = math.Vec2.new((a + b) * 0.5, (back + face) * 0.5)
+        let half = math.Vec2.new((b - a) * 0.5 - gap, (back - face) * 0.5)
+        let wear: f32 = if fresh { 0.07 } else { 0.12 + 0.12 * hash01(seed + 3) }
+        let shade: f32 = if fresh { 1.10 } else { [0.86f32, 0.94][course] + 0.09 * hash01(seed + 15) }
+        let tip = math.Vec2.new(hash01(seed + 2) - 0.5, hash01(seed + 5) - 0.5).scale(0.033)
+        let top: f32 = z1 + 0.15 * (hash01(seed + 9) - 0.5)
+        if course == 0 && inset > 0.0 {
+            // Sink the broad foot to the lake bed on a sloping shore.
+            // Only the dry stone rises behind the projecting corners.
+            let foot = math.Vec2.new(centre.x, (back + QUAY_TOE) * 0.5)
+            let size = math.Vec2.new(half.x, (back - QUAY_TOE) * 0.5)
+            let bed = ground(math.Vec2.new(QUAY_X + 2.5 - QUAY_TOE, QUAY_Y - 2.5 + centre.x)).clamp(z0 + 0.3, 0.0)
+            harbour_block(mut g, .Sandstone, shade, [
+                (foot, size, z0, math.Vec2.ZERO, 0.16),
+                (foot, size, bed + 0.16, math.Vec2.ZERO, 0.08),
+                (centre, half, bed + 0.35, math.Vec2.ZERO, 0.16),
+                (centre, half, QUAY_WET - 0.1, math.Vec2.ZERO, 0.16),
+                (centre, half, QUAY_WET + 0.1, math.Vec2.ZERO, 0.16),
+                (centre, half, top - 0.24, tip, 0.21),
+                (centre, half.sub(math.Vec2.splat(0.24)), top, tip, 0.23),
+            ], 1.6)
+            feet.push((a + gap, b - gap, QUAY_TOE))
+        } else {
+            harbour_pillow(mut g, .Sandstone, shade, centre, half, (z0, top), (0.23 + wear * 0.47, tip, wear), arm == 0 && course == 1)
+            if course == 0 { feet.push((a + gap, b - gap, face)) }
+        }
+    }
+}
