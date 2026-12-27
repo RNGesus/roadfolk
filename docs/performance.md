@@ -57,6 +57,43 @@ went from 322 to 1 µs, 124 to 10 µs and 247 to 49 µs respectively, with no ch
 These are CPU preparation times, not GPU timings or frame rates. Panning and zooming
 invalidate projected geometry.
 
+### What the native figure cache saves
+
+On the Linux release build at [68899c0](https://github.com/RNGesus/roadfolk/commit/68899c09a3508207bfc727363dd4f18f9a2bd53d)
+(Blood 0.0.24, LLVM 23.1.5, Ryzen 7 7800X3D with Radeon integrated graphics), the
+same map capture took 3.85 s with `ROADFOLK_FIGURE_CACHE=0`, 3.83 s with an empty
+cache and 3.78 s warm. CPU time across threads was 9.16, 9.10 and 2.74 s.
+These are medians of three runs per mode with a fixed Mesa shader cache.
+
+```sh
+target/release/roadfolk --seed 2 --size 1200x960 --look-at 10,7 --dig-stage 1,4 \
+  --zoom 3.0 --screenshot-frame 10 --screenshot target/shrine.png
+```
+
+Each row below gives the median saving within pairs of warm and disabled runs.
+Other builds were sometimes active. The 29-image suite had no consistent
+elapsed-time improvement. Each workflow produced identical PNGs across modes.
+
+| Workflow | Pairs | Elapsed time saved | CPU time saved |
+| --- | ---: | ---: | ---: |
+| Same map with `--debug-parts` | 5 | 1.47 s | 6.74 s |
+| Building lineup at 1600×1000, zoom 1.5 | 6 | 0.36 s | 0.36 s |
+| `tools/shots.py capture` (13 images) | 5 | 0.85 s | 13.87 s |
+| `tools/test-walk.sh --full` (29 images) | 5 | mixed | 19.35 s |
+| `tools/variants.py`, three overhead variants in parallel | 5 | 0.27 s | 29.38 s |
+| Same variants in the default first-person view | 3 | 0.04 s | 0.06 s |
+
+The map normally bakes figures alongside models. With `--debug-parts` most
+models are ready before the figure jobs start, so removing that work saves
+more elapsed time. The variant runs used the stone ring on seed 7, with
+`--view 'demo&seed=7&look-at=18,5&zoom=2'` for the map.
+
+Count launches when estimating a batch. A sequence with `--screenshot-count`
+prepares one scene. Changes to the camera, seed and `--tune` file reuse the
+same figures. A different executable needs fresh bakes. Ordinary first-person
+captures and turntables only use the cache for the initial wares. The fast
+gameplay script, simulation reports and browser never use it.
+
 ## Restoration cost
 
 To reproduce the [gallery measurements](concepts/restoration/README.md) on a hardware GPU,
