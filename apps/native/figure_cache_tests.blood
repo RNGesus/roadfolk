@@ -1,0 +1,48 @@
+namespace native
+
+test "figure cache: use the running build, or skip the cache when disabled or unidentified" {
+    provide { std.sys.MemFs } {
+        let env = std.sys.EnvMap.from([("HOME", "/home/me")])?
+        provide { std.sys.Env.Fixed(move env) } {
+            assert open_figure_cache().is_none()
+            std.sys.Fs.make_dir_all("/proc/self")?
+            std.sys.Fs.write("/proc/self/exe", [1, 2, 3])?
+            let .Some(first) = open_figure_cache() else { fail std.NotFound {} }
+            assert first.folder == "/home/me/.cache/roadfolk/figures"
+            std.sys.Fs.write("/proc/self/exe", [1, 2, 4])?
+            let .Some(second) = open_figure_cache() else { fail std.NotFound {} }
+            assert second.build != first.build
+        }
+        let off = std.sys.EnvMap.from([("XDG_CACHE_HOME", "/other"), ("ROADFOLK_FIGURE_CACHE", "0")])?
+        provide { std.sys.Env.Fixed(move off) } {
+            assert open_figure_cache().is_none()
+            assert !std.sys.Fs.exists("/other")?
+        }
+    }
+}
+
+@tag("gpu")
+test "figure cache: opening, incremental work and finishing share the same slots" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-figures")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", dir.path().clone())])?
+        let st = provide { std.sys.Env.Fixed(move env) } { open_stage(platform.Context.headless(320, 200)?)? }
+        let .Some(cache) = st.studio.figure_cache else { fail std.NotFound {} }
+        assert cache.folder == dir.join("roadfolk/figures")?
+        for w in sim.WARES { assert load_figure(cache, .Ware(w)).is_some() }
+
+        // A zero time budget still makes one batch. Leave a tail for finish.
+        let w = sim.World.new(7)
+        st.studio.jobs.truncate(FIGURE_BATCH + 1)
+        st.studio.work(mut st.ctx, mut st.presenter.art, w, 0.0)?
+        let done = st.presenter.art.figures.len()
+        assert done > 0 && done < st.studio.jobs.len()
+        for i in 0..st.studio.jobs.len() { assert load_figure(cache, st.studio.jobs[i]).is_some() == (i < done) }
+        st.studio.finish(mut st.ctx, mut st.presenter.art, w)?
+        assert !st.studio.is_working(st.presenter.art)
+        for job in st.studio.jobs { assert load_figure(cache, job).is_some() }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
