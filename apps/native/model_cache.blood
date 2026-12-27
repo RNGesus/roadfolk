@@ -1,0 +1,104 @@
+/// The native map and the review sheets share building bakes. Ruins, live
+/// mills, nature and the walk's meshes have their own preparation paths.
+namespace native
+
+priv const MAX_MODEL_BYTES: u64 = 8 * 1024 * 1024
+
+/// The two headquarters can coexist. Each key gets a normal slot and a
+/// separate one for the flat part colours used during art review.
+priv fn building_slot(key: bake.ModelKey, debug: bool) -> Option<u64> {
+    let index = match key {
+        .Building(kind) => kind.index()
+        .Castle => sim.KIND_COUNT
+        _ => return .None
+    }
+    .Some(index * 2 + (if debug { 1 } else { 0 }))
+}
+
+/// Pack uses tuples for the projection array and the math library's vectors.
+@derive(Copy, bind.Pack)
+priv struct StoredPen {
+    lo: (f32, f32)
+    hi: (f32, f32)
+    gate: Option<(f32, f32)>
+}
+
+@derive(bind.Pack)
+priv struct StoredBuilding {
+    width: u32
+    height: u32
+    base: bake.Frame
+    px_per_world: f32
+    anchor: (f32, f32)
+    ground: ((f32, f32), (f32, f32), (f32, f32))
+    pens: Vec<StoredPen>
+    emitters: Vec<(live3d.Emit, (f32, f32))>
+    top: f32
+    frames: Vec<bake.Frame>
+    cycle: f32
+    shadow: sunlight.Shade
+}
+
+priv fn pair(v: math.Vec2) -> (f32, f32) { (v.x, v.y) }
+priv fn point(p: (f32, f32)) -> math.Vec2 { math.Vec2.new(p.0, p.1) }
+
+priv fn stored_building(s: bake.BakedSprite) -> Option<StoredBuilding> {
+    let .Some(ground) = s.ground_map else { return .None }
+    let .Some(shadow) = s.shadow else { return .None }
+    let pens: Vec<StoredPen> = []
+    for p in s.pens {
+        pens.push(StoredPen { lo: pair(p.lo), hi: pair(p.hi), gate: p.gate.map({ move gate => pair(gate) }) })
+    }
+    .Some(StoredBuilding {
+        width: s.width, height: s.height, px_per_world: s.px_per_world
+        base: bake.Frame { rgba: s.rgba.clone(), surface_rgba: s.surface_rgba.clone() }
+        anchor: (s.anchor_x, s.anchor_y), ground: (ground[0], ground[1], ground[2])
+        pens, emitters: [(e.0, pair(e.1)) for e in s.emitters]
+        top: s.top, frames: s.frames.clone(), cycle: s.cycle, shadow: shadow.clone()
+    })
+}
+
+priv fn complete_frame(f: bake.Frame, n: u64) -> bool {
+    f.rgba.len() == n && f.surface_rgba is .Some(surface) && surface.len() == n
+}
+
+/// Atlas placement, padding and pose selection rely on these invariants.
+priv fn restore_building(move stored: StoredBuilding) -> Option<bake.BakedSprite> {
+    let StoredBuilding { width, height, base, px_per_world, anchor, ground, pens, emitters, top, frames, cycle, shadow } = move stored
+    if width == 0 || height == 0 || width > SHEET_W - 2 * GUTTER || height > MODEL_ROWS - 2 * GUTTER { return .None }
+    let n = width.to_u64() * height.to_u64() * 4
+    if !complete_frame(base, n) || shadow.pixels.len() != sunlight.WIDTH * sunlight.SIDE * 4 { return .None }
+    for f in frames { if !complete_frame(f, n) { return .None } }
+    if !point(anchor).is_finite() || anchor.0 < 0.0 || anchor.0 >= width.to_f32() || anchor.1 < 0.0 || anchor.1 >= height.to_f32() { return .None }
+    if px_per_world != bake.BAKE || !top.is_finite() || !cycle.is_finite() || cycle <= 0.0 || !shadow.half.is_finite() || shadow.half <= 0.0 { return .None }
+    let projection = [ground.0, ground.1, ground.2]
+    for p in projection { if !point(p).is_finite() { return .None } }
+    let yards: Vec<live3d.Pen> = []
+    for p in pens {
+        if !point(p.lo).is_finite() || !point(p.hi).is_finite() { return .None }
+        if p.gate is .Some(g) && !point(g).is_finite() { return .None }
+        yards.push(live3d.Pen { lo: point(p.lo), hi: point(p.hi), gate: p.gate.map({ move g => point(g) }) })
+    }
+    for e in emitters { if !point(e.1).is_finite() { return .None } }
+    let bake.Frame { rgba, surface_rgba } = move base
+    .Some(bake.BakedSprite {
+        width, height, rgba, surface_rgba, px_per_world, anchor_x: anchor.0, anchor_y: anchor.1
+        ground_map: .Some(projection), pens: yards, emitters: [(e.0, point(e.1)) for e in emitters]
+        top, frames, cycle, shadow: .Some(shadow)
+    })
+}
+
+priv fn load_building(store: Option<BakeCache>, key: bake.ModelKey, debug: bool) -> Option<bake.BakedSprite> needs { std.sys.Fs } {
+    if std.os.target() == .Wasm { return .None }
+    let .Some(cache) = store else { return .None }
+    let .Some(slot) = building_slot(key, debug) else { return .None }
+    let .Some(stored) = read_bake<StoredBuilding>(cache, slot, MAX_MODEL_BYTES) else { return .None }
+    restore_building(move stored)
+}
+
+priv fn keep_building(store: Option<BakeCache>, key: bake.ModelKey, debug: bool, sprite: bake.BakedSprite) needs { std.sys.Fs } {
+    if std.os.target() == .Wasm { return }
+    let .Some(cache) = store else { return }
+    let .Some(slot) = building_slot(key, debug) else { return }
+    if stored_building(sprite) is .Some(stored) { write_bake(cache, slot, MAX_MODEL_BYTES, stored) }
+}

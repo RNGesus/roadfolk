@@ -90,11 +90,16 @@ For a [short motion study](docs/art-review.md#record-motion-in-the-running-game)
 `--screenshot-count 120` to capture two seconds in one run. The first file is
 `shot-000001.png` at the requested frame. A single screenshot still uses `shot.png`.
 
-On Linux, Roadfolk reuses baked settler, animal and ware images between runs of the
-same executable. The cache uses about 16 MiB in `$XDG_CACHE_HOME/roadfolk/figures`
-or `~/.cache/roadfolk/figures`. You can delete it safely. Missing or damaged entries
-are baked again. Set `ROADFOLK_FIGURE_CACHE=0` to skip both reads and writes when
-debugging or timing a full bake.
+On Linux, Roadfolk reuses baked images under `$XDG_CACHE_HOME/roadfolk` (by default
+`~/.cache/roadfolk`). The `figures` folder holds settlers, animals and wares (about
+16 MiB). The `models` folder holds map buildings, including poses and shadows
+(about 40 MiB each for normal and `--debug-parts` colours). Lineups use the same
+building images. A different executable invalidates both caches. A change in the
+reported GPU or driver also invalidates building images.
+
+Both folders are safe to delete. Missing or damaged entries are baked again.
+Set `ROADFOLK_FIGURE_CACHE=0` or `ROADFOLK_MODEL_CACHE=0` to skip reads and writes
+for that cache. Set both for a [full bake](docs/performance.md#map-renderer).
 
 ### Walking and building in first person
 

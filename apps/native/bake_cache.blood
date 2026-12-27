@@ -1,0 +1,71 @@
+/// Linux keeps one file per slot. Builds reuse the names to bound disk usage.
+namespace native
+
+priv struct BakeCache {
+    folder: str
+    build: u64
+}
+
+priv struct BakeCaches {
+    figures: Option<BakeCache> = .None
+    models: Option<BakeCache> = .None
+}
+
+priv fn cache_at(dir: str, build: u64) -> Option<BakeCache> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) ?? return .None
+    .Some(BakeCache { folder: dir.clone(), build })
+}
+
+/// The executable includes the models, poses, palettes, shaders and job order.
+/// Read it once via proc, even if a rebuild has since replaced it on disk.
+priv fn open_bake_caches(info: platform.GpuInfo) -> BakeCaches needs { std.sys.Env, std.sys.Fs } {
+    let caches = BakeCaches {}
+    let figures = std.sys.Env.var("ROADFOLK_FIGURE_CACHE") != .Some("0")
+    let models = std.sys.Env.var("ROADFOLK_MODEL_CACHE") != .Some("0")
+    if !figures && !models { return caches }
+    let .Some(dir) = std.sys.cache_dir() else { return caches }
+    let exe = std.sys.Fs.read("/proc/self/exe") ?? return caches
+    let build = std.hash.xxh64(exe, 0)
+    if figures { caches.figures = cache_at(std.path.join(dir, "roadfolk/figures"), build) }
+    // Only model bakes depend on GPU rasterization and the driver's shaders.
+    if models && !info.vendor.is_empty() && !info.renderer.is_empty() && !info.version.is_empty() {
+        let gpu: Vec<u8> = []
+        bind.Pack.pack(info.vendor, mut gpu.items)
+        bind.Pack.pack(info.renderer, mut gpu.items)
+        bind.Pack.pack(info.version, mut gpu.items)
+        bind.Pack.pack(info.max_samples, mut gpu.items)
+        bind.Pack.pack(info.is_software, mut gpu.items)
+        caches.models = cache_at(std.path.join(dir, "roadfolk/models"), std.hash.xxh64(gpu, build))
+    }
+    caches
+}
+
+priv fn cache_path(cache: BakeCache, slot: u64) -> str { std.path.join(cache.folder, "$slot.bin") }
+
+/// Check the build, slot and entire payload before decoding counts or pixels.
+priv fn read_bake<T: bind.Pack>(cache: BakeCache, slot: u64, limit: u64) -> Option<T> needs { std.sys.Fs } {
+    let file = std.sys.Fs.read_regular_bounded_nofollow(cache_path(cache, slot), limit) ?? return .None
+    let bytes = file.view_of()
+    if bytes.len() < 8 { return .None }
+    let data = bytes[8..]
+    if std.bytes.load_u64_le(bytes, 0) != std.hash.xxh64(data, cache.build ^ slot) { return .None }
+    let reader = bind.reader(data) ?? return .None
+    let value = T.unpack(data, mut reader) ?? return .None
+    bind.finished(data, reader) ?? return .None
+    .Some(value)
+}
+
+priv fn pack_bake<T: bind.Pack>(cache: BakeCache, slot: u64, value: T) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_u64_le(0)
+    bind.Pack.pack(value, mut bytes.items)
+    let checksum = std.hash.xxh64(bytes[8..], cache.build ^ slot)
+    bytes.put_u64_le(0, checksum)
+    bytes
+}
+
+/// Concurrent runs publish whole entries by rename. A failed write is harmless.
+priv fn write_bake<T: bind.Pack>(cache: BakeCache, slot: u64, limit: u64, value: T) needs { std.sys.Fs } {
+    let bytes = pack_bake(cache, slot, value)
+    if bytes.len() <= limit { std.sys.Fs.write_atomic(cache_path(cache, slot), bytes) ?? () }
+}

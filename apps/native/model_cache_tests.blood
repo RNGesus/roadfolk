@@ -1,0 +1,222 @@
+namespace native
+
+priv fn test_gpu() -> platform.GpuInfo {
+    platform.GpuInfo {
+        vendor: "Vendor", renderer: "Renderer", version: "OpenGL ES 3.2"
+        is_software: false, max_samples: 4, max_texture_size: 4096, max_fragment_uniform_vectors: 256
+    }
+}
+
+test "model cache: the executable and GPU identify a bake and either cache can be disabled" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc/self")?
+        let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", "/cache")])?
+        provide { std.sys.Env.Fixed(move env) } {
+            assert open_bake_caches(test_gpu()).models.is_none()
+            std.sys.Fs.write("/proc/self/exe", [1, 2])?
+            let caches = open_bake_caches(test_gpu())
+            let .Some(models) = caches.models else { fail std.NotFound {} }
+            let .Some(figures) = caches.figures else { fail std.NotFound {} }
+            assert models.folder == "/cache/roadfolk/models" && figures.folder != models.folder
+            for field in 0..3 {
+                let info = test_gpu()
+                if field == 0 { info.vendor = "New" }
+                if field == 1 { info.renderer = "New" }
+                if field == 2 { info.version = "New" }
+                let other = open_bake_caches(info)
+                assert other.models is .Some(m) && m.build != models.build
+                assert other.figures is .Some(f) && f.build == figures.build
+            }
+            std.sys.Fs.write("/proc/self/exe", [2, 1])?
+            assert open_bake_caches(test_gpu()).models is .Some(rebuilt) && rebuilt.build != models.build
+        }
+        let no_models = std.sys.EnvMap.from([("HOME", "/me"), ("ROADFOLK_MODEL_CACHE", "0")])?
+        provide { std.sys.Env.Fixed(move no_models) } {
+            let caches = open_bake_caches(test_gpu())
+            assert caches.models.is_none() && caches.figures.is_some()
+            assert !std.sys.Fs.exists("/me/.cache/roadfolk/models")?
+        }
+        let no_figures = std.sys.EnvMap.from([("HOME", "/you"), ("ROADFOLK_FIGURE_CACHE", "0")])?
+        provide { std.sys.Env.Fixed(move no_figures) } {
+            let caches = open_bake_caches(test_gpu())
+            assert caches.models.is_some() && caches.figures.is_none()
+            assert !std.sys.Fs.exists("/you/.cache/roadfolk/figures")?
+        }
+    }
+}
+
+priv fn sample_building() -> bake.BakedSprite {
+    bake.BakedSprite {
+        width: 2, height: 3, rgba: Vec.filled(24, 35), surface_rgba: .Some(Vec.filled(24, 201))
+        anchor_x: 0.75, anchor_y: 1.5, ground_map: .Some([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)])
+        pens: [live3d.Pen { lo: math.Vec2.ZERO, hi: math.Vec2.ONE, gate: .Some(math.Vec2.X) }]
+        emitters: [(.Smoke, math.Vec2.new(3.0, -4.25))], top: 3.5
+        frames: [bake.Frame { rgba: Vec.filled(24, 17), surface_rgba: .Some(Vec.filled(24, 88)) }]
+        cycle: 0.125, shadow: .Some(sunlight.Shade { pixels: Vec.filled(sunlight.WIDTH * sunlight.SIDE * 4, 11), half: 4.0 })
+    }
+}
+
+test "model cache: reject stale, swapped, truncated, corrupt and unsafe entries" {
+    provide { std.sys.MemFs } {
+        let cache = BakeCache { folder: "/models", build: 7 }
+        std.sys.Fs.make_dir_all(cache.folder)?
+        let store: Option<BakeCache> = .Some(cache.clone())
+        let key = bake.ModelKey.Building(.Headquarters)
+        let .Some(slot) = building_slot(key, false) else { fail std.NotFound {} }
+        let path = cache_path(cache, slot)
+        let sprite = sample_building()
+        assert load_building(store, key, false).is_none()
+        keep_building(store, key, false, sprite)
+        assert load_building(store, key, false).is_some()
+        let stale = BakeCache { folder: cache.folder.clone(), build: 9 }
+        assert load_building(.Some(stale), key, false).is_none()
+        let bytes = std.sys.Fs.read(path)?
+        for other in [building_slot(.Castle, false), building_slot(key, true), building_slot(.Building(.Bakery), false)] {
+            let .Some(id) = other else { fail std.NotFound {} }
+            assert id != slot
+            std.sys.Fs.write(cache_path(cache, id), bytes)?
+        }
+        assert load_building(store, .Castle, false).is_none()
+        assert load_building(store, key, true).is_none()
+        assert load_building(store, .Building(.Bakery), false).is_none()
+        let damaged = bytes.clone()
+        damaged[damaged.len() - 1] ^= 0x80
+        for bad in [bytes[..3].to_vec(), bytes[..bytes.len() - 1].to_vec(), damaged, Vec.filled(MAX_MODEL_BYTES + 1, 0u8)] {
+            std.sys.Fs.write(path, bad)?
+            assert load_building(store, key, false).is_none()
+        }
+        // Even a checksummed entry must be safe to upload and animate.
+        for change in 0..7 {
+            let .Some(bad) = stored_building(sprite) else { fail std.NotFound {} }
+            if change == 0 { bad.width = 0 }
+            if change == 1 { bad.base.surface_rgba = .None }
+            if change == 2 { bad.frames[0].rgba.clear() }
+            if change == 3 { bad.frames[0].surface_rgba = .Some([]) }
+            if change == 4 { bad.shadow.pixels.clear() }
+            if change == 5 { bad.cycle = 0.0 }
+            if change == 6 { bad.anchor = (0.0, std.f32.NAN) }
+            write_bake(cache, slot, MAX_MODEL_BYTES, bad)
+            assert load_building(store, key, false).is_none()
+        }
+        keep_building(store, key, false, sprite)
+        assert std.sys.Fs.read(path)? == bytes
+        assert load_building(store, key, false).is_some()
+    }
+}
+
+test "model cache: denied writes and non-building keys leave no entries" {
+    provide { std.sys.MemFs } {
+        let cache = BakeCache { folder: "/readonly", build: 23 }
+        std.sys.Fs.make_dir_all(cache.folder)?
+        let store: Option<BakeCache> = .Some(cache.clone())
+        let sprite = sample_building()
+        provide { BakesReadOnly } { keep_building(store, .Castle, false, sprite) }
+        assert load_building(store, .Castle, false).is_none()
+        for key in [bake.ModelKey.Arch, .Dormant, .Nature(0), .Animal(0)] {
+            keep_building(store, key, false, sprite)
+        }
+        assert std.sys.Fs.list(cache.folder)?.is_empty()
+    }
+}
+
+/// Check every field independently of the disk representation.
+priv fn compare_building(fresh: bake.BakedSprite, hit: bake.BakedSprite) {
+    assert fresh.width == hit.width && fresh.height == hit.height
+    assert fresh.rgba == hit.rgba && fresh.surface_rgba == hit.surface_rgba
+    assert fresh.px_per_world.to_bits() == hit.px_per_world.to_bits()
+    assert fresh.anchor_x.to_bits() == hit.anchor_x.to_bits() && fresh.anchor_y.to_bits() == hit.anchor_y.to_bits()
+    assert fresh.ground_map == hit.ground_map && fresh.pens == hit.pens && fresh.emitters == hit.emitters
+    assert fresh.top.to_bits() == hit.top.to_bits() && fresh.cycle.to_bits() == hit.cycle.to_bits()
+    assert fresh.frames.len() == hit.frames.len()
+    for i in 0..fresh.frames.len() {
+        assert fresh.frames[i].rgba == hit.frames[i].rgba
+        assert fresh.frames[i].surface_rgba == hit.frames[i].surface_rgba
+    }
+    assert fresh.shadow is .Some(a) && hit.shadow is .Some(b) &&
+        a.pixels == b.pixels && a.half.to_bits() == b.half.to_bits()
+}
+
+@tag("gpu")
+@tag("slow")
+@timeout(ms: 180_000)
+test "model cache: all buildings and both headquarters round-trip in order without warm GPU draws" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-models")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", dir.path().clone())])?
+        let st = provide { std.sys.Env.Fixed(move env) } { open_stage(platform.Context.headless(320, 200)?)? }
+        let world = sim.World.new(7)
+        st.studio.jobs.clear()
+        for size in [sim.Size.Castle, .Large] { st.studio.bank.queue_all_buildings(size) }
+        st.ctx.stats_reset()
+        st.studio.finish(mut st.ctx, mut st.presenter.art, world)?
+        assert st.ctx.stats_draw_calls() > 0
+        let first = std.mem.replace(mut st.studio.bank, bake.ModelBank.new(mut st.ctx)?)
+        let keys = first.take_ready()
+        assert keys.len() == live3d.BAKE_ORDER.len() + 1
+        assert keys.contains(.Castle) && keys.contains(.Building(.Headquarters))
+        assert std.sys.Fs.list(dir.join("roadfolk/models")?)?.len() == keys.len()
+
+        // Exercise both the incremental and fixed-clock paths with an empty bank.
+        for size in [sim.Size.Castle, .Large] { st.studio.bank.queue_all_buildings(size) }
+        st.ctx.stats_reset()
+        st.studio.work(mut st.ctx, mut st.presenter.art, world, BAKE_BUDGET)?
+        st.studio.finish(mut st.ctx, mut st.presenter.art, world)?
+        assert st.ctx.stats_draw_calls() == 0
+        assert st.studio.bank.take_ready() == keys
+        for key in keys {
+            let .Some(fresh) = first.get(key) else { fail std.NotFound {} }
+            let .Some(hit) = st.studio.bank.get(key) else { fail std.NotFound {} }
+            compare_building(fresh, hit)
+        }
+        first.destroy(mut st.ctx)
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+test "model cache: concurrent normal and part-colour writes publish separate complete entries" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-model-writers")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store: Option<BakeCache> = .Some(BakeCache { folder: dir.path().clone(), build: 23 })
+        let complete = std.tasks.par_map_dynamic([true, false, false, true, true, false], 1, { debug =>
+            let sprite = sample_building()
+            if debug { sprite.rgba[0] = 90 }
+            keep_building(store, .Building(.Well), debug, sprite)
+            load_building(store, .Building(.Well), debug) is .Some(hit) && hit.rgba == sprite.rgba
+        })
+        for ok in complete { assert ok }
+        assert std.sys.Fs.list(dir.path())?.len() == 2
+    }
+}
+
+@tag("gpu")
+test "model cache: a hit costs one step and never replaces an active GPU job" {
+    provide { platform.Gpu } {
+        let ctx = platform.Context.headless(32, 32)?
+        let bank = bake.ModelBank.new(mut ctx)?
+        bank.queue_all_buildings(.Castle)
+        assert bank.step(mut ctx, 1)?
+        // Even if the file appeared now, finish the active castle normally.
+        // The small headquarters joins the queue immediately behind it.
+        bank.queue_all_buildings(.Large)
+        while bank.progress().0 == 0 {
+            assert bank.step_with_buildings(mut ctx, 1,
+                { _ =>
+                    std.r#test.fail_msg("Looked up a bake already in progress")
+                    .None
+                },
+                { key, _ => assert key == .Castle })?
+        }
+        assert bank.take_ready() == [.Castle]
+        ctx.stats_reset()
+        assert bank.step_with_buildings(mut ctx, 1, { _ => .Some(sample_building()) },
+            { _, _ => std.r#test.fail_msg("Rewrote a cache hit") })?
+        assert bank.take_ready() == [.Building(.Headquarters)]
+        assert bank.progress().0 == 2 && ctx.stats_draw_calls() == 0
+        bank.destroy(mut ctx)
+        ctx.check()?
+        ctx.close()
+    }
+}

@@ -2,6 +2,7 @@
 namespace bake
 
 /// Additional poses use the base sprite's dimensions, anchor, emitters and ground projection.
+@derive(bind.Pack)
 pub struct Frame {
     pub rgba: Vec<u8>
     pub surface_rgba: Option<Vec<u8>>

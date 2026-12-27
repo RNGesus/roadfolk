@@ -35,14 +35,39 @@ where the time goes.
 
 ## Map renderer
 
-Native captures and benchmarks reuse settler, animal and ware bakes. For a cold
+Native captures and benchmarks reuse figures and building sprites. For a cold
 run, set `XDG_CACHE_HOME` to a fresh directory only when launching the built
 game. Blood uses that variable for its own dependencies too. Run the same
 executable again with the same directory for a warm measurement. Different builds,
 including GPU tests, replace each other's entries. Give each build its own
 directory when alternating binaries. Keep Mesa's shader cache fixed with
 `MESA_SHADER_CACHE_DIR`.
-Set `ROADFOLK_FIGURE_CACHE=0` to skip both reads and writes for a full bake.
+Set `ROADFOLK_FIGURE_CACHE=0` and `ROADFOLK_MODEL_CACHE=0` to bypass both caches.
+
+To isolate the building cost, start with a private cache directory. The first
+command below warms just the figures. Then run the same capture twice with
+the building cache enabled. Compare PNG bytes as well as elapsed time and
+user plus system CPU time.
+
+```sh
+cache=$(mktemp -d)
+capture() {
+  XDG_CACHE_HOME="$cache" MESA_SHADER_CACHE_DIR="$cache/mesa" target/release/roadfolk \
+    --seed 2 --size 1200x960 --look-at 10,7 --dig-stage 1,4 --zoom 3.0 \
+    --screenshot-frame 10 --screenshot "$cache/$1.png"
+}
+ROADFOLK_MODEL_CACHE=0 capture bypass
+time capture cold
+time capture warm
+cmp "$cache/bypass.png" "$cache/cold.png"
+cmp "$cache/cold.png" "$cache/warm.png"
+```
+
+The map and building lineups can reuse each other's bakes. Normal and
+`--debug-parts` colours have separate entries, as do the large headquarters
+and the castle. Live mill sails, landmarks, nature and the walk's meshes
+are outside this cache. Benchmark startup includes the work of loading the
+sprites. Steady-state frame timings exclude it.
 
 ```sh
 target/release/roadfolk --demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8 \

@@ -70,7 +70,7 @@ pub struct Studio {
 
     /// Every figure there is, in `BakeJob.slot()` order.
     priv jobs: Vec<pixfolk.BakeJob>
-    priv figure_cache: Option<FigureCache>
+    priv cache: BakeCaches
     priv figure_shelves: Shelves
     pub figures: platform.Texture
     pub font: platform.Texture
@@ -126,7 +126,7 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         still_mill
         still_at
         jobs
-        figure_cache: open_figure_cache()
+        cache: if std.os.target() == .Linux { open_bake_caches(ctx.gpu_info()) } else { BakeCaches {} }
         figure_shelves: Shelves { width: SHEET_W, height: FIGURE_ROWS }
         figures: empty_sheet(ctx, SHEET_W, FIGURE_ROWS, CRISP)?
         font: ctx.create_texture(glyphs.width, glyphs.height, glyphs.rgba, platform.TextureOptions { filter: .Crisp })?
@@ -135,7 +135,7 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         linen_png
     }
     for w in sim.WARES {
-        let ware = bake_figure(st.figure_cache, .Ware(w))
+        let ware = bake_figure(st.cache.figures, .Ware(w))
         art.wares.push(st.file_figure(ctx, ware.bodies[0])?)
     }
     let _ = st.file_loose(ctx, mut art)?
@@ -338,10 +338,10 @@ pub fn Studio.follow(mut st: Studio, mut ctx: platform.Context, mut art: Art, g:
 
 /// Fixed-clock captures start fully prepared. If the simulated work
 /// finishes during the capture, render the change on that exact frame.
-pub fn Studio.capture_changes(mut st: Studio, mut ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu } fails { platform.Error } {
+pub fn Studio.capture_changes(mut st: Studio, mut ctx: platform.Context, mut art: Art, g: Game) needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
     if st.world_seen.is_none() || st.world_seen == .Some((g.map_revision, landmark_state(g.world))) { return }
     st.follow(mut ctx, mut art, g)?
-    st.bank.finish_baking(mut ctx)?
+    st.finish_models(mut ctx)?
     st.file_models(ctx, mut art, g.world)?
     st.refresh(ctx)?
 }
@@ -351,11 +351,22 @@ pub fn Studio.is_working(st: Studio, art: Art) -> bool {
     ready < wanted || art.figures.len() < st.jobs.len()
 }
 
+priv fn Studio.step_models(mut st: Studio, mut ctx: platform.Context, steps: u32) -> bool needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
+    let cache: view Option<BakeCache> = st.cache.models
+    st.bank.step_with_buildings(mut ctx, steps,
+        { key => load_building(cache, key, false) },
+        { key, sprite => keep_building(cache, key, false, sprite) })?
+}
+
+priv fn Studio.finish_models(mut st: Studio, mut ctx: platform.Context) needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
+    while st.step_models(mut ctx, 1024)? {}
+}
+
 /// Bakes the next `size` figures, each on a thread of its own.
 priv fn Studio.bake_figures(mut st: Studio, ctx: platform.Context, mut art: Art, size: u64) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     let done = art.figures.len()
     let batch = st.jobs[done..std.num.min(done + size, st.jobs.len())]
-    let cache: view Option<FigureCache> = st.figure_cache
+    let cache: view Option<BakeCache> = st.cache.figures
     let baked = std.tasks.par_map_dynamic(batch, 1, { j => bake_figure(cache, j) })
     st.file_figures(ctx, mut art, baked)?
 }
@@ -367,7 +378,7 @@ pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: s
     // Few cores get fewer figures done in time.
     let size = std.num.min(FIGURE_BATCH, std.tasks.Tasks.width())
     st.bake_figures(ctx, mut art, size)?
-    while platform.now_ns() < until && st.bank.step(mut ctx, 1)? {}
+    while platform.now_ns() < until && st.step_models(mut ctx, 1)? {}
     while platform.now_ns() < until && art.figures.len() < st.jobs.len() { st.bake_figures(ctx, mut art, size)? }
     st.file_models(ctx, mut art, w)?
     st.refresh(ctx)?
@@ -380,10 +391,10 @@ pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: s
 /// Bakes all that is still missing. Pictures, captures and benchmarks start with everything there.
 pub fn Studio.finish(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     let left = st.jobs[art.figures.len()..].to_vec()
-    let cache: view Option<FigureCache> = st.figure_cache
+    let cache = st.cache.figures.clone()
     let (models, baked) = scope {
         let folk = fork { std.tasks.par_map_dynamic(left, left.len() / FIGURE_CREW + 1, { j => bake_figure(cache, j) }) }
-        let models = try st.bank.finish_baking(mut ctx)
+        let models = try st.finish_models(mut ctx)
         (models, std.tasks.Task.join_ok(move folk))
     }
     models?
