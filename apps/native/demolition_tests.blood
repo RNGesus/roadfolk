@@ -164,7 +164,7 @@ test "demolition: a quick camera turn or an interrupted right press leaves the t
     assert g.tool == .Demolish && g.treks[0].player.pose.yaw != yaw
 }
 
-test "demolition: panning keeps the selected flag under the cursor at any speed" {
+test "demolition: slow and fast pans from the centre of a flag keep it selected" {
     for step in [2.0f32, 40.0, 120.0] {
         let g = game_of("--seed 7")
         let at = g.world.map.node(31, 34)
