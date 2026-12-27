@@ -59,12 +59,9 @@ priv fn demolish(mut w: World, target: Demolition) {
         .Building(b) => remove_building(mut w, b)
         .Road(r) => {
             let depot = salvage_depot(w, w.roads[r].ends)
-            remove_links(mut w, [r], .None, depot)
+            remove_roads(mut w, [r], depot)
         }
-        .Flag(f) => {
-            let depot = salvage_depot(w, [f])
-            remove_links(mut w, w.flags[f].roads.clone(), .Some(f), depot)
-        }
+        .Flag(f) => remove_flag(mut w, f)
     }
     // A surviving carrier may still have been fetching a cancelled order.
     // Leave it at the node it has reached, not its previous stop.
@@ -161,21 +158,26 @@ priv fn remap_ids(mut ids: Vec<u32>, kept: [Option<u32>]) {
     ids.truncate(count)
 }
 
-priv fn remove_links(mut w: World, remove: Vec<u32>, flag: Option<u32>, depot: u32) {
-    let cut: Set<u32> = Set.new()
-    if flag is .Some(at) {
-        let n = w.flags[at].node
-        let _ = cut.insert(n)
-        w.map.object.set(n, .None)
-        if w.flags.try_remove(at.to_u64()) is .Some(old) {
-            for id in old.goods { recover_load(mut w, id, depot) }
-        }
-        for f in at..w.flags.len().to_u32() { w.map.object.set(w.flags[f].node, .Flag(f)) }
-        for b in mut w.buildings { b.flag = after_removal(b.flag, at) }
-        for g in mut w.goods.vals {
-            if g.flag is .Some(f) { g.flag = .Some(after_removal(f, at)) }
-        }
+priv fn remove_flag(mut w: World, at: u32) {
+    let depot = salvage_depot(w, [at])
+    let .Some(old) = w.flags.try_remove(at.to_u64()) else { return }
+    w.map.object.set(old.node, .None)
+    for id in old.goods { recover_load(mut w, id, depot) }
+    for f in at..w.flags.len().to_u32() { w.map.object.set(w.flags[f].node, .Flag(f)) }
+    for b in mut w.buildings { b.flag = after_removal(b.flag, at) }
+    for g in mut w.goods.vals {
+        if g.flag is .Some(f) { g.flag = .Some(after_removal(f, at)) }
     }
+    for r in mut w.roads {
+        for i in 0..2 { r.ends[i] = after_removal(r.ends[i], at) }
+    }
+    // Removing an isolated flag doesn't change any routes.
+    if !old.roads.is_empty() { remove_roads(mut w, old.roads, depot, .Some(old.node)) }
+}
+
+priv fn remove_roads(mut w: World, remove: Vec<u32>, depot: u32, removed_node: Option<u32> = .None) {
+    let cut: Set<u32> = Set.new()
+    if removed_node is .Some(n) { let _ = cut.insert(n) }
     let roads = std.mem.take(mut w.roads)
     let kept: Vec<Option<u32>> = []
     for r in move roads {
@@ -183,9 +185,6 @@ priv fn remove_links(mut w: World, remove: Vec<u32>, flag: Option<u32>, depot: u
             for n in r.path[1..r.path.len() - 1] { let _ = cut.insert(n) }
             kept.push(.None)
             continue
-        }
-        if flag is .Some(at) {
-            for i in 0..2 { r.ends[i] = after_removal(r.ends[i], at) }
         }
         kept.push(.Some(w.roads.len().to_u32()))
         w.roads.push(move r)
@@ -277,7 +276,8 @@ priv fn reroute_load(mut w: World, mut cache: RouteCache, i: u64, from: u32) {
         withdraw(mut w, g)
         w.goods.vals[i].dest = .None
         w.goods.vals[i].next_road = .None
-    } else if g.flag.is_some() {
+    } else if g.flag.is_some() && !g.reserved {
+        // As in normal dispatch, honour a fetch already in progress.
         w.goods.vals[i].next_road = cache.tables[to].via[from]
     }
 }

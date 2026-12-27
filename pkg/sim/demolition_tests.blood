@@ -334,3 +334,23 @@ test "demolition: the nearer storehouse gets the worker's tool and the log on th
     assert w.produced.at(.Log) == 1 && all_wares(w) == before
     check_replay(w)?
 }
+
+test "demolition: removing an isolated flag leaves other deliveries exactly where they were" {
+    let w = World.new(7)
+    w.apply(.PlaceBuilding { kind: .Woodcutter, node: w.map.node(30, 34) })?
+    let from = w.flags[0].node
+    let to = w.flags[1].node
+    let via = w.map.node(29, 33)
+    w.apply(.BuildRoad { from, to: via })?
+    w.apply(.BuildRoad { from: via, to })?
+    for _ in 0..6 { w.tick() }
+    assert w.carriers[0].job is .Fetch { .. }
+    // A shorter path has just become available. Dispatch has not yet run.
+    w.apply(.BuildRoad { from, to })?
+    assert w.flag_dijkstra(1).via[0] == .Some(2)
+    let before = w.to_bytes()
+    let isolated = w.map.node(35, 32)
+    w.apply(.PlaceFlag(isolated))?
+    w.apply(.Demolish(isolated))?
+    assert w.to_bytes() == before
+}
