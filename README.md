@@ -8,7 +8,7 @@ and 26 data-driven building kinds (24 placeable, plus headquarters and restorati
 
 ## Getting started on Linux
 
-Install Blood 0.0.23, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
+Install Blood 0.0.24, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
 and the X11 development headers. The browser build uses `wasm-ld` from LLD. Use Python
 3.10+ for the launchers and Node 22.7+ for JavaScript tests. The default toolchain works
 without compiler or linker overrides. Run from the checkout root so the game finds `assets/`.

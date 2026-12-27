@@ -131,7 +131,8 @@ The figures exclude temporary buffers and allocator overhead. See the
 
 ## Recreate the views
 
-Use Blood 0.0.23 at the repository root. The second accent in play is at
+Run from the repository root with the Blood version pinned in `workspace.blood`.
+The second accent in play is at
 `10,7` on seed 2. For a different stage, change the tier in `--dig-stage`.
 The second number selects partial delivery (2), nearly complete work (3) or completion (4).
 
