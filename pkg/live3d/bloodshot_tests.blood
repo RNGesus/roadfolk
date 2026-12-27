@@ -46,3 +46,44 @@ test "Bloodshot meshes respect nested ink and roof scopes" {
     assert g.part == 1 && g.roof_max_z() == 2.0 && g.bounds().1.z == 4.0
     for v in g.vertices { assert v.a == 2 }
 }
+
+test "Bloodshot loft wraps the seam and caps a tapered octagon with outward normals" {
+    let cage = Loft.new(8)
+    let section = bevel(math.Vec2.new(1.0, 0.8), 0.25)
+    for z in [0.0f32, 2.0] {
+        cage.ring({ j => (section[j].scale(1.0 - z * 0.2).extend(z), section[j]) })
+        cage.rim(1.0)
+    }
+    cage.ridge(0, 0.5)
+    cage.cap(.End)
+    cage.cap(.Start)
+    for passes in [0u32, 1u32] {
+        let g = Geo.new()
+        g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, cage.mesh(20.0, passes))
+        check_mesh(g)
+        assert g.indices.len() == (if passes == 0 { 84 } else { 336 })
+        for i in 0..g.indices.len() / 3 {
+            let a = position(g.vertices[g.indices[3 * i]])
+            let b = position(g.vertices[g.indices[3 * i + 1]])
+            let c = position(g.vertices[g.indices[3 * i + 2]])
+            assert b.sub(a).cross(c.sub(a)).dot(a.sub(math.Vec3.Z)) > 0.0
+        }
+    }
+}
+
+test "Bloodshot branch follows its stations and leaves the ends open" {
+    let limb = Loft.branch(6, math.Vec3.X, [
+        (math.Vec3.ZERO, 1.0), (math.Vec3.new(0.0, 0.4, 2.0), 0.75), (math.Vec3.Z.scale(4.0), 0.25),
+    ])
+    let g = Geo.new()
+    g.bloodshot_mesh(.Trunk, 1.0, math.Vec3.ZERO, limb.mesh(180.0))
+    check_mesh(g)
+    assert g.vertices.len() == 18 && g.indices.len() == 72 && g.part == 1
+    for v in g.vertices {
+        let centre = if v.z == 2.0 { 0.4f32 } else { 0.0f32 }
+        let radius = math.Vec2.new(v.x, v.y - centre).length()
+        let expected = if v.z == 0.0 { 1.0f32 } else if v.z == 2.0 { 0.75f32 } else { 0.25f32 }
+        assert (radius - expected).abs() < 0.00001
+        assert v.u == v.z && v.v == v.x && v.nw == Mat.Trunk.grain().code()
+    }
+}

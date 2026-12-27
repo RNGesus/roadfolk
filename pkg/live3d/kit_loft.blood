@@ -1,0 +1,109 @@
+/// A loft joins equal-sided rings in Z-up model space. Each sample gives a
+/// position and grain UV. Faces, indices and axis conversion stay in the kit.
+namespace live3d
+
+pub struct Loft {
+    sides: u64
+    cage: bloodshot.QuadMesh = bloodshot.QuadMesh {}
+    start_closed: bool = false
+    end_closed: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum LoftEnd { Start, End }
+
+pub fn Loft.new(sides: u64) -> Loft {
+    assert sides >= 3 && sides <= std.u32.MAX.to_u64()
+    Loft { sides }
+}
+
+/// Sample counterclockwise as seen from the tip. Use the same starting
+/// landmark around each ring. The kit wraps the last edge back to the first.
+pub fn Loft.ring(mut l: Loft, sample: u64 -> (math.Vec3, math.Vec2)) {
+    let count = l.cage.positions.len()
+    assert !l.end_closed && count + l.sides <= std.u32.MAX.to_u64()
+    for i in 0..l.sides {
+        let (p, uv) = sample(i)
+        assert p.is_finite() && uv.is_finite()
+        let _ = l.cage.push_vertex(bloodshot.v3(p.x, p.z, -p.y), bloodshot.UV3D { u: uv.x, v: uv.y })
+    }
+    if count == 0 { return }
+    let base = count.to_u32()
+    let n = l.sides.to_u32()
+    for j in 0u32..n {
+        let a = base + j
+        let b = base + (j + 1) % n
+        l.cage.push_quad(a - n, b - n, b, a)
+    }
+}
+
+/// Sharpen one lengthwise edge between the last two rings. A weight of
+/// one holds for one subdivision, fractional weights soften the ridge.
+pub fn Loft.ridge(mut l: Loft, corner: u64, weight: f32) {
+    assert corner < l.sides && l.cage.positions.len() >= 2 * l.sides
+    let i = l.cage.positions.len() - l.sides + corner
+    l.cage.crease((i - l.sides).to_u32(), i.to_u32(), weight)
+}
+
+/// Sharpen the perimeter of the most recently added ring.
+pub fn Loft.rim(mut l: Loft, weight: f32) {
+    assert !l.cage.positions.is_empty()
+    let base = l.cage.positions.len() - l.sides
+    for j in 0..l.sides {
+        l.cage.crease((base + j).to_u32(), (base + (j + 1) % l.sides).to_u32(), weight)
+    }
+}
+
+/// Close a convex even-sided ring with a fan of quads. Can close the start
+/// after the first ring. Close the end only after the final ring.
+pub fn Loft.cap(mut l: Loft, end: LoftEnd) {
+    let n = l.sides.to_u32()
+    let count = l.cage.positions.len().to_u32()
+    assert n % 2 == 0 && count >= n
+    if end == .Start {
+        assert !l.start_closed
+        l.start_closed = true
+        if n == 4 {
+            l.cage.push_quad(3, 2, 1, 0)
+            return
+        }
+    } else {
+        assert !l.end_closed && count >= 2 * n
+        l.end_closed = true
+    }
+    let base = if end == .Start { 0u32 } else { count - n }
+    for k in 0u32..(n / 2 - 1) {
+        let a = base + 1 + 2 * k
+        if end == .Start { l.cage.push_quad(base, a + 2, a + 1, a) }
+        else { l.cage.push_quad(base, a, a + 1, a + 2) }
+    }
+}
+
+/// Smooth shading up to this angle between adjacent faces. Only subdivision
+/// changes the silhouette. Pass the result to Geo.bloodshot_mesh.
+pub fn Loft.mesh(l: Loft, smooth_degrees: f32, subdivisions: u32 = 0) -> bloodshot.Mesh3D {
+    assert l.cage.positions.len() >= 2 * l.sides
+    assert smooth_degrees >= 0.0 && smooth_degrees <= 180.0
+    if subdivisions == 0 { l.cage.to_mesh(smooth_degrees) }
+    else { l.cage.subdivide(subdivisions).to_mesh(smooth_degrees) }
+}
+
+/// Taper a short branch through (centre, radius) stations with parallel
+/// sections. Supply a unit vector across the branch, perpendicular to its
+/// overall direction. Grain follows height. Leave buried ends open.
+pub fn Loft.branch(sides: u64, across: math.Vec3, stations: [(math.Vec3, f32)]) -> Loft {
+    assert stations.len() >= 2 && (across.length_sq() - 1.0).abs() < 0.0001
+    let axis = stations[stations.len() - 1].0.sub(stations[0].0)
+    let up = unit3(axis.cross(across))
+    assert up.length_sq() > 0.99
+    let l = Loft.new(sides)
+    for (centre, width) in stations {
+        assert width > 0.0
+        l.ring({ j =>
+            let a = (j.to_f32() + 0.5) * std.f32.TAU / sides.to_f32()
+            let p = centre.add(across.scale(width * a.cos())).add(up.scale(width * a.sin()))
+            (p, math.Vec2.new(p.z, width * a.cos()))
+        })
+    }
+    l
+}

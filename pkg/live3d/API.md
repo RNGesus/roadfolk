@@ -17,6 +17,45 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 
 [collections.blood](collections.blood) holds private collection helpers. [live3d_tests.blood](live3d_tests.blood) contains the Rust reference values and geometry checks. [package.blood](package.blood) declares the dependencies.
 
+## Sculpted forms
+
+Use the [loft kit](kit_loft.blood) for connected cross-sections, including
+asymmetric profiles, tapering limbs and creased shells. Author points in
+Roadfolk's Z-up model space. The kit handles Bloodshot's axis convention,
+shared indices and winding. A finished mesh goes through the usual
+`Geo.bloodshot_mesh` material, grain, ink and roof-height handling.
+
+```blood
+let shell = Loft.new(8)
+let profile = bevel(math.Vec2.new(1.0, 0.8), 0.25)
+for z in [0.0f32, 2.0] {
+    shell.ring({ j => (profile[j].scale(1.0 - z * 0.2).extend(z), profile[j]) })
+    shell.rim(1.0)
+}
+shell.ridge(0, 0.5)
+shell.cap(.Start)
+shell.cap(.End)
+g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
+```
+
+- `Loft.new(sides)` needs at least three sides. Each `ring` callback returns
+  a point and a UV for each corner, counterclockwise as seen from the tip.
+  Keep the starting corner aligned between rings. For wood, run U along the grain.
+- `rim(weight)` sharpens the latest perimeter. `ridge(corner, weight)` sharpens
+  the edge from the previous ring to that corner. Each subdivision consumes
+  one unit of weight. Cap convex, even-sided ends when visible.
+- `mesh(smooth_degrees, subdivisions = 0)` splits normals across sharper angles.
+  Start with zero passes for facets or one for rounded forms. Each extra
+  pass quadruples the quad count. Check silhouettes and contact after smoothing.
+- `Loft.branch(sides, across, stations)` sweeps parallel rings through
+  `(centre, radius)` pairs. Use a transverse unit vector perpendicular to the
+  overall direction. See [boughs and flared trunks](tree_wood.blood) and
+  [armour plates and plume](armour.blood). For larger twists use
+  [transported sweeps](sweep.blood).
+- For booleans and signed distance fields see the [Bloodshot guide](../bloodshot/README.md).
+  Keep game-specific modelling helpers in `live3d` so updates to the vendored
+  algorithms stay independent of the art.
+
 ## Nature, animals and yards
 
 - `nature_models()` returns 38 map models with silhouette shadows. `nature_model(index)` builds one or returns `.None` outside that range. `tree(species, variant, young)` selects three mature variants and one sapling per species. Use `.Oak` or `.Pine`. `tree_model` takes a projected-height lookup and returns the index and growth compensation when both heights are available. `walk_tree` builds an all-round crown.

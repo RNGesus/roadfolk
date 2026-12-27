@@ -61,11 +61,10 @@ priv fn fir_wood(mut g: Geo, tier: Tier, r: f32, b: f32) {
 // Rows ascend from the ground to the knuckles of the roots, the waist,
 // the fork and finally the hidden end in the crown. Leave both ends open.
 priv fn bole(mut g: Geo, roots: [Root], r: f32, lean: math.Vec3, fork: Option<f32>, top: f32) {
-    let q = bloodshot.QuadMesh {}
-    let n = roots.len() * 3
+    let trunk = Loft.new(roots.len() * 3)
     for row in 0..5 {
         if row == 3 && fork.is_none() { continue }
-        for j in 0..n {
+        trunk.ring({ j =>
             let root = roots[j / 3]
             let ridge = j % 3 != 2
             let next = if j / 3 + 1 == roots.len() { roots[0].angle + std.f32.TAU } else { roots[j / 3 + 1].angle }
@@ -84,41 +83,17 @@ priv fn bole(mut g: Geo, roots: [Root], r: f32, lean: math.Vec3, fork: Option<f3
                 _ => (0.90, top, 0.0, -0.12)
             }
             let p = from_angle(angle + twist).scale(r * radius).extend(z).add(lean.scale(bend))
-            let id = wood_point(mut q, p, if ridge { r } else { 0.0 })
-            if row > 0 && row < 4 && !ridge { q.crease(id - n.to_u32(), id, 0.68) }
+            (p, math.Vec2.new(p.z, if ridge { r } else { 0.0 }))
+        })
+        if row > 0 && row < 4 {
+            for i in 0..roots.len() { trunk.ridge(i * 3 + 2, 0.68) }
         }
-        if row > 0 { wood_band(mut q, n) }
     }
-    g.bloodshot_mesh(.Trunk, 1.0, math.Vec3.ZERO, q.subdivide(1).to_mesh(58.0))
+    g.bloodshot_mesh(.Trunk, 1.0, math.Vec3.ZERO, trunk.mesh(58.0, 1))
 }
 
 // The short branches keep their broad facets. Both ends are inset.
 priv fn tree_bough(mut g: Geo, d: math.Vec3, r: f32, base: math.Vec3, elbow: math.Vec3, tip: math.Vec3) {
-    let sides: u64 = 6
-    let q = bloodshot.QuadMesh {}
-    let across = math.Vec3.Z.cross(d)
-    let up = unit3(tip.sub(base).cross(across))
-    for (centre, width) in [(base, r), (elbow, r * 0.73), (tip, r * 0.42)] {
-        for j in 0..sides {
-            let a = (j.to_f32() + 0.5) * std.f32.TAU / sides.to_f32()
-            let p = centre.add(across.scale(width * a.cos())).add(up.scale(width * a.sin()))
-            let _ = wood_point(mut q, p, width * a.cos())
-        }
-        if q.positions.len() > sides { wood_band(mut q, sides) }
-    }
-    g.bloodshot_mesh(.Trunk, 0.95, math.Vec3.ZERO, q.to_mesh(82.0))
-}
-
-priv fn wood_point(mut q: bloodshot.QuadMesh, p: math.Vec3, across: f32) -> u32 {
-    q.push_vertex(bloodshot.v3(p.x, p.z, -p.y), bloodshot.UV3D { u: p.z, v: across })
-}
-
-priv fn wood_band(mut q: bloodshot.QuadMesh, sides: u64) {
-    let n = sides.to_u32()
-    let base = q.positions.len().to_u32() - n
-    for j in 0u32..n {
-        let a = base + j
-        let b = base + (j + 1) % n
-        q.push_quad(a - n, b - n, b, a)
-    }
+    let bough = Loft.branch(6, math.Vec3.Z.cross(d), [(base, r), (elbow, r * 0.73), (tip, r * 0.42)])
+    g.bloodshot_mesh(.Trunk, 0.95, math.Vec3.ZERO, bough.mesh(82.0))
 }

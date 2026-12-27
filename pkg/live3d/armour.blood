@@ -29,33 +29,20 @@ priv fn hoop(z: f32, front: f32, back: f32, width: f32, drop: f32 = 0.0, cant: f
 }
 
 priv fn shell_plate(mut g: Geo, at: math.Vec3, mat: Mat, shade: f32, rows: [[math.Vec3; 8]], sculpt: bool = false) {
-    let q = bloodshot.QuadMesh {}
+    let plate = Loft.new(8)
     for i in 0..rows.len() {
-        for p in rows[i] {
-            let _ = q.push_vertex(bloodshot.v3(p.x, p.z, -p.y), bloodshot.UV3D { u: p.y, v: p.z })
-        }
-        let base = i.to_u32() * 8
-        if i > 0 {
-            for j in 0u32..8 {
-                let a = base + j
-                let b = base + (j + 1) % 8
-                q.push_quad(a - 8, b - 8, b, a)
-            }
-            if sculpt { q.crease(base - 8, base, 1.0) }
-        }
+        plate.ring({ j =>
+            let p = rows[i][j]
+            (p, math.Vec2.new(p.y, p.z))
+        })
+        if sculpt && i > 0 { plate.ridge(0, 1.0) }
         if i == 0 || i + 1 == rows.len() {
-            if sculpt {
-                for j in 0u32..8 { q.crease(base + j, base + (j + 1) % 8, 1.0) }
-            }
-            // Close each octagon with three quads.
-            for j in [1u32, 3, 5] {
-                if i == 0 { q.push_quad(0, j + 2, j + 1, j) }
-                else { q.push_quad(base, base + j, base + j + 1, base + j + 2) }
-            }
+            if sculpt { plate.rim(1.0) }
+            plate.cap(if i == 0 { .Start } else { .End })
         }
     }
-    if sculpt { g.bloodshot_mesh(mat, shade, at, q.subdivide(1).to_mesh(38.0)) }
-    else { g.bloodshot_mesh(mat, shade, at, q.to_mesh(54.0)) }
+    let mesh = if sculpt { plate.mesh(38.0, 1) } else { plate.mesh(54.0) }
+    g.bloodshot_mesh(mat, shade, at, mesh)
 }
 
 priv fn cuirass(mut g: Geo, at: math.Vec3) {
@@ -159,7 +146,7 @@ priv fn armet(mut g: Geo, at: math.Vec3) {
 // Four corners across the sweep, turning from vertical at the socket to nearly
 // vertical again at the curled tip. One subdivision softens the folded vane.
 priv fn plume(mut g: Geo, at: math.Vec3) {
-    let q = bloodshot.QuadMesh {}
+    let vane = Loft.new(4)
     let path: [(f32, f32, f32, f32, f32); 7] = [
         (0.00, 5.69, 0.10, 0.00, 0.10),
         (0.01, 5.95, 0.22, 0.09, 0.21),
@@ -169,21 +156,14 @@ priv fn plume(mut g: Geo, at: math.Vec3) {
         (-0.84, 5.48, -0.09, 0.03, 0.11),
         (-1.02, 5.35, -0.01, 0.02, 0.02),
     ]
-    for i in 0..path.len() {
-        let (x, z, dx, dz, w) = path[i]
-        for (u, v) in [(1.0f32, 1.0f32), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
-            let _ = q.push_vertex(bloodshot.v3(x + u * dx, z + u * dz, -w * v), bloodshot.UV3D { u, v })
-        }
-        let base = i.to_u32() * 4
-        if i > 0 {
-            for j in 0u32..4 {
-                let a = base + j
-                let b = base + (j + 1) % 4
-                q.push_quad(a - 4, b - 4, b, a)
-            }
-        }
-        if i + 1 == path.len() { q.push_quad(base, base + 1, base + 2, base + 3) }
+    let corners = [(1.0f32, 1.0f32), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+    for (x, z, dx, dz, w) in path {
+        vane.ring({ j =>
+            let (u, v) = corners[j]
+            (math.Vec3.new(x + u * dx, w * v, z + u * dz), math.Vec2.new(u, v))
+        })
     }
-    q.push_quad(3, 2, 1, 0)
-    g.bloodshot_mesh(.Red, 1.06, at, q.subdivide(1).to_mesh(80.0))
+    vane.cap(.End)
+    vane.cap(.Start)
+    g.bloodshot_mesh(.Red, 1.06, at, vane.mesh(80.0, 1))
 }
