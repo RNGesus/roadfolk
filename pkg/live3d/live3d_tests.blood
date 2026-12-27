@@ -652,7 +652,7 @@ test "all baked buildings match Rust in bake order including poses and emissions
     )
     assert all[23].1.poses.len() == 0
     assert all[22].1.geo.station.is_some()
-    assert all[24].0 == .DigSite && all[24].1.poses.len() == 12
+    assert all[24].0 == .DigSite && all[24].1.poses.is_empty()
     assert model(.Mill, .Castle).is_none()
 }
 
@@ -927,84 +927,49 @@ priv fn landmark_mesh(g: Geo, expected: (u64, u64, (f32, f32, f32), (f32, f32, f
     assert sum == tags && color_hash == rgba
 }
 
-test "dig shadow and all twelve tier and stage meshes match Rust" {
-    let .Some(m) = building_model(.DigSite, .Castle) else {
-        assert false
-        return
-    }
-    assert m.footprint == .Some(.Small) && m.poses.len() == 12
-    landmark_mesh(
-        m.geo,
-        (19089, 27927, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x91eef9a1b9867ae1, 59087725355),
-        0xd5a73f7e3cf2633e,
-    )
-    // Tier 1, pegs through signed.
-    landmark_mesh(
-        m.poses[0],
-        (18235, 26925, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x6ec10ee237b50c00, 49767022744),
-        0x1a0fa2c1ef0bf3d8,
-    )
-    landmark_mesh(
-        m.poses[1],
-        (22795, 33453, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x251c49cf70a0e580, 148548536832),
-        0x62aba2009465cc50,
-    )
-    landmark_mesh(
-        m.poses[2],
-        (23044, 33648, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x65357d7105e69365, 153607715954),
-        0xa0377b8643d6eda6,
-    )
-    landmark_mesh(
-        m.poses[3],
-        (23212, 33864, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x1aa0191cfbd886cd, 156919341941),
-        0x5b39ee71264bb8c6,
-    )
-    // Tier 2, pegs through signed.
-    landmark_mesh(
-        m.poses[4],
-        (22612, 33096, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0xf4a6faf9d621e305, 137339038961),
-        0x3c180ad9d6d765b6,
-    )
-    landmark_mesh(
-        m.poses[5],
-        (23380, 34152, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x4bb9fbc99bfb1145, 162518794865),
-        0x4e456c5f43042396,
-    )
-    landmark_mesh(
-        m.poses[6],
-        (23208, 33840, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x2d53cbe5272b99b1, 155123556415),
-        0x1a6689fecf9620dd,
-    )
-    landmark_mesh(
-        m.poses[7],
-        (23208, 33840, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x60432ae61e39e4f9, 156862156660),
-        0xbf25f1fa49158db7,
-    )
-    // Tier 3, pegs through signed.
-    landmark_mesh(
-        m.poses[8],
-        (22608, 33072, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0xe9189d1e06eb8961, 137285270608),
-        0x2cbc7421a74be967,
-    )
-    landmark_mesh(
-        m.poses[9],
-        (23376, 34128, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x6c5001afeee74ea1, 162460648912),
-        0xb98e83be44bdfe07,
-    )
-    landmark_mesh(
-        m.poses[10],
-        (23393, 34059, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x7de1f1f11cc27abd, 156830160901),
-        0x1fe87bb7eb299826,
-    )
-    landmark_mesh(
-        m.poses[11],
-        (23481, 34167, (-6.7381454, -6.7381454, 0.0), (6.637845, 6.6362076, 6.87), 0x5c38cc690c9c2629, 159425911791),
-        0xbc8abfe23e047a06,
-    )
-    for tier in 1..=DIG_TIERS {
-        for stage in 0..DIG_STAGES {
-            assert (dig_phase(tier.to_u8(), stage) * 12.0).to_u64() == (tier - 1) * 4 + stage
+test "restoration: work platforms have matching feet and the palette has no excavation" {
+    let icon = restoration_icon()
+    check_mesh(icon.geo)
+    assert icon.poses.is_empty()
+    for kind in sim.RUIN_KINDS {
+        for tier in 1u8..=sim.DIG_TIER_COUNT {
+            let work = sim.Restoration { finished: tier - 1, working: true }
+            let platforms = scaffold_layout(kind, work)
+            assert !platforms.is_empty()
+            let circles = colliders(kind, work)
+            for s in platforms {
+                if s.grounded {
+                    for foot in scaffold_feet(s) { assert circles.any({ c => c.0 == foot }) }
+                }
+            }
+            assert scaffold_layout(kind, sim.Restoration { finished: tier }).is_empty()
         }
+    }
+}
+
+priv fn boulder_top(g: Geo, apex: math.Vec3) -> bool {
+    g.vertices.any({ v =>
+        (v.nw == Grain.Basalt.code() || v.nw == Grain.ChippedBasalt.code()) && position(v).distance(apex) < 0.8
+    })
+}
+
+test "restoration: cleared shrine rubble no longer blocks the walk" {
+    let found = colliders(.Shrine)
+    let work = colliders(.Shrine, sim.Restoration { working: true })
+    let open = colliders(.Shrine, sim.Restoration { finished: 1 })
+    let before = shrine({ _ => 0.0 }, 0)
+    let after = shrine({ _ => 0.0 }, 1)
+    for (p, _, top, _) in SHRINE_BOULDERS {
+        let c = shrine_point(p)
+        assert found.any({ pair => pair.0 == c }) && work.any({ pair => pair.0 == c })
+        assert open.all({ pair => pair.0.distance(c) > pair.1 })
+        let apex = c.extend(top)
+        assert boulder_top(before.geo, apex) && !boulder_top(after.geo, apex)
+    }
+    assert open.len() + SHRINE_BOULDERS.len() == found.len()
+    assert open.all({ pair => found.contains(pair) })
+    for tier in 2u8..=sim.DIG_TIER_COUNT {
+        assert colliders(.Shrine, sim.Restoration { finished: tier }) == open
     }
 }
 
@@ -1242,8 +1207,7 @@ test "portal markers on seed seven keep the approach and anchor across unlock" {
     }
     let ruin = world.ruins.all()[0].node
     world.apply(.DiscoverRuin(ruin))?
-    let .Some(spot) = world.dig_spot(ruin) else { fail std.NotFound {} }
-    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
+    world.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
     let .Some(site) = world.dig_site(ruin) else { fail std.NotFound {} }
     world.buildings[site].state = .Active
     let active = portal_markers(world)
@@ -1293,15 +1257,14 @@ test "landmark glows, moving pieces and vapour follow their sources" {
     assert (front[5].at.x - landmark_screen(dot[5].at.scale(MAP_SCALE), 1.0).x - dot[5].across * MAP_SCALE * UNIT).abs() < 0.00002
 }
 
-test "inspection sheets filter in bake order, wrap and preserve every dig and field stage" {
+test "inspection sheets filter in bake order, wrap and show the restoration tool and preserve every field stage" {
     let screen = math.Vec2.new(800.0, 600.0)
     let sheet = lineup(screen, 1.0, [.Well, .Bakery], 0.0, 2.0)
     assert sheet.cells.len() == 4 && sheet.carriers.len() == 4
     assert sheet.cells[1].item == .Building { kind: .Bakery, painted: false, phase: bakery_phase(4) }
     assert sheet.cells[3].item == .Building { kind: .Well, painted: false, phase: well_phase(0) }
     let grid = lineup(screen, 1.0, [.DigSite], 0.0, 0.0)
-    assert grid.cells.len() == 12 && grid.cells[11].label == "3   Signed"
-    assert grid.cells[11].node == math.Vec2.new(700.0, 532.0)
+    assert grid.cells.len() == 1 && grid.cells[0].item is .Building { kind: .DigSite, painted: false, .. }
     let nature = nature_lineup(800.0, 1.0, 0.0)
     assert nature.cells.len() == NATURE_COUNT + 3 && nature.carriers.len() == 2
     assert nature.cells[11].item == .Nature { index: stones(0, 3), soil: false }
@@ -1337,19 +1300,4 @@ test "knobs: vapour, halos and portal light follow the lookup they are given" {
     let gem = PortalArt.Oval.glow_with(frame, eye, math.Vec3.ZERO, { p, n => if n == "crystal-glow" { 0.6 } else { ruin_knob(p, n) } })
     assert light[128].color.w == 0.30 && rim[128].color.w == 0.30 && gem[128].color.w == 0.6
     assert (rim[5].color.w - 2.0 * light[5].color.w).abs() < 0.00001 && gem[5].color.w == light[5].color.w
-}
-
-test "knobs: a deeper dig lowers the floor of every pose that shows one" {
-    let .Some(plain) = building_model(.DigSite, .Large) else { fail std.NotFound {} }
-    let .Some(deep) = model(.DigSite, .Large, 0.82) else { fail std.NotFound {} }
-    assert deep.poses.len() == plain.poses.len()
-    // Vertices of the pavement: many at one depth, and next to none at the other's.
-    let at: fn(Geo, f32) -> u64 = { g, depth =>
-        let n: u64 = 0
-        for v in g.vertices { if v.z == DIG_SOIL - depth { n += 1 } }
-        n
-    }
-    assert at(plain.geo, DIG_DEPTH) > 100 && at(plain.geo, 0.82) < 10
-    assert at(deep.geo, 0.82) > 100 && at(deep.geo, DIG_DEPTH) < 10
-    assert dig().geo.vertices.len() == plain.geo.vertices.len()
 }

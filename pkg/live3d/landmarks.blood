@@ -45,10 +45,10 @@ pub fn map_turn(map: sim.Map, ruin: sim.Ruin) -> f32 {
     if ruin.kind == .HarbourLight { ruin_place(map, ruin).1 - MODEL_YAW } else { 0.0 }
 }
 
-pub fn ruin_colliders(map: sim.Map, ruin: sim.Ruin) -> Vec<(math.Vec2, f32)> {
+pub fn ruin_colliders(map: sim.Map, ruin: sim.Ruin, stage: sim.Restoration = sim.Restoration {}) -> Vec<(math.Vec2, f32)> {
     let (base, yaw) = ruin_place(map, ruin)
     let turn = from_angle(yaw)
-    mapped(colliders(ruin.kind), { circle => (base.truncate().add(rotate2(turn, circle.0)), circle.1) })
+    mapped(colliders(ruin.kind, stage), { circle => (base.truncate().add(rotate2(turn, circle.0)), circle.1) })
 }
 
 pub fn landmark_frame(base: math.Vec3, yaw: f32) -> math.Mat4 {

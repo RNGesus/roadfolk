@@ -50,6 +50,11 @@ pub struct Footprint {
 /// castle is one step beyond the six neighbours reserved for the building.
 pub fn footprint(world: sim.World, kind: sim.BuildingKind, node: u32) -> Option<Footprint> {
     if node >= world.map.len() { return .None }
+    if kind == .DigSite {
+        let .Some(r) = world.ruins.at(node) else { return .None }
+        let entrance = world.building_gate(kind, r.node)
+        return .Some(Footprint { nodes: r.footprint.clone(), entrance, allowed: entrance.is_some() })
+    }
     let size = kind.size()
     let nodes: Vec<u32> = [node]
     for n in world.footprint(size, node) { nodes.push(n) }

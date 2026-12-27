@@ -14,9 +14,12 @@ priv fn inked(v: scene.SceneLitVertex) -> bool {
 
 priv fn bake_stone(mut bank: Models, geo: live3d.Geo, stroke: f32, round: bool, bounce: bool = false) -> ModelIds {
     let shell = hull(geo, 1.0, stroke, inked)
-    let ink: Option<u64> = if shell.indices.is_empty() { .None } else { .Some(bank.store(move shell)) }
     let suns: Vec<math.Vec3> = if round { suns_round(8) } else { [live3d.SUN] }
-    let mesh = bake_occlusion(geo, suns)
+    store_stone(mut bank, move shell, bake_occlusion(geo, suns), bounce)
+}
+
+priv fn store_stone(mut bank: Models, move shell: Mesh, move mesh: Mesh, bounce: bool) -> ModelIds {
+    let ink: Option<u64> = if shell.indices.is_empty() { .None } else { .Some(bank.store(move shell)) }
     if bounce {
         // Light reflected from the water and sand under the quay.
         for v in mut mesh.vertices {
@@ -87,6 +90,7 @@ priv struct LandmarkKey {
     variant: u8 = 0
     node: Option<u32> = .None
     site: Option<u32> = .None
+    stage: sim.Restoration = sim.Restoration {}
 }
 
 priv struct Landmark {
@@ -96,36 +100,137 @@ priv struct Landmark {
     effects: live3d.RuinModel
 }
 
-priv fn Models.landmark(mut bank: Models, key: LandmarkKey, map: Option<view sim.Map>, frame: math.Mat4) -> u64 {
-    for i in 0..bank.landmarks.len() { if bank.landmarks[i].key == key { return i } }
+priv fn discard_stone(mut bank: Models, ids: ModelIds) {
+    bank.meshes[ids.mesh] = Mesh {}
+    if ids.ink is .Some(id) { bank.meshes[id] = Mesh {} }
+}
+
+/// Keep a replacement outside the live mesh bank until its ink, body,
+/// moving pieces and lights can be published together. Superseding an
+/// unfinished job only drops its local data.
+priv struct LandmarkBake {
+    key: LandmarkKey
+    model: live3d.RuinModel
+    clear: Option<(math.Mat4, math.Vec2)> = .None
+    outline: InkShell = InkShell {}
+    shell: Option<Mesh> = .None
+    light: Option<Trace> = .None
+    ready: Vec<(Mesh, Mesh)> = []
+}
+
+priv fn start_landmark(key: LandmarkKey, map: Option<view sim.Map>, frame: math.Mat4) -> LandmarkBake {
     let z = frame.w_axis.z
     let m = if map is .Some(land) {
         live3d.ruin_on_ground(key.kind, key.variant,
             { p => if surface(land, frame.transform_point3(p.extend(0.0)).truncate()) is .Some((_, h)) { h - z } else { 0.0 } },
-            { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) })
-    } else { live3d.ruin_model(key.kind, key.variant) }
-    if key.site is .Some(n) && map is .Some(land) {
-        let centre = point(land, n).truncate()
+            { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) }, key.stage)
+    } else { live3d.ruin_model(key.kind, key.variant, key.stage) }
+    let clear: Option<(math.Mat4, math.Vec2)> = if key.site is .Some(n) && map is .Some(land) {
+        .Some((frame, point(land, n).truncate()))
+    } else { .None }
+    LandmarkBake { key, model: m, clear }
+}
+
+priv fn step_landmark(mut job: LandmarkBake) -> bool {
+    if std.mem.take(mut job.clear) is .Some((frame, centre)) {
         let half = live3d.footprint_half(.Small) + 0.3
-        clear_ground(mut m.geo, { p => box_distance(frame.transform_point3(p.extend(0.0)).truncate(), centre) < half })
+        clear_ground(mut job.model.geo, { p => box_distance(frame.transform_point3(p.extend(0.0)).truncate(), centre) < half })
+        return false
     }
-    let stroke: f32 = match key.kind {
-        .Watchtower => 0.48
-        .StoneRing => 0.62
-        .HarbourLight => 0.34
-        .Shrine => 0.63
+    let i = job.ready.len()
+    let geo: view live3d.Geo = if i == 0 { job.model.geo } else { job.model.floating[i - 1].geo }
+    if job.shell.is_none() {
+        let stroke: f32 = match job.key.kind {
+            .Watchtower => 0.48
+            .StoneRing => 0.62
+            .HarbourLight => 0.34
+            .Shrine => 0.63
+        }
+        if step_shell(mut job.outline, geo, 1.0, stroke, inked) {
+            let h = std.mem.replace(mut job.outline, InkShell {})
+            job.shell = .Some(h.mesh)
+        }
+        return false
     }
-    let harbour = key.kind == .HarbourLight
-    let body = bake_stone(mut bank, m.geo, stroke, harbour, harbour)
-    m.geo = live3d.Geo.new()
+    let .Some(trace) = std.mem.take(mut job.light) else {
+        let suns: Vec<math.Vec3> = if i > 0 || job.key.kind == .HarbourLight { suns_round(8) } else { [live3d.SUN] }
+        job.light = .Some(Trace.new(geo, suns))
+        return false
+    }
+    if !trace.step(geo) {
+        job.light = .Some(trace)
+        return false
+    }
+    job.ready.push((std.mem.take(mut job.shell) ?? Mesh {}, Trace.finish(move trace)))
+    if i == 0 { job.model.geo = live3d.Geo.new() } else { job.model.floating[i - 1].geo = live3d.Geo.new() }
+    i == job.model.floating.len()
+}
+
+priv fn publish_landmark(mut bank: Models, move job: LandmarkBake) -> u64 {
+    let key = job.key
+    if key.node.is_some() {
+        for i in 0..bank.landmarks.len() {
+            if bank.landmarks[i].key.node != key.node { continue }
+            if bank.landmarks.try_remove(i) is .Some(previous) {
+                bank.retired_landmarks.push(previous.body.mesh)
+                discard_stone(mut bank, previous.body)
+                for ids in previous.pieces { discard_stone(mut bank, ids) }
+            }
+            break
+        }
+    }
+    let (shell, mesh) = std.mem.replace(mut job.ready[0], (Mesh {}, Mesh {}))
+    let body = store_stone(mut bank, move shell, move mesh, key.kind == .HarbourLight)
     let pieces: Vec<ModelIds> = []
-    for piece in mut m.floating {
-        pieces.push(bake_stone(mut bank, piece.geo, stroke, true))
-        piece.geo = live3d.Geo.new()
+    for i in 1..job.ready.len() {
+        let (ink, stone) = std.mem.replace(mut job.ready[i], (Mesh {}, Mesh {}))
+        pieces.push(store_stone(mut bank, move ink, move stone, false))
     }
     let index = bank.landmarks.len()
-    bank.landmarks.push(Landmark { key, body, pieces, effects: m })
+    bank.landmarks.push(Landmark { key, body, pieces, effects: job.model })
     index
+}
+
+priv fn Models.landmark(mut bank: Models, key: LandmarkKey, map: Option<view sim.Map>, frame: math.Mat4) -> u64 {
+    for i in 0..bank.landmarks.len() {
+        let old = bank.landmarks[i].key
+        if old == key || (bank.defer_repairs && key.node.is_some() && old.node == key.node) { return i }
+    }
+    // A first sighting or deterministic capture has no previous frame to keep.
+    let job = start_landmark(key, map, frame)
+    while !step_landmark(mut job) {}
+    publish_landmark(mut bank, move job)
+}
+
+priv fn landmark_key(world: sim.World, r: sim.Ruin) -> LandmarkKey {
+    let stage = world.restoration(r.node)
+    let site = world.dig_site(r.node).map({ move id => world.buildings[id].node })
+    LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), stage, site }
+}
+
+/// One unit of replacement work for a live walk. The caller budgets
+/// elapsed time. Returns true once all previously seen landmarks are current.
+pub fn WalkScene.step_restoration(mut s: WalkScene, world: sim.World) -> bool {
+    s.models.defer_repairs = true
+    let .Some(job) = std.mem.take(mut s.models.repair) else {
+        for previous in s.models.landmarks {
+            let .Some(node) = previous.key.node else { continue }
+            let .Some(r) = world.ruins.at(node) else { continue }
+            let key = landmark_key(world, r)
+            if previous.key == key { continue }
+            let (at, yaw) = place(world.map, r)
+            s.models.repair = .Some(start_landmark(key, .Some(world.map), live3d.landmark_frame(at, yaw)))
+            return false
+        }
+        s.models.defer_repairs = false
+        return true
+    }
+    let .Some(node) = job.key.node else { return false }
+    let .Some(r) = world.ruins.at(node) else { return false }
+    if job.key != landmark_key(world, r) { return false }
+    if step_landmark(mut job) { let _ = publish_landmark(mut s.models, move job) }
+    else { s.models.repair = .Some(job) }
+    false
 }
 
 priv fn glow_dots(mut dots: Vec<Dot>, glow: [live3d.GlowDot]) {
@@ -169,8 +274,7 @@ priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds
         if !offsets.any({ d => f.visible(centre.add(d.scale(reach))) }) { continue }
         let (at, yaw) = place(world.map, r)
         let frame = live3d.landmark_frame(at, yaw)
-        let site = world.dig_site(r.node).map({ move id => world.buildings[id].node })
-        let key = LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), site }
+        let key = landmark_key(world, r)
         let id = bank.landmark(key, .Some(world.map), frame)
         bank.landmarks[id].draw(mut f, frame, seconds, mut ink, mut dots, knob)
     }

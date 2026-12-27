@@ -479,10 +479,3 @@ pub fn shade_mesh(light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32,
     }
     mesh
 }
-
-pub fn shade_bank(light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32, bank: [[math.Vec3; 3]]) -> Mesh {
-    let mesh = Mesh {}
-    let turn = axis(-yaw)
-    for tri in bank { for p in tri { mesh.push(receiver(light, half, origin, turn, p, 0.0)) } }
-    mesh
-}

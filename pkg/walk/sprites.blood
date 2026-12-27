@@ -254,7 +254,10 @@ priv fn Folk.piles(mut out: Folk, map: sim.Map, b: sim.Building, at: math.Vec3, 
             let count = std.num.min(cap, left)
             let row = (index % 2).to_f32()
             let col = (index / 2).to_f32() * step + row * (if piled { 1.1 } else { 0.0 })
-            let local = math.Vec2.new(half * 0.7 - col, half + 1.2 + row * 1.7)
+            let local = if b.kind == .DigSite {
+                // Both rows now fit on the supply tile itself.
+                math.Vec2.new(3.0 - col, row * 2.4 - 1.2)
+            } else { math.Vec2.new(half * 0.7 - col, half + 1.2 + row * 1.7) }
             let foot = at.truncate().add(rotate(axis(MODEL_YAW), local))
             if have < count { out.gaps.push(foot) }
             let placed = std.num.min(have, count)

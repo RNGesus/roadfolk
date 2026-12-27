@@ -104,17 +104,18 @@ assert.deepEqual(painted, new Map([...painted.keys()].map(key => {
   const [kind] = [...kindNames].find(([, name]) => name.replace(" ", "").toLowerCase() === key);
   return [key, pictureFiles.get(pictures.get(kind))];
 })));
-assert.equal(painted.size, kindNames.size);
+assert.equal(kindNames.get("DigSite"), "Restore ruin");
+assert.equal(painted.size, kindNames.size - 1);
 const sheet = search => paintings(search).map(name => name.match(/^assets\/buildings\/sprites\/illustrated\/(\w+)\.png$/)[1]);
 assert.deepEqual(sheet("?lineup&kinds=Bakery,%20well&kinds=Toolmaker&zoom=6"), ["bakery", "well", "metalworks"]);
 assert.deepEqual(sheet("?lineup&nature&kinds=Well"), ["oak", "pine", "stones", "wheat"]);
-assert.deepEqual(sheet("?lineup&kinds=DigSite,Mill"), ["dig_site", "mill"]);
+assert.deepEqual(sheet("?lineup&kinds=DigSite,Mill"), ["mill"]);
 // The storehouse stands for the works office too, and the mill has to be asked for.
 for (const search of ["?lineup", "?lineup&kinds=Well,Castle"]) {
   assert.equal(sheet(search).length, painted.size - 2);
   assert(!sheet(search).includes("mill"));
 }
-for (const search of ["", "?kinds=Well", "?lineup&kinds=DigSite&zoom=5", "?lineup&animals", "?walk-lineup=x&lineup"]) {
+for (const search of ["", "?kinds=Well", "?lineup&kinds=DigSite&zoom=5", "?lineup&kinds=RestoreRuin", "?lineup&animals", "?walk-lineup=x&lineup"]) {
   assert.deepEqual(sheet(search), [], search);
 }
 const files = assets.map(name => [name, readFileSync(join(root, name))]);

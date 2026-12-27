@@ -6,6 +6,7 @@ namespace sim
 pub enum Command {
     PlaceFlag { node: u32 }
     BuildRoad { from: u32, to: u32 }
+    /// Use the landmark centre for DigSite. Its yard is chosen by the world.
     PlaceBuilding { kind: BuildingKind, node: u32 }
     KeepAll { ware: Ware, on: bool }
     /// The player saw the ruin covering this node (any node of its footprint). Idempotent.
@@ -27,13 +28,13 @@ pub struct Refused { pub why: str }
 /// tier before finished there.
 pub fn World.check_dig(w: World, ruin: u32, tier: u8) fails { Refused } {
     if !has_sorted(w.found, ruin) { fail Refused { why: "This ruin hasn't been found yet" } }
-    if tier > DIG_TIER_COUNT { fail Refused { why: "Every dig at this ruin is done" } }
-    if w.found.len() < tier { fail Refused { why: "Find more ruins to unlock the next dig" } }
+    if tier > DIG_TIER_COUNT { fail Refused { why: "This ruin is fully restored" } }
+    if w.found.len() < tier { fail Refused { why: "Find more ruins to unlock the next stage" } }
     let done = match w.dig_site(ruin) {
         .Some(s) => w.buildings[s].digs_done()
         .None => 0
     }
-    if done + 1 != tier { fail Refused { why: "The dig before this one isn't finished" } }
+    if done + 1 != tier { fail Refused { why: "Finish the previous restoration stage first" } }
 }
 
 pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
@@ -73,19 +74,23 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
         }
         .PostDig(site) => {
             if site >= w.buildings.len() { fail Refused { why: "No such building" } }
-            let .Some(dig) = w.buildings[site].dig else { fail Refused { why: "Not a dig site" } }
-            if !w.buildings[site].is_active() { fail Refused { why: "The current dig isn't finished yet" } }
+            let .Some(dig) = w.buildings[site].dig else { fail Refused { why: "No restoration here" } }
+            if !w.buildings[site].is_active() { fail Refused { why: "This restoration stage is still underway" } }
             w.check_dig(dig.ruin, dig.tier + 1)?
             w.buildings[site].dig = .Some(Dig { ruin: dig.ruin, tier: dig.tier + 1 })
             w.buildings[site].state = NEW_SITE
         }
         .PlaceBuilding { kind, node } => {
             if kind == .Headquarters { fail Refused { why: "Only one headquarters" } }
+            let yard = node
             let dig: Option<Dig> = .None
             if kind == .DigSite {
-                let .Some(ruin) = w.dig_ruin_near(node) else { fail Refused { why: "Choose a found ruin without a dig" } }
-                w.check_dig(ruin, 1)?
-                dig = .Some(Dig { ruin, tier: 1 })
+                // Players choose the landmark. Only the supply yard occupies a building tile.
+                if !has_sorted(w.found, node) { fail Refused { why: "Choose a ruin you have found on foot" } }
+                if w.dig_site(node).is_some() { fail Refused { why: "Inspect this ruin to continue restoring it" } }
+                let .Some(spot) = w.dig_spot(node) else { fail Refused { why: "Clear room for supplies and a delivery flag" } }
+                yard = spot
+                dig = .Some(Dig { ruin: node, tier: 1 })
             } else if !w.can_place(kind, node) {
                 fail Refused {
                     why: match kind.size() {
@@ -96,8 +101,7 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
                     }
                 }
             }
-            let b = place_building(mut w, kind, node)
-            w.buildings[b].dig = dig
+            let _ = place_building(mut w, kind, yard, dig)
         }
     }
 }
@@ -127,8 +131,8 @@ priv fn flag_or_split(mut w: World, n: u32) -> u32 {
 }
 
 /// Puts a building where the caller checked it fits.
-priv fn place_building(mut w: World, kind: BuildingKind, n: u32) -> u32 {
-    let gate = w.building_gate(kind, n)
+priv fn place_building(mut w: World, kind: BuildingKind, n: u32, dig: Option<Dig> = .None) -> u32 {
+    let gate = w.building_gate(kind, if dig is .Some(d) { d.ruin } else { n })
     assert gate.is_some()
     let flag = flag_or_split(mut w, gate ?? n)
     let id = w.buildings.len().to_u32()
@@ -149,7 +153,7 @@ priv fn place_building(mut w: World, kind: BuildingKind, n: u32) -> u32 {
         work_timer: 0
         cycles: 0
         exhausted: false
-        dig: .None
+        dig
     })
     id
 }

@@ -9,10 +9,6 @@ pub struct Knobs {
     pub smoke: fx.Smoke = fx.Smoke {}
     /// How dark and how wide the shade under walkers is.
     pub contact: (f32, f32)
-    /// Share of a dig's work before what it finds shows.
-    pub reveal: f32 = digs.REVEAL
-    /// How far a dig goes down. It is baked into the models, which are made again when it changes.
-    pub dig_depth: f32 = live3d.DIG_DEPTH
 }
 
 pub fn Knobs.new() -> Knobs { Knobs { tune: shell.Tune.parse(""), contact: (built_in("contact.alpha"), built_in("contact.size")) } }
@@ -21,8 +17,6 @@ pub fn Knobs.new() -> Knobs { Knobs { tune: shell.Tune.parse(""), contact: (buil
 pub fn built_in(key: str) -> f32 {
     let smoke = fx.Smoke {}
     match key {
-        "dig.depth" => live3d.DIG_DEPTH
-        "dig.reveal" => digs.REVEAL
         "contact.alpha" => 0.31
         "contact.size" => 1.0
         "smoke.density" => smoke.density
@@ -54,21 +48,12 @@ pub fn Knobs.load(mut k: Knobs, text: str) {
         sway: k.get("smoke.sway"), waves: k.get("smoke.waves"), pace: k.get("smoke.pace")
     }
     k.contact = (k.get("contact.alpha"), k.get("contact.size"))
-    k.reveal = k.get("dig.reveal")
-    k.dig_depth = k.get("dig.depth")
 }
 
-/// Turns the game's knobs to what a tuning file says. A walk's digs are made again if they go deeper
-/// or less deep now; the map's are up to `Studio.follow`.
+/// Apply live material and effect settings without rebuilding the scene.
 pub fn Game.turn_knobs(mut g: Game, text: str) {
-    let depth = g.knobs.dig_depth
     g.knobs.load(text)
     if !g.treks.is_empty() { g.treks[0].scene.effects.smoke = g.knobs.smoke }
-    if g.knobs.dig_depth == depth { return }
-    // A scene on its way starts over.
-    g.pending = .None
-    g.lit = .None
-    if !g.treks.is_empty() && g.treks[0].scene.set_dig_depth(g.knobs.dig_depth) { g.trek_revision += 1 }
 }
 
 /// What the tuning file says. It may be gone for a moment while an editor has it.

@@ -8,11 +8,12 @@ pub struct RuinKey {
     pub variant: u8
     /// Absolute map turn in sixteenths of a revolution.
     pub turn: u8
+    pub stage: sim.Restoration = sim.Restoration {}
 }
 
-pub fn ruin_key(map: sim.Map, ruin: sim.Ruin) -> RuinKey {
-    let turn = live3d.map_turn(map, ruin) / std.f32.TAU * 16.0
-    RuinKey { kind: ruin.kind, variant: ruin.variant, turn: turn.round().rem_euclid(16.0).to_u8() }
+pub fn ruin_key(world: sim.World, ruin: sim.Ruin) -> RuinKey {
+    let turn = live3d.map_turn(world.map, ruin) / std.f32.TAU * 16.0
+    RuinKey { kind: ruin.kind, variant: ruin.variant % 2, stage: world.restoration(ruin.node), turn: turn.round().rem_euclid(16.0).to_u8() }
 }
 
 @derive(Copy, Eq, Hash, Show)
@@ -61,8 +62,6 @@ priv fn priority(key: ModelKey) -> u64 {
 pub struct ModelBank {
     priv baker: Baker
     priv hq: sim.Size = .Castle
-    /// How deep the digs go.
-    priv dig_depth: f32 = live3d.DIG_DEPTH
     priv order: Vec<ModelKey> = []
     priv sprites: Map<ModelKey, BakedSprite> = Map.new()
     priv ready: Vec<ModelKey> = []
@@ -98,26 +97,10 @@ pub fn ModelBank.queue_all_buildings(mut bank: ModelBank, hq_size: sim.Size) {
     for kind in live3d.BAKE_ORDER { enqueue(mut bank, building_key(kind, hq_size)) }
 }
 
-/// Digs every site `depth` deep from now on, baking its model again if that's done or underway.
-/// True if a finished one has gone: `take_ready` tells when the new one is there.
-pub fn ModelBank.set_dig_depth(mut bank: ModelBank, mut ctx: platform.Context, depth: f32) -> bool needs { platform.Gpu } {
-    if bank.dig_depth == depth { return false }
-    bank.dig_depth = depth
-    let key: ModelKey = .Building(.DigSite)
-    let done = bank.sprites.len()
-    if bank.baker.busy() && bank.order[done] == key { bank.baker.cancel(mut ctx) }
-    if bank.sprites.remove(key).is_none() { return false }
-    // The finished ones come first in the order, so it leaves its place among them.
-    bank.order = [k for k in bank.order if k != key]
-    bank.ready = [k for k in bank.ready if k != key]
-    enqueue(mut bank, key)
-    true
-}
-
-/// Each distinct facing and accent owns its body, independently bobbing pieces and effects.
+/// Only bake the stage in view, sharing it between matching accents and facings.
 pub fn ModelBank.want_ruin(mut bank: ModelBank, key: RuinKey) {
     if bank.effects.contains(key) { return }
-    let (body, pieces, fx) = live3d.ruin_for_map(key.kind, key.variant, key.turn.to_f32() / 16.0 * std.f32.TAU)
+    let (body, pieces, fx) = live3d.ruin_for_map(key.kind, key.variant, key.turn.to_f32() / 16.0 * std.f32.TAU, key.stage)
     bank.effects.insert(key, move fx)
     let id = ModelKey.Ruin { key, piece: .None }
     enqueue(mut bank, id)
@@ -130,7 +113,59 @@ pub fn ModelBank.want_ruin(mut bank: ModelBank, key: RuinKey) {
 }
 
 pub fn ModelBank.want_ruins(mut bank: ModelBank, world: sim.World) {
-    for ruin in world.ruins.all() { bank.want_ruin(ruin_key(world.map, ruin)) }
+    for ruin in world.ruins.all() { bank.want_ruin(ruin_key(world, ruin)) }
+}
+
+/// A complete body and all its pieces must be ready before an upload
+/// can replace the last stage. A sheet repack uses this same choice.
+pub fn RuinKey.available(wanted: RuinKey, complete: RuinKey -> bool) -> RuinKey {
+    let key = wanted
+    loop {
+        if complete(key) { return key }
+        if key.stage.working { key.stage.working = false }
+        else if key.stage.finished > 0 {
+            key.stage.finished -= 1
+            key.stage.working = true
+        } else { break }
+    }
+    // A previous save can ask for older masonry after its sprites have
+    // been retired. Keep a complete newer model during that reverse step.
+    key = wanted
+    while key.stage.finished < sim.DIG_TIER_COUNT {
+        if key.stage.working { key.stage.finished += 1 }
+        key.stage.working = !key.stage.working
+        if complete(key) { return key }
+    }
+    wanted
+}
+
+pub fn ModelBank.complete_ruin(bank: ModelBank, key: RuinKey) -> bool {
+    if !bank.sprites.contains(.Ruin { key, piece: .None }) { return false }
+    let .Some(fx) = bank.effects.get_view(key) else { return false }
+    for i in 0..fx.pieces.len() {
+        if !bank.sprites.contains(.Ruin { key, piece: .Some(i) }) { return false }
+    }
+    true
+}
+
+/// Once the queue has drained, keep only the current world's landmarks.
+/// Removing an entry during a bake would move the active job in `order`.
+pub fn ModelBank.retire_ruins(mut bank: ModelBank, world: sim.World) -> Vec<RuinKey> {
+    if bank.sprites.len() != bank.order.len() { return [] }
+    // A live walk can delay the request until the player returns to the
+    // map. Keep exactly the last complete appearance of each landmark.
+    let keep = [ruin_key(world, r).available({ key => bank.complete_ruin(key) }) for r in world.ruins.all()]
+    let retired = [k for k in bank.effects.keys_view() if !keep.contains(k)]
+    if retired.is_empty() { return retired }
+    for key in retired {
+        if bank.effects.remove(key) is .Some(fx) {
+            let _ = bank.sprites.remove(.Ruin { key, piece: .None })
+            for i in 0..fx.pieces.len() { let _ = bank.sprites.remove(.Ruin { key, piece: .Some(i) }) }
+        }
+    }
+    bank.order.retain { id => !(id is .Ruin { key, .. } && retired.contains(key)) }
+    bank.ready.retain { id => !(id is .Ruin { key, .. } && retired.contains(key)) }
+    retired
 }
 
 pub fn ModelBank.queue_for_world(mut bank: ModelBank, world: sim.World) {
@@ -145,7 +180,7 @@ pub fn ModelBank.queue_for_world(mut bank: ModelBank, world: sim.World) {
 /// without retaining a second copy of the large landmark meshes.
 priv fn next_model(mut bank: ModelBank, id: ModelKey) -> Option<live3d.Model> {
     match id {
-        .Building(kind) => live3d.model(kind, .Large, bank.dig_depth)
+        .Building(kind) => live3d.model(kind, .Large)
         .Castle => live3d.model(.Headquarters, .Castle)
         .Arch => .Some(live3d.portal_for_map(.Arch))
         .Oval => .Some(live3d.portal_for_map(.Oval))
@@ -154,7 +189,7 @@ priv fn next_model(mut bank: ModelBank, id: ModelKey) -> Option<live3d.Model> {
         .Animal(i) => live3d.animal_model(i)
         .Ruin { key, piece } => {
             if bank.ruins.remove(id) is .Some(m) { return .Some(m) }
-            let (body, pieces, _) = live3d.ruin_for_map(key.kind, key.variant, key.turn.to_f32() / 16.0 * std.f32.TAU)
+            let (body, pieces, _) = live3d.ruin_for_map(key.kind, key.variant, key.turn.to_f32() / 16.0 * std.f32.TAU, key.stage)
             if piece is .Some(i) { return .Some(std.mem.replace(mut pieces[i], live3d.Model.new())) }
             .Some(body)
         }
@@ -207,11 +242,6 @@ pub fn ModelBank.building_pose(bank: ModelBank, kind: sim.BuildingKind, phase: f
     let .Some(sprite) = bank.building(kind) else { return .None }
     let .Some(i) = sprite.frame_index(phase) else { return .None }
     sprite.frames.get_view(i)
-}
-
-pub fn ModelBank.dig(bank: ModelBank, tier: u8, stage: u64) -> Option<view Frame> {
-    if tier == 0 || tier > sim.DIG_TIER_COUNT || stage >= live3d.DIG_STAGES { return .None }
-    bank.building_pose(.DigSite, live3d.dig_phase(tier, stage))
 }
 
 pub fn ModelBank.portal(bank: ModelBank, art: live3d.PortalArt) -> Option<view BakedSprite> { bank.get(portal_key(art)) }

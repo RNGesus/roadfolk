@@ -200,7 +200,7 @@ pub fn dig_target(w: sim.World, gate: u32, distant: bool) -> Option<(u32, u32)> 
         let copy = w.clone()
         if !copy.try_apply(.DiscoverRuin(r.node)) { continue }
         let .Some(n) = copy.dig_spot(r.node) else { continue }
-        if !copy.try_apply(.PlaceBuilding { kind: .DigSite, node: n }) { continue }
+        if !copy.try_apply(.PlaceBuilding { kind: .DigSite, node: r.node }) { continue }
         let flag = copy.flags[copy.buildings[copy.buildings.len() - 1].flag].node
         let .Some(path) = copy.find_road_path(flag, gate) else { continue }
         let key = if distant { std.u64.MAX - w.map.dist(r.node, gate).to_u64() } else { path.len() }
@@ -291,9 +291,9 @@ pub fn dig_smoke_through(mut w: sim.World, travel: bool, visit: (sim.World, Smok
             break true
         }
     } else { false }
-    assert visible && dig_hover(w, .Build(.DigSite), ruin) == site && digs.site_wanted(w)
-    let from = w.building_gate(.DigSite, site) ?? sim.UNREACHABLE
-    assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: site })
+    assert visible && dig_hover(w, .Build(.DigSite), ruin) == ruin && digs.site_wanted(w)
+    let from = w.building_gate(.DigSite, ruin) ?? sim.UNREACHABLE
+    assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: ruin })
     let id = w.dig_site(ruin) ?? sim.UNREACHABLE
     let flag = w.buildings[id].flag
     assert w.buildings[id].node == site && w.flags[flag].node == from && !digs.site_wanted(w)

@@ -56,6 +56,15 @@ priv fn wanted_deposit(kind: sim.BuildingKind) -> Option<sim.Deposit> {
 priv fn Frame.add_building_spots(mut f: Frame, g: Game, kind: sim.BuildingKind) {
     let z = f.view.z()
     let m: view sim.Map = g.world.map
+    if kind == .DigSite {
+        // Ring the grounds, leaving the automatic supply tile unmarked.
+        for r in g.world.ruins.all() {
+            if !g.world.can_place(kind, r.node) { continue }
+            let radius = (r.kind.radius().to_f32() + 0.5) * scene.TW * z
+            push_ring(mut f.shapes, g.screen_of(r.node), radius, radius * 0.5, 1.8 * z, ROOM)
+        }
+        return
+    }
     let wanted = wanted_deposit(kind)
     for n in 0..m.len() {
         let p = g.node_pos[n]
@@ -127,7 +136,7 @@ priv fn Frame.add_footprint(mut f: Frame, g: Game, kind: sim.BuildingKind) {
 pub fn Frame.add_ghost(mut f: Frame, g: Game, art: Art) {
     let .Build(kind) = g.tool else { return }
     let .Some(n) = g.hover else { return }
-    if !g.world.can_place(kind, n) { return }
+    if kind == .DigSite || !g.world.can_place(kind, n) { return }
     let .Some(image) = art.portrait(kind, g.world.hq_size()) else { return }
     f.sprites.push_image(image, image.place(g.screen_of(n), f.view.z()), scene.Rgba { a: 153, ..scene.WHITE })
 }

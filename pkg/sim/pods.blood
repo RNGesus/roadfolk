@@ -57,6 +57,7 @@ pub fn link(w: sim.World, kind: Option<sim.BuildingKind>, from: u32, targets: [u
         if w.flag_at(gate) is .Some(_) { return .None }
         for n in w.footprint(k.size(), from) { seen[n] = true }
         seen[from] = true
+        if k == .DigSite && w.dig_spot(from) is .Some(yard) { seen[yard] = true }
         start = gate
     }
     seen[start] = true

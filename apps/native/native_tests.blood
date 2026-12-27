@@ -105,7 +105,7 @@ priv fn blank_art(w: sim.World) -> Art {
     let keys: Vec<bake.ModelKey> = [.Arch, .Oval, .Dormant]
     for kind in sim.KINDS { keys.push(bake.building_key(kind, w.hq_size())) }
     for i in 0..live3d.NATURE_COUNT { keys.push(.Nature(i)) }
-    for r in w.ruins.all() { keys.push(.Ruin { key: bake.ruin_key(w.map, r), piece: .None }) }
+    for r in w.ruins.all() { keys.push(.Ruin { key: bake.ruin_key(w, r), piece: .None }) }
     for key in keys { art.put(key, Model { base: image, frames: [], cast: .None, weathers: key is .Building(_) | .Castle, facts: facts() }) }
     let figure = Image { sheet: .Figures, size: math.Vec2 { x: 24.0, y: 40.0 }, at: math.Vec2 { x: 12.0, y: 38.0 }, ..image }
     for _ in 0..pixfolk.JOB_COUNT { art.figures.push(Figure { bodies: [figure], shirt: .Some(figure) }) }
@@ -369,14 +369,16 @@ test "player: stock targets, the office, pins, region names, and Escape through 
     assert office.wants_menu
 }
 
-test "player: a ruin is found on foot, dug, and its panel posts the next tier" {
+test "player: select a restored landmark and order the next repair" {
     let g = game_of("--seed 7 --dig-stage 1,4")
     let site = for i in 0..g.world.buildings.len() { if g.world.buildings[i].kind == .DigSite { break i.to_u32() } } else { 0 }
     assert site != 0
-    g.look_at(g.world.buildings[site].node)
+    let ruin_node = g.world.ruins.all()[0].node
+    g.look_at(ruin_node)
     g.settle()
-    click_node(mut g, g.world.buildings[site].node)
-    assert g.site_open == .Some(site) && g.words.site[0].starts_with("Dig site at") && g.words.post.is_some()
+    click_node(mut g, ruin_node)
+    assert g.site_open == .Some(site) && g.words.site[0].starts_with("Restoring ")
+    assert g.words.post == .Some(g.world.ruins.all()[0].kind.restoration_step(2))
     let panel = site_layout(g)
     assert panel.is_some()
     if panel is .Some(p) && p.post is .Some(r) { click_at(mut g, r.center(), .Left) }
@@ -967,7 +969,7 @@ test "knobs: what is built in is what assets/tune.txt says, and nothing in it go
         let text = tune_text()?
         let file = shell.Tune.parse(text)
         let keys = knob_lines(text)
-        assert keys.len() == 90 && file.len() == 90
+        assert keys.len() == 88 && file.len() == 88
         for key in keys { assert file.lookup(key) == .Some(built_in(key)) }
 
         // Every knob that the ruins and portals ask for has a line.
@@ -986,7 +988,7 @@ test "knobs: what is built in is what assets/tune.txt says, and nothing in it go
         for key in asked.items_view() { assert keys.contains(key) }
         // And the other way round: only the shrine has a rim's own, which two lines call unused.
         for key in keys {
-            let is_other = key.starts_with("smoke.") || key.starts_with("dig.") || key.starts_with("contact.")
+            let is_other = key.starts_with("smoke.") || key.starts_with("contact.")
             assert is_other || asked.contains(key)
         }
     }
@@ -995,10 +997,10 @@ test "knobs: what is built in is what assets/tune.txt says, and nothing in it go
 test "knobs: loading keeps what a file leaves out, and a new game keeps them all" {
     let g = game_of("--seed 7")
     g.turn_knobs("smoke.alpha = 0.9\ncontact.size = 1.5\nstone-ring.vapour.alpha = 1")
-    g.turn_knobs("dig.reveal = 0.5\nportal.rim-glow = 1.5")
+    g.turn_knobs("portal.rim-glow = 1.5")
     g.reset(sim.World.with_size(8, 64))
     let k: view Knobs = g.knobs
-    assert k.smoke.alpha == 0.9 && k.smoke.sway == 2.2 && k.contact == (0.31, 1.5) && k.reveal == 0.5 && k.dig_depth == live3d.DIG_DEPTH
+    assert k.smoke.alpha == 0.9 && k.smoke.sway == 2.2 && k.contact == (0.31, 1.5)
     assert k.ruin("stone-ring.vapour", "alpha") == 1.0 && k.ruin("stone-ring.vapour", "rise") == 23.6 && k.ruin("portal", "rim-glow") == 1.5
 }
 
@@ -1018,14 +1020,14 @@ priv fn tuned_map(mut app: App, art: Art, text: str) -> (Vec<platform.LitVertex>
     (f.sprites.vertices, move life)
 }
 
-test "knobs: the map's vapour, smoke and digs follow --tune" {
+test "knobs: the map's vapour and smoke follow --tune" {
     provide { Clock.Mock, SaveStore.Memory } {
         let app = app_of("--demo --seed 7 --warmup 9000")
         app.game.run(.Pause)
         let art = blank_art(app.game.world)
         let ring = 0u32
         for r in app.game.world.ruins.all() {
-            let key = bake.ruin_key(app.game.world.map, r)
+            let key = bake.ruin_key(app.game.world, r)
             let (_, _, effects) = live3d.ruin_for_map(key.kind, key.variant, key.turn.to_f32() / 16.0 * std.f32.TAU)
             art.put_effects(key, move effects)
             if r.kind == .StoneRing { ring = r.node }
@@ -1037,31 +1039,19 @@ test "knobs: the map's vapour, smoke and digs follow --tune" {
         // Those of another ruin leave this one alone.
         assert tuned_map(mut app, art, "shrine.vapour.alpha = 1").0 == plain
 
-        for (reveal, stage) in [("0.5", 2u64), ("0.95", 1)] {
-            let g = game_of("--seed 7 --dig-stage 1,3")
-            g.turn_knobs("dig.reveal = $reveal")
-            let b = g.world.buildings[g.world.buildings.len() - 1]
-            assert b.kind == .DigSite && Life {}.phase(0, b, g.knobs.reveal) == digs.pose_phase(1, stage)
-        }
         let _ = tuned_map(mut app, art, "smoke.alpha = 0.9\nsmoke.density = 8").1
     }
 }
 
-test "knobs: a walk's smoke, shade, portals and digs follow --tune" {
+test "knobs: a walk's smoke and shade follow --tune" {
     provide { Clock.Mock, SaveStore.Memory } {
         let app = app_of("--seed 7 --dig-stage 1,4 --walk")
         let g = app.game
         let shade = g.walk_frame().contact_strength
         g.turn_knobs("contact.alpha = 0.62\nsmoke.alpha = 0.9")
         assert (g.walk_frame().contact_strength / shade - 2.0).abs() < 0.0001 && g.treks[0].scene.effects.smoke.alpha == 0.9
-        // A dig that goes deeper has to be sent to the GPU again; anything else doesn't.
         assert g.trek_revision == 1
-        g.turn_knobs("dig.depth = 0.4")
-        assert g.trek_revision == 2 && g.on_foot
-        g.turn_knobs("dig.depth = 0.4")
-        assert g.trek_revision == 2
 
-        // The next walk's scene is made that way too, all at once or while somebody waits.
         let patient = game_of("--seed 7")
         patient.is_patient = true
         patient.walk_notice = 1
@@ -1069,12 +1059,8 @@ test "knobs: a walk's smoke, shade, portals and digs follow --tune" {
         patient.run(.Walk)
         patient.await_walk()
         assert patient.walk_progress().is_some()
-        patient.turn_knobs("dig.depth = 0.4")
-        assert patient.walk_progress().is_none() && patient.walk_due > 0
         while !patient.on_foot { patient.await_walk() }
         assert patient.treks[0].scene.effects.smoke.size == 2.0
-        // It already goes that deep.
-        assert !patient.treks[0].scene.set_dig_depth(0.4)
     }
 }
 
@@ -1204,11 +1190,11 @@ test "a warmed frame of the settlement allocates nothing" {
         // Exercise the full set of sprite slots without rebaking them for an
         // allocation check. Pixel readback below uses the real GPU bakes.
         st.presenter.art = blank_art(app.game.world)
-        for _ in 0..6 { st.play(mut app, CAPTURE_STEP, true)? }
+        for _ in 0..6 { st.play(mut app, CAPTURE_STEP, .Live)? }
         // Between ticks, which are the simulation's own business: it looks for paths on the heap. The
         // animals in their pens have a mind of their own too, so nothing but the picture moves here.
         app.game.run(.Pause)
-        st.play(mut app, 0.0, true)?
+        st.play(mut app, 0.0, .Live)?
         let sails = st.presenter.frame.mills.len()
         for _ in 0..10 { draw_warm_frame(mut st, mut app, CAPTURE_STEP)? }
         assert sails == 1 && st.presenter.frame.sprites.vertices.len() > 1000 && st.presenter.frame.hud.vertices.len() > 1000
@@ -1270,7 +1256,7 @@ priv fn changed(a: [u8], b: [u8]) -> u64 {
 
 /// Plays a frame and returns its picture.
 priv fn picture_of_next(mut st: Stage, mut app: App) -> Vec<u8> needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
-    st.play(mut app, CAPTURE_STEP, false)?
+    st.play(mut app, CAPTURE_STEP, .Offline)?
     let pixels: Vec<u8> = []
     let _ = st.ctx.read_framebuffer_rgba(mut pixels)?
     pixels
@@ -1304,7 +1290,7 @@ test "pictures: models and figures only, from a folder without a single painting
         for kind in sim.KINDS { assert st.presenter.art.portrait(kind, app.game.world.hq_size()).is_some() }
         // The reference tick needs 100 updates, but only the last needs drawing.
         for _ in 0..99 { app.update(CAPTURE_STEP, false) }
-        st.play(mut app, CAPTURE_STEP, false)?
+        st.play(mut app, CAPTURE_STEP, .Offline)?
         assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "0096a7961617d991"
         let plain = picture_of_next(mut st, mut app)?
         let map = shades(plain, 1600, 44, 970)
@@ -1336,7 +1322,7 @@ test "pictures: models and figures only, from a folder without a single painting
         app.game.view.zoom = 1.0
         let home = app.game.world.buildings.len()
         for i in 1..home { if app.game.world.buildings[i].is_active() { app.game.world.buildings[i].kind = .Mill } }
-        st.play(mut app, 0.0, false)?
+        st.play(mut app, 0.0, .Offline)?
         assert st.presenter.frame.mills.len() > 3 && st.studio.mill_page.is_some()
 
         // Another map gets its own ground, and leaves nothing of the last one behind.
@@ -1361,7 +1347,7 @@ test "loading: the game runs while its models are made, and shows a panel before
             st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, 0.05)?
             assert st.studio.is_working(st.presenter.art) && st.presenter.art.progress > last
             last = st.presenter.art.progress
-            st.play(mut app, CAPTURE_STEP, false)?
+            st.play(mut app, CAPTURE_STEP, .Offline)?
         }
         assert last < 1.0 && app.game.world.tick > 0
         let before = picture_of_next(mut st, mut app)?
@@ -1416,24 +1402,113 @@ test "capture: a --tune file that isn't there stops it" {
     }
 }
 
-@tag("gpu")
-test "knobs: a dig on screen gets deeper while --tune's file changes" {
-    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
-        let dir = std.r#test.TempDir.with_prefix("roadfolk-dig")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let st = open_stage(platform.Context.headless(640, 400)?)?
-        let app = app_of("--seed 7 --dig-stage 1,3 --walk --look-at 18,6")
-        // Nothing else moves between the pictures.
-        app.game.run(.Pause)
-        let pictures: Vec<Vec<u8>> = []
-        for text in ["", "", "dig.depth = 0.5"] {
-            app.game.turn_knobs(text)
-            st.play(mut app, 0.0, false)?
-            let path = dir.join("${pictures.len()}.png")?
-            st.save_picture(path)?
-            pictures.push(read_picture(path)?.pixels.clone())
+priv fn check_model_slots(art: Art) {
+    let boxes: Vec<(f32, f32, f32, f32)> = []
+    let casts: Vec<(f32, f32)> = []
+    for k in art.models.keys_view() {
+        let .Some(m) = art.models.get_view(k) else { continue }
+        boxes.push(m.base.uv)
+        for f in m.frames { boxes.push(f.uv) }
+        if m.cast is .Some(c) { casts.push((c.corner.x, c.corner.y)) }
+    }
+    for i in 0..boxes.len() {
+        let a = boxes[i]
+        for j in 0..i {
+            let b = boxes[j]
+            assert a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1
         }
-        assert pictures[0] == pictures[1] && pictures[1] != pictures[2]
+    }
+    for i in 0..casts.len() { for j in 0..i { assert casts[i] != casts[j] } }
+}
+
+@tag("gpu")
+test "restoration: a live map refreshes at stage boundaries without a new world" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(800, 600)?)?
+        let app = app_of("--seed 7 --look-at 56,44 --zoom 2.8")
+        let tower = app.game.world.map.node(56, 44)
+        // A preloaded diagnostic model keeps the unrelated building
+        // catalog out of the test. The landmarks use the normal map bank.
+        let baker = bake.Baker.new(mut st.ctx)?
+        st.studio.parts.insert(.Arch, baker.bake_model(mut st.ctx, live3d.portal_for_map(.Arch), true)?)
+        baker.destroy(mut st.ctx)
+        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        app.game.run(.Pause)
+        st.prepare(app)?
+        let before = st.studio.bank.progress()
+        let .Some(r) = app.game.world.ruins.at(tower) else { fail std.NotFound {} }
+        let bare = bake.ruin_key(app.game.world, r)
+        assert visible_ruin(st.presenter.art, bare) == bare
+        assert app.game.order(.DiscoverRuin(tower))
+        assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
+        let .Some(id) = app.game.world.dig_site(tower) else { fail std.NotFound {} }
+        let prior = bare
+        for working in [true, false] {
+            if !working { app.game.world.buildings[id].state = .Active }
+            let .Some(landmark) = app.game.world.ruins.at(tower) else { fail std.NotFound {} }
+            let key = bake.ruin_key(app.game.world, landmark)
+            // The walk has its own terrain-fitted model. Don't also pay
+            // for the map model while it is off screen.
+            app.game.on_foot = true
+            app.game.palette_open = working
+            st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+            assert st.studio.bank.ruin_effects(key).is_none()
+            app.game.on_foot = false
+            app.game.palette_open = false
+            st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+            assert key.stage.working == working && key != prior
+            assert visible_ruin(st.presenter.art, key) == prior
+            st.prepare(app)?
+            assert visible_ruin(st.presenter.art, key) == key
+            check_model_slots(st.presenter.art)
+            st.show(mut app)?
+            let baked = st.studio.bank.progress()
+            assert baked.0 == baked.1 && baked.0 <= before.0
+            assert st.studio.bank.ruin(prior).is_none() && st.presenter.art.effects(prior).is_none()
+            st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+            assert st.studio.bank.progress() == baked
+            prior = key
+        }
+        // Complete the second repair before the working model finishes.
+        app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: tower, tier: 2 })
+        app.game.world.buildings[id].state = .Construction { delivered: sim.NO_STOCK, progress: 0 }
+        st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+        assert st.studio.bank.step(mut st.ctx, 1)?
+        app.game.world.buildings[id].state = .Active
+        let .Some(restored) = app.game.world.ruins.at(tower) else { fail std.NotFound {} }
+        let next = bake.ruin_key(app.game.world, restored)
+        st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+        assert visible_ruin(st.presenter.art, next) == prior
+        check_model_slots(st.presenter.art)
+        st.prepare(app)?
+        assert visible_ruin(st.presenter.art, next) == next
+        check_model_slots(st.presenter.art)
+        // A fixed-step web capture shows a completed repair, including
+        // all moving pieces, on the very next frame.
+        app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: tower, tier: 3 })
+        let .Some(finished) = app.game.world.ruins.at(tower) else { fail std.NotFound {} }
+        prior = bake.ruin_key(app.game.world, finished)
+        st.play(mut app, CAPTURE_STEP, .WebCapture)?
+        assert visible_ruin(st.presenter.art, prior) == prior && st.studio.bank.complete_ruin(prior)
+        // Reloading a world at an earlier stage must restore the correct
+        // appearance without holding the superseded art alive.
+        app.game.reset(sim.World.new(7))
+        st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+        assert st.studio.bank.step(mut st.ctx, 1)?
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        assert !st.studio.bank.complete_ruin(bare)
+        assert visible_ruin(st.presenter.art, bare) == prior
+        assert bare.available({ key => st.studio.bank.complete_ruin(key) }) == prior
+        while st.studio.is_working(st.presenter.art) {
+            st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, BAKE_BUDGET)?
+        }
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        assert visible_ruin(st.presenter.art, bare) == bare
+        assert st.studio.bank.complete_ruin(bare) && st.presenter.art.effects(bare).is_some()
+        assert st.studio.bank.ruin(prior).is_none() && st.presenter.art.effects(prior).is_none()
+        assert st.studio.bank.progress() == before
+        check_model_slots(st.presenter.art)
+        st.ctx.check()?
         st.ctx.close()
     }
 }
@@ -1540,34 +1615,15 @@ test "review: a session shows paintings and models, and goes on without a painti
 }
 
 @tag("gpu")
-test "review: digs get deeper on the sheet while --tune's file changes" {
+test "review: the restoration tool is a single unpainted scaffold" {
     provide { platform.Gpu, std.sys.Host, Clock.Mock, SaveStore.Memory } {
-        let dir = std.r#test.TempDir.with_prefix("roadfolk-review")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let file = dir.join("tune.txt")?
-        std.sys.Fs.write(file, std.bytes.of_str("smoke.alpha = 0.3\n"))?
-        let args = args_of("--lineup --kinds DigSite --size 800x600 --zoom 3 --tune $file")
-        let knobs = review_knobs(args)?
-        let r = open_review(platform.Context.headless(800, 600)?, move args, move knobs)?
-        let shallow = review_picture(mut r)?
-        assert pixel(shallow, 800, 0, 0) == SHEET_GREEN && r.knobs.dig_depth == live3d.DIG_DEPTH
-        let filled = r.stage.studio.sheet.shelves.top
-
-        std.sys.Fs.write(file, std.bytes.of_str("dig.depth = 0.5\n"))?
-        // It looks twice a second, not every frame.
-        ClockHand.set(TUNE_PACE - 1)
-        assert review_picture(mut r)? == shallow
-        ClockHand.set(TUNE_PACE)
-        let changed_dig = review_picture(mut r)?
-        assert r.knobs.dig_depth == 0.5 && changed(shallow, changed_dig) > 1_000
-        // While an editor has the file, the last depth stays.
-        std.sys.Fs.remove(file)?
-        ClockHand.set(2 * TUNE_PACE)
-        assert review_picture(mut r)? == changed_dig
-        // Each dig takes the last one's place on the models' sheet, so it never fills up.
-        std.sys.Fs.write(file, std.bytes.of_str("dig.depth = ${live3d.DIG_DEPTH}\n"))?
-        ClockHand.set(3 * TUNE_PACE)
-        assert review_picture(mut r)? == shallow && r.stage.studio.sheet.shelves.top == filled
+        let args = args_of("--lineup --kinds DigSite --size 800x600 --zoom 3")
+        assert args.kinds == [.DigSite]
+        let r = open_review(platform.Context.headless(800, 600)?, move args, Knobs.new())?
+        let image = review_picture(mut r)?
+        assert pixel(image, 800, 0, 0) == SHEET_GREEN
+        assert r.sheets[0].paintings.all({ p => p.is_none() })
+        assert r.stage.presenter.art.model(.Building(.DigSite)) is .Some(tool) && tool.frames.is_empty()
         r.close()
     }
 }
@@ -1637,5 +1693,188 @@ test "review: portals and a ruin are drawn beside its painting" {
         let seen = shades(full.pixels, 987, 0, 1594)
         assert seen.orange > 10_000 && seen.blue > 10_000
         assert !std.sys.Fs.exists(dir.join("ruin-meadow-stone-ring.png")?)?
+    }
+}
+
+test "restoration: both views select the landmark and the preview shows the actual gate" {
+    let g = game_of("--seed 7")
+    let nodes = [r.node for r in g.world.ruins.all()]
+    for node in nodes {
+        assert g.order(.DiscoverRuin(node))
+        g.look_at(node)
+        g.settle()
+        press(mut g, .B)
+        let menu = palette_layout(g)
+        let tile = for i in 0..menu.count { if menu.tiles[i].kind == .DigSite { break menu.tiles[i] } } else { fail std.NotFound {} }
+        click_at(mut g, tile.rect.center(), .Left)
+        assert g.tool == .Build(.DigSite)
+        let .Some(r) = g.world.ruins.at(node) else { fail std.NotFound {} }
+        let .Some(preview) = bake.footprint(g.world, .DigSite, node) else { fail std.NotFound {} }
+        assert preview.allowed && preview.nodes == r.footprint
+        for n in r.footprint {
+            if g.world.flag_at(n).is_none() {
+                assert walk.dig_hover(g.world, .Build(.DigSite), n) == node
+                assert g.pick(g.screen_of(n)) == .Some(node)
+            }
+        }
+        let .Some(yard) = g.world.dig_spot(node) else { fail std.NotFound {} }
+        click_node(mut g, node)
+        let .Some(id) = g.world.dig_site(node) else { fail std.NotFound {} }
+        let gate = g.world.flags[g.world.buildings[id].flag].node
+        assert g.world.buildings[id].node == yard && preview.entrance == .Some(gate)
+        let need = sim.WareSupplyDiagnosis {
+            ware: .Stone, is_food_group: false, here: 0, incoming: 0, missing: 1, waiting_ticks: 100, issue: .StockUnavailable
+        }
+        let row = sim.SettlementIssue { severity: .Medium, target_node: yard, kind: .StockShortage { building: id, need } }
+        let label = place_label(g, row.target_node)
+        let .Some(landmark) = g.world.ruins.at(node) else { fail std.NotFound {} }
+        assert label.contains(landmark.name) && issue_lines(g, row).0.contains(label)
+        assert g.tool == .Road && g.road_start == .Some(gate)
+        assert g.pick(g.screen_of(gate)) == .Some(gate)
+        press(mut g, .Escape)
+        press(mut g, .Escape)
+        click_node(mut g, node)
+        assert g.site_open == .Some(id) && g.words.site.contains("Gathering supplies")
+        press(mut g, .Escape)
+    }
+}
+
+test "restoration: bills lie in seven, five and seven piles at the supply yard" {
+    let f = Frame.new()
+    for (tier, piles) in [(1u8, 7u64), (2, 5), (3, 7)] {
+        let bill = sim.DigTier.of(tier).cost
+        f.lay_bill(math.Vec2.ZERO, 1.0, bill, bill)
+        assert f.slots.len() == bill.total().to_u64()
+        assert f.slots.count({ s => s.level == 0 }) == piles
+        assert f.slots.all({ s => s.present && s.level < 4 })
+    }
+}
+
+@tag("gpu")
+test "restoration: walk retires old tower geometry and keeps other GPU buffers" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(640, 480)?)?
+        let app = app_of("--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20")
+        let tower = app.game.world.map.node(56, 44)
+        let previous: Vec<u64> = []
+        let terrain: Option<Slice> = .None
+        for state in 0u8..=6 {
+            if state == 1 {
+                assert app.game.order(.DiscoverRuin(tower))
+                assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
+            }
+            if state > 0 {
+                let .Some(id) = app.game.world.dig_site(tower) else { fail std.NotFound {} }
+                app.game.world.buildings[id].dig = .Some(sim.Dig { ruin: tower, tier: (state + 1) / 2 })
+                app.game.world.buildings[id].state = if state % 2 == 0 { .Active } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
+            }
+            let start = platform.now_ns()
+            let longest: u64 = 0
+            let steps: u64 = 0
+            loop {
+                let t = platform.now_ns()
+                if app.game.treks[0].scene.step_restoration(app.game.world) { break }
+                longest = std.num.max(longest, platform.now_ns() - t)
+                steps += 1
+                assert steps < 100000
+            }
+            if state > 0 { assert steps > 8 }
+            st.show(mut app)?
+            st.ctx.finish()
+            let ms = (platform.now_ns() - start) / 1000000
+            let models = app.game.treks[0].scene.models
+            let gpu = st.studio.trails[0].models
+            if state == 0 { terrain = gpu.slices[1] }
+            assert terrain.is_some() && gpu.slices[1] == terrain
+            for id in previous {
+                assert models.meshes[id].vertices.is_empty() && models.meshes[id].indices.is_empty()
+                assert gpu.slices[id].is_none()
+            }
+            let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
+            let bytes: u64 = 0
+            let tris: u64 = 0
+            previous.clear()
+            for d in frame.draws {
+                if d.pass == .Ruins && d.node == .Some(tower) {
+                    let mesh = models.meshes[d.mesh_id]
+                    assert gpu.slices[d.mesh_id].is_some()
+                    bytes += mesh.vertices.len() * 40 + mesh.indices.len() * 4
+                    tris += mesh.indices.len() / 3
+                    previous.push(d.mesh_id)
+                }
+            }
+            assert bytes > 0 && tris > 0
+            std.sys.Stdio.write_out("Tower walk $state   $tris triangles, $bytes bytes in $ms ms, $steps steps, longest ${longest / 1000} us\n")?
+        }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "restoration: live frames keep the old tower until its replacement is complete" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(480, 320)?)?
+        let app = app_of("--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20")
+        let tower = app.game.world.map.node(56, 44)
+        app.game.run(.Pause)
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        let .Some(first) = st.presenter.frame.walk else { fail std.NotFound {} }
+        let old = [d.mesh_id for d in first.draws if d.pass == .Ruins && d.node == .Some(tower)]
+        assert !old.is_empty() && app.game.order(.DiscoverRuin(tower))
+        assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        let .Some(interim) = st.presenter.frame.walk else { fail std.NotFound {} }
+        assert old == [d.mesh_id for d in interim.draws if d.pass == .Ruins && d.node == .Some(tower)]
+        // An existing walk continues preparing in the background on the map.
+        app.game.stop_walking()
+        st.presenter.art = blank_art(app.game.world)
+        for _ in 0..1000 {
+            st.play(mut app, CAPTURE_STEP, .Live)?
+            if !app.game.treks[0].scene.models.retired_landmarks.is_empty() { break }
+        }
+        assert app.game.treks[0].scene.models.retired_landmarks.len() == 1
+        app.game.look_at(tower)
+        app.game.start_walking()
+        st.play(mut app, CAPTURE_STEP, .Live)?
+        for id in old { assert st.studio.trails[0].models.slices[id].is_none() }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "restoration: retiring the first landmark preserves later GPU chunks" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(640, 480)?)?
+        let app = app_of("--seed 7 --walk --look-at 56,44 --circle 0,5 --look-up 20")
+        let tower = app.game.world.map.node(56, 44)
+        let harbour = app.game.world.map.node(26, 11)
+        st.show(mut app)?
+        app.game.look_at(harbour)
+        app.game.start_walking()
+        assert app.game.circle(-45.0, .Some(3.2))
+        st.show(mut app)?
+        let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
+        let ids = [d.mesh_id for d in frame.draws if d.pass == .Ruins && d.node == .Some(harbour)]
+        assert !ids.is_empty()
+        let .Some(saved) = st.studio.trails[0].models.slices[ids[0]] else { fail std.NotFound {} }
+        assert app.game.order(.DiscoverRuin(tower))
+        assert app.game.order(.PlaceBuilding { kind: .DigSite, node: tower })
+        app.game.look_at(tower)
+        app.game.start_walking()
+        assert app.game.circle(0.0, .Some(5.0))
+        st.show(mut app)?
+        let store = st.studio.trails[0].models
+        for id in ids {
+            let .Some(slice) = store.slices[id] else { fail std.NotFound {} }
+            assert slice.chunk + 1 == saved.chunk && slice.chunk < store.chunks.len()
+        }
+        app.game.look_at(harbour)
+        app.game.start_walking()
+        assert app.game.circle(-45.0, .Some(3.2))
+        st.show(mut app)?
+        st.ctx.check()?
+        st.ctx.close()
     }
 }

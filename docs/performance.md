@@ -47,3 +47,27 @@ Discard the first 20 frames. On the same host, the median times over 80 stationa
 went from 322 to 1 µs, 124 to 10 µs and 247 to 49 µs respectively, with no changed pixels.
 These are CPU preparation times, not GPU timings or frame rates. Panning and zooming
 invalidate projected geometry.
+
+## Restoration cost
+
+Run `blood test --all-reaching --release -k 'restoration:' --show-output` on a hardware GPU.
+To repeat timings without cached verdicts, set `BLOOD_NO_VERDICT_CACHE=1`. The two tower
+probes print seven rows apiece. State 0 is the untouched tower. States 1, 3 and 5 are work
+in progress, and 2, 4 and 6 are completed stages. The map probe counts RGBA, surface and
+shadow bytes. The walk probe counts the displayed stone, ink and moving meshes at 40 bytes per
+vertex and four per index. Both exclude temporary bake buffers and allocator overhead.
+
+With the first temporary models on seed 7, keeping all seven appearances consumed 26,982,088
+bytes of map data and 47,503,848 bytes of walk geometry for one tower. Releasing old versions
+left 3,854,584 and 6,786,588 bytes after stage three on the same machine. The tests check
+current sprite counts, release of obsolete mesh data and GPU slices, retention of the terrain
+buffer and a return to the original map. The model sizes will change with art passes.
+
+In a live walk, a repair keeps its old, fully lit model until the new stone, ink and moving
+parts can be exchanged together. The game checks a 5 ms budget between batches. It splits
+the outline and lighting passes and defers the map version while on foot. On the same seed,
+a release build took about 190–220 ms of total work per tower change. The longest single
+step was about 15–23 ms across repeated runs. Generating the source geometry is still one step, up to 67 ms for
+the larger stone ring in this run. These are CPU measurements on one machine, with no
+frame-time guarantee. First sightings, review sheets and offline captures still build
+the requested version in full.

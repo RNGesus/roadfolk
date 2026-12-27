@@ -31,50 +31,34 @@ test "dig spots follow the place command" {
     let fresh = sim.World.new(7)
     assert !site_wanted(fresh)
     assert dig_spots(fresh).is_empty()
-    let (world, _, spot) = found_ruin()?
+    let (world, ruin, spot) = found_ruin()?
     assert site_wanted(world)
-    assert dig_spots(world) == [spot]
-    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
+    assert dig_spots(world) == [ruin] && spot != ruin
+    world.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
     // One site per ruin.
     assert !site_wanted(world)
     assert dig_spots(world).is_empty()
 }
 
-test "poses follow deliveries, work and completion in each tier" {
-    let (world, ruin, spot) = found_ruin()?
-    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
-    let .Some(site) = world.dig_site(ruin) else { fail std.NotFound {} }
-    assert POSES == 12
-    let one = sim.Stock.of([(.Plank, 1)])
+test "only completion advances the visible tier, regardless of partial deliveries" {
     for tier in 1u8..=sim.DIG_TIER_COUNT {
-        let bill = sim.DigTier.of(tier)
-        world.buildings[site].dig = .Some(sim.Dig { ruin, tier })
-        let states: [(sim.BuildState, u64); 7] = [
-            (.Construction { delivered: sim.NO_STOCK, progress: 0 }, 0),
-            (.Construction { delivered: one, progress: 0 }, 1),
-            (.Construction { delivered: bill.cost, progress: bill.ticks / 2 }, 1),
-            (.Construction { delivered: bill.cost, progress: bill.ticks * 3 / 4 - 1 }, 1),
-            (.Construction { delivered: bill.cost, progress: bill.ticks * 3 / 4 }, 2),
-            (.Construction { delivered: bill.cost, progress: bill.ticks - 1 }, 2),
-            (.Active, 3),
-        ]
-        for (state, stage) in states {
-            world.buildings[site].state = state
-            assert stage_of(world.buildings[site]) == stage
-            let frame = (phase(world.buildings[site]) * POSES.to_f32()).to_u64()
-            assert frame == (tier.to_u64() - 1) * STAGES + stage
+        let w = sim.World.new(7)
+        for stage in 0..STAGES {
+            show_stage(mut w, tier, stage)
+            for r in w.ruins.all() {
+                let working = stage < 3
+                let finished = if working { tier - 1 } else { tier }
+                assert w.restoration(r.node) == sim.Restoration { finished, working }
+                let .Some(id) = w.dig_site(r.node) else { fail std.NotFound {} }
+                let b = w.buildings[id]
+                if b.state is .Construction { delivered, progress } {
+                    if stage == 0 { assert delivered.total() == 0 }
+                    if stage == 1 { assert delivered.total() > 0 && delivered.total() < b.cost().total() }
+                    if stage == 2 { assert delivered == b.cost() && progress > 0 }
+                } else { assert !working }
+            }
         }
-        // `dig.reveal` can be tuned.
-        world.buildings[site].state = states[2].0
-        assert stage_of(world.buildings[site], 0.5) == 2
     }
-    // Buildings without a dig read as the first tier.
-    assert phase(world.buildings[world.hq]) == pose_phase(1, 3)
-}
-
-test "pose phases are the Rust game's" {
-    let phases: [(u8, u64, f32); 5] = [(1, 0, 0.041666668), (2, 1, 0.45833334), (3, 2, 0.875), (1, 3, 0.29166666), (3, 3, 0.9583333)]
-    for (tier, stage, expected) in phases { assert pose_phase(tier, stage) == expected }
 }
 
 test "a dig site costs the first bill" {
@@ -88,7 +72,7 @@ test "json shows found ruins, digs and portals" {
     assert portals_json(fresh, no_gate) == "\"portalCooldown\":0,\"portals\":[]"
     let (world, ruin, spot) = found_ruin()?
     assert ruin_json(world, ruin) == "\"found\":true"
-    world.apply(.PlaceBuilding { kind: .DigSite, node: spot })?
+    world.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
     let (x, y) = world.map.xy(spot)
     assert ruin_json(world, ruin) == "\"found\":true,\"dig\":{\"site\":[$x,$y],\"tier\":1,\"done\":false}"
     let state = state_json(world, no_gate)
@@ -121,7 +105,7 @@ test "staged digs leave the Rust game's exact world" {
         let sites: u64 = 0
         for b in world.buildings {
             if b.dig is .Some(_) {
-                assert phase(b) == pose_phase(tier, stage)
+                assert b.digs_done() == (if stage == 3 { tier } else { tier - 1 })
                 sites += 1
             }
         }

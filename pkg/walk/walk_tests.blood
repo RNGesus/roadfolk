@@ -671,9 +671,6 @@ test "walk frame separates a ghost, rising site, cached foundations and extensio
     let before = s.revision
     s.sync(w)
     assert s.revision > before && s.obstacles.buildings[1].height == s.models.building_height(.Well)
-    let (bank, faces) = dig_bank(w.map, s.palette, point(w.map, w.buildings[1].node), 6.0, 1)
-    valid(bank)
-    assert bank.indices.len() == 3 * faces.len() && faces.len() == 336
     w.map.height[0] += 1
     assert !s.fits(w)
     assert brush_pixels(.Puff).len() == 32 * 32 * 4 && brush_pixels(.Vapour).len() == 64 * 64 * 4
@@ -741,7 +738,7 @@ test "landmark frames ground and light all four ruins and move only the floating
     assert seen.len() == 4
 }
 
-test "dig frames select all twelve whole poses and change the dormant seal into a glowing portal" {
+test "restoration: walk swaps stages at the landmark and lights the portal on first completion" {
     let w = sim.World.new(7)
     let s = WalkScene.new(w, w.regions())
     let ruin = w.ruins.all()[0].node
@@ -767,14 +764,17 @@ test "dig frames select all twelve whole poses and change the dormant seal into 
             let id = w.dig_site(ruin) ?? sim.UNREACHABLE
             let node = w.buildings[id].node
             let f = s.frame(w, pose, input)
-            let i = s.models.building(.DigSite, s.hq_size) ?? std.u64.MAX
-            let a = s.models.buildings[i].1
-            assert a.frames.len() == 12
-            let expected = a.frames[(tier.to_u64() - 1) * 4 + stage]
-            assert !seen.contains(expected) && !s.mesh(f, expected).indices.is_empty()
-            seen.push(expected)
-            assert f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) && d.mesh_id == expected && d.cut == OPEN_CUT && d.lighting == .Building })
-            assert f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) && d.surface == .Shadow(a.shade) })
+            assert !f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) })
+            assert !s.obstacles.buildings.any({ b => b.node == node })
+            let mesh = for d in f.draws {
+                if d.pass == .Ruins && d.node == .Some(ruin) && !d.ink_hull && !d.aloft { break d.mesh_id }
+            } else { std.u64.MAX }
+            assert mesh < LAYOUT_BASE && !s.mesh(f, mesh).indices.is_empty()
+            if stage == 0 || stage == 3 {
+                assert !seen.contains(mesh)
+                seen.push(mesh)
+            } else { assert seen[seen.len() - 1] == mesh }
+            assert s.obstacles.ruins[0].stage == w.restoration(ruin)
             let seal = for d in f.draws {
                 if d.pass == .Portals && d.node == .Some(dormant.arch) && !d.ink_hull && d.surface == .White { break d.mesh_id }
             } else { std.u64.MAX }
@@ -907,7 +907,7 @@ priv fn same_light(a: [scene.SceneLitVertex], b: [scene.SceneLitVertex]) -> bool
     true
 }
 
-test "knobs: a walk frame takes ruins, portals and how far a dig has come from its caller" {
+test "knobs: a walk frame takes ruin and portal lighting from its caller" {
     let w = sim.World.new(7)
     digs.show_stage(mut w, 1, 3)
     let regions = w.regions()
@@ -932,46 +932,6 @@ test "knobs: a walk frame takes ruins, portals and how far a dig has come from i
             assert !same_light(light_of(s, before), light_of(s, after))
         }
     }
-    // At nine tenths of the work the find shows, but not if it takes all of it.
-    digs.show_stage(mut w, 1, 2)
-    let id = s.models.building(.DigSite, s.hq_size) ?? 0
-    let site = w.dig_site(w.ruins.all()[0].node) ?? 0
-    let node = w.buildings[site].node
-    let pose = Walk.enter(w, regions, s.obstacles, positions, positions[node]).pose
-    for (reveal, stage) in [(digs.REVEAL, 2u64), (0.95, 1)] {
-        let f = s.frame(w, pose, FrameInput { size: SCREEN, dig_reveal: reveal })
-        let expected = s.models.buildings[id].1.frames[stage]
-        assert f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) && d.mesh_id == expected })
-    }
-}
-
-test "knobs: another dig depth bakes the digs of a scene again in their place" {
-    let w = sim.World.new(7)
-    digs.show_stage(mut w, 2, 2)
-    let s = WalkScene.new(w, w.regions())
-    let i = s.models.building(.DigSite, s.hq_size) ?? 0
-    let dig = s.models.buildings[i].1.at(digs.pose_phase(2, 2))
-    let before = s.models.meshes[dig].clone()
-    let (meshes, shades) = (s.models.meshes.len(), s.models.shades.len())
-    assert !s.set_dig_depth(live3d.DIG_DEPTH) && s.set_dig_depth(0.5) && !s.set_dig_depth(0.5)
-    assert !same_mesh_bits(before, s.models.meshes[dig])
-    assert s.models.meshes.len() == meshes && s.models.shades.len() == shades
-    // As if it had been made that deep.
-    let fresh = Models { dig_depth: 0.5 }
-    let _ = fresh.building(.DigSite, .Castle)
-    let old: view Architecture = s.models.buildings[i].1
-    let new: view Architecture = fresh.buildings[0].1
-    assert old.frames.len() == 12 && old.height == new.height
-    for k in 0..12 { assert same_mesh_bits(s.models.meshes[old.frames[k]], fresh.meshes[new.frames[k]]) }
-    assert s.models.shades[old.shade].pixels == fresh.shades[new.shade].pixels
-}
-
-test "knobs: a scene without a dig takes the depth on, made at once or in steps" {
-    let bare = sim.World.new(7)
-    let late = WalkScene.new(bare, bare.regions())
-    assert !late.set_dig_depth(0.5) && late.models.dig_depth == 0.5
-    assert WalkScene.new(bare, bare.regions(), 0.5).models.dig_depth == 0.5
-    assert WalkScene.start_build(bare, bare.regions(), false, 0.5).scene.models.dig_depth == 0.5
 }
 
 test "scripts: checkpoints name their panels, buttons can be somebody else's, and the end is a step of its own" {
@@ -1007,4 +967,121 @@ test "scripts: checkpoints name their panels, buttons can be somebody else's, an
     // The last checkpoint is at the ruin with its menu open, the end back home with a region's name up.
     assert last.travel_from.is_some() && end.travel_from.is_none() && !end.map_view && end.tick == far.tick
     assert end.pose.node(far.map) != last.pose.node(far.map) && (end.notice is .Some(n) && n.shown().is_some())
+}
+
+test "restoration: scaffold feet leave entrances, flags and portal approaches clear" {
+    let w = sim.World.new(7)
+    let o = Obstacles.new(w)
+    for tier in 1u8..=sim.DIG_TIER_COUNT {
+        for phase in [1u64, 3] {
+            digs.show_stage(mut w, tier, phase)
+            o.refresh(w, { _ => 12.0 })
+            for r in w.ruins.all() {
+                let .Some(id) = w.dig_site(r.node) else { fail std.NotFound {} }
+                let flag = w.flags[w.buildings[id].flag].node
+                assert o.obstruction(w.map, point(w.map, flag).truncate()) <= 0.0
+                let .Some(gate) = gate(w, o, .Ruin(r.node)) else { fail std.NotFound {} }
+                assert gate.landing.is_some() && o.obstruction(w.map, point(w.map, gate.arch).truncate()) <= 0.0
+                let (base, yaw) = place(w.map, r)
+                if r.kind == .Shrine {
+                    for (p, _) in live3d.shrine_track() {
+                        assert o.obstruction(w.map, base.truncate().add(rotate(axis(yaw), p))) <= 0.0
+                    }
+                }
+                if r.kind == .StoneRing {
+                    for d in 0..=45 {
+                        assert o.obstruction(w.map, base.truncate().sub(math.Vec2.Y.scale(d.to_f32()))) <= 0.0
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "restoration: the shrine clears its loose stones on the frame that replaces them and on reload" {
+    let w = sim.World.new(7)
+    let shrine = w.map.node(36, 55)
+    let .Some(r) = w.ruins.at(shrine) else { fail std.NotFound {} }
+    assert r.kind == .Shrine
+    assert w.try_apply(.DiscoverRuin(shrine))
+    assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: shrine })
+    let .Some(id) = w.dig_site(shrine) else { fail std.NotFound {} }
+    let s = WalkScene.new(w, w.regions())
+    let pose = WalkPose.enter(w, s.obstacles, shrine)
+    pose.look_at(w.map, point(w.map, shrine).add(math.Vec3.Z.scale(10.0)))
+    let input = FrameInput { size: SCREEN }
+    let first = s.frame(w, pose, input)
+    assert first.draws.any({ d => d.pass == .Ruins && d.node == .Some(shrine) })
+    let old = live3d.ruin_colliders(w.map, r, w.restoration(shrine))
+    w.buildings[id].state = .Active
+    assert !s.step_restoration(w)
+    let _ = s.frame(w, pose, input)
+    assert s.obstacles.ruins.any({ x => x.node == shrine && x.circles == old })
+    let steps: u64 = 0
+    while !s.step_restoration(w) {
+        steps += 1
+        assert steps < 100000
+    }
+    let _ = s.frame(w, pose, input)
+    let clear = live3d.ruin_colliders(w.map, r, w.restoration(shrine))
+    assert clear.len() < old.len() && s.obstacles.ruins.any({ x => x.node == shrine && x.circles == clear })
+    let restored = sim.World.from_bytes(w.to_bytes())?
+    assert Obstacles.new(restored).ruins.any({ x => x.node == shrine && x.circles == clear })
+}
+
+test "restoration: the two reset stones vacate their fallen footprints" {
+    let before = live3d.colliders(.StoneRing, sim.Restoration { finished: 1 })
+    let after = live3d.colliders(.StoneRing, sim.Restoration { finished: 2 })
+    assert before.len() == 8 && after.len() == 8
+    for i in 0..6 { assert before[i] == after[i] }
+    for i in 6..8 {
+        assert before[i].0.distance(after[i].0) > 2.0
+        assert after[i].0.length() < before[i].0.length()
+    }
+}
+
+test "restoration: a superseded repair cannot replace a visible landmark" {
+    let w = sim.World.new(7)
+    let s = WalkScene.new(w, w.regions())
+    let tower = w.map.node(56, 44)
+    let .Some(r) = w.ruins.at(tower) else { fail std.NotFound {} }
+    let (at, yaw) = place(w.map, r)
+    let transform = live3d.landmark_frame(at, yaw)
+    let camera = WalkPose.enter(w, s.obstacles, tower)
+    camera.look_at(w.map, at.add(math.Vec3.Z.scale(13.0)))
+    let input = FrameInput { size: SCREEN }
+    let first = s.frame(w, camera, input)
+    let ids = [d.mesh_id for d in first.draws if d.pass == .Ruins && d.node == .Some(tower)]
+    assert !ids.is_empty()
+    assert w.try_apply(.DiscoverRuin(tower))
+    assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: tower })
+    let .Some(id) = w.dig_site(tower) else { fail std.NotFound {} }
+    s.advance(w, 0.05, 0.05)
+    assert s.obstacles.ruins.any({ r => r.node == tower && !r.stage.working && r.stage.finished == 0 })
+    for _ in 0..12 { assert !s.step_restoration(w) }
+    let during = s.frame(w, camera, input)
+    assert s.obstacles.ruins.any({ r => r.node == tower && !r.stage.working && r.stage.finished == 0 })
+    assert ids == [d.mesh_id for d in during.draws if d.pass == .Ruins && d.node == .Some(tower)]
+    w.buildings[id].state = .Active
+    assert !s.step_restoration(w)
+    assert s.models.retired_landmarks.is_empty()
+    let steps: u64 = 0
+    while !s.step_restoration(w) {
+        steps += 1
+        assert steps < 100000
+    }
+    assert steps > 12 && s.models.retired_landmarks.len() == 1
+    let final = s.frame(w, camera, input)
+    assert s.obstacles.ruins.any({ r => r.node == tower && !r.stage.working && r.stage.finished == 1 })
+    let after = [d.mesh_id for d in final.draws if d.pass == .Ruins && d.node == .Some(tower)]
+    assert !after.is_empty() && s.step_restoration(w)
+    for old in ids { assert s.models.meshes[old].indices.is_empty() }
+    // A cold capture of the finished state must upload identical stone and ink.
+    let .Some(finished) = w.ruins.at(tower) else { fail std.NotFound {} }
+    let job = start_landmark(landmark_key(w, finished), .Some(w.map), transform)
+    while !step_landmark(mut job) {}
+    for (ink, mesh) in job.ready {
+        assert after.any({ i => same_mesh_bits(s.models.meshes[i], mesh) })
+        assert ink.indices.is_empty() || after.any({ i => same_mesh_bits(s.models.meshes[i], ink) })
+    }
 }

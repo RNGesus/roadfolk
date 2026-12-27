@@ -32,6 +32,7 @@ pub struct Stones {
     pub node: u32
     pub center: math.Vec3
     pub reach: f32
+    pub stage: sim.Restoration
     pub circles: Vec<(math.Vec2, f32)>
 }
 
@@ -65,12 +66,14 @@ pub fn Obstacles.rock(o: Obstacles, amount: u8) -> (f32, f32) {
 }
 
 pub fn drawn_height(full: f32, b: sim.Building) -> f32 {
-    if b.is_active() || b.kind == .DigSite { full } else { (full * b.build_fraction() + 1.2).max(2.4) }
+    if b.is_active() { full } else { (full * b.build_fraction() + 1.2).max(2.4) }
 }
 
 pub fn Obstacles.refresh(mut o: Obstacles, world: sim.World, height: sim.BuildingKind -> f32) {
+    refresh_ruins(mut o, world)
     o.buildings.clear()
     for b in world.buildings {
+        if b.kind == .DigSite { continue }
         o.buildings.push(BuildingBox {
             node: b.node, origin: base(world.map, b)
             half: live3d.footprint_half(b.size_on(world.map)) + WALL_REACH
@@ -83,12 +86,29 @@ pub fn Obstacles.refresh(mut o: Obstacles, world: sim.World, height: sim.Buildin
 pub fn Obstacles.new(world: sim.World) -> Obstacles {
     let o = Obstacles {}
     o.refresh(world, { _ => 12.0 })
-    for ruin in world.ruins.all() {
-        let center = point(world.map, ruin.node)
-        let circles = live3d.ruin_colliders(world.map, ruin)
-        o.ruins.push(Stones { node: ruin.node, center, reach: ruin_reach(ruin.kind), circles })
-    }
     o
+}
+
+/// Keep the terrain-fitted collision circles until a project starts or finishes.
+/// Building counts alone miss tier changes at an existing yard.
+priv fn refresh_ruins(mut o: Obstacles, world: sim.World, models: Option<view Models> = .None) {
+    let ruins = world.ruins.all()
+    for i in 0..ruins.len() {
+        let ruin = ruins[i]
+        let stage = world.restoration(ruin.node)
+        // Keep feet and raised stones solid only while their model is visible.
+        if models is .Some(bank) {
+            for l in bank.landmarks {
+                if l.key.node == .Some(ruin.node) { stage = l.key.stage; break }
+            }
+        }
+        if i < o.ruins.len() && o.ruins[i].node == ruin.node && o.ruins[i].stage == stage { continue }
+        let center = point(world.map, ruin.node)
+        let circles = live3d.ruin_colliders(world.map, ruin, stage)
+        let stones = Stones { node: ruin.node, center, stage, reach: ruin_reach(ruin.kind), circles }
+        if i == o.ruins.len() { o.ruins.push(stones) } else { o.ruins[i] = stones }
+    }
+    o.ruins.truncate(ruins.len())
 }
 
 priv fn box_distance(p: math.Vec2, center: math.Vec2) -> f32 {
@@ -133,6 +153,8 @@ pub fn Obstacles.slide(o: Obstacles, map: sim.Map, start: math.Vec2, delta: math
 }
 
 pub fn build_clear(world: sim.World, kind: sim.BuildingKind, n: u32, pos: math.Vec2) -> bool {
+    // No new building occupies the landmark centre or the supply yard.
+    if kind == .DigSite { return true }
     let .Some((here, _)) = surface(world.map, pos) else { return false }
     let half = live3d.footprint_half(kind.size()) + WALL_REACH + BODY
     here != n && !world.footprint(kind.size(), n).contains(here) && box_distance(pos, point(world.map, n).truncate()) >= half

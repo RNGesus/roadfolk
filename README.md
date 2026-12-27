@@ -4,7 +4,7 @@
 
 A small Settlers-like proof of concept: flags, roads, one carrier per road (plus a donkey when it gets busy),
 goods routed over the flag graph to the nearest consumer or warehouse, construction sites requesting materials,
-and 26 data-driven building kinds (24 placeable, plus headquarters and dig sites) covering the wood/stone, food, mining and metal chains.
+and 26 data-driven building kinds (24 placeable, plus headquarters and restoration yards) covering the wood/stone, food, mining and metal chains.
 
 ## Getting started on Linux
 
@@ -127,7 +127,10 @@ Every region except the one around headquarters has a landmark ruin that stands 
 - a stone ring in the meadows.
 
 Each takes its region's name ("the Tower of Hartriren"). You can't build on a ruin's ground or remove it, and in
-first person you can walk round it (and into the stone ring). See [docs/ruins.md](docs/ruins.md).
+first person you can walk round it (and into the stone ring). Find one on foot, press **B**, choose
+**Restore ruin** and select the landmark. Connect its delivery flag by road. The first repair opens
+a portal. Find more ruins and select the landmark again to order the next two repairs.
+See [Restoration](docs/ruins.md#restoration) for bills and work times.
 
 To check every side of the buildings as the walk draws them, run
 `target/release/roadfolk --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
@@ -187,7 +190,7 @@ save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Opt
 
 ## Economy
 Every building kind is one row in the table in `pkg/sim/economy.blood` (size, category, cost, and a job:
-warehouse, works office, field worker, workshop, mine or dig).
+warehouse, works office, field worker, workshop, mine or restoration).
 - **Sizes.** Small and medium buildings take one node (medium needs its neighbours free of trees and rocks;
   pig farm and donkey breeder are medium), large ones (farm) also cover the W, E, NW and NE nodes, mines
   need mountain. While placing, legal sites show the selected building's size.
@@ -205,7 +208,7 @@ warehouse, works office, field worker, workshop, mine or dig).
   along the roads, and work starts when they arrive. Most trades need a tool: their worker leaves from the
   nearest warehouse that has one and takes it along. With no tool in any connected warehouse the building
   waits, so the smelter → toolmaker chain matters once the 16 starting tools run out. Carriers never bring
-  tools to workers. Storehouses, the Works Office and dig sites need no one to walk in: they are staffed
+  tools to workers. Storehouses, the Works Office and restoration yards need no one to walk in: they are staffed
   the moment they are finished ([clip: a quarry worker leaves the headquarters](docs/concepts/workers/walk-in.mp4)).
 - **Mines** eat one food (fish, meat or bread) per cycle and dig the deposit within two nodes until it runs out.
 - **Warehouses.** The headquarters and storehouses hand out wares nearest-first and take in whatever no one
@@ -325,25 +328,25 @@ Last it opens the stock from the headquarters on foot and sets stock targets wit
 (`settlement-stock.png`) and on the map (`settlement-stock-map.png`).
 To save the PNGs elsewhere, use `./tools/test-walk.sh --full DIR` or the shorthand `./tools/test-walk.sh DIR`.
 
-The script then runs the dig test (`--dig-test`, see [docs/ruins.md](docs/ruins.md#digs)). The map view
+The script then runs the restoration test (`--dig-test`, see [Restoration](docs/ruins.md#restoration)). The map view
 leaves ruins undiscovered. On foot, looking at a distant ruin reveals it. Both views pick the same
-dig site when aiming at the ruin. The test selects the ruin from the map, connects its delivery flag
+landmark for restoration. The test selects the ruin from the map, connects its delivery flag
 to headquarters and checks that the next tier uses the same flag. It checks the `?agent` state for
 the discovery, the finished first tier and both portals.
-Walking up to a second ruin finds it, and the site panel's button posts tier 2. It writes `dig-found.png`,
-`dig-site.png` (the panel during the dig), `dig-post.png` (the panel with the Post button) and `dig.png`.
-Last, for screenshots only, it sets the site to the third dig's bill, part delivered, beside an ordinary
+Walking up to a second ruin finds it, and the restoration panel offers tier 2. It writes `dig-found.png`,
+`dig-site.png` (the panel during repairs), `dig-post.png` (the panel with the next repair) and `dig.png`.
+Last, for screenshots only, it shows the third stage's bill, part delivered, beside an ordinary
 Bakery site, and writes them on the map (`dig-bills-map.png`) and in the walk (`dig-bills-walk.png`,
 `dig-bills-walk-small.png`).
 
-Last it runs the portal test (`--portal-test`, see [docs/ruins.md](docs/ruins.md#digs)). It digs tier 1 at
+Last it runs the portal test (`--portal-test`, see [Restoration](docs/ruins.md#restoration)). It finishes tier 1 at
 the ruin farthest from the headquarters, then on foot looks at the headquarters' arch, opens the travel menu
 with E, clicks the ruin and lands on its landing; it checks the trip back is refused during the 600-tick
 cooldown, runs the cooldown out and travels home. Each step asserts on the walker's `?agent` fields
-(`atPortal`, `facingPortal`, `portalMenu`, `travelTargets`, `portalCooldown`). Besides the dig stages it
+(`atPortal`, `facingPortal`, `portalMenu`, `travelTargets`, `portalCooldown`). Besides the repairs it
 checks the dormant crystal, lit oval and headquarters arch have baked. It captures the ruin notice in
-`portal-found.png`, the dormant crystal before the first dig in `portal-dormant.png` and the site panel
-during the dig in `portal-site.png`, then writes `portal-ruin-map.png` at the ruin, `portal-map.png` at
+`portal-found.png`, the dormant crystal before the first repair in `portal-dormant.png` and the site panel
+during restoration in `portal-site.png`, then writes `portal-ruin-map.png` at the ruin, `portal-map.png` at
 headquarters, `portal-home.png` (looking at the headquarters' arch), `portal-home-wide.png`,
 `portal-home-close.png`, `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`,
 `portal-ruin-wide.png`, `portal-ruin-close.png`, `portal-ruin-menu.png` and `portal.png`.

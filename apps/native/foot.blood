@@ -53,7 +53,7 @@ pub fn Game.await_walk(mut g: Game) needs { Clock } {
 /// Advances the time-sliced walk scene build within `LIGHT_BUDGET`. True once the scene is complete
 /// and stored in `g.lit`.
 priv fn Game.light_next(mut g: Game) -> bool needs { Clock } {
-    let b = std.mem.take(mut g.pending) ?? walk.WalkScene.start_build(g.world, g.regions, false, g.knobs.dig_depth)
+    let b = std.mem.take(mut g.pending) ?? walk.WalkScene.start_build(g.world, g.regions)
     let start = Clock.now_ns()
     for _ in 0..128 {
         if b.step(1024) {
@@ -72,7 +72,7 @@ priv fn Game.take_scene(mut g: Game) -> walk.WalkScene {
         scene.sync(g.world)
         return scene
     }
-    walk.WalkScene.new(g.world, g.regions, g.knobs.dig_depth)
+    walk.WalkScene.new(g.world, g.regions)
 }
 
 /// Goes on foot, starting where the map's camera looks. The first time in a world this makes its scene.
@@ -125,7 +125,7 @@ pub fn Game.discover(mut g: Game) {
 pub fn Game.walk_frame(mut g: Game) -> walk.WalkFrame {
     let input = walk.FrameInput {
         size: g.screen_size(), alpha: g.alpha(), seconds: g.time.to_f32()
-        contact_alpha: g.knobs.contact.0, contact_size: g.knobs.contact.1, dig_reveal: g.knobs.reveal
+        contact_alpha: g.knobs.contact.0, contact_size: g.knobs.contact.1
         preview: walk.Preview { tool: walk_tool(g.tool), hover: g.hover, road_start: g.road_start }
     }
     let pose = g.treks[0].player.pose

@@ -285,7 +285,9 @@ pub fn Game.settle(mut g: Game) {
     if g.hover is .Some(n) { words.inspector = describe(g, n) }
     if g.site_open is .Some(site) {
         words.site = describe(g, g.world.buildings[site].node)
-        if postable_dig(g, site) is .Some(tier) { words.post = .Some("Post ${sim.dig_tier_name(tier)}") }
+        if postable_dig(g, site) is .Some(tier) && g.world.buildings[site].dig is .Some(dig) && g.world.ruins.at(dig.ruin) is .Some(r) {
+            words.post = .Some(r.kind.restoration_step(tier))
+        }
     }
     if g.pinned is .Some(n) { words.pin = pin_text(g, n) }
     g.words = words
@@ -316,8 +318,7 @@ pub fn Game.look_at(mut g: Game, node: u32) {
     g.view.cam_y = g.node_pos[node].y
 }
 
-/// The node to act on at a point of the screen. Ruins hand over to their dig: the spot for one while
-/// placing it, the site once it is there.
+/// Both views select the landmark for restoration and its project for inspection.
 pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
     if g.on_foot {
         let scene = g.treks[0].scene.obstacles
@@ -497,7 +498,7 @@ pub fn Game.click(mut g: Game, n: u32) {
             }
             g.tool = .Road
             g.road_start = .Some(g.world.flags[flag].node)
-            g.say(if kind == .DigSite { "Connect the ruin's flag to your roads to supply the dig." } else { "Now draw a road from the new flag to your network." })
+            g.say(if kind == .DigSite { "Connect the ruin's flag to your roads to deliver supplies." } else { "Now draw a road from the new flag to your network." })
         }
     }
 }

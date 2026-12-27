@@ -88,8 +88,6 @@ pub struct Stage {
     debug_parts: bool = false
     debug_trek: u32 = 0
     debug_buildings: u64 = 0
-    /// How deep the dig of the part-coloured models goes.
-    parts_depth: f32 = live3d.DIG_DEPTH
 }
 
 priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error, std.sys.IoError } {
@@ -107,11 +105,26 @@ pub fn Stage.prepare(mut st: Stage, app: App) needs { platform.Gpu, std.tasks.Ta
     st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
 }
 
+/// Only live play can depend on elapsed wall time. A fixed-step browser
+/// capture accepts player input. Offline captures keep the camera fixed.
+@derive(Copy, Eq)
+pub enum Playback { Live, WebCapture, Offline }
+
 /// Lets `dt` seconds pass and shows the result.
-pub fn Stage.play(mut st: Stage, mut app: App, dt: f64, is_live: bool) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
+pub fn Stage.play(mut st: Stage, mut app: App, dt: f64, mode: Playback) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
     let (w, h) = st.ctx.window_size()
     app.fit(w, h)
-    app.update(dt, is_live)
+    app.update(dt, mode != .Offline)
+    if mode == .Live && !app.game.treks.is_empty() {
+        // Keep a visited scene up to date even after returning to the map.
+        let start = Clock.now_ns()
+        for _ in 0..128 {
+            if app.game.treks[0].scene.step_restoration(app.game.world) { break }
+            if Clock.now_ns() - start >= 5_000_000 { break }
+        }
+    } else if mode != .Live && !app.game.on_foot {
+        st.studio.capture_changes(mut st.ctx, mut st.presenter.art, app.game)?
+    }
     st.show(mut app)?
 }
 
@@ -154,7 +167,7 @@ pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std
     for _ in 0..args.warmup { app.game.step() }
     app.set_scene(args)?
     st.prepare(app)?
-    for _ in 0..args.screenshot_frame { st.play(mut app, CAPTURE_STEP, false)? }
+    for _ in 0..args.screenshot_frame { st.play(mut app, CAPTURE_STEP, .Offline)? }
     st.save_picture(path)?
     st.ctx.close()
     app
@@ -183,7 +196,7 @@ priv fn measure(move st: Stage, move app: App, args: contracts.Args, frames: u32
     for frame in 0..frames {
         let begun = Clock.now_ns()
         st.ctx.stats_reset()
-        st.play(mut app, CAPTURE_STEP, false)?
+        st.play(mut app, CAPTURE_STEP, .Offline)?
         st.ctx.finish()
         let ended = Clock.now_ns()
         let drawn = st.ctx.stats()
@@ -225,6 +238,7 @@ pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs 
     let i: u64 = 0
     for c in move checkpoints {
         app.game.stage(move c)
+        st.prepare(app)?
         st.show(mut app)?
         st.save_picture(paths[i])?
         i += 1

@@ -42,8 +42,6 @@ pub struct FrameInput {
     pub seconds: f32 = 0.0
     pub contact_alpha: f32 = 0.31
     pub contact_size: f32 = 1.0
-    /// Share of a dig's work before what it finds shows.
-    pub dig_reveal: f32 = digs.REVEAL
     pub preview: Preview = Preview {}
 }
 
@@ -113,7 +111,6 @@ priv struct Layout {
     sites: Vec<(math.Vec3, u64, Option<u64>)> = []
     scenery: Vec<u32> = []
     tracks: Vec<(math.Vec3, u64)> = []
-    banks: Map<u64, (u64, Vec<[math.Vec3; 3]>)> = Map.new()
     trees: Map<u32, (math.Vec3, u64)> = Map.new()
     beds: Map<u32, (math.Vec3, u64)> = Map.new()
 }
@@ -161,12 +158,12 @@ pub fn WalkScene.fits(s: WalkScene, world: sim.World) -> bool {
     s.hq_size == world.hq_size() && s.key == terrain_key(world)
 }
 
-pub fn WalkScene.new(world: sim.World, regions: sim.Regions, dig_depth: f32 = live3d.DIG_DEPTH) -> WalkScene {
+pub fn WalkScene.new(world: sim.World, regions: sim.Regions) -> WalkScene {
     let palette = looks(world.map, regions)
     let terrain = meshes(world.map, palette)
     let s = WalkScene {
         palette, key: terrain_key(world), hq_size: world.hq_size(), obstacles: Obstacles.new(world)
-        wares: [WareSprite.new(pixfolk.ware(w)) for w in sim.WARES], models: Models { dig_depth }
+        wares: [WareSprite.new(pixfolk.ware(w)) for w in sim.WARES]
     }
     s.models.meshes.push(sky_mesh())
     s.models.meshes.push(move terrain.land)
@@ -174,14 +171,6 @@ pub fn WalkScene.new(world: sim.World, regions: sim.Regions, dig_depth: f32 = li
     for i in 0..4 { s.obstacles.rocks[i] = measured_rock_extent((2 * i + 1).to_u8()) }
     s.sync(world)
     s
-}
-
-/// Digs every site `depth` deep from now on. True if that changed meshes and shades already handed
-/// out: they keep their IDs, so whoever uploaded them has to do it again.
-pub fn WalkScene.set_dig_depth(mut s: WalkScene, depth: f32) -> bool {
-    if s.models.dig_depth == depth { return false }
-    s.models.dig_depth = depth
-    rebuild(mut s.models, .DigSite, s.hq_size)
 }
 
 pub fn WalkScene.mesh(s: WalkScene, f: WalkFrame, id: u64) -> view Mesh {
@@ -196,6 +185,11 @@ pub fn WalkScene.mesh(s: WalkScene, f: WalkFrame, id: u64) -> view Mesh {
 /// Rebuild world-space geometry only for layout edits. Heights alone change
 /// during construction, and tree growth and work phases are read at draw time.
 pub fn WalkScene.sync(mut s: WalkScene, world: sim.World) {
+    s.sync_layout(world, s.models.defer_repairs)
+}
+
+priv fn WalkScene.sync_layout(mut s: WalkScene, world: sim.World, displayed: bool) {
+    refresh_ruins(mut s.obstacles, world, if displayed { .Some(s.models) } else { .None })
     let key = layout_signature(world)
     if s.revision == 0 || s.layout.key != key {
         let build = LayoutBuild.new(world, s.obstacles, key)
@@ -203,19 +197,21 @@ pub fn WalkScene.sync(mut s: WalkScene, world: sim.World) {
         s.layout = build.layout
         s.revision += 1
     }
+    s.obstacles.buildings.clear()
     for i in 0..world.buildings.len() {
         let b = world.buildings[i]
+        if b.kind == .DigSite { continue }
         let height = drawn_height(s.models.building_height(b.kind), b)
-        let box = BuildingBox { node: b.node, origin: s.layout.sites[i].0, height, half: live3d.footprint_half(b.size_on(world.map)) + WALL_REACH }
-        if i >= s.obstacles.buildings.len() { s.obstacles.buildings.push(box) } else { s.obstacles.buildings[i] = box }
+        s.obstacles.buildings.push(BuildingBox { node: b.node, origin: s.layout.sites[i].0, height, half: live3d.footprint_half(b.size_on(world.map)) + WALL_REACH })
     }
-    s.obstacles.buildings.truncate(world.buildings.len())
     s.sails.truncate(world.buildings.len())
     while s.sails.len() < world.buildings.len() { s.sails.push((0.9, 0.0)) }
 }
 
 pub fn WalkScene.advance(mut s: WalkScene, world: sim.World, real_seconds: f32, game_seconds: f32) {
-    s.sync(world)
+    // Picking and discovery still see the previous frame. A repair can
+    // finish on this tick, before the next lighting batch is scheduled.
+    s.sync_layout(world, true)
     let real = real_seconds.clamp(0.0, 0.1)
     for i in 0..world.buildings.len() {
         let b = world.buildings[i]
@@ -309,15 +305,10 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
     if b.layout.sites.len() < world.buildings.len() {
         let i = b.layout.sites.len()
         let building = world.buildings[i]
-        let model = models.building(building.kind, size)
+        let model: Option<u64> = if building.kind == .DigSite { .None } else { models.building(building.kind, size) }
         let at = base(map, building)
         let id = b.layout.store(foundation(world, palette, i, at))
         b.layout.sites.push((at, id, model))
-        if building.kind == .DigSite && b.layout.meshes[id - LAYOUT_BASE].indices.is_empty() {
-            let (bank, faces) = dig_bank(map, palette, at, live3d.footprint_half(building.size_on(map)), i.to_u32())
-            let bank_id = b.layout.store(move bank)
-            b.layout.banks.insert(i, (bank_id, faces))
-        }
         return false
     }
     let end = std.num.min(map.len(), b.node + std.num.max(1, budget.to_u32() / 4))
@@ -359,13 +350,12 @@ pub struct SceneBuild {
     priv done: bool = false
 }
 
-pub fn WalkScene.start_build(world: sim.World, regions: sim.Regions, generate_atlas: bool = false,
-                                 dig_depth: f32 = live3d.DIG_DEPTH) -> SceneBuild {
+pub fn WalkScene.start_build(world: sim.World, regions: sim.Regions, generate_atlas: bool = false) -> SceneBuild {
     let kinds: Vec<sim.BuildingKind> = []
-    for b in world.buildings { if !kinds.contains(b.kind) { kinds.push(b.kind) } }
+    for b in world.buildings { if b.kind != .DigSite && !kinds.contains(b.kind) { kinds.push(b.kind) } }
     let s = WalkScene {
         palette: looks(world.map, regions), key: terrain_key(world), hq_size: world.hq_size()
-        obstacles: Obstacles.new(world), wares: [], models: Models { dig_depth }
+        obstacles: Obstacles.new(world), wares: []
     }
     s.models.meshes.push(sky_mesh())
     SceneBuild { world: world.clone(), scene: s, kinds, atlas: if generate_atlas { .Some(start_atlas()) } else { .None } }
@@ -434,7 +424,7 @@ pub fn SceneBuild.step(mut b: SceneBuild, max_verts: u64) -> bool {
     if b.next < b.kinds.len() {
         let kind = b.kinds[b.next]
         let .Some(job) = std.mem.take(mut b.current) else {
-            if live3d.building_model(kind, b.scene.hq_size, b.scene.models.dig_depth) is .Some(model) {
+            if live3d.building_model(kind, b.scene.hq_size) is .Some(model) {
                 b.current = .Some(start_building(move model, b.scene.models.shades.len()))
             } else { b.next += 1 }
             return false

@@ -187,6 +187,11 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
                 item.kind = .Building
                 item.id = id
                 item.growth = w.buildings[id].build_fraction()
+                if w.buildings[id].dig is .Some(dig) {
+                    if w.buildings[id].is_active() { continue }
+                    // The landmark sprite includes its grounds. Draw the bill above them.
+                    item.depth = std.f32.max(item.depth, node_pos[dig.ruin].y * z + 0.05)
+                }
             }
             .None => {}
         }

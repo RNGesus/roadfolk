@@ -243,6 +243,7 @@ test("place uses --near, stands and legal hovers, then verifies a new or shared 
 });
 
 test("place connects a dig at the ruin's flag even when it is on the other side", async () => {
+  // Legacy snapshot: no ruins list and the building reports the selected tile itself.
   const runner = fakePlace();
   const gate = [8, 12];
   const [, palette, selection, hover, built, road, done] = runner.observations;
@@ -252,6 +253,31 @@ test("place connects a dig at the ruin's flag even when it is on the other side"
   const result = await place({ session, kind: "DigSite", near: [9, 13], connect: true }, runner);
   assert.equal(result.connected, true);
   assert.deepEqual(result.flag, gate);
+});
+
+test("place follows the selected landmark to its yard and connects its reported flag", async () => {
+  const runner = fakePlace();
+  const [, palette, selection, hover, built, road, done] = runner.observations;
+  const centre = hover.hover, yard = [11, 14], gate = [8, 12];
+  const other = { kind: "DigSite", tile: [17, 21], gate: [16, 22], connected: false };
+  const existing = { tile: [16, 20], dig: { site: other.tile, tier: 1, done: false } };
+  palette.buildTargets = { DigSite: { x: 10, y: 20 } };
+  selection.tool = hover.tool = "DigSite";
+  hover.ruins = [existing, { tile: centre }];
+  hover.buildings = [other];
+  built.roads.start = road.roads.start = gate;
+  for (const snapshot of [built, road, done]) {
+    snapshot.ruins = [existing, { tile: centre, dig: { site: yard, tier: 1, done: false } }];
+    snapshot.buildings = [other, { kind: "DigSite", tile: yard, gate, connected: snapshot === done }];
+  }
+  const result = await place({ session, kind: "DigSite", near: centre, connect: true }, runner);
+  assert.deepEqual(result.site, centre);
+  assert.deepEqual(result.flag, gate);
+  assert.deepEqual(result.connectedTo, built.roadTarget.tile);
+  assert.equal(result.connected, true);
+  assert.equal(result.reason, undefined);
+  assert.equal(result.retries, undefined);
+  assert.equal(runner.commands.filter(c => c[1] === "down").length, 3);
 });
 
 test("place reports partial success and cancels road selection on failures", async () => {

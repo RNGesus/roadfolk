@@ -80,7 +80,6 @@ pub fn WalkScene.portrait(mut s: WalkScene, world: sim.World, kind: sim.Building
     let phase: f32 = match kind {
         .Bakery => live3d.bakery_phase(4)
         .Well => live3d.well_phase(0)
-        .DigSite => digs.pose_phase(3, 3)
         _ => 0.4
     }
     let light = f.viewpoint.light

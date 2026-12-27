@@ -218,7 +218,7 @@ priv fn refusal(s: Sight) -> str {
         .Build(kind) => {
             if s.walker is .Some(walker) && !walk.build_clear(w, kind, n, walker.walk.pose.pos) { return "step clear" }
             if w.can_place(kind, n) { return "" }
-            if kind == .DigSite { return "select a found ruin without a dig" }
+            if kind == .DigSite { return "select a found ruin with room for supplies and a flag" }
             match kind.size() {
                 .Mine => "needs mountain spot"
                 .Large | .Castle => "needs large site"

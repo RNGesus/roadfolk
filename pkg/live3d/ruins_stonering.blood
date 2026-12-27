@@ -982,7 +982,7 @@ priv fn ring_lawn(mut g: Geo) {
 /// trodden path comes in to a low flat stone in the middle. Two capstones float over the back
 /// uprights, each over the pair it once lay on, in soft crimson haze (no glowing seams on the
 /// slabs; the vapour carries the accent). A hedge of leaf-cube bushes runs round the back. The middle is open.
-priv fn stone_ring(ground: (math.Vec2) -> f32) -> RuinModel {
+priv fn stone_ring(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     let g = Geo.new()
     let rng = Rng.new(0x5_7013)
     let stone = Mat.Megalith
@@ -1022,7 +1022,11 @@ priv fn stone_ring(ground: (math.Vec2) -> f32) -> RuinModel {
     for k in 0..FALLEN.len() {
         let (angle, r, turn, size) = FALLEN[k]
         let start = g.vertices.len()
-        if k == 0 {
+        if finished >= 2 {
+            let at = raised_foot(angle, size).0.extend(0.0)
+            let half = math.Vec3.new(size.z * 0.5, size.y * 0.5, 0.0)
+            block(mut g, .Megalith, 0.95, at.sub(half).sub(math.Vec3.Z.scale(5.0)), at.add(half).add(math.Vec3.Z.scale(size.x)), 0.6)
+        } else if k == 0 {
             // Laid over from standing, onto its side (its broad face up), a little tipped.
             menhir(
                 mut g,
@@ -1347,9 +1351,25 @@ priv fn stone_ring(ground: (math.Vec2) -> f32) -> RuinModel {
             source: MistSource.Capstone,
         })
     }
+    restoration_markers(mut g, math.Vec3.new(9.0, 21.0, 0.3), finished)
     RuinModel { geo: g, floating, accent: math.Vec3.ZERO, halos: Vec.new(), mist, height: 0.0 }
 }
 
 priv fn stone_ring_near(p: math.Vec3, toward: math.Vec2, plinth_at: math.Vec2) -> f32 {
     std.f32.clamp(((p.truncate().sub(plinth_at).dot(toward) - 2.0) / 4.0), 0.0, 1.0)
+}
+
+/// Reset the two stones on the ring, inboard of the footpath and flag.
+priv fn raised_foot(angle: f32, size: math.Vec3) -> (math.Vec2, f32) {
+    (ring_spot(angle, 35.5), std.f32.max(size.y, size.z) * 0.5)
+}
+
+priv fn ring_platforms(tier: u8) -> Vec<Scaffold> {
+    if tier == 3 { return [Scaffold { center: ring_spot(258.0, 28.0), along: perp(ring_spot(258.0, 1.0)), half: 12.0, deck: 28.5 }] }
+    let out: Vec<Scaffold> = []
+    for i in 0..tier {
+        let angle = FALLEN[i].0
+        out.push(Scaffold { center: ring_spot(angle, 29.0), along: perp(ring_spot(angle, 1.0)), half: 5.0, deck: if tier == 1 { 5.0 } else { 10.0 }, grounded: true })
+    }
+    out
 }

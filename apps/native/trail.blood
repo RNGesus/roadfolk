@@ -79,6 +79,21 @@ priv fn MeshStore.clear(mut s: MeshStore, ctx: platform.Context) needs { platfor
     s.slices.clear()
 }
 
+/// A landmark has its own chunk so retiring a previous restoration never
+/// invalidates terrain, other buildings or even the neighbouring ruin.
+priv fn MeshStore.retire(mut s: MeshStore, ctx: platform.Context, body: u64) needs { platform.Gpu } {
+    let .Some(slice) = s.get(body) else { return }
+    let .Some(chunk) = s.chunks.try_remove(slice.chunk) else { return }
+    ctx.destroy_vertex_buffer(chunk.vertices)
+    ctx.destroy_index_buffer(chunk.indices)
+    for slot in mut s.slices {
+        if slot is .Some(part) {
+            if part.chunk == slice.chunk { slot = .None }
+            else if part.chunk > slice.chunk { slot = .Some(Slice { chunk: part.chunk - 1, ..part }) }
+        }
+    }
+}
+
 /// Meshes on their way to the GPU.
 priv struct Parcel {
     vertices: Vec<platform.LitVertex> = []
@@ -113,6 +128,7 @@ pub struct Trail {
 
     /// By mesh id, for the scene in hand.
     priv models: MeshStore = MeshStore {}
+    priv retired: u64 = 0
     /// By mesh id from `LAYOUT_BASE`, for this revision of the scene's layout.
     priv layout: MeshStore = MeshStore {}
     priv revision: u64 = 0
@@ -154,6 +170,7 @@ pub fn Trail.open(ctx: platform.Context, root: str, linen_png: [u8]) -> Trail ne
 /// Forgets what belonged to the last scene. Call it before the first frame of another.
 pub fn Trail.forget(mut t: Trail, ctx: platform.Context) needs { platform.Gpu } {
     t.models.clear(ctx)
+    t.retired = 0
     t.layout.clear(ctx)
     for s in t.shades { if s is .Some(texture) { ctx.destroy_texture(texture) } }
     t.shades.clear()
@@ -166,11 +183,20 @@ pub fn Trail.ready(mut t: Trail, ctx: platform.Context, s: walk.WalkScene, f: wa
         t.layout.clear(ctx)
         t.revision = f.revision
     }
+    while t.retired < s.models.retired_landmarks.len() {
+        t.models.retire(ctx, s.models.retired_landmarks[t.retired])
+        t.retired += 1
+    }
     let models = Parcel {}
     let layout = Parcel {}
+    let landmarks: Vec<u32> = []
     for d in f.draws {
         if d.mesh_id < walk.LAYOUT_BASE {
-            if t.models.get(d.mesh_id).is_none() { t.models.pack(d.mesh_id, s.mesh(f, d.mesh_id), mut models) }
+            if t.models.get(d.mesh_id).is_none() {
+                if d.pass == .Ruins && d.node is .Some(node) {
+                    if !landmarks.contains(node) { landmarks.push(node) }
+                } else { t.models.pack(d.mesh_id, s.mesh(f, d.mesh_id), mut models) }
+            }
         } else if d.mesh_id < walk.FRAME_BASE {
             let i = d.mesh_id - walk.LAYOUT_BASE
             if t.layout.get(i).is_none() { t.layout.pack(i, s.mesh(f, d.mesh_id), mut layout) }
@@ -189,6 +215,17 @@ pub fn Trail.ready(mut t: Trail, ctx: platform.Context, s: walk.WalkScene, f: wa
     }
     t.models.send(ctx, models)?
     t.layout.send(ctx, layout)?
+    // Only on a first sighting or changed stage, gather body, moving
+    // stones and ink from their separate places in the draw order.
+    for node in landmarks {
+        let parcel = Parcel {}
+        for d in f.draws {
+            if d.pass == .Ruins && d.node == .Some(node) && d.mesh_id < walk.LAYOUT_BASE && t.models.get(d.mesh_id).is_none() {
+                t.models.pack(d.mesh_id, s.mesh(f, d.mesh_id), mut parcel)
+            }
+        }
+        t.models.send(ctx, parcel)?
+    }
 }
 
 priv fn resident_key(job: pixfolk.BakeJob, id: u32, shirt: bool) -> u64 { (job.slot() * pixfolk.VARIANTS + id.to_u64() % pixfolk.VARIANTS) * 2 + (if shirt { 1 } else { 0 }) }

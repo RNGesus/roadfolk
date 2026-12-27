@@ -141,7 +141,7 @@ priv fn play_step(mut w: World, step: HistoryStep, check: bool = false) -> bool 
             if count == 0 { return true }
             let ruin = w.ruins.all()[i % count].node
             let _ = w.try_apply(.DiscoverRuin(ruin))
-            if w.dig_spot(ruin) is .Some(site) && w.try_apply(.PlaceBuilding { kind: .DigSite, node: site }) {
+            if w.try_apply(.PlaceBuilding { kind: .DigSite, node: ruin }) {
                 let flag = w.buildings[w.buildings.len() - 1].flag
                 let _ = sim.scenario.connect_flag(mut w, flag)
             }

@@ -1043,7 +1043,7 @@ priv fn joint_moss(mut g: Geo, mut rng: Rng, a: math.Vec2, b: math.Vec2, width: 
 /// hovers above the gap with a chip of it. Cyan seams glow up its front and rear corners.
 /// It stands among broad angular rocks on bare earth, with leaf-cube bushes between them and a
 /// trodden path to a low door in its left face.
-priv fn watchtower(ground: (math.Vec2) -> f32) -> RuinModel {
+priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     let g = Geo.new()
     let stone = Mat.Basalt
     // A little off the node, as painted.
@@ -1477,6 +1477,7 @@ priv fn watchtower(ground: (math.Vec2) -> f32) -> RuinModel {
     for (x, y) in [(shoulder, -6.6f32), (shoulder, -5.9f32), (3.6f32, shoulder), (3.0f32, shoulder), (-7.9f32, shoulder)] {
         tower_grass(mut g, mut bush_rng, math.Vec3.new(o.x + x, o.y + y, TOWER_BASE.3), 0.9)
     }
+    restoration_markers(mut g, math.Vec3.new(11.0, 5.0, 3.8), finished)
     RuinModel { geo: g, floating: tower_fragments(mut wear), accent: math.Vec3.ZERO, halos, mist: Vec.new(), height: 0.0 }
 }
 
@@ -1796,4 +1797,9 @@ priv fn tower_split(
         let d = tower_vein_cleave(t, o, s, across, v, band, row, zz, facet_top)
         if half == 0 { d } else { -d }
     })
+}
+
+priv fn tower_platforms(tier: u8) -> Vec<Scaffold> {
+    let z: f32 = if tier == 1 { 8.5 } else if tier == 2 { 35.0 } else { 68.5 }
+    [Scaffold { center: math.Vec2.new(0.0, 12.0), along: math.Vec2.X, half: 7.5, deck: z, grounded: tier == 1 }]
 }

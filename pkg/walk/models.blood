@@ -39,6 +39,11 @@ pub struct Models {
     pub meshes: Vec<Mesh> = []
     pub shades: Vec<sunlight.Shade> = []
     priv landmarks: Vec<Landmark> = []
+    /// The body mesh of each superseded landmark. Uploaders retire its
+    /// buffer on the next frame. Mesh IDs stay unique for this scene.
+    pub retired_landmarks: Vec<u64> = []
+    priv repair: Option<LandmarkBake> = .None
+    priv defer_repairs: bool = false
     priv portals: Vec<PortalMesh> = []
     priv nature: Vec<(Kind, ModelIds)> = []
     // Keep warmed meshes off the numbered list until the first draw so
@@ -47,8 +52,6 @@ pub struct Models {
     pub buildings: Vec<(sim.BuildingKind, Architecture)> = []
     pub yards: Vec<(live3d.Cluster, Architecture)> = []
     pub rotor: Option<(u64, u64)> = .None
-    /// How deep the next dig baked goes. `WalkScene.set_dig_depth` also changes one that's there.
-    priv dig_depth: f32 = live3d.DIG_DEPTH
 }
 
 pub fn Models.store(mut bank: Models, move mesh: Mesh) -> u64 {
@@ -163,29 +166,9 @@ priv fn Models.find(bank: Models, kind: sim.BuildingKind) -> Option<u64> {
 
 pub fn Models.building(mut bank: Models, kind: sim.BuildingKind, size: sim.Size) -> Option<u64> {
     if bank.find(kind) is .Some(i) { return .Some(i) }
-    let .Some(model) = live3d.building_model(kind, size, bank.dig_depth) else { return .None }
-    // A dig's exposed pavement is the shadow caster only. The twelve
-    // complete poses are lit separately and shared by every site.
-    if kind == .DigSite { assert model.poses.len() == digs.POSES && model.spin.is_none() }
+    let .Some(model) = live3d.building_model(kind, size) else { return .None }
     let a = bank.bake(move model)
     .Some(add_building(mut bank, kind, move a))
-}
-
-/// Bakes a building again into the IDs it already has. False if it wasn't baked yet.
-priv fn rebuild(mut bank: Models, kind: sim.BuildingKind, size: sim.Size) -> bool {
-    let .Some(i) = bank.find(kind) else { return false }
-    let .Some(model) = live3d.building_model(kind, size, bank.dig_depth) else { return false }
-    let fresh = bank.bake(move model)
-    let (frames, shade) = (bank.buildings[i].1.frames.clone(), bank.buildings[i].1.shade)
-    assert fresh.frames.len() == frames.len()
-    // The new ones lie at the end, in order.
-    for k in 0..frames.len() { bank.meshes[frames[k]] = std.mem.replace(mut bank.meshes[fresh.frames[k]], Mesh {}) }
-    bank.meshes.truncate(bank.meshes.len() - frames.len())
-    if (try bank.shades.pop()) is .Ok(s) { bank.shades[shade] = s }
-    fresh.frames = frames
-    fresh.shade = shade
-    bank.buildings[i] = (kind, move fresh)
-    true
 }
 
 priv fn add_building(mut bank: Models, kind: sim.BuildingKind, move a: Architecture) -> u64 {
@@ -232,7 +215,7 @@ priv fn colour_parts(mut g: live3d.Geo) {
 /// reuses the vertex alpha channel that carries the part ID.
 pub fn Models.prepare_parts(mut bank: Models, kind: sim.BuildingKind, size: sim.Size) -> bool {
     let .Some(i) = bank.building(kind, size) else { return false }
-    let .Some(src) = live3d.building_model(kind, size, bank.dig_depth) else { return false }
+    let .Some(src) = live3d.building_model(kind, size) else { return false }
     let m = src
     m.lamp = .None
     colour_parts(mut m.geo)

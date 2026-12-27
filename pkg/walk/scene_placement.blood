@@ -5,7 +5,7 @@ namespace walk
 pub fn dig_hover(world: sim.World, tool: Tool, node: u32) -> u32 {
     if world.flag_at(node).is_some() { return node }
     let .Some(r) = world.ruins.at(node) else { return node }
-    if tool == .Build(.DigSite) { return world.dig_spot(r.node) ?? node }
+    if tool == .Build(.DigSite) { return r.node }
     if tool == .Inspect && world.dig_site(r.node) is .Some(id) { return world.buildings[id].node }
     node
 }
@@ -87,10 +87,18 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
     } else { valid = can_preview(world, tool, n, eye) }
     let color = if valid { green } else { rgb(240, 94, 77) }
     outline(mut m, map, n, color)
+    if tool == .Build(.DigSite) {
+        if world.ruins.at(n) is .Some(r) {
+            for tile in r.footprint { if tile != n { outline(mut m, map, tile, color) } }
+            if world.building_gate(.DigSite, r.node) is .Some(gate) { outline(mut m, map, gate, green) }
+        }
+        f.append(.Placement, move m)
+        return
+    }
     if tool is .Build(k) {
         for tile in world.footprint(k.size(), n) { outline(mut m, map, tile, color) }
         if world.building_gate(k, n) is .Some(gate) {
-            if k == .DigSite { outline(mut m, map, gate, color) } else { m.strip(map, n, gate, 0.35, 0.26, color) }
+            m.strip(map, n, gate, 0.35, 0.26, color)
         }
     }
     f.append(.Placement, move m)
