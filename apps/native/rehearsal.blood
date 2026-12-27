@@ -87,6 +87,7 @@ pub fn Game.stage(mut g: Game, move at: Checkpoint) {
         .Inspect => .Inspect
         .Flag => .Flag
         .Road => .Road
+        .Demolish => .Demolish
         .Build(kind) => .Build(kind)
     }
     g.road_start = step.preview.road_start

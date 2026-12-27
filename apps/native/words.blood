@@ -36,9 +36,14 @@ pub fn price(kind: sim.BuildingKind) -> sim.Stock { digs.build_cost(kind) }
 pub fn help_text(g: Game) -> str {
     match g.tool {
         .Inspect => if g.on_foot {
-            "WASD walk | Shift run | Right-drag or arrows to look | B build | 1 flag | 2 road | F map"
+            "WASD walk | Shift run | Right-drag or arrows to look | B build | 1 flag | 2 road | 3 remove | F map"
         } else {
-            "1 flag, 2 road, B build, I stock, R regions, F walk | WASD or drag scrolls | wheel zooms | Space pause | +/- speed | Esc menu"
+            "1 flag, 2 road, 3 remove, B build, I stock, R regions, F walk | WASD or drag scrolls | wheel zooms | Space pause | +/- speed | Esc menu"
+        }
+        .Demolish => if g.removal.is_some() {
+            "Click the same target again to remove it. Esc or right-click to cancel."
+        } else {
+            "Select a building, a road between flags or a standalone flag. Esc or right-click to cancel."
         }
         .Flag => "Click to place a flag. A flag on a road splits it and adds a carrier. Esc or right-click: cancel"
         .Road => if g.road_start.is_none() {
@@ -57,6 +62,49 @@ pub fn help_text(g: Game) -> str {
             "${kind.name()}: place it $where_to (costs ${bill_text(kind.cost())}). Esc: cancel"
         }
     }
+}
+
+priv fn removal_name(w: sim.World, target: sim.Demolition) -> str {
+    match target {
+        .Building(i) => {
+            let b = w.buildings[i]
+            if b.is_active() { b.kind.name() } else { "${b.kind.name()} site" }
+        }
+        .Road(_) => "road"
+        .Flag(f) => match w.flags[f].roads.len() {
+            0 => "flag"
+            1 => "flag and 1 road"
+            n => "flag and $n roads"
+        }
+    }
+}
+
+priv fn removal_text(g: Game, n: u32) -> Vec<str> {
+    let w = g.world
+    let target = w.demolition_at(n) catch {
+        sim.Refused { why } => {
+            if w.ruins.at(n).is_some() || w.map.at(n) is .Flag(_) | .Building(_) { return [why.clone()] }
+            return []
+        }
+    }
+    let name = removal_name(w, target)
+    let lines: Vec<str> = ["Remove $name?"]
+    match target {
+        .Building(i) => {
+            lines.push("The flag and its roads stay.")
+            if w.buildings[i].is_active() { lines.push("Spent building materials are lost.") }
+            else { lines.push("Delivered materials return to storage.") }
+        }
+        .Road(r) => {
+            let ends = w.roads[r].ends
+            let a = w.map.xy(w.flags[ends[0]].node)
+            let b = w.map.xy(w.flags[ends[1]].node)
+            lines.push("Both flags (${a.0},${a.1}) and (${b.0},${b.1}) stay.")
+        }
+        .Flag(f) => if !w.flags[f].roads.is_empty() { lines.push("The other flags stay.") }
+    }
+    lines.push(if g.removal == .Some(target) { "Click again to confirm." } else { "Click to select." })
+    lines
 }
 
 /// What a building of this kind is for, for the palette: size and bill, then what it makes, needs and does.

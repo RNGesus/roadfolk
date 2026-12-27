@@ -47,6 +47,8 @@ pub fn Fx.new() -> Fx { Fx {} }
 
 pub fn Fx.clear(mut fx: Fx) { fx.buildings.clear() }
 
+pub fn Fx.remove_building(mut fx: Fx, id: u32) { let _ = fx.buildings.try_remove(id.to_u64()) }
+
 @overflow(wrap)
 priv fn rand(mut rng: u32) -> f32 {
     let x = std.num.max(rng, 1)

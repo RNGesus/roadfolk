@@ -14,12 +14,42 @@ pub fn Frame.add_hints(mut f: Frame, g: Game) {
         .Inspect => {}
         .Flag => f.add_flag_spots(g)
         .Road => f.add_road_plan(g)
+        .Demolish => f.add_removal(g)
         .Build(kind) => {
             f.add_building_spots(g, kind)
             f.add_footprint(g, kind)
         }
     }
     f.under.take_shapes(mut f.shapes)
+}
+
+/// Mark exactly what the next command would remove, including every
+/// incident road of a standalone junction.
+priv fn Frame.add_removal(mut f: Frame, g: Game) {
+    let .Some(target) = removal_at_cursor(g) else { return }
+    let color = if g.removal.is_some() { NO_WAY } else { SPOT }
+    let z = f.view.z()
+    match target {
+        .Building(i) => {
+            let b = g.world.buildings[i]
+            let nodes = g.world.footprint(b.kind.size(), b.node)
+            nodes.push(b.node)
+            for n in nodes { push_ring(mut f.shapes, g.screen_of(n), 13.0 * z, 7.0 * z, 2.5 * z, color) }
+        }
+        .Road(r) => f.mark_road(g, r, color)
+        .Flag(i) => {
+            for r in g.world.flags[i].roads { f.mark_road(g, r, color) }
+            push_ring(mut f.shapes, g.screen_of(g.world.flags[i].node), 9.0 * z, 6.0 * z, 2.5 * z, color)
+        }
+    }
+    f.plan.take_shapes(mut f.shapes)
+}
+
+priv fn Frame.mark_road(mut f: Frame, g: Game, r: u32, color: scene.Rgba) {
+    let path = g.world.roads[r].path
+    for i in 1..path.len() {
+        f.shapes.push_line(g.screen_of(path[i - 1]), g.screen_of(path[i]), 4.0 * f.view.z(), color)
+    }
 }
 
 priv fn Frame.add_flag_spots(mut f: Frame, g: Game) {

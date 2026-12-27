@@ -122,6 +122,12 @@ pub fn Presenter.prepare(mut p: Presenter, mut app: App) needs { SaveStore, Cloc
         p.life.clear()
         p.lives_in = .Some(app.game.map_revision)
     }
+    for id in app.game.removed_buildings {
+        let _ = p.life.sails.try_remove(id.to_u64())
+        p.life.fx.remove_building(id)
+        p.life.herds.remove_building(id)
+    }
+    app.game.removed_buildings.clear()
     if !app.game.on_foot { p.life.advance(app.game, p.art) }
     p.frame.prepare(mut app.game, p.art, p.life)
     p.frame.add_app(app, p.art)

@@ -1,0 +1,102 @@
+namespace native
+
+test "demolition: the toolbar previews a whole road and requires a second click on that road" {
+    let g = game_of("--seed 7 --zoom 2")
+    let home = g.world.flags[g.world.hq_flag()].node
+    let site = g.world.map.node(30, 34)
+    g.run(.Tool(.Build(.Woodcutter)))
+    click_node(mut g, site)
+    click_node(mut g, home)
+    let flag = g.world.flags[1].node
+    let path = g.world.roads[0].path.clone()
+    assert path.len() > 3
+    let before = g.world.to_bytes()
+    press(mut g, .Space)
+    let remove = for b in top_buttons(g, g.view.ui) {
+        if b.action == .Tool(.Demolish) { break b.rect.center() }
+    } else { fail NotFound {} }
+    click_at(mut g, remove, .Left)
+    assert g.paused && g.tool == .Demolish && g.road_start.is_none()
+    click_node(mut g, flag)
+    assert g.removal.is_none() && g.toast.contains("building before its flag")
+    click_node(mut g, path[1])
+    assert g.removal == .Some(.Road(0)) && g.words.inspector.contains("Click again to confirm.")
+    assert g.words.help.contains("again") && !g.has_toast()
+    press(mut g, .Escape)
+    assert g.removal.is_none() && g.tool == .Demolish
+    click_node(mut g, path[1])
+    click_at(mut g, g.screen_of(path[1]), .Right)
+    assert g.removal.is_none() && g.world.to_bytes() == before
+    click_node(mut g, path[1])
+    click_node(mut g, site)
+    assert g.removal == .Some(.Building(1)) && g.words.inspector[0] == "Remove Woodcutter site?"
+    click_node(mut g, path[1])
+    assert g.removal == .Some(.Road(0)) && g.world.to_bytes() == before
+    click_node(mut g, path[2])
+    assert g.world.roads.is_empty() && g.world.flags.len() == 2 && g.removal.is_none()
+    assert g.overview.summary.disconnected_sites == 1
+    press(mut g, .Escape)
+    assert g.tool == .Inspect && !g.wants_menu
+    press(mut g, .Digit3)
+    click_node(mut g, site)
+    click_node(mut g, site)
+    assert g.world.buildings.len() == 1 && g.world.flags.len() == 2
+    assert g.overview.summary.disconnected_sites == 0
+    click_node(mut g, flag)
+    click_node(mut g, flag)
+    assert g.world.flags.len() == 1 && g.world.can_place(.Woodcutter, site)
+}
+
+test "demolition: junctions name their roads, protected landmarks refuse and switching tools disarms" {
+    let g = game_of("--seed 7 --zoom 2")
+    let home = g.world.flags[g.world.hq_flag()].node
+    let mid = g.world.map.node(31, 34)
+    assert g.order(.BuildRoad { from: home, to: mid })
+    assert g.order(.BuildRoad { from: mid, to: g.world.map.node(29, 33) })
+    let original = g.world.to_bytes()
+    press(mut g, .Digit3)
+    click_node(mut g, mid)
+    assert g.words.inspector[0] == "Remove flag and 2 roads?" && g.removal == .Some(.Flag(1))
+    let frame = Frame.new()
+    frame.prepare(mut g, Art.new(), Life {})
+    assert !frame.plan.vertices.is_empty()
+    press(mut g, .Digit1)
+    press(mut g, .Digit3)
+    click_node(mut g, mid)
+    assert g.removal == .Some(.Flag(1))
+    click_node(mut g, g.world.buildings[g.world.hq].node)
+    assert g.removal.is_none() && g.toast.contains("Headquarters")
+    let ruin = g.world.ruins.all()[0].node
+    g.look_at(ruin)
+    click_node(mut g, ruin)
+    assert g.removal.is_none() && g.toast.contains("Ruins") && g.world.to_bytes() == original
+    g.look_at(mid)
+    click_node(mut g, mid)
+    click_node(mut g, mid)
+    assert g.world.roads.is_empty() && g.world.flags.len() == 2
+}
+
+test "demolition: on foot the same click removes the building and clears the obstacle" {
+    let g = game_of("--seed 7")
+    let site = g.world.map.node(30, 34)
+    assert g.order(.PlaceBuilding { kind: .Woodcutter, node: site })
+    g.world.buildings[1].state = .Active
+    g.look_at(site)
+    press(mut g, .F)
+    press(mut g, .Digit3)
+    let center = g.screen_size().scale(0.5)
+    let at = walk.point(g.world.map, site)
+    g.treks[0].player.pose.look_at(g.world.map, at.add(math.Vec3.Z.scale(2.0)))
+    assert g.pick(center) == .Some(site)
+    let before = g.treks[0].scene.revision
+    click_at(mut g, center, .Left)
+    assert g.removal == .Some(.Building(1)) && g.world.buildings.len() == 2
+    let preview = g.walk_frame()
+    assert preview.draws.any({ d => d.pass == .Placement })
+    click_at(mut g, center, .Left)
+    assert g.world.buildings.len() == 1 && g.world.flags[1].building.is_none()
+    assert g.treks[0].scene.revision > before
+    assert !g.treks[0].scene.obstacles.buildings.any({ b => b.node == site })
+    let after = g.walk_frame()
+    assert !after.draws.any({ d => d.pass == .Buildings && d.node == .Some(site) })
+}

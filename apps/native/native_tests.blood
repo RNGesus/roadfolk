@@ -838,6 +838,21 @@ test "frames: ground and roads are handed over only when they change" {
     }
 }
 
+test "demolition: map animations stay with their buildings and only the road mesh is replaced" {
+    provide { RenderSink.Recorder(1280, 800), Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--demo --seed 7 --warmup 1000")
+        let p = Presenter.new(blank_art(app.game.world))
+        play_frame(mut p, mut app, CAPTURE_STEP)?
+        app.game.paused = true
+        p.life.sails[2] = (1.2, 0.125)
+        let site = app.game.world.buildings[1].node
+        assert app.game.order(.Demolish(site))
+        play_frame(mut p, mut app, CAPTURE_STEP)?
+        assert p.life.sails[1] == (1.2, 0.125) && p.life.sails.len() == app.game.world.buildings.len()
+        assert Notebook.notes().terrains == 1 && Notebook.notes().road_updates == 2
+    }
+}
+
 test "frames: a batch is one draw call, whatever is on the map and in the HUD" {
     provide { RenderSink.Recorder(1600, 1000), Clock.Mock, SaveStore.Memory } {
         // The whole of a large map, every panel and label, and the marks of a tool.

@@ -74,6 +74,8 @@ pub fn Herds.new() -> Herds { Herds {} }
 
 pub fn Herds.clear(mut h: Herds) { h.herds.clear() }
 
+pub fn Herds.remove_building(mut h: Herds, id: u32) { let _ = h.herds.try_remove(id.to_u64()) }
+
 @overflow(wrap)
 priv fn rand(mut rng: u32) -> f32 {
     let x = std.num.max(rng, 1)

@@ -94,6 +94,7 @@ priv fn Game.press(mut g: Game, key: platform.Key) {
     match key {
         .Digit1 => g.run(.Tool(.Flag))
         .Digit2 => g.run(.Tool(.Road))
+        .Digit3 => g.run(.Tool(.Demolish))
         .B => g.run(.Palette)
         .I => g.run(.Stock)
         .O => g.run(.Office)

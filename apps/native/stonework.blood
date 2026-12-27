@@ -50,9 +50,13 @@ priv struct Stonework {
     masks: Map<bake.ModelKey, Silhouette> = Map.new()
 }
 
-/// Only a building drawn after the masonry can hide it. Record its roof
-/// if their rectangles overlap. The actual hit uses both silhouettes.
-priv fn in_front(mut prints: Vec<StonePrint>, move building: StonePrint) {
+/// Removal can target any roof. For restoration, only a roof drawn over
+/// the masonry matters. The actual hit uses both silhouettes.
+priv fn in_front(mut prints: Vec<StonePrint>, move building: StonePrint, all_roofs: bool = false) {
+    if all_roofs {
+        prints.push(move building)
+        return
+    }
     let b = building.place
     let overlaps = prints.any({ p =>
         let a = p.place
@@ -86,7 +90,7 @@ priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, stud
 
 /// Outside a ruin silhouette keep ordinary ground picking. Where the
 /// sprites overlap, the last opaque one drawn is the one the player sees.
-priv fn hit_stonework(stone: Stonework, mouse: math.Vec2) -> Option<u32> {
+priv fn hit_stonework(stone: Stonework, mouse: math.Vec2, all_roofs: bool = false) -> Option<u32> {
     let roof: Option<u32> = .None
     for i in 0..stone.prints.len() {
         let p = stone.prints[stone.prints.len() - 1 - i]
@@ -95,5 +99,5 @@ priv fn hit_stonework(stone: Stonework, mouse: math.Vec2) -> Option<u32> {
             if roof.is_none() { roof = .Some(p.node) }
         }
     }
-    .None
+    if all_roofs { roof } else { .None }
 }
