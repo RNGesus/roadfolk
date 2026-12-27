@@ -2140,6 +2140,13 @@ test "shrine sunlight: a night upload casts both kinds of shadow when the sun re
         st.ctx.stats_reset()
         ready_shrine(mut st.studio.trails[0], st.ctx, frame)?
         assert st.ctx.stats().draw_calls == 0
+        // A warm shadow map still needs camera depth up close, but
+        // distant views must not submit the whole body a second time.
+        shrine_depth(st.studio.trails[0], st.ctx, frame)?
+        assert st.ctx.stats().draw_calls == 1
+        frame.viewpoint.eye = noon.origin.add(math.Vec3.Y.scale(150.0))
+        shrine_depth(st.studio.trails[0], st.ctx, frame)?
+        assert st.ctx.stats().draw_calls == 1
         app.game.world.tick = 1700
         st.show(mut app)?
         let .Some(late) = st.studio.trails[0].shrine else { fail std.NotFound {} }

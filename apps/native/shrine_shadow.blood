@@ -4,6 +4,7 @@ namespace native
 /// Reuse its depth map until the sun or the restoration mesh changes.
 @derive(Copy)
 priv struct ShrineShadow {
+    depth: TrailPass
     target: platform.RenderTarget
     shader: platform.Shader
     model: platform.Uniform
@@ -16,7 +17,12 @@ priv struct ShrineShadow {
 priv fn shrine_shadow(ctx: platform.Context) -> ShrineShadow needs { platform.Gpu } fails { platform.Error } {
     let shader = ctx.create_shader(walk.shrine_vertex(), walk.SHRINE_FRAGMENT)?
     errdefer ctx.destroy_shader(shader)
+    let depth = trail_pass(ctx, walk.scene_vertex(), r"#version 100
+precision highp float;
+void main() { gl_FragColor = vec4(0.0); }")?
+    errdefer ctx.destroy_shader(depth.shader)
     ShrineShadow {
+        depth
         target: ctx.create_render_target(walk.SHRINE_SIDE, walk.SHRINE_SIDE, platform.TargetOptions { depth: true, linear: false })?
         shader
         model: ctx.get_uniform_location(shader, "Model")
@@ -55,6 +61,28 @@ priv fn ready_shrine(mut t: Trail, ctx: platform.Context, w: walk.WalkFrame) nee
         s.direction = sun
         s.origin = math.Vec3.new(d.model[12], d.model[13], d.model[14])
         t.shrine = .Some(s)
+        return
+    }
+}
+
+/// At walking distance the courtyard and several layers of stone can
+/// cover the same pixel. Fill depth first so only the visible surface
+/// pays for filtered sunlight. Farther away the extra draw costs more.
+priv fn shrine_depth(t: Trail, ctx: platform.Context, w: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(s) = t.shrine else { return }
+    if s.origin.distance(w.viewpoint.eye) > 100.0 { return }
+    for d in w.draws {
+        if d.lighting != .Shrine || s.mesh != .Some(d.mesh_id) { continue }
+        let .Some(part) = t.models.slices[d.mesh_id] else { return }
+        let c = t.models.chunks[part.chunk]
+        ctx.use_shader(s.depth.shader)
+        ctx.set_uniform_mat4(s.depth.projection, w.viewpoint.projection)
+        ctx.set_uniform_mat4(s.depth.model, d.model)
+        ctx.set_depth_state(true, true)
+        ctx.set_cull_mode(.None)
+        ctx.set_color_mask(platform.ColorMask.NONE)
+        defer ctx.set_color_mask(platform.ColorMask {})
+        ctx.draw_indexed(c.vertices, c.indices, part.first, part.count)?
         return
     }
 }

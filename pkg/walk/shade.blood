@@ -78,7 +78,9 @@ void main() {
     gl_FragColor = vec4(mix(haze, sky, clamp((Horizon - y) / 0.6, 0.0, 1.0)), 1.0);
 }"
 
+// Both the depth and colour passes must project to exactly the same depth.
 priv const SCENE_VERTEX_HEADER: str = r"#version 100
+invariant gl_Position;
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;

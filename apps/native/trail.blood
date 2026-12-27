@@ -196,6 +196,7 @@ pub fn Trail.forget(mut t: Trail, ctx: platform.Context) needs { platform.Gpu } 
     if std.mem.take(mut t.shrine) is .Some(s) {
         ctx.destroy_render_target(s.target)
         ctx.destroy_shader(s.shader)
+        ctx.destroy_shader(s.depth.shader)
     }
     t.models.clear(ctx)
     t.retired = 0
@@ -340,6 +341,7 @@ priv fn Trail.slice(t: Trail, id: u64) -> Option<(view MeshStore, Slice)> {
 
 /// Draws the scene as the player sees it into the bound target.
 pub fn Trail.draw(t: Trail, ctx: platform.Context, w: walk.WalkFrame, f: Frame) needs { platform.Gpu } fails { platform.Error } {
+    shrine_depth(t, ctx, w)?
     t.set_scene(ctx, w)
     let look: Option<Look3d> = .None
     let tone = Tone {}
