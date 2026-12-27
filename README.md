@@ -179,6 +179,8 @@ On the map or on foot, press **3** or choose **3 Remove**. Point at a target to 
 what would go. Click once to turn the highlight red, then click the same target again
 to confirm. Moving off the target, right-clicking or pressing **Esc** cancels the selection.
 
+[Watch a Woodcutter, a road and a junction come out of a running settlement (12-second MP4)](docs/concepts/demolition/removal.mp4).
+
 - **Building or construction site.** Its flag and roads stay. You can reuse the flag
   for another building. Headquarters, ruins, restoration yards and their flags are permanent.
 - **Road.** Click between two flags to remove just that stretch. Both flags stay.
