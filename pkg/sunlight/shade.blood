@@ -31,6 +31,7 @@ pub struct ShadeBake {
 }
 
 /// A finished shadow picture: upload it as a `WIDTH` x `SIDE` texture with linear filtering.
+@derive(bind.Pack)
 pub struct Shade {
     /// RGBA8, for GL as it is: the first row has the smallest model y.
     pub pixels: Vec<u8>

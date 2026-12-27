@@ -31,22 +31,34 @@ priv fn review_model(key: bake.ModelKey) -> live3d.Model fails { platform.Error 
     model
 }
 
+priv fn Stage.review_sprite(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool) -> bake.BakedSprite needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
+    let cache: view Option<BakeCache> = st.studio.cache.models
+    if load_building(cache, key, debug) is .Some(sprite) { return sprite }
+    let sprite = baker.bake_model(mut st.ctx, review_model(key)?, debug)?
+    if cache.is_some() && building_slot(key, debug).is_some() {
+        st.ctx.check()?
+        keep_building(cache, key, debug, sprite)
+    }
+    sprite
+}
+
 /// The gameplay bank always bakes in natural colours. Use the same keys and
 /// upload path for a diagnostic map, leaving the ordinary bank to handle ruins.
-pub fn Stage.prepare_parts(mut st: Stage, g: Game) needs { platform.Gpu } fails { platform.Error } {
+pub fn Stage.prepare_parts(mut st: Stage, g: Game) needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
     if g.on_foot && !g.palette_open { return }
     if !st.studio.parts.is_empty() { return }
     let baker = bake.Baker.new(mut st.ctx)?
     for key in models_of(st.studio.bank, g.world) {
         if key is .Ruin { .. } || st.studio.parts.contains(key) { continue }
-        st.studio.parts.insert(key, baker.bake_model(mut st.ctx, review_model(key)?, true)?)
+        let sprite = st.review_sprite(mut baker, key, true)?
+        st.studio.parts.insert(key, move sprite)
     }
     baker.destroy(mut st.ctx)
 }
 
-priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool) needs { platform.Gpu } fails { platform.Error } {
+priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelKey, debug: bool) needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
     if st.presenter.art.has(key) { return }
-    let sprite = baker.bake_model(mut st.ctx, review_model(key)?, debug)?
+    let sprite = st.review_sprite(mut baker, key, debug)?
     if !st.studio.sheet.file_model(st.ctx, mut st.presenter.art, key, sprite)? {
         fail platform.Error { kind: .Argument, message: "model sheet full at $key" }
     }
@@ -55,7 +67,7 @@ priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelK
 /// Only a picture to keep insists on every painting. On screen the sheet says which is missing.
 priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts.Args) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let carrier = pixfolk.BakeJob.Walker { outfit: .CarrierCap, facing: 0, frame: pixfolk.STAND, carrying: false }
-    let figure = bake_figure(st.studio.figure_cache, carrier)
+    let figure = bake_figure(st.studio.cache.figures, carrier)
     let review = Review { carrier: st.studio.file_figure(st.ctx, figure.bodies[0])? }
     if figure.shirt is .Some(shirt) { review.shirt = .Some(st.studio.file_figure(st.ctx, shirt)?) }
     let baker = bake.Baker.new(mut st.ctx)?
@@ -88,7 +100,7 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts
                         for facing in 0..pixfolk.FACINGS {
                             for frame in 0..vox.WALK_FRAMES {
                                 let job = animal_job(species, facing, frame)
-                                let animal = bake_figure(st.studio.figure_cache, job)
+                                let animal = bake_figure(st.studio.cache.figures, job)
                                 review.animals.insert(job.slot(), st.studio.file_figure(st.ctx, animal.bodies[0])?)
                             }
                         }

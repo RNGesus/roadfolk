@@ -9,6 +9,14 @@ All functions use the `bake` namespace. The frontend owns its map textures, subm
 3. For each key in `bank.take_ready()`, borrow `bank.get(key)` and upload the base and each frame under that key. The notification drain leaves CPU data intact. The RGBA images have straight alpha, top row first. Pose frames reuse the base dimensions, anchor and ground projection. Upload each available surface map and the base `shadow` using the sunlight package's format. Nature and floating parts use silhouette shadows.
 4. Call `bank.destroy(mut ctx)` when done. Frontend uploads have their own lifetime.
 
+For a frontend with persistent storage, `bank.step_with_buildings(mut ctx, budget, load, keep)`
+uses the same queue. `load(key)` can supply a complete building sprite before
+the first GPU step. A hit costs one budget unit and produces the usual ready
+notification. On a miss, `keep(key, sprite)` receives the finished bake
+after a check for deferred GPU errors. A failed check leaves the key pending.
+The callbacks run only for buildings and castles. Once a job starts it runs
+to completion even if another process supplies its sprite.
+
 Use `building_key(kind, world.hq_size())` to identify a map building. Both HQ keys can coexist. `building(kind)` selects the currently requested size. For an animated pose use `sprite.frame_index(phase)` or `bank.building_pose(kind, phase)`. The restoration tool has a single scaffold icon. The project itself is part of the landmark.
 
 Nature keys use the indices from `live3d.tree`, `stones`, `SOIL` and `field`. The corresponding bank lookups are `tree`, `stone_heap`, `soil` and `wheat`. Use `animal_key(animal, facing)` with `HerdAnimal` and `live3d.pose_of(frame)` for the stride index. A missing stride index means the base image.

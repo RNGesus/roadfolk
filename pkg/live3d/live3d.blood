@@ -7,7 +7,7 @@ pub const SUN: math.Vec3 = math.Vec3 { x: 0.50, y: 0.15, z: 0.85 }
 pub const HQ_SCALE: f32 = 1.8
 pub const SPIN_FRAMES: u64 = 4
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Emit {
     Smoke
     Soot

@@ -199,13 +199,30 @@ priv fn next_model(mut bank: ModelBank, id: ModelKey) -> Option<live3d.Model> {
 /// Completed and requested sprites, counting a model and its poses as one upload.
 pub fn ModelBank.progress(bank: ModelBank) -> (u32, u32) { (bank.sprites.len().to_u32(), bank.order.len().to_u32()) }
 
-/// Each budget unit advances one Baker step. True means work remains.
-pub fn ModelBank.step(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32) -> bool needs { platform.Gpu } fails { platform.Error } {
+priv fn ModelBank.complete(mut bank: ModelBank, key: ModelKey, move sprite: BakedSprite) {
+    bank.sprites.insert(key, move sprite)
+    bank.ready.push(key)
+}
+
+/// A frontend may supply a finished building in place of its first GPU step.
+/// A hit consumes one step and joins the same completed prefix as a fresh bake.
+pub fn ModelBank.step_with_buildings(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32,
+    load: ModelKey -> Option<BakedSprite>, keep: (ModelKey, BakedSprite) -> ()) -> bool needs { platform.Gpu } fails { platform.Error } {
+    bank.step_jobs(mut ctx, max_steps, true, load, keep)?
+}
+
+priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32, reuse: bool,
+    load: ModelKey -> Option<BakedSprite>, keep: (ModelKey, BakedSprite) -> ()) -> bool needs { platform.Gpu } fails { platform.Error } {
     for _ in 0..max_steps {
         let i = bank.sprites.len()
         if i == bank.order.len() { return false }
         let key = bank.order[i]
+        let building = reuse && (key is .Building(_) | .Castle)
         if !bank.baker.busy() {
+            if building && load(key) is .Some(sprite) {
+                bank.complete(key, move sprite)
+                continue
+            }
             let .Some(model) = next_model(mut bank, key) else {
                 fail platform.Error { kind: .Argument, message: "Missing model $key" }
             }
@@ -217,11 +234,21 @@ pub fn ModelBank.step(mut bank: ModelBank, mut ctx: platform.Context, max_steps:
             bank.baker.start(mut ctx, move model)?
         }
         if bank.baker.step(mut ctx)? is .Some(sprite) {
-            bank.sprites.insert(key, move sprite)
-            bank.ready.push(key)
+            if building {
+                // A readback can succeed with a deferred draw error. Never
+                // publish those pixels for another run.
+                ctx.check()?
+                keep(key, sprite)
+            }
+            bank.complete(key, move sprite)
         }
     }
     bank.sprites.len() < bank.order.len()
+}
+
+/// Each budget unit advances one Baker step. True means work remains.
+pub fn ModelBank.step(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32) -> bool needs { platform.Gpu } fails { platform.Error } {
+    bank.step_jobs(mut ctx, max_steps, false, { _ => .None }, { _, _ => () })?
 }
 
 pub fn ModelBank.finish_baking(mut bank: ModelBank, mut ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {

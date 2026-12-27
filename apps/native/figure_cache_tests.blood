@@ -23,7 +23,7 @@ priv fn same_baked(a: pixfolk.Baked, b: pixfolk.Baked) -> bool {
 
 /// Refuses new files under `/readonly/` by policy, so the unwritable-folder test does not rely on
 /// permissions that root would bypass.
-priv layer FiguresReadOnly: std.sys.Fs needs { std.sys.Fs } {
+priv layer BakesReadOnly: std.sys.Fs needs { std.sys.Fs } {
     fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
         if how is .CreateNew && path.starts_with_bytes(b"/readonly/") {
             fail std.sys.io(std.sys.IoKind.Denied, path.display_safe())
@@ -33,13 +33,13 @@ priv layer FiguresReadOnly: std.sys.Fs needs { std.sys.Fs } {
     ..
 }
 
-priv fn check_refill(cache: FigureCache, job: pixfolk.BakeJob, fresh: pixfolk.Baked) needs { std.sys.Fs } fails { std.NotFound, std.sys.IoError } {
+priv fn check_refill(cache: BakeCache, job: pixfolk.BakeJob, fresh: pixfolk.Baked) needs { std.sys.Fs } fails { std.NotFound, std.sys.IoError } {
     assert load_figure(cache, job).is_none()
     assert same_baked(bake_figure(.Some(cache.clone()), job), fresh)
     let .Some(hit) = load_figure(cache, job) else { fail std.NotFound {} }
     assert same_baked(hit, fresh)
     // The next request should reuse the file, leaving its inode unchanged.
-    let path = figure_path(cache, job.slot())
+    let path = cache_path(cache, job.slot())
     let before = std.sys.Fs.stat(path)?
     assert same_baked(bake_figure(.Some(cache.clone()), job), fresh)
     assert std.sys.Fs.stat(path)? == before
@@ -49,9 +49,9 @@ priv fn check_refill(cache: FigureCache, job: pixfolk.BakeJob, fresh: pixfolk.Ba
 @timeout(ms: 180_000)
 test "figure cache: every job round-trips with identical pixels and float bits" {
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
-        let cache = FigureCache { folder: "/figures", build: 19 }
+        let cache = BakeCache { folder: "/figures", build: 19 }
         std.sys.Fs.make_dir_all(cache.folder)?
-        let store: Option<FigureCache> = .Some(cache.clone())
+        let store: Option<BakeCache> = .Some(cache.clone())
         let jobs = pixfolk.jobs()
         let matched = std.tasks.par_map_dynamic(jobs, 1, { job =>
             let cold = bake_figure(store, job)
@@ -66,26 +66,26 @@ test "figure cache: every job round-trips with identical pixels and float bits" 
 
 test "figure cache: stale, swapped, truncated and damaged files miss and are repaired" {
     provide { std.sys.MemFs } {
-        let cache = FigureCache { folder: "/figures", build: 12 }
+        let cache = BakeCache { folder: "/figures", build: 12 }
         std.sys.Fs.make_dir_all(cache.folder)?
         let job = pixfolk.BakeJob.Ware(.Bread)
         let fresh = job.bake()
-        let old = FigureCache { folder: cache.folder.clone(), build: 11 }
+        let old = BakeCache { folder: cache.folder.clone(), build: 11 }
         check_refill(old, job, fresh)?
         check_refill(cache, job, fresh)?
         assert load_figure(old, job).is_none()
 
         let other = pixfolk.BakeJob.Ware(.Log)
         let _ = bake_figure(.Some(cache.clone()), other)
-        let swapped = std.sys.Fs.read(figure_path(cache, other.slot()))?
-        let path = figure_path(cache, job.slot())
+        let swapped = std.sys.Fs.read(cache_path(cache, other.slot()))?
+        let path = cache_path(cache, job.slot())
         let whole = std.sys.Fs.read(path)?
         let flipped = whole.clone()
         flipped[flipped.len() - 1] ^= 0xff
         // The checksum alone cannot tell whether the image is safe to upload.
         let invalid = fresh.clone()
         invalid.bodies[0].width = 0
-        let malformed = pack_figure(cache, job.slot(), invalid)
+        let malformed = pack_bake(cache, job.slot(), invalid)
         for bad in [swapped, whole[..4].to_vec(), whole[..whole.len() - 1].to_vec(), flipped, malformed] {
             std.sys.Fs.write(path, bad)?
             check_refill(cache, job, fresh)?
@@ -96,15 +96,15 @@ test "figure cache: stale, swapped, truncated and damaged files miss and are rep
 test "figure cache: a folder that refuses writes still returns fresh pixels" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/readonly")?
-        let cache = FigureCache { folder: "/readonly", build: 5 }
+        let cache = BakeCache { folder: "/readonly", build: 5 }
         let job = pixfolk.BakeJob.Walker { outfit: .CarrierBare, carrying: false, facing: 3, frame: 4 }
         let fresh = job.bake()
-        provide { FiguresReadOnly } {
+        provide { BakesReadOnly } {
             let baked = bake_figure(.Some(cache.clone()), job)
             assert same_baked(baked, fresh)
         }
         assert load_figure(cache, job).is_none()
-        assert !std.sys.Fs.exists(figure_path(cache, job.slot()))?
+        assert !std.sys.Fs.exists(cache_path(cache, job.slot()))?
     }
 }
 
@@ -112,18 +112,18 @@ test "figure cache: use the running build, or skip the cache when disabled or un
     provide { std.sys.MemFs } {
         let env = std.sys.EnvMap.from([("HOME", "/home/me")])?
         provide { std.sys.Env.Fixed(move env) } {
-            assert open_figure_cache().is_none()
+            assert open_bake_caches(test_gpu()).figures.is_none()
             std.sys.Fs.make_dir_all("/proc/self")?
             std.sys.Fs.write("/proc/self/exe", [1, 2, 3])?
-            let .Some(first) = open_figure_cache() else { fail std.NotFound {} }
+            let .Some(first) = open_bake_caches(test_gpu()).figures else { fail std.NotFound {} }
             assert first.folder == "/home/me/.cache/roadfolk/figures"
             std.sys.Fs.write("/proc/self/exe", [1, 2, 4])?
-            let .Some(second) = open_figure_cache() else { fail std.NotFound {} }
+            let .Some(second) = open_bake_caches(test_gpu()).figures else { fail std.NotFound {} }
             assert second.build != first.build
         }
-        let off = std.sys.EnvMap.from([("XDG_CACHE_HOME", "/other"), ("ROADFOLK_FIGURE_CACHE", "0")])?
+        let off = std.sys.EnvMap.from([("XDG_CACHE_HOME", "/other"), ("ROADFOLK_FIGURE_CACHE", "0"), ("ROADFOLK_MODEL_CACHE", "0")])?
         provide { std.sys.Env.Fixed(move off) } {
-            assert open_figure_cache().is_none()
+            assert open_bake_caches(test_gpu()).figures.is_none()
             assert !std.sys.Fs.exists("/other")?
         }
     }
@@ -136,7 +136,7 @@ test "figure cache: opening, incremental work and finishing share the same slots
         defer std.r#test.TempDir.close_quiet(move dir)
         let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", dir.path().clone())])?
         let st = provide { std.sys.Env.Fixed(move env) } { open_stage(platform.Context.headless(320, 200)?)? }
-        let .Some(cache) = st.studio.figure_cache else { fail std.NotFound {} }
+        let .Some(cache) = st.studio.cache.figures else { fail std.NotFound {} }
         assert cache.folder == dir.join("roadfolk/figures")?
         for w in sim.WARES { assert load_figure(cache, .Ware(w)).is_some() }
 
