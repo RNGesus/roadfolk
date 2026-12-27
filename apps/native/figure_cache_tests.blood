@@ -33,32 +33,34 @@ priv layer FiguresReadOnly: std.sys.Fs needs { std.sys.Fs } {
     ..
 }
 
-priv fn check_refill(cache: FigureCache, job: pixfolk.BakeJob, fresh: pixfolk.Baked) needs { std.sys.Fs } fails { std.NotFound } {
+priv fn check_refill(cache: FigureCache, job: pixfolk.BakeJob, fresh: pixfolk.Baked) needs { std.sys.Fs } fails { std.NotFound, std.sys.IoError } {
     assert load_figure(cache, job).is_none()
     assert same_baked(bake_figure(.Some(cache.clone()), job), fresh)
     let .Some(hit) = load_figure(cache, job) else { fail std.NotFound {} }
     assert same_baked(hit, fresh)
+    // The next request should reuse the file, leaving its inode unchanged.
+    let path = figure_path(cache, job.slot())
+    let before = std.sys.Fs.stat(path)?
+    assert same_baked(bake_figure(.Some(cache.clone()), job), fresh)
+    assert std.sys.Fs.stat(path)? == before
 }
 
-test "figure cache: every layer and float bit round-trips without rewriting a hit" {
-    provide { std.sys.MemFs } {
+@tag("slow")
+@timeout(ms: 180_000)
+test "figure cache: every job round-trips with identical pixels and float bits" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         let cache = FigureCache { folder: "/figures", build: 19 }
         std.sys.Fs.make_dir_all(cache.folder)?
-        let jobs: Vec<pixfolk.BakeJob> = [
-            .Walker { outfit: .Farm, carrying: true, facing: 1, frame: 2 },
-            .Counter { facing: 0, frame: 1 },
-            .Worker { pose: .Chop, facing: 2, frame: 0 },
-            .Animal { kind: .Deer, facing: 2, frame: 3 },
-            .Ware(.Bread),
-        ]
-        for job in jobs {
-            let fresh = job.bake()
-            check_refill(cache, job, fresh)?
-            let path = figure_path(cache, job.slot())
-            let before = std.sys.Fs.stat(path)?
-            assert same_baked(bake_figure(.Some(cache.clone()), job), fresh)
-            assert std.sys.Fs.stat(path)? == before
+        let store: Option<FigureCache> = .Some(cache.clone())
+        let jobs = pixfolk.jobs()
+        let matched = std.tasks.par_map_dynamic(jobs, 1, { job =>
+            let cold = bake_figure(store, job)
+            load_figure(cache, job) is .Some(hit) && same_baked(cold, hit)
+        })
+        for i in 0..jobs.len() {
+            if !matched[i] { std.r#test.fail_msg("Cache miss or mismatch for ${jobs[i]}") }
         }
+        assert std.sys.Fs.list(cache.folder)?.len() == pixfolk.JOB_COUNT
     }
 }
 

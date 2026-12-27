@@ -38,9 +38,10 @@ where the time goes.
 Native captures and benchmarks reuse settler, animal and ware bakes. For a cold
 run, set `XDG_CACHE_HOME` to a fresh directory only when launching the built
 game. Blood uses that variable for its own dependencies too. Run the same
-executable again with the same directory for a warm measurement. Give each
-build its own directory when alternating binaries, since new bakes replace old
-ones in the same slots. Keep Mesa's shader cache fixed with `MESA_SHADER_CACHE_DIR`.
+executable again with the same directory for a warm measurement. Different builds,
+including GPU tests, replace each other's entries. Give each build its own
+directory when alternating binaries. Keep Mesa's shader cache fixed with
+`MESA_SHADER_CACHE_DIR`.
 Set `ROADFOLK_FIGURE_CACHE=0` to skip both reads and writes for a full bake.
 
 ```sh
