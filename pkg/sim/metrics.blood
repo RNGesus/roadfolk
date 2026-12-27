@@ -313,19 +313,51 @@ pub fn TransportMetrics.new(w: World) -> TransportMetrics {
         transit_samples: Samples { vals: [], oldest: 0 }
         dwell_samples: Samples { vals: [], oldest: 0 }
     }
-    sync_sizes(mut m, w)
-    for i in 0..w.flags.len() { m.flags[i].max_occupancy = w.flags[i].goods.len() }
-    for i in 0..w.roads.len() { m.roads[i].max_load = w.roads[i].load }
-    for c in w.carriers {
-        if is_blocked(c) && delivery_flag(w, c) is .Some(f) { m.flags[f].blocked_carriers += 1 }
-    }
-    let flow = no_free_flow()
-    for i in 0..w.goods.len() {
-        let gid = w.goods.ids[i]
-        m.goods.insert(gid, trace_new_good(mut flow, w, gid, w.goods.vals[i]))
-    }
-    update_demand_clocks(mut m, w)
+    snapshot_transport(mut m, w)
     m
+}
+
+/// Keep the clocks and samples for surviving objects. A salvaged load
+/// disappeared without completing a delivery, and no tick has elapsed.
+pub fn TransportMetrics.after_demolition(mut m: TransportMetrics, w: World, removed: Demolition) {
+    match removed {
+        .Building(b) => {
+            let _ = m.building_active.try_remove(b.to_u64())
+            for _ in 0..WARE_COUNT { let _ = m.demand_since.try_remove(b.to_u64() * WARE_COUNT) }
+            for t in mut m.goods.vals {
+                if t.dest is .Some(d) && d > b { t.dest = .Some(d - 1) }
+            }
+        }
+        .Road(r) => { let _ = m.roads.try_remove(r.to_u64()) }
+        .Flag(f) => {
+            let _ = m.flags.try_remove(f.to_u64())
+            m.roads.retain { r => r.last_ends[0] != f && r.last_ends[1] != f }
+            for r in mut m.roads {
+                for i in 0..2 { r.last_ends[i] = after_removal(r.last_ends[i], f) }
+            }
+            for t in mut m.goods.vals {
+                if t.current_flag is .Some(i) { t.current_flag = .Some(after_removal(i, f)) }
+            }
+        }
+    }
+    // A road may have split and been removed again between observations.
+    m.roads.truncate(w.roads.len())
+    let gone = [id for id in m.goods.ids if !w.goods.has(id)]
+    for id in gone { let _ = m.goods.remove(id) }
+    snapshot_transport(mut m, w)
+}
+
+priv fn snapshot_transport(mut m: TransportMetrics, w: World, ticking: bool = false) {
+    sync_sizes(mut m, w)
+    if ticking { complete_gone_goods(mut m, w) }
+    trace_live_goods(mut m, w)
+    for i in 0..w.flags.len() {
+        m.flags[i].blocked_carriers = 0
+        m.flags[i].max_occupancy = std.num.max(m.flags[i].max_occupancy, w.flags[i].goods.len())
+    }
+    for i in 0..w.roads.len() { observe_road(mut m.roads[i], w.roads[i]) }
+    observe_carriers(mut m, w, ticking)
+    update_demand_clocks(mut m, w)
 }
 
 priv fn demand_slot(building: u64, ware: Ware) -> u64 { building * WARE_COUNT + ware.idx() }
@@ -351,16 +383,7 @@ priv fn sync_sizes(mut m: TransportMetrics, w: World) {
 
 /// Observe the state of `w` after one `World.tick`.
 pub fn TransportMetrics.observe(mut m: TransportMetrics, w: World) {
-    sync_sizes(mut m, w)
-    complete_gone_goods(mut m, w)
-    trace_live_goods(mut m, w)
-    for i in 0..w.flags.len() {
-        m.flags[i].blocked_carriers = 0
-        m.flags[i].max_occupancy = std.num.max(m.flags[i].max_occupancy, w.flags[i].goods.len())
-    }
-    for i in 0..w.roads.len() { observe_road(mut m.roads[i], w.roads[i]) }
-    observe_carriers(mut m, w)
-    update_demand_clocks(mut m, w)
+    snapshot_transport(mut m, w, true)
 }
 
 /// Goods that disappeared since the previous tick were delivered. Both id lists are sorted, so one
@@ -449,14 +472,14 @@ priv fn observe_road(mut s: RoadStats, r: Road) {
 }
 
 /// Blocked-at-full-flag detection.
-priv fn observe_carriers(mut m: TransportMetrics, w: World) {
+priv fn observe_carriers(mut m: TransportMetrics, w: World, ticking: bool) {
     for c in w.carriers {
         let blocked = is_blocked(c)
         if blocked {
-            m.blocked_carrier_ticks += 1
+            if ticking { m.blocked_carrier_ticks += 1 }
             if delivery_flag(w, c) is .Some(f) { m.flags[f].blocked_carriers += 1 }
         }
-        if !(c.job is .Deliver(_) | .Fetch { .. }) { continue }
+        if !ticking || !(c.job is .Deliver(_) | .Fetch { .. }) { continue }
         if c.carrying is .Some(gid) && m.goods.find(gid) is .Some(i) {
             m.goods.vals[i].blocked_ticks = if blocked { m.goods.vals[i].blocked_ticks + 1 } else { 0 }
         }

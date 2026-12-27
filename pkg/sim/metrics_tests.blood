@@ -56,3 +56,34 @@ test "metrics: percentiles come from the most recent samples" {
     let sorted = sorted_samples(s)
     assert sorted.len() == SAMPLE_WINDOW && sorted[0] == 10 && percentile(sorted, 1.0) == SAMPLE_WINDOW + 9
 }
+
+test "metrics: demolition keeps unrelated demand clocks and excludes salvaged loads from deliveries" {
+    let w = woodcutter_road()?
+    let m = TransportMetrics.new(w)
+    for _ in 0..58 {
+        w.tick()
+        m.observe(w)
+    }
+    assert w.carriers[0].carrying.is_some()
+    let node = w.roads[0].path[1]
+    let road = w.demolition_at(node)?
+    w.apply(.Demolish(node))?
+    m.after_demolition(w, road)
+    assert m.summary(w).worst_road.is_none() && m.summary(w).completed_deliveries == 1
+    assert m.diagnose_building(w, 1)[0].waiting_ticks == 58
+    w.apply(.PlaceBuilding { kind: .Well, node: w.map.node(35, 32) })?
+    for _ in 0..10 {
+        w.tick()
+        m.observe(w)
+    }
+    let finished = m.summary(w).completed_deliveries
+    assert finished > 0 && m.diagnose_building(w, 2)[0].waiting_ticks == 9
+    for n in [w.buildings[1].node, w.flags[1].node] {
+        let target = w.demolition_at(n)?
+        w.apply(.Demolish(n))?
+        m.after_demolition(w, target)
+    }
+    assert m.summary(w).completed_deliveries == finished
+    assert w.buildings[1].kind == .Well && m.diagnose_building(w, 1)[0].waiting_ticks == 9
+    assert m.flags.len() == w.flags.len() && m.building_active.len() == w.buildings.len()
+}
