@@ -53,6 +53,15 @@ priv fn load_figure(cache: FigureCache, job: pixfolk.BakeJob) -> Option<pixfolk.
     .Some(baked)
 }
 
+priv fn pack_figure(cache: FigureCache, slot: u64, baked: pixfolk.Baked) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_u64_le(0)
+    bind.Pack.pack(baked, mut bytes.items)
+    let checksum = std.hash.xxh64(bytes[8..], cache.build ^ slot)
+    bytes.put_u64_le(0, checksum)
+    bytes
+}
+
 priv fn bake_figure(store: Option<FigureCache>, job: pixfolk.BakeJob) -> pixfolk.Baked needs { std.sys.Fs } {
     // Keep the disk codec and atomic writer out of the browser binary.
     if std.os.target() == .Wasm { return job.bake() }
@@ -60,11 +69,10 @@ priv fn bake_figure(store: Option<FigureCache>, job: pixfolk.BakeJob) -> pixfolk
     if load_figure(cache, job) is .Some(hit) { return hit }
     let baked = job.bake()
     let slot = job.slot()
-    let bytes: Vec<u8> = []
-    bytes.push_u64_le(0)
-    bind.Pack.pack(baked, mut bytes.items)
-    let checksum = std.hash.xxh64(bytes[8..], cache.build ^ slot)
-    bytes.put_u64_le(0, checksum)
-    if bytes.len() <= MAX_FIGURE_BYTES { let _ = try std.sys.Fs.write_atomic(figure_path(cache, slot), bytes) }
+    let bytes = pack_figure(cache, slot, baked)
+    if bytes.len() <= MAX_FIGURE_BYTES {
+        // A full or read-only disk still leaves us with the freshly baked pixels.
+        std.sys.Fs.write_atomic(figure_path(cache, slot), bytes) ?? ()
+    }
     baked
 }
