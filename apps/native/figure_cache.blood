@@ -1,0 +1,78 @@
+/// One file per job, so a short session can leave useful work for the next one.
+/// Builds reuse the same names to bound disk usage. Only the matching build can
+/// use an entry, and concurrent captures publish complete files by rename.
+namespace native
+
+priv struct FigureCache {
+    folder: str
+    build: u64
+}
+
+/// The largest four-layer figure is under 80 KiB. Bound reads before allocating.
+priv const MAX_FIGURE_BYTES: u64 = 1_048_576
+
+priv fn open_figure_cache() -> Option<FigureCache> needs { std.sys.Env, std.sys.Fs } {
+    if std.os.target() != .Linux || std.sys.Env.var("ROADFOLK_FIGURE_CACHE") == .Some("0") { return .None }
+    let .Some(dir) = std.sys.cache_dir() else { return .None }
+    let folder = std.path.join(dir, "roadfolk/figures")
+    // Poses, palettes, shading and job order are all compiled into the running
+    // executable. Reading it via proc also works after a rebuild replaces it.
+    let exe = std.sys.Fs.read("/proc/self/exe") ?? return .None
+    std.sys.Fs.make_dir_all(folder) ?? return .None
+    .Some(FigureCache { folder, build: std.hash.xxh64(exe, 0) })
+}
+
+priv fn figure_path(cache: FigureCache, slot: u64) -> str { std.path.join(cache.folder, "$slot.bin") }
+
+/// Keep malformed dimensions away from atlas placement and gutter padding.
+priv fn valid_figure_image(im: pixfolk.PixelImage) -> bool {
+    im.width > 0 && im.width <= SHEET_W - 2 * GUTTER &&
+    im.height > 0 && im.height <= FIGURE_ROWS - 2 * GUTTER &&
+    im.rgba.len() == im.width.to_u64() * im.height.to_u64() * 4 &&
+    im.anchor_x >= 0.0 && im.anchor_x < im.width.to_f32() &&
+    im.anchor_y >= 0.0 && im.anchor_y < im.height.to_f32() && im.density == pixfolk.DENSITY
+}
+
+/// The first word checks the entire packed figure against both the executable
+/// and the job slot. Verify it before decoding any counts or pixel buffers.
+priv fn load_figure(cache: FigureCache, job: pixfolk.BakeJob) -> Option<pixfolk.Baked> needs { std.sys.Fs } {
+    let slot = job.slot()
+    let file = std.sys.Fs.read_regular_bounded_nofollow(figure_path(cache, slot), MAX_FIGURE_BYTES) ?? return .None
+    let bytes = file.view_of()
+    if bytes.len() < 8 { return .None }
+    let data = bytes[8..]
+    if std.bytes.load_u64_le(bytes, 0) != std.hash.xxh64(data, cache.build ^ slot) { return .None }
+    let reader = bind.reader(data) ?? return .None
+    let baked = pixfolk.Baked.unpack(data, mut reader) ?? return .None
+    bind.finished(data, reader) ?? return .None
+    let person = job is .Walker { .. } | .Worker { .. } | .Counter { .. }
+    let bodies = if person { pixfolk.VARIANTS } else { 1 }
+    if baked.bodies.len() != bodies || baked.shirt.is_some() != person { return .None }
+    for im in baked.bodies { if !valid_figure_image(im) { return .None } }
+    if baked.shirt is .Some(im) && !valid_figure_image(im) { return .None }
+    .Some(baked)
+}
+
+priv fn pack_figure(cache: FigureCache, slot: u64, baked: pixfolk.Baked) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_u64_le(0)
+    bind.Pack.pack(baked, mut bytes.items)
+    let checksum = std.hash.xxh64(bytes[8..], cache.build ^ slot)
+    bytes.put_u64_le(0, checksum)
+    bytes
+}
+
+priv fn bake_figure(store: Option<FigureCache>, job: pixfolk.BakeJob) -> pixfolk.Baked needs { std.sys.Fs } {
+    // Keep the disk codec and atomic writer out of the browser binary.
+    if std.os.target() == .Wasm { return job.bake() }
+    let .Some(cache) = store else { return job.bake() }
+    if load_figure(cache, job) is .Some(hit) { return hit }
+    let baked = job.bake()
+    let slot = job.slot()
+    let bytes = pack_figure(cache, slot, baked)
+    if bytes.len() <= MAX_FIGURE_BYTES {
+        // A full or read-only disk still leaves us with the freshly baked pixels.
+        std.sys.Fs.write_atomic(figure_path(cache, slot), bytes) ?? ()
+    }
+    baked
+}

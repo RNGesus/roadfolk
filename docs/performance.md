@@ -35,6 +35,15 @@ where the time goes.
 
 ## Map renderer
 
+Native captures and benchmarks reuse settler, animal and ware bakes. For a cold
+run, set `XDG_CACHE_HOME` to a fresh directory only when launching the built
+game. Blood uses that variable for its own dependencies too. Run the same
+executable again with the same directory for a warm measurement. Different builds,
+including GPU tests, replace each other's entries. Give each build its own
+directory when alternating binaries. Keep Mesa's shader cache fixed with
+`MESA_SHADER_CACHE_DIR`.
+Set `ROADFOLK_FIGURE_CACHE=0` to skip both reads and writes for a full bake.
+
 ```sh
 target/release/roadfolk --demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8 \
   --size 1600x1000 --screenshot-frame 100 --screenshot target/map.png
