@@ -1,0 +1,66 @@
+namespace live3d
+
+// Stand-in for #173. The irrigated beds share the shed's medium plot.
+priv const SOY_FARM_X0: f32 = -7.0
+priv const SOY_FARM_X1: f32 = -0.3
+priv const SOY_FARM_Y0: f32 = -7.5
+priv const SOY_FARM_Y1: f32 = 1.4
+
+priv const SOY_FARM_EAVE: f32 = 6.6
+
+pub fn soybean_farm() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x9165)
+    let (deep, wide) = (SOY_FARM_X1 - SOY_FARM_X0, SOY_FARM_Y1 - SOY_FARM_Y0)
+    let side = Frame.new(math.Vec3.new(SOY_FARM_X1, SOY_FARM_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(SOY_FARM_X0, SOY_FARM_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(SOY_FARM_X0, SOY_FARM_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let footing: f32 = 0.9
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (3.0, 4.8), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (3.0, 4.8), .None)
+    let walls: [(Frame, f32, Vec<Hole>); 3] = [(side, deep, []), (back, wide, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    for (f, len, holes) in walls {
+        plaster(mut g, mut rng, f, len, (footing, SOY_FARM_EAVE - 0.5), holes)
+        half_timber(mut g, mut rng, f, len, (footing, SOY_FARM_EAVE - 0.5), holes)
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (SOY_FARM_EAVE - 0.55, SOY_FARM_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    for (f, holes) in [(back, back_holes), (rear, rear_holes)] {
+        for hole in holes {
+            shed_window(mut g, mut rng, f, hole)
+        }
+    }
+    // The open front: corner posts and an eave beam.
+    // A hair proud of the walls' ends, so the two don't flicker.
+    for y in [SOY_FARM_Y0 + 0.45, SOY_FARM_Y1 - 0.45] {
+        post(mut g, mut rng, math.Vec3.new(SOY_FARM_X1 - 0.41, y, 0.0), SOY_FARM_EAVE - 0.5, 0.9)
+    }
+    block(mut g, Mat.Oak, 0.95, math.Vec3.new(SOY_FARM_X1 - 0.95, SOY_FARM_Y0, SOY_FARM_EAVE - 0.6), math.Vec3.new(SOY_FARM_X1 + 0.05, SOY_FARM_Y1, SOY_FARM_EAVE), BEVEL)
+    let roof = Gable {
+        centre: math.Vec2.new((SOY_FARM_X0 + SOY_FARM_X1) * 0.5, (SOY_FARM_Y0 + SOY_FARM_Y1) * 0.5),
+        ridge: math.Vec3.Y,
+        half_len: wide * 0.5,
+        half_span: deep * 0.5,
+        eave: SOY_FARM_EAVE,
+        tile: Mat.Moss,
+    }
+    roof.build(mut g, mut rng)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    barrel(mut g, mut rng, math.Vec3.new(-2.2, -4.8, 0.0), 1.2, 2.6, Mat.Water)
+    sack(mut g, mut rng, math.Vec3.new(-2.2, -1.7, 0.0), 1.0, 2.2)
+    trough(mut g, mut rng, math.Vec3.new(-3.1, 3.2, 0.0), math.Vec3.X, 5.3, 1.6, 1.1, Mat.Water)
+    // Keep an aisle across the front of the shed.
+    for y in [-4.25f32, 3.7] {
+        for x in [1.65f32, 3.9, 6.15] {
+            block(mut g, Mat.Soil, 0.95, math.Vec3.new(x - 0.91, y - 2.85, 0.0), math.Vec3.new(x + 0.91, y + 2.85, 0.35), 0.12)
+            for i in 0..4 {
+                let stem = math.Vec3.new(x, y - 2.1 + i.to_f32() * 1.4, 0.32)
+                herb_tuft(mut g, mut rng, stem, 1.5)
+            }
+        }
+    }
+    bush(mut g, mut rng, math.Vec3.new(-6.4, 6.6, 0.0), 1.3)
+    Model { geo: g }
+}

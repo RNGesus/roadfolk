@@ -63,6 +63,7 @@ priv fn base(mat: vox.Mat, p: Palette) -> [u8; 3] {
         .Canvas => [222, 186, 134]
         .Coat => [176, 104, 56]
         .Hide => [146, 126, 112]
+        .Leaf => [120, 168, 60]
     }
 }
 

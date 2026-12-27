@@ -19,11 +19,11 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
         .Storehouse => storehouse()
         .Quarry => quarry()
         .Fisher => fisher()
-        .Hunter => hunter()
+        .WildSoybeanGatherer => soybean_gatherer()
         .Well => well()
         .Farm => farm()
-        .PigFarm => pigfarm()
-        .Slaughterhouse => slaughterhouse()
+        .SoybeanFarm => soybean_farm()
+        .TofuPress => tofu_press()
         .Brewery => brewery()
         .DonkeyBreeder => donkeys()
         .CoalMine => mine(.Coal)
@@ -62,11 +62,11 @@ pub const BAKE_ORDER: [sim.BuildingKind; 25] = [
     .Storehouse,
     .Quarry,
     .Fisher,
-    .Hunter,
+    .WildSoybeanGatherer,
     .Well,
     .Farm,
-    .PigFarm,
-    .Slaughterhouse,
+    .SoybeanFarm,
+    .TofuPress,
     .Brewery,
     .DonkeyBreeder,
     .CoalMine,
@@ -100,7 +100,6 @@ pub fn yard_clusters(kind: sim.BuildingKind) -> Vec<Cluster> {
         .Quarry => [.QuarryDressedBlocks, .QuarryMasonTrestle, .QuarryStoneSled]
         .Forester => [.ForesterNursery, .ForesterPottingBench, .ForesterWaterButt]
         .Sawmill => [.SawmillPlanks, .SawmillLogs, .SawmillBladeStand]
-        .Hunter => [.HunterGameRack, .HunterDressingTable, .HunterPacking]
         .Well => [.WellTrough, .WellPails, .WellBarrels]
         .Farm => [.FarmSheaves, .FarmBales, .FarmGrain]
         _ => []

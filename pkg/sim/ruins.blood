@@ -148,7 +148,7 @@ pub fn Ruins.from_loaded(w: World) -> Ruins {
 
 priv fn revisit_ruins(mut w: World) {
     // Let the siting rules distinguish an occupied yard from a road
-    // under an arch, and a planting reservation from a visiting hunter.
+    // under an arch, and a planting reservation from a gathering trip.
     if w.ruins.obstructions.any({ n => w.map.at(n) == .None }) {
         w.ruins = Ruins.from_loaded(w)
     }
@@ -244,8 +244,7 @@ priv fn derive_ruins(w: World, pristine: [Object], deposits: [Resource]) -> Ruin
 }
 
 /// Earlier saves can have unrelated occupants in a ruin's yard, or a forester or farmer on the way to
-/// plant. Only this ruin's own excavation and its entrance flag belong inside. A hunt in the yard
-/// leaves nothing behind, so it doesn't count (#113).
+/// plant. Only this ruin's own excavation and its entrance flag belong inside.
 priv fn yard_clear(w: World, ruin: Ruin, planting: [bool], mut obstructions: Vec<u32>) -> bool {
     let dig = w.dig_site(ruin.node)
     for n in ruin.footprint {
@@ -265,8 +264,7 @@ priv fn yard_clear(w: World, ruin: Ruin, planting: [bool], mut obstructions: Vec
 
 /// Per node, whether a worker is out to leave something there: a forester's sapling or a farmer's
 /// field. Only these work sites keep a ruin or an arch off a tile in a loaded save. Other workers
-/// reserve their target too, but take from it or leave it as it was: a hunter reserves the tile its
-/// prey waits on for the whole hunt, and animals may wait on an arch (#113).
+/// reserve their target too, but leave no new object there (#113).
 priv fn planting_sites(w: World) -> Vec<bool> {
     let sites: Vec<bool> = Vec.filled(w.map.len().to_u64(), false)
     for k in w.workers {

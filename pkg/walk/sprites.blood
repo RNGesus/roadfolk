@@ -178,11 +178,6 @@ pub fn work_spot(world: sim.World, i: u64) -> Option<(vox.Pose, math.Vec3, math.
     }
     let side: f32 = if scene.hash01(i.to_u32().wrapping_mul(31).wrapping_add(target)) < 0.5 { -1.0 } else { 1.0 }
     let ripe = if map.at(target) is .Field(age) { age >= sim.GRAIN_RIPE } else { false }
-    if task == .Hunt && w.prey is .Some(id) && world.animals.find(id) is .Some(k) {
-        let prey = world.animals.vals[k].walker
-        let t = (prey.step.to_f32() / sim.STEP_TICKS.to_f32()).min(1.0)
-        tp = point(map, prey.pos).lerp(point(map, prey.stop_node()), t).truncate()
-    }
     let pose = pixfolk.field_pose(task, ripe)
     let d: f32 = match pose { .Chop => 7.0, .Pick => 9.0, .Dig => 5.0, .Reap => 8.0, .Sow => 4.0, .Shoot => 14.0, .Fish => 0.0 }
     let at = tp.add(math.Vec2.new(side * d, -1.5).scale(SPRITE_SCALE))
@@ -328,16 +323,16 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
     }
     for i in 0..world.buildings.len() {
         let b = world.buildings[i]
-        if !(b.kind is .PigFarm | .DonkeyBreeder) || !visible(point(map, b.node)) { continue }
+        if b.kind != .DonkeyBreeder || !visible(point(map, b.node)) { continue }
         let origin = base(map, b)
         let turn = axis(MODEL_YAW)
-        let floor = origin.z + (if b.kind == .PigFarm { 0.09 } else { 0.06 })
+        let floor = origin.z + 0.06
         for (pos, heading, young) in herd.footprints(i) {
             let at = origin.truncate().add(rotate(turn, pos.scale(bake.HERD_UNIT)))
             out.contacts.pen(map, at, rotate(turn, heading), bake.HERD_UNIT * (if young { 0.6 } else { 1.0 }), floor)
         }
         for a in herd.views(i) {
-            let kind: pixfolk.AnimalKind = if a.donkey { if a.young { .Foal } else { .Donkey } } else if a.young { .Piglet } else { .Pig }
+            let kind: pixfolk.AnimalKind = if a.young { .Foal } else { .Donkey }
             let at = origin.truncate().add(rotate(turn, a.pos.scale(bake.HERD_UNIT)))
             let z = (surface(map, at) ?? (0, origin.z)).1.max(origin.z)
             let facing = Facing.new(v.eye, at.extend(z + 0.05), MODEL_YAW + angle(a.heading))

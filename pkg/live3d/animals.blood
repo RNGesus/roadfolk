@@ -1,9 +1,7 @@
 namespace live3d
 
-// The pigs and donkeys the game keeps in the pig farm's pens and the donkey breeder's paddock
-// (see `herds`), modelled with the kit so they stand in the live models' pens in the same
-// light and ink: plump pink pigs on short legs, grey donkeys with pale bellies and muzzles,
-// dark manes and long ears, and their young a size smaller.
+// The donkey breeder keeps grey donkeys with pale bellies and muzzles, dark manes and long ears.
+// The animal atlas also retains the pig and piglet models. Only donkeys and foals appear in pens.
 //
 // Each is baked in the four facings the game picks from (see `figures::facing`) and the four
 // frames of its walk; `herds` moves them in units of the voxel animals they share sizes with

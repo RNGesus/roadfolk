@@ -467,7 +467,7 @@ priv fn check_pens(m: Model, pens: [Pen; 2]) {
     }
 }
 
-test "all baked buildings match Rust in bake order including poses and emissions" {
+test "all baked buildings match the reference meshes in bake order including poses and emissions" {
     let all = models(.Castle)
     assert all.len() == sim.KIND_COUNT - 1
     for i in 0..all.len() {
@@ -476,7 +476,6 @@ test "all baked buildings match Rust in bake order including poses and emissions
         assert m.footprint == .Some(kind.size())
         assert m.spin.is_some() == (kind == .Sawmill)
         match kind {
-            .PigFarm => check_pens(m, PIGFARM_PENS)
             .DonkeyBreeder => check_pens(m, DONKEYS_PENS)
             _ => { assert m.pens.is_empty() }
         }
@@ -525,10 +524,10 @@ test "all baked buildings match Rust in bake order including poses and emissions
     assert all[7].0 == .Fisher
     rust_building(all[7].1, (43855, 62475, (-6.97, -7.482652, 0.0), (6.1410923, 5.809887, 10.93964)), [], .None)
     assert all[7].1.poses.len() == 0
-    assert all[8].0 == .Hunter
+    assert all[8].0 == .WildSoybeanGatherer
     rust_building(
         all[8].1,
-        (53152, 76716, (-6.8881454, -6.8862143, 0.0), (6.8881454, 6.783456, 12.573502)),
+        (50421, 72927, (-6.8881454, -6.8862143, 0.0), (6.513063, 6.7182274, 12.573502)),
         [(.Smoke, math.Vec3.new(-4.0, 1.6, 11.251707)), (.Glow, math.Vec3.new(3.5, -5.6, 4.6))],
         .Some((math.Vec3.new(4.3, -5.6, 4.6), 0.8)),
     )
@@ -545,14 +544,14 @@ test "all baked buildings match Rust in bake order including poses and emissions
         .Some((math.Vec3.new(-3.5000002, -4.0, 3.0), 0.9)),
     )
     assert all[10].1.poses.len() == 0
-    assert all[11].0 == .PigFarm
-    rust_building(all[11].1, (42126, 60588, (-8.488416, -8.2699995, -0.029999971), (8.042604, 8.042604, 10.244814)), [], .None)
+    assert all[11].0 == .SoybeanFarm
+    rust_building(all[11].1, (39472, 56214, (-8.488416, -8.2699995, 0.0), (7.06, 7.764358, 10.244814)), [], .None)
     assert all[11].1.poses.len() == 0
-    assert all[12].0 == .Slaughterhouse
+    assert all[12].0 == .TofuPress
     rust_building(
         all[12].1,
-        (90653, 133029, (-8.042604, -8.578455, -0.022069113), (8.042604, 8.042604, 11.611223)),
-        [(.Smoke, math.Vec3.new(-4.2000003, -0.6, 11.617224)), (.Smoke, math.Vec3.new(0.4, 4.7, 5.4)), (.Glow, math.Vec3.new(2.0, 4.7, 0.83))],
+        (78875, 115683, (-8.042604, -8.576937, -0.02539899), (7.905589, 6.7776384, 11.611223)),
+        [(.Smoke, math.Vec3.new(-4.2000003, -0.6, 11.617224))],
         .None,
     )
     assert all[12].1.poses.len() == 0
@@ -847,11 +846,11 @@ test "eye level animal sculpts match Rust including grazing antlers and pack rac
     }
 }
 
-test "all thirty trade clusters match Rust in walk slot order" {
+test "trade clusters match the reference meshes in walk slot order" {
     let kinds: Vec<sim.BuildingKind> = [
-        .Woodcutter, .Fisher, .Bakery, .Toolmaker, .Quarry, .Forester, .Sawmill, .Hunter, .Well, .Farm,
+        .Woodcutter, .Fisher, .Bakery, .Toolmaker, .Quarry, .Forester, .Sawmill, .Well, .Farm,
     ]
-    let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 30] = [
+    let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 27] = [
         (3368, 4248, (-3.5832164, -1.8562503, -0.32), (3.6455278, 1.9817398, 3.7500002)),
         (1106, 1440, (-2.709662, -1.8299587, -0.2414552), (2.8045633, 1.8094697, 3.589655)),
         (1464, 1926, (-2.0505924, -1.4690703, -0.4438053), (2.3680646, 1.8991096, 1.1800001)),
@@ -873,9 +872,6 @@ test "all thirty trade clusters match Rust in walk slot order" {
         (2400, 3312, (-3.363883, -2.555336, -0.32), (3.363883, 2.4517713, 3.0600002)),
         (1448, 1800, (-2.859798, -2.6853547, -0.32), (2.9197547, 2.8750503, 3.9634523)),
         (2412, 3258, (-1.1806827, -1.2612097, -0.32000005), (1.1908226, 0.28000003, 3.8006825)),
-        (4240, 5976, (-3.1051922, -2.0804338, -0.2585742), (3.0878985, 2.014176, 5.8885736)),
-        (4236, 5994, (-2.46, -1.683684, -0.2197323), (2.46, 1.9179974, 3.5813146)),
-        (3596, 4758, (-1.78, -1.2016807, -0.12), (2.3122, 1.8799871, 2.335)),
         (3488, 5052, (-2.95, -2.1451466, -0.32), (2.95, 1.9864516, 1.9200001)),
         (4920, 6468, (-2.325, -0.925, -0.24502231), (2.325, 0.925, 2.938207)),
         (5264, 7632, (-2.2199016, -1.3332438, -0.15), (2.013244, 1.5037073, 2.85)),

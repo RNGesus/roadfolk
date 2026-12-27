@@ -1,0 +1,68 @@
+namespace live3d
+
+// Stand-in for #175. Reuse the stone workshop with fermentation vats and a press.
+priv const TOFU_X0: f32 = -6.8
+priv const TOFU_X1: f32 = 3.4
+priv const TOFU_Y0: f32 = -7.2
+priv const TOFU_Y1: f32 = 1.4
+priv const TOFU_EAVE: f32 = 7.0
+priv const TOFU_STONE: f32 = 3.8
+
+/// The size of the roof tiles against the usual ones: about those of the headquarters' turrets,
+/// small enough for these short slopes to show their courses.
+priv const TOFU_TILES: f32 = 0.72
+
+pub fn tofu_press() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0x51A6)
+    let (deep, wide) = (TOFU_X1 - TOFU_X0, TOFU_Y1 - TOFU_Y0)
+    let front = Frame.new(math.Vec3.new(TOFU_X1, TOFU_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    let side = Frame.new(math.Vec3.new(TOFU_X1, TOFU_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(math.Vec3.new(TOFU_X0, TOFU_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(math.Vec3.new(TOFU_X0, TOFU_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let (arch_u, arch_z, arch_w, arch_h) = (2.2f32, 0.8f32, 4.2f32, 4.6f32)
+    let arch = arched_hole(arch_u, arch_z, arch_w, arch_h)
+    // The back two walls, which the map never shows: the walk goes round.
+    let back_holes: Vec<Hole> = back_wall(wide, (4.2, 6.0), .None)
+    let rear_holes: Vec<Hole> = back_wall(deep, (4.2, 6.0), .Some(0.3))
+    let walls: [(Frame, f32, Vec<Hole>); 4] = [(front, wide, [arch]), (side, deep, []), (back, wide, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    masonry(mut g, mut rng, walls, (0.0, TOFU_STONE), Mat.Limestone)
+    for (f, len, holes) in walls {
+        // Lit in between its shaded corners too, or it breaks off darker than over the arch.
+        let band = (TOFU_STONE, TOFU_EAVE - 0.5)
+        plaster_with_light_samples(mut g, mut rng, f, len, band, holes, PLASTER_LIGHT)
+        half_timber(mut g, mut rng, f, len, (TOFU_STONE, TOFU_EAVE - 0.5), holes)
+        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (TOFU_EAVE - 0.55, TOFU_EAVE), (-WALL, 0.14), BEVEL)
+    }
+    dress(mut g, mut rng, back, back_holes, true)
+    dress(mut g, mut rng, rear, rear_holes, true)
+    arched_opening(mut g, mut rng, front, arch_u, arch_z, arch_w, arch_h, 2.6, Mat.Limestone, TOFU_STONE)
+    steps(mut g, mut rng, front, arch_u - 0.6, arch_u + arch_w + 0.6, 2, arch_z * 0.5, 0.75)
+    let roof = Gable {
+        centre: math.Vec2.new((TOFU_X0 + TOFU_X1) * 0.5, (TOFU_Y0 + TOFU_Y1) * 0.5),
+        ridge: math.Vec3.X,
+        half_len: deep * 0.5,
+        half_span: wide * 0.5,
+        eave: TOFU_EAVE,
+        tile: Mat.Tile,
+    }
+    roof.build_finer(mut g, mut rng, TOFU_TILES)
+    roof.gable_end(mut g, mut rng, 1.0)
+    roof.gable_end(mut g, mut rng, -1.0)
+    let ridge = roof.ridge_z()
+    let smoke = chimney(mut g, mut rng, math.Vec2.new(TOFU_X0 + 2.6, TOFU_Y1 - 2.0), ridge - 2.6, ridge + 1.4, 2.1, Mat.Limestone)
+    for x in [-4.6f32, -0.5] {
+        barrel(mut g, mut rng, math.Vec3.new(x, 4.0, 0.0), 1.6, 3.2, Mat.Plank)
+    }
+    let table = math.Vec3.new(5.5, 3.35, 0.0)
+    bench(mut g, mut rng, table, math.Vec3.Y, 4.4, 2.4, 1.7)
+    for y in [1.65f32, 5.05] {
+        post(mut g, mut rng, math.Vec3.new(5.5, y, 1.7), 3.1, 0.45)
+    }
+    block(mut g, Mat.Oak, 1.0, math.Vec3.new(5.12, 1.1, 4.4), math.Vec3.new(5.88, 5.6, 5.0), BEVEL)
+    block(mut g, Mat.Plaster, 1.1, math.Vec3.new(4.6, 2.25, 1.7), math.Vec3.new(6.4, 4.45, 2.6), 0.12)
+    block(mut g, Mat.Plank, 1.0, math.Vec3.new(4.5, 2.15, 2.6), math.Vec3.new(6.5, 4.55, 2.95), BEVEL)
+    rod(mut g, Mat.Iron, Mat.Iron, 1.0, table.add(math.Vec3.Z.scale(2.95)), table.add(math.Vec3.Z.scale(5.55)), 0.21, 8)
+    shrub(mut g, mut rng, math.Vec3.new(TOFU_X1 + 0.6, TOFU_Y0 + 0.5, 0.0), 1.0)
+    Model { geo: g, emitters: [(Emit.Smoke, smoke)] }
+}

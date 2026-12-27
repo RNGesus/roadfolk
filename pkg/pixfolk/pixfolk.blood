@@ -56,8 +56,7 @@ pub fn Trade.from_job(job: sim.Job) -> Trade {
             .PlantTree => .Forester
             .Quarry => .Quarry
             .Fish => .Fisher
-            .Hunt => .Hunter
-            .Farm => .Farm
+            .GatherSoybeans | .Farm => .Farm
         }
     }
     .Carrier
@@ -101,7 +100,7 @@ pub fn field_pose(task: sim.FieldTask, ripe: bool) -> vox.Pose {
         .PlantTree => .Dig
         .Quarry => .Pick
         .Fish => .Fish
-        .Hunt => .Shoot
+        .GatherSoybeans => .Sow
         .Farm => if ripe { .Reap } else { .Sow }
     }
 }
@@ -114,7 +113,7 @@ pub fn worker_shirt(kind: sim.BuildingKind) -> [u8; 3] {
         .Woodcutter => [190, 60, 50]
         .Forester => [60, 140, 70]
         .Fisher => [50, 120, 150]
-        .Hunter => [110, 90, 50]
+        .WildSoybeanGatherer => [126, 158, 66]
         .Farm => [215, 185, 90]
         _ => [90, 110, 150]
     }

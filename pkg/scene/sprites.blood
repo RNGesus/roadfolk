@@ -92,9 +92,9 @@ priv fn is_pine(map: sim.Map, n: u32) -> bool { map.terrain[n] == .Mountain || h
 /// Beside `p`, facing it from the left or right (`side` -1 or 1).
 priv fn beside(p: math.Vec2, side: f32, distance: f32) -> (math.Vec2, u64) { (math.Vec2 { x: p.x + side * distance, y: p.y + 1.5 }, if side < 0.0 { 0 } else { 1 }) }
 
-/// How a field worker at the spot stands there: beside the tree, stone, field or animal, or at the
+/// How a field worker at the spot stands there: beside the tree, stone, field or patch, or at the
 /// water's edge. `None` for anyone not at work.
-priv fn work_pose(w: sim.World, i: u32, node_pos: [math.Vec2], alpha: f32) -> Option<(Work, math.Vec2, u64)> {
+priv fn work_pose(w: sim.World, i: u32, node_pos: [math.Vec2]) -> Option<(Work, math.Vec2, u64)> {
     let k: view sim.Worker = w.workers[i]
     if k.state != .Working { return .None }
     let .Some(target) = k.target else { return .None }
@@ -107,11 +107,7 @@ priv fn work_pose(w: sim.World, i: u32, node_pos: [math.Vec2], alpha: f32) -> Op
         .Quarry => beside(at, side, 9.0)
         .PlantTree => beside(at, side, 5.0)
         .Farm => beside(at, side, if ripe { 8.0 } else { 4.0 })
-        .Hunt => {
-            let prey = at
-            if k.prey is .Some(id) && w.animals.find(id) is .Some(slot) { prey = walker_position(w.animals.vals[slot].walker, node_pos, alpha) }
-            beside(prey, side, 14.0)
-        }
+        .GatherSoybeans => beside(at, side, 4.0)
         .Fish => {
             let .Some(water) = fishing_water(w.map, target) else { return .None }
             let d = node_pos[water].sub(at)
@@ -129,20 +125,18 @@ priv fn fishing_water(map: sim.Map, n: u32) -> Option<u32> {
     .None
 }
 
-/// The frame of the work pose at `time`: a long wind-up and a quick blow for tools, a slow bob for the
-/// rod, the bow drawn and loosed.
+/// The frame of the work pose at `time`. Gatherers use the farmer's stooping motion.
 priv fn work_frame(work: Work, i: u32, time: f32) -> u64 {
     let k = (time * 4.0 + hash01(i + 77) * 6.0).to_u64()
     let blow: [u64; 6] = [0, 0, 1, 2, 2, 1]
     let bob: [u64; 6] = [0, 0, 1, 1, 0, 2]
     let reap: [u64; 6] = [0, 1, 2, 2, 1, 0]
     let sow: [u64; 4] = [0, 1, 2, 2]
-    let shoot: [u64; 6] = [0, 1, 1, 1, 2, 2]
     match work.task {
         .CutTree | .Quarry | .PlantTree => blow[k % 6]
         .Fish => bob[k % 6]
         .Farm => if work.ripe { reap[k % 6] } else { sow[k % 4] }
-        .Hunt => shoot[k % 6]
+        .GatherSoybeans => sow[k % 4]
     }
 }
 
@@ -227,7 +221,7 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
         let id = i.to_u32()
         let item = DrawItem { kind: .Worker, id, x: 0.0, y: 0.0, depth: 0.0, look: id, carrying: k.carrying }
         let p = walker_position(k.walker, node_pos, alpha)
-        if work_pose(w, id, node_pos, alpha) is .Some(pose) {
+        if work_pose(w, id, node_pos) is .Some(pose) {
             p = pose.1
             item.work = .Some(pose.0)
             item.carrying = .None

@@ -251,7 +251,7 @@ priv fn Frame.add_household(mut f: Frame, g: Game, art: Art, life: Life, id: u32
     for v in life.herds.views(b) {
         let .Some(foot) = m.facts.ground_point(v.pos) else { continue }
         let .Some(ahead) = m.facts.ground_point(v.pos.add(v.heading)) else { continue }
-        let kind: pixfolk.AnimalKind = if v.donkey { if v.young { .Foal } else { .Donkey } } else if v.young { .Piglet } else { .Pig }
+        let kind: pixfolk.AnimalKind = if v.young { .Foal } else { .Donkey }
         let motion: pixfolk.Motion = if v.moving { .Walking { phase: v.phase } } else { .Standing }
         let way = ahead.sub(foot)
         let .Some(figure) = art.figure(.Animal { kind, facing: pixfolk.facing([way.x, way.y]), frame: kind.frame(motion, false) }) else { continue }

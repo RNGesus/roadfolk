@@ -20,9 +20,9 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 
 - `nature_models()` returns 38 map models with silhouette shadows. `nature_model(index)` builds one or returns `.None` outside that range. `tree(species, variant, young)` selects three mature variants and one sapling per species. Use `.Oak` or `.Pine`. `tree_model` takes a projected-height lookup and returns the index and growth compensation when both heights are available. `walk_tree` builds an all-round crown.
 - `stones(shape, size)` indexes the six heaps at four depletion levels. `stone_size(amount)` maps 1–8 stones to 0–3. `stone_heap` builds the mesh directly. `SOIL` indexes the separate field bed. `field(field_stage(growth))` selects one of five plant models. `leaf_box`, `cube_crown`, `Lump` and `crag` are available for other landscape builders.
-- `animal_models()` returns the 16 map herd models. `animal_model(index)` selects a pig, piglet, donkey or foal in that order, with four consecutive facings per animal. The planted base and two stride poses use `pose_of(frame)`. `HERD_UNIT` converts herd units to model units. `PIGFARM_PENS` and `DONKEYS_PENS` contain the same bounds and gates as the corresponding building models.
+- `animal_models()` returns the 16 map herd models. `animal_model(index)` selects a pig, piglet, donkey or foal in that order, with four consecutive facings per animal. The planted base and two stride poses use `pose_of(frame)`. `HERD_UNIT` converts herd units to model units. `DONKEYS_PENS` contains the bounds and gates of the donkey breeder. The other animal poses remain available for inspection.
 - `animal_mesh(animal, frame)` builds an eye-level sculpt in herd units facing +X. The source for these sculpts is Rust's `walk/models/animals.rs`. `Animal` includes deer with optional antlers, pack donkeys with a rack at `DONKEY_LOAD_Z`, and pigs and donkeys of both ages. Frame `GRAZE` lowers a deer's head.
-- `yard_clusters(kind)` gives the walk slot order for each of ten trades, or an empty list. `yard_model(cluster)` and `cluster.build()` return the same local `Geo`, with the working side facing −Y. Use `cluster.radius()` for clearance. `cluster.wear()` supplies the ground tint, radius and peak blend strength. The walk chooses placement and applies terrain wear.
+- `yard_clusters(kind)` gives the walk slot order for each of nine trades, or an empty list. `yard_model(cluster)` and `cluster.build()` return the same local `Geo`, with the working side facing −Y. Use `cluster.radius()` for clearance. `cluster.wear()` supplies the ground tint, radius and peak blend strength. The walk chooses placement and applies terrain wear.
 
 ## Restoration, portals and ruins
 
@@ -219,8 +219,7 @@ pub fn woodcutter() -> Model
 pub fn forester() -> Model
 pub fn storehouse() -> Model
 pub fn sawmill() -> Model
-pub const PIGFARM_PENS: [Pen; 2]
-pub fn pigfarm() -> Model
+pub fn soybean_farm() -> Model
 pub const DONKEYS_PENS: [Pen; 2]
 pub fn donkeys() -> Model
 pub fn toolmaker() -> Model
@@ -230,9 +229,9 @@ pub fn fisher() -> Model
 pub fn works_office() -> Model
 pub const FIRE_FRAMES: u64
 pub fn smelter() -> Model
-pub fn slaughterhouse() -> Model
+pub fn tofu_press() -> Model
 pub fn brewery() -> Model
-pub fn hunter() -> Model
+pub fn soybean_gatherer() -> Model
 pub fn armory() -> Model
 pub fn farm() -> Model
 pub fn castle(large: bool) -> Model
@@ -307,7 +306,7 @@ pub fn field_plants(stage: u64) -> Model
 pub enum Wear
 pub fn Wear.rgb(this: Wear) -> math.Vec3
 pub enum Cluster
-pub const CLUSTERS: [Cluster; 30]
+pub const CLUSTERS: [Cluster; 27]
 pub fn Cluster.radius(this: Cluster) -> f32
 pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32)
 pub fn Cluster.build(this: Cluster) -> Geo

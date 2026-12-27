@@ -179,12 +179,12 @@ pub fn smoke_through(mut w: sim.World, visit: (sim.World, SmokeStep) -> (), pres
     assert found
     for _ in 0..3 { press(mut w, .StockTarget { ware: .Fish, up: true }) }
     for _ in 0..sim.STOCK_TARGET + 2 { press(mut w, .StockTarget { ware: .Water, up: false }) }
-    press(mut w, .KeepAll(.Meat))
-    press(mut w, .StockTarget { ware: .Meat, up: true })
+    press(mut w, .KeepAll(.TofuBlock))
+    press(mut w, .StockTarget { ware: .TofuBlock, up: true })
     for _ in 0..120 { press(mut w, .StockTarget { ware: .Coal, up: true }) }
     press(mut w, .StockTarget { ware: .Plank, up: false })
     assert w.stock_target.at(.Fish) == sim.STOCK_TARGET + 3 && w.stock_target.at(.Water) == 0
-    assert w.keeps_all(.Meat) && w.keeps_all(.Plank) && w.stock_target.at(.Coal) == sim.MAX_STOCK_TARGET
+    assert w.keeps_all(.TofuBlock) && w.keeps_all(.Plank) && w.stock_target.at(.Coal) == sim.MAX_STOCK_TARGET
     record_step(mut run, w, p, visit, "stock", hq, false, Preview {}, .None, .Stock)
     press(mut w, .StockTarget { ware: .Fish, up: false })
     assert w.stock_target.at(.Fish) == sim.STOCK_TARGET + 2

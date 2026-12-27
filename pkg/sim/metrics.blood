@@ -56,7 +56,7 @@ pub enum SupplyIssue {
 @derive(Copy, Eq, Show)
 pub struct WareSupplyDiagnosis {
     pub ware: Ware
-    /// This row stands for a multi-ware food slot (`FOOD`: fish/meat/bread), not one specific ware.
+    /// This row stands for the shared food slot (fish, tofu blocks or bread).
     pub is_food_group: bool
     pub here: u32
     pub incoming: u32

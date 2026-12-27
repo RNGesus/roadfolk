@@ -146,21 +146,36 @@ test "demolition: interrupted recruits detour or return their tool, even when al
     }
 }
 
-test "demolition: a hunter releases the prey and target, and the next worker keeps its job" {
+test "demolition: a converted farm returns both the grain inside and the load still coming" {
+    provide { std.sys.Host } {
+        let w = World.from_bytes(std.sys.Fs.read("$FIXTURES/food-chain-c047070.rfworld")?)?
+        assert w.buildings[1].kind == .SoybeanFarm
+        assert w.buildings[1].stock.at(.Grain) == 3 && w.buildings[1].incoming.at(.Grain) == 1
+        let before = all_wares(w)
+        w.apply(.Demolish(w.buildings[1].node))?
+        assert all_wares(w) == before
+        check_replay(w)?
+        for _ in 0..1500 { w.tick() }
+        assert w.stored().at(.Grain) == 19 && w.produced.at(.Grain) == 0
+        check_replay(w)?
+    }
+}
+
+test "demolition: a gatherer releases the patch, and the next worker keeps its job" {
     let w = World.new(7)
-    let target = stone_ring(w)?
-    nearby_worker(mut w, .Hunter, target)?
+    let .Some(first) = sim.scenario.auto_place(mut w, .WildSoybeanGatherer) else { fail NotFound {} }
+    w.buildings[first].state = .Active
+    staff(mut w, first.to_u64())
+    w.workers[0].timer = 0
     let .Some(second) = sim.scenario.auto_place(mut w, .Woodcutter) else { fail NotFound {} }
     w.buildings[second].state = .Active
     staff(mut w, second.to_u64())
-    w.animals.ids.truncate(1)
-    w.animals.vals.truncate(1)
-    w.animals.vals[0].walker = Walker.new(target)
     w.tick()
-    assert w.reserved[target] && w.animals.vals[0].hunted
+    let .Some(target) = w.workers[0].target else { fail NotFound {} }
+    assert w.reserved[target] && w.wild_soybeans(target)
     let at = w.buildings[1].node
     w.apply(.Demolish(at))?
-    assert !w.reserved[target] && !w.animals.vals[0].hunted
+    assert !w.reserved[target] && w.wild_soybeans(target)
     assert w.workers.len() == 1 && w.workers[0].building == 1 && w.buildings[1].worker == .Some(0)
     assert w.workers[0].kind == .Woodcutter && w.buildings[1].kind == .Woodcutter
     check_replay(w)?

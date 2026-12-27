@@ -157,22 +157,23 @@ test "ruins: older saves keep a forester's planting site and a farmer's sowing s
     }
 }
 
-test "ruins: a hunt on the headquarters arch, a ruin arch or a future ruin keeps the site" {
+test "ruins: a non-planting reservation keeps the headquarters arch, ruin arch or future ruin" {
     let fresh = World.new(7)
     let arch = for r in fresh.ruins.all() { if r.arch is .Some(n) { break n } } else { std.u32.MAX }
     let ring = stone_ring(fresh)?
     for target in [fresh.ruins.hq_arch() ?? std.u32.MAX, arch, ring] {
         let w = fresh.clone()
-        nearby_worker(mut w, .Hunter, target)?
+        nearby_worker(mut w, .WildSoybeanGatherer, target)?
         if target == ring { w.ruins = Ruins.none() }
-        // Only one animal, so the real hunt always reserves the chosen tile.
-        w.animals.ids.truncate(1)
-        w.animals.vals.truncate(1)
-        w.animals.vals[0].walker = Walker.new(target)
-        for _ in 0..2 * STEP_TICKS { w.tick() }
-        assert w.reserved[target] && w.workers[0].target == .Some(target) && w.workers[0].prey == .Some(w.animals.ids[0])
+        // A trip that started before the landmark was present leaves nothing behind.
+        w.reserved[target] = true
+        w.workers[0].target = .Some(target)
+        w.workers[0].state = .Working
+        w.workers[0].walker = Walker.new(target)
         let loaded = World.from_bytes(w.to_bytes())?
         assert same_ruins(fresh.ruins, loaded.ruins)
+        loaded.tick()
+        assert !loaded.reserved[target] && loaded.workers[0].carrying.is_none()
     }
 }
 

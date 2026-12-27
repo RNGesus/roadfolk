@@ -14,8 +14,8 @@ pub enum Ware {
     Water
     Bread
     Fish
-    Meat
-    Pig
+    TofuBlock
+    Soybeans
     Beer
     Coal
     IronOre
@@ -29,7 +29,8 @@ pub enum Ware {
 
 pub const WARE_COUNT: u64 = 20
 
-/// Saves store wares by position: only append.
+/// Saves store wares by position: only append. The former meat and pig slots
+/// now hold tofu blocks and soybeans, including stock targets and shipments.
 pub const WARES: [Ware; 20] = [
     .Log,
     .Plank,
@@ -40,8 +41,8 @@ pub const WARES: [Ware; 20] = [
     .Water,
     .Bread,
     .Fish,
-    .Meat,
-    .Pig,
+    .TofuBlock,
+    .Soybeans,
     .Beer,
     .Coal,
     .IronOre,
@@ -70,8 +71,8 @@ pub fn Ware.name(w: Ware) -> str {
         .Water => "Water"
         .Bread => "Bread"
         .Fish => "Fish"
-        .Meat => "Meat"
-        .Pig => "Pigs"
+        .TofuBlock => "Tofu blocks"
+        .Soybeans => "Soybeans"
         .Beer => "Beer"
         .Coal => "Coal"
         .IronOre => "Iron ore"
@@ -96,8 +97,8 @@ pub fn Ware.unit(w: Ware) -> str {
         .Water => "water"
         .Bread => "bread"
         .Fish => "fish"
-        .Meat => "meat"
-        .Pig => "pig"
+        .TofuBlock => "tofu block"
+        .Soybeans => "basket of soybeans"
         .Beer => "beer"
         .Coal => "coal"
         .IronOre => "iron ore"
@@ -131,7 +132,7 @@ pub fn Wares.has(w: Wares, ware: Ware) -> bool {
 pub const NO_WARES: Wares = Wares { at: [.Log, .Log, .Log], n: 0 }
 
 /// What miners eat: any one of these per load of ore.
-pub const FOOD: Wares = Wares { at: [.Fish, .Meat, .Bread], n: 3 }
+pub const FOOD: Wares = Wares { at: [.Fish, .TofuBlock, .Bread], n: 3 }
 
 pub fn one_ware(w: Ware) -> Wares { Wares { at: [w, .Log, .Log], n: 1 } }
 
@@ -209,7 +210,7 @@ pub enum FieldTask {
     PlantTree
     Quarry
     Fish
-    Hunt
+    GatherSoybeans
     /// Harvest ripe grain, or sow a new field if none is ripe.
     Farm
 }
@@ -282,13 +283,13 @@ pub enum BuildingKind {
     Quarry
     Sawmill
     Fisher
-    Hunter
+    WildSoybeanGatherer
     Well
     Farm
     Mill
     Bakery
-    PigFarm
-    Slaughterhouse
+    SoybeanFarm
+    TofuPress
     Brewery
     DonkeyBreeder
     CoalMine
@@ -306,7 +307,8 @@ pub enum BuildingKind {
 
 pub const KIND_COUNT: u64 = 26
 
-/// Saves store kinds by position: only append.
+/// Saves store kinds by position: only append. The gatherer, soybean farm and
+/// press retain the hunter, pig farm and slaughterhouse slots and footprints.
 pub const KINDS: [BuildingKind; 26] = [
     .Headquarters,
     .Storehouse,
@@ -315,13 +317,13 @@ pub const KINDS: [BuildingKind; 26] = [
     .Quarry,
     .Sawmill,
     .Fisher,
-    .Hunter,
+    .WildSoybeanGatherer,
     .Well,
     .Farm,
     .Mill,
     .Bakery,
-    .PigFarm,
-    .Slaughterhouse,
+    .SoybeanFarm,
+    .TofuPress,
     .Brewery,
     .DonkeyBreeder,
     .CoalMine,
@@ -354,8 +356,8 @@ priv const SPECS: [Spec; 26] = [
     Spec { size: .Medium, category: .Materials, planks: 2, stones: 2, tool: true, job: .Produce { inputs: one_input(.Log, 4), outputs: one_ware(.Plank), ticks: 80 } },
     // Fisher
     Spec { size: .Small, category: .Food, planks: 2, stones: 0, tool: true, job: .Field { task: .Fish, radius: 7, work: 90, rest: 40 } },
-    // Hunter
-    Spec { size: .Small, category: .Food, planks: 2, stones: 0, tool: true, job: .Field { task: .Hunt, radius: 10, work: 40, rest: 60 } },
+    // WildSoybeanGatherer
+    Spec { size: .Small, category: .Food, planks: 2, stones: 0, tool: true, job: .Field { task: .GatherSoybeans, radius: 7, work: 100, rest: 120 } },
     // Well
     Spec { size: .Small, category: .Food, planks: 2, stones: 0, tool: false, job: .Produce { inputs: NO_INPUTS, outputs: one_ware(.Water), ticks: 70 } },
     // Farm
@@ -364,10 +366,10 @@ priv const SPECS: [Spec; 26] = [
     Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: false, job: .Produce { inputs: one_input(.Grain, 4), outputs: one_ware(.Flour), ticks: 90 } },
     // Bakery
     Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: true, job: .Produce { inputs: two_inputs(.Flour, .Water, 4), outputs: one_ware(.Bread), ticks: 100 } },
-    // PigFarm
-    Spec { size: .Medium, category: .Food, planks: 3, stones: 2, tool: false, job: .Produce { inputs: two_inputs(.Grain, .Water, 4), outputs: one_ware(.Pig), ticks: 200 } },
-    // Slaughterhouse
-    Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: true, job: .Produce { inputs: one_input(.Pig, 4), outputs: one_ware(.Meat), ticks: 80 } },
+    // SoybeanFarm
+    Spec { size: .Medium, category: .Food, planks: 3, stones: 2, tool: false, job: .Produce { inputs: one_input(.Water, 4), outputs: one_ware(.Soybeans), ticks: 200 } },
+    // TofuPress
+    Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: true, job: .Produce { inputs: two_inputs(.Soybeans, .Water, 4), outputs: one_ware(.TofuBlock), ticks: 80 } },
     // Brewery
     Spec { size: .Medium, category: .Food, planks: 2, stones: 2, tool: false, job: .Produce { inputs: two_inputs(.Grain, .Water, 4), outputs: one_ware(.Beer), ticks: 100 } },
     // DonkeyBreeder
@@ -416,13 +418,13 @@ pub fn BuildingKind.name(k: BuildingKind) -> str {
         .Quarry => "Quarry"
         .Sawmill => "Sawmill"
         .Fisher => "Fisher"
-        .Hunter => "Hunter"
+        .WildSoybeanGatherer => "Wild soybean gatherer"
         .Well => "Well"
         .Farm => "Farm"
         .Mill => "Mill"
         .Bakery => "Bakery"
-        .PigFarm => "Pig farm"
-        .Slaughterhouse => "Slaughterhouse"
+        .SoybeanFarm => "Soybean farm"
+        .TofuPress => "Tofu press"
         .Brewery => "Brewery"
         .DonkeyBreeder => "Donkey breeder"
         .CoalMine => "Coal mine"
@@ -473,7 +475,7 @@ pub fn BuildingKind.outputs(k: BuildingKind) -> Wares {
             .PlantTree => NO_WARES
             .Quarry => one_ware(.Stone)
             .Fish => one_ware(.Fish)
-            .Hunt => one_ware(.Meat)
+            .GatherSoybeans => one_ware(.Soybeans)
             .Farm => one_ware(.Grain)
         }
         .Mine { output, .. } => one_ware(output)

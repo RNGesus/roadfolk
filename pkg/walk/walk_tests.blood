@@ -491,14 +491,12 @@ test "walk animal poses share the passing mesh, retain paint labels and follow t
         }
     }
     assert bank.meshes.len() == 23
-    for donkey in [false, true] {
-        let (pens, flag) = herd_ground(donkey)
-        let src = if donkey { live3d.DONKEYS_PENS } else { live3d.PIGFARM_PENS }
-        assert pens.len() == 2 && (length(flag) * live3d.HERD_UNIT - STEP).abs() < 0.001
-        for i in 0..2 {
-            assert length(pens[i].lo.scale(live3d.HERD_UNIT).sub(src[i].lo)) < 0.001
-            assert pens[i].gate.is_some() == src[i].gate.is_some()
-        }
+    let (pens, flag) = herd_ground()
+    assert pens.len() == 2 && (length(flag) * live3d.HERD_UNIT - STEP).abs() < 0.001
+    for i in 0..2 {
+        let src = live3d.DONKEYS_PENS[i]
+        assert length(pens[i].lo.scale(live3d.HERD_UNIT).sub(src.lo)) < 0.001
+        assert pens[i].gate.is_some() == src.gate.is_some()
     }
 }
 

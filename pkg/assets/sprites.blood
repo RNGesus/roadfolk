@@ -171,13 +171,13 @@ priv fn building_picture(kind: sim.BuildingKind) -> Picture {
         .Quarry => .Quarry
         .Sawmill => .Sawmill
         .Fisher => .Fisher
-        .Hunter => .Hunter
+        .WildSoybeanGatherer => .Forester
         .Well => .Well
         .Farm => .Farm
         .Mill => .Mill
         .Bakery => .Bakery
-        .PigFarm => .PigFarm
-        .Slaughterhouse => .Slaughterhouse
+        .SoybeanFarm => .Farm
+        .TofuPress => .Brewery
         .Brewery => .Brewery
         .DonkeyBreeder => .DonkeyBreeder
         .CoalMine => .CoalMine

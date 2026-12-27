@@ -102,7 +102,7 @@ Parts:
   returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of whole
   blocks under a rim of blocks round a sooty hollow). A small roof takes `Gable::build_finer`:
   the same planes and reach in smaller tiles, so its short slopes show enough courses (0.72 on the
-  smelter and slaughterhouse, about the tile of the headquarters' turrets; 0.6 on the well).
+  smelter and tofu press, about the tile of the headquarters' turrets; 0.6 on the well).
 - Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
@@ -305,14 +305,15 @@ The baked models, each with its painting in `assets/buildings/sprites/illustrate
 forester (half-timbered cottage, porch, saplings in planters), woodcutter (mossy roof, log bay,
 chopping block), sawmill (open shed with the turning blade, lean-to, plank stacks), toolmaker
 (`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone), storehouse,
-quarry (block outcrop with a gantry crane), fisher, hunter (antlers on the gable, a pelt on a
-frame, pine), well (stone ring, windlass, tiled hood), farm, pig farm (sty and pens with live
-pigs), slaughterhouse, brewery (open arch with casks, a cask rack, hops), donkey breeder
+quarry (block outcrop with a gantry crane), fisher, wild soybean gatherer (cabin with baskets),
+well (stone ring, windlass, tiled hood), farm, soybean farm (shed and planted beds),
+tofu press (arched workshop, vats and press), brewery (open arch with casks, a cask rack, hops), donkey breeder
 (paddock with live donkeys), the four mines (`mine.blood`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
 gold coin sign), headquarters and the Works Office (`storehouse.png` stand-in painting). The shared
-windmill model lives in `pkg/live3d/mill.blood`.
+windmill model lives in `pkg/live3d/mill.blood`. The gatherer, soybean farm and tofu press
+use the forester, farm and brewery paintings respectively until their art passes.
 
 New settlements reserve the centre and all six neighbours for headquarters. Its flag
 stands two steps southeast. The castle renders at 1.8× scale, with finer tiles on
@@ -341,7 +342,7 @@ castle on the same diamond as the live model. The illustrated `headquarters.png`
 stays in the comparison lineup as a record of the original concept.
 
 `?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
-with the pig farm or donkey breeder, so a close-up loads fast. The buildings lineup bakes no
+with the donkey breeder, so a close-up loads fast. The buildings lineup bakes no
 nature and the nature lineup only nature (`live3d::NATURE_LINEUP`).
 In a settlement the headquarters bakes first, as the view opens on it, followed by the
 remaining models in `models()` order, a step at a time (`Baker::step`: the depth from the sun,

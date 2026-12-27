@@ -1,11 +1,10 @@
 /// Eye-level models use herd units. The atlas painter shares these same sculpts.
 namespace walk
 
-pub fn herd_ground(donkey: bool) -> (Vec<live3d.Pen>, math.Vec2) {
-    let source = if donkey { live3d.DONKEYS_PENS } else { live3d.PIGFARM_PENS }
+pub fn herd_ground() -> (Vec<live3d.Pen>, math.Vec2) {
     let pens: Vec<live3d.Pen> = []
     let k: f32 = 1.0 / live3d.HERD_UNIT
-    for p in source {
+    for p in live3d.DONKEYS_PENS {
         let gate: Option<math.Vec2> = if p.gate is .Some(g) { .Some(g.scale(k)) } else { .None }
         pens.push(live3d.Pen { lo: p.lo.scale(k), hi: p.hi.scale(k), gate })
     }
@@ -13,13 +12,12 @@ pub fn herd_ground(donkey: bool) -> (Vec<live3d.Pen>, math.Vec2) {
 }
 
 pub fn herd_source(b: sim.Building) -> Option<herds.Source> {
-    if !b.is_active() || !(b.kind is .PigFarm | .DonkeyBreeder) { return .None }
-    let donkey = b.kind == .DonkeyBreeder
-    let (pens, flag) = herd_ground(donkey)
+    if !b.is_active() || b.kind != .DonkeyBreeder { return .None }
+    let (pens, flag) = herd_ground()
     let progress: Option<f32> = if b.work_timer == 0 { .None } else if b.kind.spec().job is .Produce { ticks, .. } {
         .Some(1.0 - b.work_timer.to_f32() / std.num.max(ticks, 1).to_f32())
     } else { .Some(0.5) }
-    .Some(herds.Source { donkey, pens, flag, staffed: b.staffed, progress, waiting: b.output.len() })
+    .Some(herds.Source { donkey: true, pens, flag, staffed: b.staffed, progress, waiting: b.output.len() })
 }
 
 pub fn animal_mesh(kind: pixfolk.AnimalKind, frame: u64) -> live3d.Geo {

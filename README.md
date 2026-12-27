@@ -109,7 +109,7 @@ Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** 
 The map pairs modelled buildings with pixel settlers and animals. The walk brings you
 down to the streets of the same settlement. Look up at the spires of the
 [headquarters](docs/concepts/headquarters/one-castle/README.md), walk through a grove of
-oaks and firs, or visit a working pig farm or donkey breeder. Grain grows through five
+oaks and firs, or visit a soybean farm or donkey breeder. Grain grows through five
 stages, from green shoots in furrowed soil to golden ears. Trees grow, quarrying lowers
 the outcrops and the herds fill their pens.
 
@@ -218,21 +218,33 @@ save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Opt
 - The Linux game uses `ROADFOLK_SAVE_DIR`, then `$XDG_DATA_HOME/roadfolk`, then
   `~/.local/share/roadfolk`. The [world format](pkg/sim/save.blood) is versioned and
   checksummed. [Save tests](pkg/sim/save_tests.blood) check that play resumes identically.
+- Older saves keep their building sites, shipments and stock targets. Pigs become soybeans and
+  meat becomes tofu blocks. Pig farms become soybean farms and return leftover grain to the road.
+  Slaughterhouses become tofu presses. Hunters become gatherers, release any deer they were
+  chasing and keep any food already on the way home.
 
 ## Economy
 Every building kind is one row in the table in `pkg/sim/economy.blood` (size, category, cost, and a job:
 warehouse, works office, field worker, workshop, mine or restoration).
-- **Sizes.** Small and medium buildings take one node (medium needs its neighbours free of trees and rocks;
-  pig farm and donkey breeder are medium), large ones (farm) also cover the W, E, NW and NE nodes, mines
-  need mountain. While placing, legal sites show the selected building's size.
-- **Chains.** Wood → sawmill; quarry; fisher, hunter (chases deer), farm (sows and reaps fields) → mill →
-  bakery (+ water from a well); pig farm → slaughterhouse; brewery; iron ore + coal → iron smelter → iron
-  → toolmaker (with planks) and armory (with coal, for swords and shields); gold + coal → mint;
-  granite mine → stone.
+- **Sizes.** Small and medium buildings take one node. Medium plots need their neighbours free
+  of trees and rocks. The large grain farm also covers the W, E, NW and NE nodes. Mines need
+  mountain terrain. While placing, legal sites show the selected building's size.
+- **Chains.** Sawmills cut logs into planks. Quarries and granite mines supply stone.
+  Fishers work along the shore. Mills grind grain into flour, which bakers mix with water
+  from a well. Brewers use grain and water. Smelters turn iron ore and coal into iron.
+  Toolmakers need iron and planks. The armory uses iron and coal for swords and shields.
+  The mint turns gold and coal into coins.
+- **Soybeans and tofu.** A medium **Soybean farm** uses one water to grow a basket of beans
+  in its own beds. A small **Wild soybean gatherer** (marked **Soy gatherer** in the build menu)
+  can collect the same beans without water. Look for open grass beside mature trees within
+  seven steps. Green dots mark patches on the map while placing a gatherer. Gathering
+  leaves the trees and ground intact.
+  Connect either source and a well to a medium **Tofu press**. It ferments one basket of
+  soybeans with one water and presses one tofu block. Miners eat the finished blocks.
 - **Build menu tooltips** show the build cost, what one cycle uses and makes, and the time per ware relative
   to a sawmill plank (1x), rounded to 0.5x / 1x / 1.5x / 2x / 3x / 4x… (`BuildingKind::cycle_ticks`; field
   workers include their walk and rest).
-- **Farms.** The farmer harvests a ripe field if there is one, otherwise sows a free grass spot within 4 steps
+- **Grain farms.** The farmer harvests a ripe field if there is one, otherwise sows a free grass spot within 4 steps
   (not next to a building or flag); fields ripen in 50 s and each grain takes two trips. Output grows with
   free spots up to about 5 (≈4 grain/min) and is limited by the farmer's walking after that.
 - **Workers and tools.** A finished trade building's worker walks in from the nearest connected warehouse
@@ -241,7 +253,7 @@ warehouse, works office, field worker, workshop, mine or restoration).
   waits, so the smelter → toolmaker chain matters once the 16 starting tools run out. Carriers never bring
   tools to workers. Storehouses, the Works Office and restoration yards need no one to walk in: they are staffed
   the moment they are finished ([clip: a quarry worker leaves the headquarters](docs/concepts/workers/walk-in.mp4)).
-- **Mines** eat one food (fish, meat or bread) per cycle and dig the deposit within two nodes until it runs out.
+- **Mines** eat one food (fish, a tofu block or bread) per cycle and dig the deposit within two nodes until it runs out.
 - **Warehouses.** The headquarters and storehouses hand out wares nearest-first and take in whatever no one
   needs. Producers pause once the warehouses together hold their product's stock target, 16 unless you change it.
   Set it per ware in the stock panel, from 0 (stop making it) to 99, with **-** and **+** (Shift for steps of 10);

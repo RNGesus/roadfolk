@@ -57,6 +57,7 @@ pub fn help_text(g: Game) -> str {
                 .Mine => if g.on_foot { "on a mountain" } else { "on a mountain; the dots show what lies underneath" }
                 .Large | .Castle => "where there is room for a large building"
                 .Medium => "where there is room for a medium building"
+                .Small if kind == .WildSoybeanGatherer => if g.on_foot { "near open grass beside mature trees" } else { "near green dots marking wild soybeans" }
                 .Small => "on a free spot"
             }
             "${kind.name()}: place it $where_to (costs ${bill_text(kind.cost())}). Esc: cancel"
@@ -107,6 +108,11 @@ priv fn removal_text(g: Game, n: u32) -> Vec<str> {
     lines
 }
 
+/// The tile has room for 15 letters. The tooltip and inspector use the full name.
+pub fn palette_name(kind: sim.BuildingKind) -> str {
+    if kind == .WildSoybeanGatherer { "Soy gatherer" } else { kind.name() }
+}
+
 /// What a building of this kind is for, for the palette: size and bill, then what it makes, needs and does.
 pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
     if kind == .DigSite {
@@ -134,7 +140,7 @@ pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
     let slots = kind.inputs()
     for slot in slots.items() {
         if !uses.is_empty() { uses.push(" + ") }
-        uses.push(if slot.wares == sim.FOOD { "1 food (fish, meat or bread)" } else { "1 ${units(slot.wares, " or ")}" })
+        uses.push(if slot.wares == sim.FOOD { "1 food (fish, tofu or bread)" } else { "1 ${units(slot.wares, " or ")}" })
     }
     if !uses.is_empty() { out.push("Uses $uses per $per") }
     if time_factor(kind) is .Some(f) { out.push("Time per $per: $f  (sawmill plank = 1x)") }
@@ -144,7 +150,7 @@ pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
             .PlantTree => "Plants saplings within $radius steps"
             .Quarry => "Cuts stone from rocks within $radius steps"
             .Fish => "Fishes from shores within $radius steps"
-            .Hunt => "Hunts game within $radius steps"
+            .GatherSoybeans => "Gathers on open grass beside mature trees within $radius steps"
             .Farm => "Sows and reaps fields within $radius steps; 5+ free spots keep it busy"
         })
         .Mine { deposit, .. } => out.push("Digs ${deposit_name(deposit)} within ${sim.MINE_RADIUS} steps")
@@ -153,6 +159,8 @@ pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
         .Dig | .Produce { .. } => {}
     }
     if kind == .DonkeyBreeder { out.push("Donkeys help carriers on busy roads") }
+    if kind == .SoybeanFarm { out.push("Grows soybeans in irrigated beds on site") }
+    if kind == .TofuPress { out.push("Ferments soybeans and presses the curds into blocks") }
     if kind.needs_tool() { out.push("The worker brings a tool from a storehouse") }
     out
 }
@@ -207,6 +215,7 @@ pub fn describe(g: Game, n: u32) -> Vec<str> {
         return [if lies.kind == .None { "Mountain: nothing left to mine" } else { "Mountain: ${deposit_name(lies.kind)} (${lies.amount} loads)" }]
     }
     if m.terrain[n] == .Water && lies.kind == .Fish { return ["Water: fish (${lies.amount})"] }
+    if g.world.wild_soybeans(n) { return ["Wild soybeans", "A wild soybean gatherer can forage here"] }
     []
 }
 
@@ -332,7 +341,9 @@ priv fn activity(g: Game, id: u32) -> str {
     if b.kind.job() is .Field { task, .. } {
         let .Some(worker) = b.worker else { return "Resting" }
         return match w.workers[worker].state {
-            .Inside => if paused { "Paused: enough in store" } else { "Resting" }
+            .Inside => if paused { "Paused: enough in store" }
+                else if task == .GatherSoybeans && b.exhausted { "No free soybean patch in reach" }
+                else { "Resting" }
             .GoingOut => "Heading out"
             .Returning => "Coming home"
             .Working => match task {
@@ -340,12 +351,18 @@ priv fn activity(g: Game, id: u32) -> str {
                 .PlantTree => "Planting a sapling"
                 .Quarry => "Cutting stone"
                 .Fish => "Fishing"
-                .Hunt => "Hunting"
+                .GatherSoybeans => "Gathering wild soybeans"
                 .Farm => "Working the fields"
             }
         }
     }
-    if b.work_timer > 0 { return "Working..." }
+    if b.work_timer > 0 {
+        return match b.kind {
+            .SoybeanFarm => "Growing soybeans"
+            .TofuPress => "Fermenting and pressing tofu"
+            _ => "Working..."
+        }
+    }
     if b.exhausted { return "Nothing left to dig here!" }
     if paused { return "Paused: enough in store" }
     if !b.inputs_ready() { return "Waiting for supplies" }

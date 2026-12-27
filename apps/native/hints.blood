@@ -5,6 +5,7 @@ priv const SPOT: scene.Rgba = scene.Rgba { r: 255, g: 230, b: 76, a: 178 }
 priv const PLAN: scene.Rgba = scene.Rgba { r: 255, g: 255, b: 153, a: 217 }
 priv const NO_WAY: scene.Rgba = scene.Rgba { r: 255, g: 76, b: 76, a: 178 }
 priv const ROOM: scene.Rgba = scene.Rgba { r: 255, g: 255, b: 255, a: 166 }
+priv const SOY_PATCH: scene.Rgba = scene.Rgba { r: 192, g: 255, b: 84 }
 
 /// Shapes wait until there are this many vertices, well within what one draw call can index.
 priv const PLENTY: u64 = 4000
@@ -101,6 +102,12 @@ priv fn Frame.add_building_spots(mut f: Frame, g: Game, kind: sim.BuildingKind) 
         if !f.view.sees(p.x, p.y, 10.0) { continue }
         let at = f.view.to_screen(p)
         let lies = m.resource[n]
+        if kind == .WildSoybeanGatherer && g.world.wild_soybeans(n) {
+            // Just below the white house marking a legal site on the same tile.
+            let dot = math.Vec2.new(at.x, at.y + 3.2 * z)
+            f.shapes.push_ellipse(dot, 3.1 * z, 2.5 * z, scene.Rgba { r: 37, g: 64, b: 16 })
+            f.shapes.push_ellipse(dot, 2.1 * z, 1.5 * z, SOY_PATCH)
+        }
         if wanted.is_some() && lies.kind != .None && m.at(n) == .None {
             let r = (1.0 + lies.amount.to_f32() * 0.22) * z
             f.shapes.push_ellipse(at, r, r, deposit_color(lies.kind, if wanted == .Some(lies.kind) { 242 } else { 89 }))

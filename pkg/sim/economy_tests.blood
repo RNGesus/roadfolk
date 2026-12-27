@@ -5,6 +5,9 @@ test "economy: enum tables list every variant in order" {
     for i in 0..KIND_COUNT { assert KINDS[i].index() == i }
     assert Ware.Donkey.idx() + 1 == WARE_COUNT
     assert BuildingKind.DigSite.index() + 1 == KIND_COUNT
+    // The positions of the two food-chain wares and their buildings in format 1.
+    assert WARES[9] == .TofuBlock && WARES[10] == .Soybeans
+    assert KINDS[7] == .WildSoybeanGatherer && KINDS[12] == .SoybeanFarm && KINDS[13] == .TofuPress
 }
 
 test "economy: specs, costs and slots" {
@@ -21,4 +24,157 @@ test "economy: specs, costs and slots" {
     for k in KINDS {
         assert k.is_warehouse() == (k.job() is .Warehouse)
     }
+}
+
+test "tofu: irrigated farm, wild beans and the press have separate jobs" {
+    let farm = BuildingKind.SoybeanFarm
+    let gatherer = BuildingKind.WildSoybeanGatherer
+    let press = BuildingKind.TofuPress
+    assert farm.size() == .Medium && farm.inputs() == one_input(.Water, 4)
+    assert gatherer.size() == .Small && gatherer.inputs() == NO_INPUTS
+    assert gatherer.job() is .Field { task: .GatherSoybeans, .. }
+    assert farm.outputs() == one_ware(.Soybeans) && gatherer.outputs() == farm.outputs()
+    assert press.size() == .Medium && press.inputs() == two_inputs(.Soybeans, .Water, 4)
+    assert press.outputs() == one_ware(.TofuBlock)
+    assert FOOD.items() == [Ware.Fish, .TofuBlock, .Bread] && !FOOD.has(.Soybeans)
+    assert World.new(7).stored().at(.TofuBlock) == 2
+}
+
+test "tofu: the press waits for both inputs and spends exactly one of each" {
+    let w = World.new(7)
+    let .Some(id) = sim.scenario.auto_place(mut w, .TofuPress) else { fail NotFound {} }
+    let b = id.to_u64()
+    w.buildings[b].state = .Active
+    staff(mut w, b)
+    for input in [Ware.Soybeans, .Water] {
+        w.buildings[b].stock = Stock.of([(input, 2)])
+        update_building(mut w, b)
+        assert w.buildings[b].work_timer == 0 && w.buildings[b].stock.at(input) == 2
+    }
+    w.buildings[b].stock.gain(.Soybeans)
+    update_building(mut w, b)
+    assert w.buildings[b].stock == Stock.of([(.Water, 1)])
+    let ticks = BuildingKind.TofuPress.cycle_ticks() ?? 0
+    assert ticks > 0 && w.buildings[b].work_timer == ticks
+    for _ in 0..ticks { update_building(mut w, b) }
+    assert w.produced.at(.TofuBlock) == 1 && w.buildings[b].output == [.TofuBlock]
+}
+
+test "tofu: either bean source can feed a mine through real roads and a press" {
+    for source in [BuildingKind.WildSoybeanGatherer, .SoybeanFarm] {
+        let w = World.new(7)
+        for food in FOOD.items() { w.buildings[w.hq].stock.put(food, 0) }
+        for kind in [BuildingKind.Well, source, .TofuPress, .CoalMine] {
+            assert sim.scenario.auto_place(mut w, kind).is_some()
+        }
+        for _ in 0..6000 {
+            w.tick()
+            if w.produced.at(.Coal) > 0 { break }
+        }
+        assert w.produced.at(.Soybeans) > 0 && w.produced.at(.TofuBlock) > 0
+        assert w.produced.at(.Coal) > 0 && w.buildings[4].demand(.Soybeans) == 0
+        assert w.produced.at(.Grain) == 0 && w.produced.at(.Fish) == 0 && w.produced.at(.Bread) == 0
+        check_replay(w)?
+    }
+}
+
+test "tofu: a gathering trip reserves a patch, returns beans and leaves the forest and deer intact" {
+    let w = World.new(7)
+    let .Some(id) = sim.scenario.auto_place(mut w, .WildSoybeanGatherer) else { fail NotFound {} }
+    w.buildings[id].state = .Active
+    staff(mut w, id.to_u64())
+    w.workers[0].timer = 0
+    w.stock_target.put(.Soybeans, 0)
+    w.tick()
+    assert w.workers[0].state == .Inside
+    w.stock_target.put(.Soybeans, STOCK_TARGET)
+    let deer = w.animals.ids.clone()
+    w.tick()
+    let .Some(t) = w.workers[0].target else { fail NotFound {} }
+    assert w.wild_soybeans(t) && w.reserved[t] && w.workers[0].state == .GoingOut
+    let home = w.buildings[id].node
+    assert w.map.dist(home, t) <= 7
+    if find_target(mut w, .GatherSoybeans, home, 7) is .Some(other) { assert other.target != t }
+    check_replay(w)?
+    for _ in 0..250 {
+        w.tick()
+        if w.produced.at(.Soybeans) > 0 { break }
+    }
+    assert !w.reserved[t] && w.wild_soybeans(t) && w.animals.ids == deer
+    assert w.buildings[id].output == [.Soybeans] && w.produced.at(.TofuBlock) == 0
+}
+
+test "tofu: a gatherer retries after finding no patch and resumes once trees mature" {
+    let w = World.new(7)
+    let .Some(id) = sim.scenario.auto_place(mut w, .WildSoybeanGatherer) else { fail NotFound {} }
+    let b = id.to_u64()
+    w.buildings[b].state = .Active
+    staff(mut w, b)
+    w.workers[0].timer = 0
+    let .Field { radius, .. } = w.buildings[b].kind.job() else { fail NotFound {} }
+    for n in w.nodes_within(w.buildings[b].node, radius + 1) {
+        if w.map.at(n) is .Tree(_) { w.map.object.set(n, .Tree(TREE_MATURE - 2)) }
+    }
+    w.tick()
+    assert w.buildings[b].exhausted && w.workers[0].target.is_none()
+    let retry = w.workers[0].timer
+    let again = World.from_bytes(w.to_bytes())?
+    assert again.buildings[b].exhausted && retry > 0
+    for _ in 0..=retry { again.tick() }
+    assert !again.buildings[b].exhausted && again.workers[0].state == .GoingOut
+}
+
+test "tofu: only clear grass beside a mature tree yields beans when the worker finishes" {
+    let w = World.new(7)
+    let t = for n in 0..w.map.len() { if w.wild_soybeans(n) { break n } } else { fail NotFound {} }
+    let near = w.map.neighbors(t)
+    for n in near.items() {
+        if w.map.at(n) is .Tree(_) { w.map.object.set(n, .Tree(TREE_MATURE - 1)) }
+    }
+    assert !w.wild_soybeans(t) && finish_task(mut w, .GatherSoybeans, t).is_none()
+    w.tick()
+    assert w.wild_soybeans(t)
+    w.map.road[t] = .Some(0)
+    assert !w.wild_soybeans(t)
+    w.map.road[t] = .None
+    w.map.object.set(t, .Field(GRAIN_RIPE))
+    assert !w.wild_soybeans(t)
+    w.map.object.set(t, .None)
+    for terrain in [Terrain.Mountain, .Water] {
+        w.map.terrain[t] = terrain
+        assert !w.wild_soybeans(t)
+    }
+}
+
+test "tofu: the demo finds medium plots without cutting off the grain fields" {
+    for (size, seed) in [(64u32, 26u64), (128, 2), (128, 20), (128, 54)] {
+        let w = World.with_size(seed, size)
+        let built = sim.scenario.build_demo_economy(mut w)
+        assert built.len() == sim.scenario.DEMO.len()
+        for b in built { assert w.connected_to_hq(w.buildings[b].flag) }
+        for _ in 0..24000 {
+            w.tick()
+            if w.produced.at(.TofuBlock) > 0 && w.produced.at(.Tools) > 0 && w.produced.at(.Bread) > 0 { break }
+        }
+        assert w.produced.at(.TofuBlock) > 0 && w.produced.at(.Tools) > 0 && w.produced.at(.Bread) > 0
+    }
+}
+
+test "tofu: each demo shortcut fits one road segment and saves at least two steps" {
+    let w = World.new(7)
+    let demo = w.clone()
+    let _ = sim.scenario.build_demo_economy(mut demo)
+    // On this map each site fits within the usual search radius. Rebuild the
+    // initial tree of roads, then measure each shortcut against its predecessors.
+    for kind in sim.scenario.DEMO { assert sim.scenario.auto_place(mut w, kind).is_some() }
+    assert w.roads.len() < demo.roads.len()
+    for i in w.roads.len()..demo.roads.len() {
+        let road = demo.roads[i]
+        let a = road.ends[0]
+        let b = road.ends[1]
+        assert road.steps() <= sim.scenario.DEMO_SEGMENT
+        assert w.road_steps(a)[b] >= road.steps() + 2
+        w.apply(.BuildRoad { from: w.flags[a].node, to: w.flags[b].node })?
+    }
+    assert w.to_bytes() == demo.to_bytes()
 }

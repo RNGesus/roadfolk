@@ -46,16 +46,13 @@ pub fn WalkScene.animal_portrait(mut s: WalkScene, kind: pixfolk.AnimalKind, pos
 }
 
 priv fn pen_portrait(mut f: WalkFrame, kind: sim.BuildingKind) {
-    let pig = kind == .PigFarm
-    if !pig && kind != .DonkeyBreeder { return }
-    let animals: Vec<(u64, f32, f32, f32, bool)> = if pig {
-        [(0, 0.35, 0.55, 2.2, false), (0, 0.72, 0.3, 0.3, true), (1, 0.45, 0.45, -1.2, false), (1, 0.75, 0.7, 2.9, true)]
-    } else { [(0, 0.5, 0.45, 1.4, false), (1, 0.5, 0.55, -0.4, true)] }
+    if kind != .DonkeyBreeder { return }
+    let animals: [(u64, f32, f32, f32, bool); 2] = [(0, 0.5, 0.45, 1.4, false), (1, 0.5, 0.55, -0.4, true)]
     for (i, u, v, yaw, young) in animals {
-        let p = if pig { live3d.PIGFARM_PENS[i] } else { live3d.DONKEYS_PENS[i] }
+        let p = live3d.DONKEYS_PENS[i]
         let d = p.hi.sub(p.lo)
         let at = p.lo.add(math.Vec2.new(u * d.x, v * d.y)).extend(0.05)
-        let animal: pixfolk.AnimalKind = if pig { if young { .Piglet } else { .Pig } } else if young { .Foal } else { .Donkey }
+        let animal: pixfolk.AnimalKind = if young { .Foal } else { .Donkey }
         still_animal(mut f, animal, STAND, at, yaw, live3d.HERD_UNIT)
     }
 }

@@ -1,9 +1,8 @@
-/// Plain-text economy report: what a world made in some minutes, line by line. The lines read
-/// exactly as the Rust version's; `apps/headless` runs the world, keeps the time and prints them.
+/// Plain-text economy report. `apps/headless` runs the world, keeps the time and prints it.
 namespace sim.report
 
 /// The wares shown in the per-minute table.
-pub const SHOWN: [sim.Ware; 11] = [.Log, .Plank, .Stone, .Fish, .Meat, .Grain, .Bread, .Coal, .IronOre, .Iron, .Tools]
+pub const SHOWN: [sim.Ware; 12] = [.Log, .Plank, .Stone, .Fish, .Soybeans, .TofuBlock, .Grain, .Bread, .Coal, .IronOre, .Iron, .Tools]
 
 pub const TICKS_PER_MINUTE: u32 = 60 * sim.TICKS_PER_SECOND
 
@@ -37,7 +36,7 @@ pub fn minute_line(w: sim.World, minute: u32) -> str {
     let line = ""
     std.text.push_u64_pad_start(mut line, minute.to_u64(), 4, std.text.Char(' '))
     line.push("m")
-    for x in SHOWN { push_count(mut line, w.produced.at(x).to_u64(), 8) }
+    for x in SHOWN { push_count(mut line, w.produced.at(x).to_u64(), std.num.max(8, x.name().len())) }
     push_count(mut line, w.carriers.len(), 8)
     push_count(mut line, w.goods.len(), 6)
     line.push("\n")
