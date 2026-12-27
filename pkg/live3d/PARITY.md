@@ -47,6 +47,8 @@ The committed tests check both bounds corners within 0.00002, counts, finite att
 
 Counts below are for base meshes after site dressing. The castle uses the enlarged site. The mill tower and both hub-local meshes are drawn live. DigSite uses a separate shadow bake and twelve poses. All 26 simulation kinds are covered.
 
+The [Bloodshot armour](armour.blood) changes the Armory from the original Rust reference of 82,498 vertices and 120,096 indices to the counts below. The site bounds, lamp and smoke emitter are unchanged.
+
 | Model | Vertices | Indices | Extra poses |
 | --- | ---: | ---: | ---: |
 | Bakery | 75,639 | 110,349 | 5 |
@@ -69,7 +71,7 @@ Counts below are for base meshes after site dressing. The castle uses the enlarg
 | GoldMine | 36,642 | 48,240 | 0 |
 | GraniteMine | 34,360 | 45,930 | 0 |
 | IronSmelter | 127,873 | 185,925 | 4 |
-| Armory | 82,498 | 120,096 | 0 |
+| Armory | 81,768 | 123,840 | 0 |
 | Mint | 80,787 | 117,003 | 6 |
 | Headquarters (Castle) | 455,795 | 672,519 | 0 |
 | WorksOffice | 59,748 | 86,970 | 0 |

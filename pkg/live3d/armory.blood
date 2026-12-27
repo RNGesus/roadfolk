@@ -76,7 +76,8 @@ pub fn armory() -> Model {
         armory_shield(mut g, face.add(n.scale(0.05)), n, 0.6)
     }
     // A suit of armour on its stand, a rack of spears, a crate of coal.
-    armour_stand(mut g, mut rng, math.Vec3.new(ARMORY_X1 + 2.0, ARMORY_Y0 + 1.0, 0.0))
+    // Keep the pauldron clear of the hanging shield and the oak foot ahead of the steps.
+    armour_stand(mut g, mut rng, math.Vec3.new(ARMORY_X1 + 2.65, ARMORY_Y0 + 2.5, 0.0))
     spear_rack(mut g, mut rng, math.Vec3.new(ARMORY_X1 - 2.2, ARMORY_Y1 + 1.6, 0.0))
     crate_box(mut g, mut rng, math.Vec3.new(ARMORY_X1 + 2.5, ARMORY_Y1 + 1.4, 0.0), math.Vec3.X, 1.8)
     for k in 0..4 {
@@ -134,70 +135,11 @@ priv fn armory_shield(mut g: Geo, at: math.Vec3, facing: math.Vec3, s: f32) {
 
 /// A full suit of plate on a wooden cross-stand at `at`, facing +x: sabatons, greaves with
 /// knee cops, a banded skirt of tassets, a ridged breastplate, layered pauldrons, arms with
-/// elbow cops and gauntlets, and a visored great helm with a crest.
+/// elbow cops and gauntlets, and a visored armet with a crest.
 priv fn armour_stand(mut g: Geo, mut rng: Rng, at: math.Vec3) {
     block(mut g, Mat.Oak, jitter(mut rng, 0.05), at.add(math.Vec3.new(-1.0, -0.22, 0.0)), at.add(math.Vec3.new(1.0, 0.22, 0.3)), 0.06)
     block(mut g, Mat.Oak, jitter(mut rng, 0.05), at.add(math.Vec3.new(-0.22, -1.0, 0.0)), at.add(math.Vec3.new(0.22, 1.0, 0.3)), 0.06)
-    let up = math.Vec3.Z
-    for s in [-1.0f32, 1.0] {
-        let hip = at.add(math.Vec3.new(0.0, s * 0.34, 0.0))
-        // Sabaton, greave and knee cop, then the thigh up into the skirt.
-        block(mut g, Mat.Iron, 1.0, hip.add(math.Vec3.new(-0.25, -0.2, 0.3)), hip.add(math.Vec3.new(0.55, 0.2, 0.62)), 0.08)
-        lathe(mut g, Mat.Steel, 0.95, hip.add(up.scale(0.6)), up, [(0.24, 0.0), (0.3, 0.45), (0.26, 0.85)], 10)
-        lathe(mut g, Mat.Steel, 1.0, hip.add(math.Vec3.new(0.08, 0.0, 1.45)), up, [(0.0, 0.0), (0.3, 0.02), (0.33, 0.18), (0.0, 0.36)], 10)
-        lathe(mut g, Mat.Steel, 0.92, hip.add(up.scale(1.75)), up, [(0.28, 0.0), (0.34, 0.6)], 10)
-    }
-    // The skirt: three overlapping bands, each a little wider below.
-    for k in 0..3 {
-        let z: f32 = 2.25 + k.to_f32() * 0.24
-        lathe(
-            mut g,
-            Mat.Steel,
-            0.9 + 0.05 * k.to_f32(),
-            at.add(up.scale(z)),
-            up,
-            [(0.0, 0.0), (0.78 - 0.06 * k.to_f32(), 0.0), (0.66 - 0.06 * k.to_f32(), 0.3), (0.0, 0.3)],
-            14,
-        )
-    }
-    // The breastplate, swelling at the chest, a raised ridge down its middle and a gorget above.
-    lathe(mut g, Mat.Steel, 1.0, at.add(up.scale(2.95)), up, [(0.0, 0.0), (0.6, 0.0), (0.76, 0.6), (0.8, 1.05), (0.6, 1.35), (0.0, 1.4)], 16)
-    rod(mut g, Mat.Steel, Mat.Steel, 1.08, at.add(math.Vec3.new(0.6, 0.0, 3.05)), at.add(math.Vec3.new(0.8, 0.0, 3.95)), 0.08, 5)
-    lathe(mut g, Mat.Iron, 1.0, at.add(up.scale(4.25)), up, [(0.46, 0.0), (0.44, 0.3), (0.0, 0.32)], 12)
-    for s in [-1.0f32, 1.0] {
-        let side = math.Vec3.Y.scale(s)
-        // Pauldrons: two lames, each a shallow dome capping the shoulder.
-        let sh = at.add(side.scale(0.82)).add(up.scale(3.95))
-        for (k, r) in [(0u64, 0.52f32), (1, 0.42)] {
-            let axis = unit3(side.scale(0.6).add(up))
-            lathe(
-                mut g,
-                Mat.Steel,
-                1.0 - 0.06 * k.to_f32(),
-                sh.sub(up.scale((0.22 * k.to_f32()))),
-                axis,
-                [(0.0, -0.05), (r, 0.0), (r * 0.8, r * 0.45), (0.0, r * 0.6)],
-                12,
-            )
-        }
-        // The arm hangs a little out from the body, elbow cop half way, gauntlet at the wrist.
-        let elbow = at.add(side.scale(0.98)).add(math.Vec3.new(0.12, 0.0, 3.05))
-        let wrist = at.add(side.scale(0.92)).add(math.Vec3.new(0.28, 0.0, 2.2))
-        rod(mut g, Mat.Steel, Mat.Steel, 0.92, sh.sub(up.scale(0.2)), elbow, 0.2, 8)
-        rod(mut g, Mat.Steel, Mat.Steel, 0.92, elbow, wrist, 0.18, 8)
-        lathe(mut g, Mat.Steel, 1.0, elbow.sub(up.scale(0.18)), up, [(0.0, 0.0), (0.26, 0.05), (0.27, 0.2), (0.0, 0.36)], 8)
-        block(mut g, Mat.Iron, 1.0, wrist.add(math.Vec3.new(-0.2, -0.17, -0.5)), wrist.add(math.Vec3.new(0.22, 0.17, 0.05)), 0.08)
-    }
-    // The great helm: flat-topped, a dark visor slit and breaths, a red crest along the top.
-    let head = at.add(up.scale(4.55))
-    lathe(mut g, Mat.Steel, 1.0, head, up, [(0.0, 0.0), (0.44, 0.0), (0.47, 0.55), (0.42, 0.85), (0.24, 0.98), (0.0, 1.0)], 14)
-    block(mut g, Mat.Void, 1.0, head.add(math.Vec3.new(0.36, -0.32, 0.56)), head.add(math.Vec3.new(0.5, 0.32, 0.66)), 0.0)
-    for k in 0..3 {
-        let y: f32 = -0.18 + k.to_f32() * 0.18
-        block(mut g, Mat.Void, 1.0, head.add(math.Vec3.new(0.38, y - 0.04, 0.28)), head.add(math.Vec3.new(0.5, y + 0.04, 0.36)), 0.0)
-    }
-    block(mut g, Mat.Steel, 1.1, head.add(math.Vec3.new(0.42, -0.04, 0.05)), head.add(math.Vec3.new(0.5, 0.04, 0.56)), 0.0)
-    block(mut g, Mat.Red, 1.0, head.add(math.Vec3.new(-0.4, -0.08, 0.95)), head.add(math.Vec3.new(0.3, 0.08, 1.35)), 0.08)
+    plate_harness(mut g, at)
 }
 
 /// A rack of spears at `at`: two trestle posts and a rail, the spears leaning against it with

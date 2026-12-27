@@ -613,9 +613,10 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[19].1.poses.len() == 4
     for pose in all[19].1.poses { rust_mesh(pose, (127873, 185925, (-8.578077, -8.042604, 0.0), (8.042604, 8.042604, 15.793999))) }
     assert all[20].0 == .Armory
+    // Bloodshot plate harness replaces the original lathed suit. Same site and bounds.
     rust_building(
         all[20].1,
-        (82498, 120096, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
+        (81768, 123840, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
         [(.Smoke, math.Vec3.new(-5.1, -4.7, 12.770668))],
         .Some((math.Vec3.new(3.0, -2.0, 2.2), 1.3)),
     )
