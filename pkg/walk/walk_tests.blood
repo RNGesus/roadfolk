@@ -258,7 +258,7 @@ test "steering respects focus, future footprints and flag connectivity" {
     let targets = p.road_targets(w, o, edges, gate, d, [gate, 0])
     assert targets.missing == [(gate,"road start"), (0,"no flag")]
     let cam = p.camera(w.map, math.Vec2.new(960.0, 540.0))
-    assert cam.agent_positions(w, o).len() == w.map.len()
+    assert cam.agent_positions(w, { at => cam.pick(w.map, o, at) }).len() == w.map.len()
 }
 
 test "animal atlas uses true bearings, mirrored strides, anchored feet and a stable rack" {
@@ -1205,4 +1205,56 @@ test "ruin lineup: side views and narrow turntables include the near rim of a ta
             }
         }
     }
+}
+
+test "restoration: reporting a nearby tile skips the pixel hidden by the tower" {
+    let w = sim.World.new(7)
+    let tower = w.map.node(56, 44)
+    let tile = w.map.node(57, 43)
+    let pos = point(w.map, w.map.node(53, 41)).truncate()
+    let pose = WalkPose { pos, focus: pos }
+    pose.look_at(w.map, point(w.map, tower))
+    let size = math.Vec2.new(1280.0, 720.0)
+    let cam = pose.camera(w.map, size)
+    let s = WalkScene.new(w, w.regions())
+    let _ = s.frame(w, pose, FrameInput { size })
+    let .Some(road) = cam.agent_positions(w, { at => cam.pick(w.map, s.obstacles, at) })[tile] else { fail std.NotFound {} }
+    assert cam.pick(w.map, s.obstacles, road) == .Some(tile)
+    assert s.pick_stone(w.map, cam, road, 0.0) == .Some(tower)
+    let .Some(inspect) = cam.agent_positions(w, { at => s.pick_stone(w.map, cam, at, 0.0) })[tile] else { fail std.NotFound {} }
+    assert s.pick_stone(w.map, cam, inspect, 0.0) == .Some(tile)
+    assert cam.agent_positions(w, { _ => .None }) == cam.screen_positions(w.map)
+}
+
+test "restoration: the rising crown moves its picking surface while the air below stays open" {
+    let w = sim.World.new(7)
+    let s = WalkScene.new(w, w.regions())
+    let tower = w.map.node(56, 44)
+    let .Some(r) = w.ruins.at(tower) else { fail std.NotFound {} }
+    let (at, _) = place(w.map, r)
+    let pose = WalkPose.enter(w, s.obstacles, tower)
+    pose.look_at(w.map, at.add(math.Vec3.Z.scale(14.0)))
+    let _ = s.frame(w, pose, FrameInput { size: SCREEN })
+    // Horizontal rays at fixed elevations isolate the crown from the parapet.
+    let cam = Camera { eye: at.add(math.Vec3.new(0.0, -52.0, 84.0)), forward: math.Vec3.Y,
+        right: math.Vec3.X, up: math.Vec3.Z, size: SCREEN }
+    let mouse = SCREEN.scale(0.5)
+    assert s.pick_stone(w.map, cam, mouse, 0.0) == .Some(tower)
+    let high = Camera { eye: cam.eye.add(math.Vec3.Z.scale(12.0)), ..cam }
+    assert s.pick_stone(w.map, high, mouse, 0.0).is_none()
+    digs.show_stage(mut w, 3, 3)
+    assert !s.step_restoration(w)
+    assert s.pick_stone(w.map, cam, mouse, 0.0) == .Some(tower)
+    while !s.step_restoration(w) {}
+    let _ = s.frame(w, pose, FrameInput { size: SCREEN })
+    for time in [0.0f32, 1.75, 5.25, 45.0] {
+        assert s.pick_stone(w.map, cam, mouse, time).is_none()
+        assert s.pick_stone(w.map, high, mouse, time) == .Some(tower)
+    }
+    let far = Camera { eye: high.eye.sub(math.Vec3.Y.scale(REACH)), ..high }
+    assert s.pick_stone(w.map, far, mouse, 0.0).is_none()
+    // Ordinary clicks still stop at a nearer building.
+    let front = w.buildings[w.hq].node
+    s.obstacles.buildings.push(BuildingBox { node: front, origin: high.eye.add(math.Vec3.Y.scale(20.0)), half: 3.0, height: 8.0 })
+    assert s.pick_stone(w.map, high, mouse, 0.0) == .Some(front)
 }

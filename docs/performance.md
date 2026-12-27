@@ -85,3 +85,14 @@ step was about 15–23 ms across repeated runs. Generating the source geometry i
 the larger stone ring in this run. These are CPU measurements on one machine, with no
 frame-time guarantee. First sightings, review sheets and offline captures still build
 the requested version in full.
+
+Selection reuses both bakes. The map keeps a one-bit mask for each visible ruin
+sprite and for the poses of buildings that can overlap it from in front. Two
+sites showing the same sprite share its mask. The map releases the mask when the
+last copy leaves the view. For the live mill it uses the palette picture, so the
+tips of moving sails can differ slightly from the clickable outline.
+
+The walk keeps the lighting grids for the current stone and floating pieces.
+They change with the mesh. On seed 7, the finished watchtower at 56,44 used
+58,768 bytes of map masks and 464,648 bytes of walk grids in addition to the
+model costs above. Moving the pointer requires no GPU readback in either view.

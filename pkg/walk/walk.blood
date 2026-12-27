@@ -379,17 +379,27 @@ pub fn Camera.pick(cam: Camera, map: sim.Map, o: Obstacles, mouse: math.Vec2) ->
 
 /// First hit on a stone, model, flag, tree, rock, land or water, in the walk's march order.
 pub fn Obstacles.hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Vec3, reach: f32 = REACH) -> Option<u32> {
+    first_hit(o, map, origin, dir, reach, .None, 0.0)
+}
+
+priv fn first_hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Vec3, reach: f32,
+                  drawn: Option<view Models>, seconds: f32) -> Option<u32> {
     let boxes: Vec<BuildingBox> = []
     for b in o.buildings {
         if length(b.origin.sub(origin).truncate()) < reach + 2.0 * b.half { boxes.push(b) }
     }
     let ruins: Vec<u64> = []
+    let nearest = reach
+    let stone: Option<u32> = .None
     for i in 0..o.ruins.len() {
         let r = o.ruins[i]
-        if length(r.center.sub(origin).truncate()) < reach + r.reach { ruins.push(i) }
+        if length(r.center.sub(origin).truncate()) >= reach + r.reach { continue }
+        if drawn is .Some(bank) && landmark_hit(bank, r.node, origin, dir, seconds) is .Some(d) {
+            if d <= nearest { nearest = d; stone = .Some(r.node) }
+        } else { ruins.push(i) }
     }
     let distance: f32 = 0.25
-    while distance <= reach {
+    while distance <= nearest {
         let p = origin.add(dir.scale(distance))
         let xy = p.truncate()
         let .Some((n, z)) = surface(map, xy) else { return .None }
@@ -415,7 +425,7 @@ pub fn Obstacles.hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Ve
         if hit || p.z <= (water(map, xy) ?? z).max(z) { return .Some(n) }
         distance += 0.35
     }
-    .None
+    stone
 }
 
 pub fn WalkPose.sighted_ruin(p: WalkPose, world: sim.World, o: Obstacles) -> Option<u32> {

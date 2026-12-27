@@ -114,7 +114,7 @@ const cases = {
     return search + " leaves the browser's saves alone";
   },
   async walkCapture({ wasm }) {
-    const search = "?seed=7&walk&look-at=56,44&circle=0,5&look-up=20&dig-stage=3,4&screenshot=x";
+    const search = "?seed=7&walk&agent&look-at=56,44&circle=0,4.5&look-up=27&dig-stage=3,4&screenshot=x";
     const { slots, check } = lockedSlots(search);
     let walkDrawn = false;
     const record = ([call, location]) => {
@@ -123,6 +123,10 @@ const cases = {
     const page = await openPage(search, { wasm, slots, record });
     page.next();
     assert(walkDrawn, "fixed-step capture must start on foot on the first frame");
+    // The upper shaft is visible and in reach, above the old collision circle.
+    const { player, ruins } = window.roadfolk.state();
+    assert.deepEqual(player.facing, [56, 44]);
+    assert.deepEqual(ruins[player.facingRuin].tile, player.facing);
     page.leave();
     check();
     return search + " starts on foot on the first frame";

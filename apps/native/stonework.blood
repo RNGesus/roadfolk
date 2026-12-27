@@ -1,0 +1,99 @@
+/// Pick the actual silhouettes from the last map frame. Keep one bit per
+/// texel, independent of the atlas slots recycled as a repair finishes.
+namespace native
+
+priv struct StonePrint {
+    node: u32
+    key: bake.ModelKey
+    place: bake.Placement
+    pose: Option<u64> = .None
+    /// Portion of a construction preview still too faint to hide stone.
+    cut: f32 = 0.0
+}
+
+priv struct Silhouette {
+    width: u64
+    height: u64
+    bits: Vec<u64>
+    poses: Vec<Vec<u64>> = []
+}
+
+priv fn opacity(rgba: [u8]) -> Vec<u64> {
+    let count = rgba.len() / 4
+    let bits = Vec.filled((count + 63) / 64, 0u64)
+    for i in 0..count {
+        if rgba[i * 4 + 3] >= 128 { bits[i >> 6] |= 1u64 << (i & 63) }
+    }
+    bits
+}
+
+priv fn silhouette(s: bake.BakedSprite) -> Silhouette {
+    Silhouette { width: s.width.to_u64(), height: s.height.to_u64(), bits: opacity(s.rgba),
+        poses: [opacity(f.rgba) for f in s.frames] }
+}
+
+priv fn Silhouette.covers(s: Silhouette, print: StonePrint, mouse: math.Vec2) -> bool {
+    let place = print.place
+    let p = mouse.sub(place.pos)
+    if p.x < 0.0 || p.y < print.cut * place.size.y || p.x >= place.size.x || p.y >= place.size.y { return false }
+    let x = (p.x * s.width.to_f32() / place.size.x).to_u64()
+    let y = (p.y * s.height.to_f32() / place.size.y).to_u64()
+    let i = y * s.width + x
+    if x >= s.width || y >= s.height { return false }
+    let word = if print.pose is .Some(k) { s.poses[k][i >> 6] } else { s.bits[i >> 6] }
+    (word & (1u64 << (i & 63))) != 0
+}
+
+priv struct Stonework {
+    camera: Option<scene.View> = .None
+    prints: Vec<StonePrint> = []
+    masks: Map<bake.ModelKey, Silhouette> = Map.new()
+}
+
+/// Only a building drawn after the masonry can hide it. Record its roof
+/// if their rectangles overlap. The actual hit uses both silhouettes.
+priv fn in_front(mut prints: Vec<StonePrint>, move building: StonePrint) {
+    let b = building.place
+    let overlaps = prints.any({ p =>
+        let a = p.place
+        p.key is .Ruin { .. } && b.pos.x < a.pos.x + a.size.x && a.pos.x < b.pos.x + b.size.x &&
+            b.pos.y < a.pos.y + a.size.y && a.pos.y < b.pos.y + b.size.y
+    })
+    if overlaps { prints.push(move building) }
+}
+
+/// A drifting piece moves every frame. Its silhouette changes only when
+/// the baker replaces the model. The same picture can stand at two sites.
+priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, studio: Studio, camera: scene.View) {
+    stone.camera = .Some(camera)
+    std.mem.swap(mut stone.prints, mut drawn)
+    let prints = stone.prints.view_of()
+    for old in drawn {
+        if !prints.any({ p => p.key == old.key }) { let _ = stone.masks.remove(old.key) }
+    }
+    for p in prints {
+        if stone.masks.contains(p.key) { continue }
+        if p.key == bake.ModelKey.Building(.Mill) {
+            // The moving sails live only on the GPU. Use the existing
+            // palette view at the same scale for the mill behind them.
+            let m = studio.still_mill
+            stone.masks.insert(p.key, Silhouette { width: m.w.to_u64(), height: m.h.to_u64(), bits: opacity(m.rgba) })
+        } else if sprite(studio.bank, studio.parts, p.key) is .Some(s) {
+            stone.masks.insert(p.key, silhouette(s))
+        }
+    }
+}
+
+/// Outside a ruin silhouette keep ordinary ground picking. Where the
+/// sprites overlap, the last opaque one drawn is the one the player sees.
+priv fn hit_stonework(stone: Stonework, mouse: math.Vec2) -> Option<u32> {
+    let roof: Option<u32> = .None
+    for i in 0..stone.prints.len() {
+        let p = stone.prints[stone.prints.len() - 1 - i]
+        if stone.masks.get_view(p.key) is .Some(s) && s.covers(p, mouse) {
+            if p.key is .Ruin { .. } { return .Some(roof ?? p.node) }
+            if roof.is_none() { roof = .Some(p.node) }
+        }
+    }
+    .None
+}

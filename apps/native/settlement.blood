@@ -184,6 +184,9 @@ priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, life: Life, item: sc
     }
     if b.kind == .Mill && b.is_active() {
         f.add_mill(g, life, item.id, at, s)
+        if art.still_mill is .Some(mill) {
+            in_front(mut f.stonework, StonePrint { node: b.node, key: .Building(.Mill), place: mill.place(at, s.z) })
+        }
     } else if b.is_active() {
         f.add_finished(g, art, life, item.id, at, s)
     } else if art.portrait(b.kind, hq) is .Some(image) {
@@ -192,6 +195,7 @@ priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, life: Life, item: sc
         f.shade(image, p, item.growth, s)
         f.sprites.push_image(image, p, faint(41))
         let (risen, top) = p.rising(item.growth)
+        in_front(mut f.stonework, StonePrint { node: b.node, key: bake.building_key(b.kind, hq), place: p, cut: top })
         f.sprites.push_part(image.sheet, risen, (image.uv.0, image.uv.1 + (image.uv.3 - image.uv.1) * top, image.uv.2, image.uv.3), scene.WHITE)
     } else {
         f.add_plot(at, b.kind.size(), s)
@@ -215,13 +219,15 @@ priv fn Frame.add_mill(mut f: Frame, g: Game, life: Life, id: u32, at: math.Vec2
 
 priv fn Frame.add_finished(mut f: Frame, g: Game, art: Art, life: Life, id: u32, at: math.Vec2, s: Site) {
     let b: view sim.Building = g.world.buildings[id]
-    let .Some(m) = art.model(bake.building_key(b.kind, g.world.hq_size())) else {
+    let key = bake.building_key(b.kind, g.world.hq_size())
+    let .Some(m) = art.model(key) else {
         f.add_plot(at, b.kind.size(), s)
         return
     }
-    let pose = m.base
-    if m.facts.frame_index(life.phase(id.to_u64(), b)) is .Some(i) { pose = m.frames[i] }
+    let frame = m.facts.frame_index(life.phase(id.to_u64(), b))
+    let pose = if frame is .Some(i) { m.frames[i] } else { m.base }
     let p = pose.place(at, s.z)
+    in_front(mut f.stonework, StonePrint { node: b.node, key, place: p, pose: frame })
     if m.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) } else { f.shade(pose, p, 1.0, s) }
     if m.weathers { f.sprites.push_weathered(pose, p, sunlight.condition(g.world, b)) } else { f.sprites.push_image(pose, p, scene.WHITE) }
 }
@@ -412,14 +418,20 @@ priv fn Frame.add_landmark(mut f: Frame, g: Game, art: Art, id: u32, at: math.Ve
     let key: bake.ModelKey = if is_portal { bake.portal_key(f.portals[id - PORTALS].art) } else { .Ruin { key: ruin, piece: .None } }
     let .Some(body) = art.model(key) else { return }
     if body.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) }
-    f.sprites.push_image(body.base, body.base.place(at, s.z), scene.WHITE)
+    let stand = body.base.place(at, s.z)
+    f.sprites.push_image(body.base, stand, scene.WHITE)
     if is_portal { return }
+    let node = g.world.ruins.all()[id].node
+    f.stonework.push(StonePrint { node, key, place: stand })
     let .Some(effects) = art.effects(ruin) else { return }
     let (behind, front) = effects.dots_with(s.time, s.z, { prefix, name => g.knobs.ruin(prefix, name) })
     for d in behind { f.add_dot(art, at, d) }
     for i in 0..effects.pieces.len() {
-        let .Some(piece) = art.model(.Ruin { key: ruin, piece: .Some(i) }) else { continue }
-        f.sprites.push_image(piece.base, piece.base.place(off(at, 0.0, effects.lift(i, s.time, s.z)), s.z), scene.WHITE)
+        let part = bake.ModelKey.Ruin { key: ruin, piece: .Some(i) }
+        let .Some(piece) = art.model(part) else { continue }
+        let place = piece.base.place(off(at, 0.0, effects.lift(i, s.time, s.z)), s.z)
+        f.sprites.push_image(piece.base, place, scene.WHITE)
+        f.stonework.push(StonePrint { node, key: part, place })
     }
     for d in front { f.add_dot(art, at, d) }
 }

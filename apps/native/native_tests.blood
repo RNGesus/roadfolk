@@ -2099,3 +2099,132 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
         st.ctx.close()
     }
 }
+
+@tag("gpu")
+test "restoration: a click on the high shaft starts and opens the project in either view" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(1280, 1240)?)?
+        // Only the landmark bank is needed. Skip the unrelated building catalog.
+        let baker = bake.Baker.new(mut st.ctx)?
+        st.studio.parts.insert(.Arch, baker.bake_model(mut st.ctx, live3d.portal_for_map(.Arch), true)?)
+        baker.destroy(mut st.ctx)
+        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        for foot in [false, true] {
+            let app = app_of("--seed 7 --look-at 56,44 --size 1280x1240 --zoom 2.8")
+            let tower = app.game.world.map.node(56, 44)
+            assert app.game.order(.DiscoverRuin(tower))
+            let mouse = app.game.screen_of(tower).sub(math.Vec2.Y.scale(70.0 * app.game.view.z()))
+            if foot {
+                app.game.start_walking()
+                assert app.game.circle(0.0, .Some(4.5))
+                let target = walk.point(app.game.world.map, tower).add(math.Vec3.Z.scale(44.0))
+                app.game.treks[0].player.pose.look_at(app.game.world.map, target)
+                mouse = app.game.screen_size().scale(0.5)
+            }
+            app.game.run(.Tool(.Build(.DigSite)))
+            st.prepare(app)?
+            st.show(mut app)?
+            app.game.settle()
+            assert app.game.pick(mouse) == .Some(tower)
+            click_at(mut app.game, mouse, .Left)
+            let .Some(site) = app.game.world.dig_site(tower) else { fail std.NotFound {} }
+            assert app.game.tool == .Road
+            assert app.game.pick(mouse) == (if foot { .None } else { .Some(app.game.world.map.node(56, 40)) })
+            app.game.run(.Tool(.Inspect))
+            st.prepare(app)?
+            st.show(mut app)?
+            assert app.game.pick(mouse) == .Some(app.game.world.buildings[site].node)
+            click_at(mut app.game, mouse, .Left)
+            assert app.game.site_open == .Some(site)
+            if !foot {
+                let gate = app.game.world.flags[app.game.world.buildings[site].flag].node
+                assert app.game.pick(app.game.screen_of(gate)) == .Some(gate)
+                // The old slab is in the air gap below the repaired crown.
+                let base = app.game.screen_of(tower)
+                let slab = base.sub(math.Vec2.Y.scale(129.0 * app.game.view.z()))
+                let crown = base.sub(math.Vec2.Y.scale(149.0 * app.game.view.z()))
+                let yard = app.game.world.buildings[site].node
+                assert app.game.pick(slab) == .Some(yard) && app.game.pick(crown) != .Some(yard)
+                digs.show_stage(mut app.game.world, 3, 3)
+                st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+                st.show(mut app)?
+                assert app.game.pick(slab) == .Some(yard)
+                st.prepare(app)?
+                st.show(mut app)?
+                assert app.game.pick(slab) != .Some(yard) && app.game.pick(crown) == .Some(yard)
+                app.game.reset(sim.World.new(7))
+                assert app.game.stonework.prints.is_empty() && app.game.stonework.masks.is_empty()
+            }
+        }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
+test "restoration: a flag behind a wall cannot take a click, but a nearer flag can" {
+    let g = game_of("--seed 7 --look-at 56,44 --size 1280x1240 --zoom 2.8")
+    let tower = g.world.map.node(56, 44)
+    let hidden = g.world.map.node(56, 40)
+    assert g.order(.DiscoverRuin(tower)) && g.order(.PlaceFlag(hidden))
+    let .Some(r) = g.world.ruins.at(tower) else { fail std.NotFound {} }
+    let key = bake.ModelKey.Ruin { key: bake.ruin_key(g.world, r), piece: .None }
+    // A solid bit of stone centered over the pole behind it.
+    let p = g.screen_of(hidden)
+    let place = bake.Placement { pos: p.sub(math.Vec2.splat(5.0)), size: math.Vec2.splat(10.0), ground: g.screen_of(tower).y }
+    g.stonework.prints.push(StonePrint { node: tower, key, place })
+    g.stonework.masks.insert(key, Silhouette { width: 1, height: 1, bits: [1] })
+    for tool in [Tool.Build(.DigSite), .Inspect, .Flag, .Road] {
+        g.tool = tool
+        assert g.pick(p) == .Some(if tool == .Flag || tool == .Road { hidden } else { tower })
+    }
+    let front = for n in 0..g.world.map.len() {
+        if g.node_pos[n].y > g.node_pos[tower].y && g.world.can_place_flag(n) && g.world.ruins.at(n).is_none() {
+            break n
+        }
+    } else { fail std.NotFound {} }
+    assert g.order(.PlaceFlag(front))
+    let near = g.screen_of(front)
+    g.stonework.prints[0].place.pos = near.sub(math.Vec2.splat(5.0))
+    g.tool = .Inspect
+    assert g.pick(near) == .Some(front)
+}
+
+test "restoration: only the opaque roof in front of a ruin can intercept a click on the stone" {
+    let g = game_of("--seed 7 --look-at 56,44 --size 1280x1240 --zoom 2.8")
+    let tower = g.world.map.node(56, 44)
+    let front = g.world.map.node(57, 45)
+    assert g.order(.PlaceBuilding { kind: .Woodcutter, node: front })
+    assert g.order(.DiscoverRuin(tower))
+    let .Some(r) = g.world.ruins.at(tower) else { fail std.NotFound {} }
+    let key = bake.ModelKey.Ruin { key: bake.ruin_key(g.world, r), piece: .None }
+    let p = g.screen_of(g.world.map.node(56, 40))
+    let place = bake.Placement { pos: p, size: math.Vec2.splat(40.0), ground: g.screen_of(tower).y }
+    let roof_key = bake.ModelKey.Building(.Woodcutter)
+    let wall = StonePrint { node: tower, key, place }
+    g.stonework.camera = .Some(g.view)
+    // An earlier building needs no mask. The wall is drawn over it.
+    in_front(mut g.stonework.prints, StonePrint { node: front, key: roof_key, place })
+    assert g.stonework.prints.is_empty()
+    g.stonework.prints.push(wall)
+    in_front(mut g.stonework.prints, StonePrint { node: front, key: roof_key, place })
+    assert g.stonework.prints.len() == 2
+    // A solid wall at left, a roof with a transparent hole, and a second roof pose.
+    g.stonework.masks.insert(key, Silhouette { width: 2, height: 2, bits: [5] })
+    g.stonework.masks.insert(roof_key, Silhouette { width: 2, height: 2, bits: [3], poses: [[4]] })
+    let roof = p.add(math.Vec2.splat(10.0))
+    let clear = roof.add(math.Vec2.Y.scale(20.0))
+    assert g.pick(roof) == .Some(front) && g.pick(clear) == .Some(tower)
+    assert hit_stonework(g.stonework, roof.add(math.Vec2.X.scale(20.0))).is_none()
+    // Ground remains in use for roads, even under the overlapping silhouettes.
+    g.tool = .Road
+    assert g.pick(roof) != .Some(front) && g.pick(clear) != .Some(tower)
+    g.tool = .Build(.DigSite)
+    g.stonework.prints[1].cut = 0.5
+    assert g.pick(roof) == .Some(tower)
+    g.stonework.prints[1].pose = .Some(0)
+    assert g.pick(clear) == .Some(front)
+    let world = g.view.to_world(clear)
+    g.view.cam_x += 32.0
+    g.view.zoom = 3.5
+    assert g.pick(g.view.to_screen(world)) == .Some(front)
+}

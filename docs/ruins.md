@@ -747,8 +747,10 @@ notice reads "Found the Tower of Randoja" for five seconds and explains how to s
 The map never discovers ruins.
 
 **Starting work.** Press **B**, choose **Restore ruin** under Logistics, then select the landmark
-in either view. Its grounds and delivery flag light up in the preview. The tool appears when a
-found ruin has room for supplies and a flag. A wooded shoreline may need clearing first.
+in either view. Click its grounds, the masonry or even a floating piece. On foot, move within
+six steps of the part you want to select. Its grounds and delivery flag light up in the preview.
+The tool appears when a found ruin has room for supplies and a flag. A wooded shoreline may
+need clearing first.
 
 The settlers stack supplies in the shrine's yard or just inside the stone ring. At a tower or
 harbour light they use a dry tile along the edge, preferring level ground towards the front.

@@ -48,6 +48,7 @@ pub struct Frame {
 
     // Scratch space.
     priv items: Vec<scene.DrawItem> = []
+    priv stonework: Vec<StonePrint> = []
     priv shapes: scene.Mesh
     priv words: std.bytes.Bytes
     priv labels: Vec<Rect> = []
@@ -85,6 +86,7 @@ pub fn Frame.prepare(mut f: Frame, mut g: Game, art: Art, life: Life) {
     f.sprites.clear()
     f.hud.clear()
     f.mills.clear()
+    f.stonework.clear()
     f.runs.clear()
     f.vertices.clear()
     f.indices.clear()

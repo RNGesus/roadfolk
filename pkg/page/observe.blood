@@ -72,8 +72,9 @@ priv const BUSY_GOODS: u64 = 6
 
 pub fn is_observed() -> bool needs { Bridge } { Bridge.agent_enabled() != 0 }
 
-/// Answers what the page asked, after a frame. `is_covered` says whether a panel hides a point.
-pub fn Observer.watch(mut o: Observer, s: Sight, now: u64, is_covered: math.Vec2 -> bool) needs { Bridge } {
+/// Sample the centre and nearby tiles with the tool's actual walk ray.
+/// The game keeps the meshes. No ray is needed between snapshots.
+pub fn Observer.watch(mut o: Observer, s: Sight, now: u64, walk_hit: math.Vec2 -> Option<u32>, is_covered: math.Vec2 -> bool) needs { Bridge } {
     let w = s.world
     let asked = Bridge.agent_requests()
     let is_planned = o.plan is .Some(p) && p.seed == w.seed
@@ -92,18 +93,19 @@ pub fn Observer.watch(mut o: Observer, s: Sight, now: u64, is_covered: math.Vec2
     let numbers: Vec<i32> = Vec.filled(FOCUS_CAP, 0)
     let count = Bridge.agent_focus(mut numbers)
     let focus: Option<walk.Focus> = if count > 0 { walk.Focus.parse(w.map, numbers[0..count.to_u64()]) } else { .None }
-    let json = snapshot(s, is_full, focus, if o.plan is .Some(plan) { .Some(plan_json(w, plan)) } else { .None }, is_covered)
-    let at = positions(s)
+    let plan: Option<str> = if o.plan is .Some(plan) { .Some(plan_json(w, plan)) } else { .None }
+    let json = snapshot(s, is_full, focus, plan, walk_hit, is_covered)
+    let at = positions(s, walk_hit)
     let zero = s.view.to_screen(math.Vec2.ZERO)
     if s.walker.is_some() { Bridge.agent_snapshot(json, at, w.map.w, w.map.h, 0.0, 0.0, 1.0) } else { Bridge.agent_snapshot(json, at, w.map.w, w.map.h, zero.x, zero.y, s.view.z()) }
 }
 
 /// Where every node is, x and y in turn: in world pixels on the map, on the screen on foot. The page
 /// drops what isn't a number.
-priv fn positions(s: Sight) -> Vec<f32> {
+priv fn positions(s: Sight, walk_hit: math.Vec2 -> Option<u32>) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(s.node_pos.len() * 2)
     if s.walker is .Some(w) {
-        for p in w.walk.pose.camera(s.world.map, screen(s)).agent_positions(s.world, w.obstacles) {
+        for p in w.walk.pose.camera(s.world.map, screen(s)).agent_positions(s.world, walk_hit) {
             let at = p ?? math.Vec2.splat(std.f32.NAN)
             out.push(at.x)
             out.push(at.y)
@@ -167,7 +169,7 @@ priv fn ruin_index(w: sim.World, node: Option<u32>) -> Option<u64> {
 
 // --------------------------------------------------------------- snapshot
 
-priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Option<str>, is_covered: math.Vec2 -> bool) -> str {
+priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Option<str>, walk_hit: math.Vec2 -> Option<u32>, is_covered: math.Vec2 -> bool) -> str {
     let w = s.world
     let routes = w.flag_dijkstra(w.hq_flag())
     let mode = if s.page.is_some() { "menu" } else if s.walker.is_some() { "walk" } else { "map" }
@@ -185,7 +187,9 @@ priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Optio
         if s.page.is_none() { push_sites(mut out, s, is_covered) }
     }
     push_congestion(mut out, w)
-    if s.walker is .Some(walker) { push_player(mut out, s, walker) } else { out.push("\"camera\":{\"x\":${s.view.cam_x},\"y\":${s.view.cam_y},\"zoom\":${s.view.zoom}}") }
+    if s.walker is .Some(walker) {
+        push_player(mut out, s, walker, walk_hit(screen(s).scale(0.5)))
+    } else { out.push("\"camera\":{\"x\":${s.view.cam_x},\"y\":${s.view.cam_y},\"zoom\":${s.view.zoom}}") }
     push_roads(mut out, s, routes.dist, is_full)
     push_stock(mut out, w)
     if s.page.is_none() { push_buttons(mut out, s) }
@@ -323,11 +327,10 @@ priv fn push_congestion(mut out: Vec<str>, w: sim.World) {
     out.push("\"congestion\":${list(["{\"tile\":${tile(w, w.flags[i].node)},\"goods\":${w.flags[i].goods.len()},\"waiting\":${w.flags[i].waiting.len()}}" for i in busy])}")
 }
 
-priv fn push_player(mut out: Vec<str>, s: Sight, walker: Walker) {
+priv fn push_player(mut out: Vec<str>, s: Sight, walker: Walker, facing: Option<u32>) {
     let w = s.world
     let walk = walker.walk
     let here = walk.pose.node(w.map)
-    let facing = walk.pose.camera(w.map, screen(s)).pick(w.map, walker.obstacles, screen(s).scale(0.5))
     let looking: Option<u32> = if facing is .Some(n) && w.ruins.at(n) is .Some(r) { .Some(r.node) } else { .None }
     let notice: Option<u64> = if walk.notice.shown() is .Some(id) { region_index(s.regions, id) } else { .None }
     let found: Option<u32> = if walk.found is .Some(f) { f.shown() } else { .None }
