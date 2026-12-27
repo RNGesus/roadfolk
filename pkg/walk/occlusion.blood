@@ -104,15 +104,18 @@ priv struct Grid {
     solid: Vec<u64>
 }
 
-priv fn Grid.new(geo: live3d.Geo) -> Grid {
+priv fn Grid.new(geo: live3d.Geo, granite: bool = false) -> Grid {
     let (low, hi) = geo.bounds()
     let extent = span(hi.sub(low))
     if !(extent > 0.0001) {
         return Grid { lo: low, cell: 1.0, reach: 0.0, size: [0; 3], solid: [] }
     }
     let cells = (extent / 0.35).ceil().clamp(64.0, 192.0)
-    let cell = extent / cells
-    let lo = low.sub(math.Vec3.splat(cell * 2.0))
+    let cell = if granite { 0.125 } else { extent / cells }
+    let anchor = if granite {
+        math.Vec3.new(low.x.floor(), low.y.floor(), low.z.floor())
+    } else { low }
+    let lo = anchor.sub(math.Vec3.splat(cell * 2.0))
     let d = hi.sub(lo)
     let size = [(d.x / cell).ceil().to_i32() + 3, (d.y / cell).ceil().to_i32() + 3, (d.z / cell).ceil().to_i32() + 3]
     let bits = (size[0] * size[1] * size[2]).to_u64()
@@ -220,6 +223,7 @@ pub struct Trace {
     lit: u64 = 0
     courses: u64 = 0
     bevels: u64 = 0
+    granite: GraniteLight = GraniteLight {}
     walls: Walls = Walls {}
     pub done: bool = false
 }
@@ -251,20 +255,11 @@ priv fn Trace.group(mut t: Trace, v: scene.SceneLitVertex) {
     t.ids.push(id)
 }
 
-priv fn Trace.light(mut t: Trace, i: u64) {
-    let id = t.ids[i]
-    if t.corners[id].visibility.is_none() {
-        let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
-        let clearance = dir.x.abs() + dir.y.abs() + dir.z.abs() + 0.25
-        let origin = t.corners[id].position.add(dir.scale(t.grid.cell * clearance))
-        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), t.grid.mask(origin, t.suns)))
-    }
-    let (sky, sun) = t.corners[id].visibility ?? (0, 0)
-    let n = unit_or(live3d.normal(t.mesh.vertices[i]), math.Vec3.Z)
+priv fn sky_fraction(dirs: [math.Vec3], sky: u32, n: math.Vec3) -> f32 {
     let seen: f32 = 0.0
     let total: f32 = 0.0
-    for j in 0..t.sky.len() {
-        let weight = n.dot(t.sky[j])
+    for j in 0..dirs.len() {
+        let weight = n.dot(dirs[j])
         if weight > 0.0 {
             total += weight
             if (sky & (1u32 << j.to_u32())) != 0 { seen += weight }
@@ -272,7 +267,32 @@ priv fn Trace.light(mut t: Trace, i: u64) {
     }
     let under = (-n.z).max(0.0)
     let bounce = 0.75 * under * under
-    let fraction: f32 = if total + bounce > 0.0 { (seen + bounce) / (total + bounce) } else { 1.0 }
+    if total + bounce > 0.0 { (seen + bounce) / (total + bounce) } else { 1.0 }
+}
+
+priv fn ray_offset(dir: math.Vec3, cell: f32) -> math.Vec3 {
+    let clearance = dir.x.abs() + dir.y.abs() + dir.z.abs() + 0.25
+    dir.scale(cell * clearance)
+}
+
+priv fn Trace.light(mut t: Trace, i: u64) {
+    if !t.granite.sums.is_empty() {
+        let sum = t.granite.sums[i]
+        if sum.z > 0.0 {
+            t.mesh.vertices[i].a = ((sum.x / sum.z).clamp(0.0, 1.0) * 255.0).round().to_u8()
+            t.mesh.vertices[i].nw -= SHADE * (1.0 - (sum.y / sum.z).clamp(0.0, 1.0))
+            return
+        }
+    }
+    let id = t.ids[i]
+    if t.corners[id].visibility.is_none() {
+        let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
+        let origin = t.corners[id].position.add(ray_offset(dir, t.grid.cell))
+        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), t.grid.mask(origin, t.suns)))
+    }
+    let (sky, sun) = t.corners[id].visibility ?? (0, 0)
+    let n = unit_or(live3d.normal(t.mesh.vertices[i]), math.Vec3.Z)
+    let fraction = sky_fraction(t.sky, sky, n)
     if t.architecture {
         t.mesh.vertices[i].nw += (sun * 32).to_f32()
         t.mesh.vertices[i].a = 100 + (fraction * 155.0).to_u8()
@@ -287,6 +307,77 @@ priv fn Trace.light(mut t: Trace, i: u64) {
             }
         }
         if facing > 0 { t.mesh.vertices[i].nw -= SHADE * (1.0 - lit.to_f32() / facing.to_f32()) }
+    }
+}
+
+// Only stone heaps use this pass. Accumulate before writing vertex colours
+// so indexed neighbours agree, regardless of where a warm-up batch ends.
+priv struct GraniteLight {
+    next: u64 = 0
+    sums: Vec<math.Vec3> = [] // sky, sun, number of contributing facets
+}
+
+priv fn stone_trace(geo: live3d.Geo) -> Trace {
+    // All four cuts share a lattice in model space. Otherwise a change to
+    // the highest point moves the occluders all the way down to the foot.
+    let grid = Grid.new(geo, true)
+    let mesh = Mesh { vertices: geo.vertices.clone(), indices: geo.indices.clone() }
+    let trace = trace_mesh(move grid, move mesh, [live3d.SUN], false)
+    trace.granite.sums = Vec.filled(geo.vertices.len(), math.Vec3.ZERO)
+    trace
+}
+
+// Trace three points near the corners, three near the edge midpoints and
+// one at the centre. All seven lie inside the face, away from sharp joins.
+priv fn facet_light(grid: Grid, sky: [math.Vec3], sun: math.Vec3, p: [math.Vec3; 3], n: math.Vec3) -> [math.Vec2; 3] {
+    let centre = p[0].add(p[1]).add(p[2]).scale(1.0 / 3.0)
+    let origin = centre.add(ray_offset(n, grid.cell))
+    let total = math.Vec2.ZERO
+    let moments = [math.Vec2.ZERO; 3]
+    for j in 0..7 {
+        let i = j % 3
+        let radius: f32 = if j < 3 { 0.7 } else if j < 6 { -0.35 } else { 0.0 }
+        let at = origin.add(p[i].sub(centre).scale(radius))
+        let seen = sky_fraction(sky, grid.mask(at, sky), n)
+        let lit: f32 = if n.dot(sun) <= 0.0 || grid.open(at, sun) { 1.0 } else { 0.0 }
+        let sample = math.Vec2.new(seen, lit)
+        total = total.add(sample)
+        moments[i] = moments[i].add(sample.scale(radius))
+    }
+    // Fit a linear gradient about the mean. The exact least-squares slope
+    // divides by 0.7² + 0.35². Leave it damped to suppress isolated hits.
+    let mean = total.scale(1.0 / 7.0)
+    let offset = moments[0].add(moments[1]).add(moments[2]).scale(1.0 / 3.0)
+    for m in mut moments {
+        m = mean.add(m.sub(offset))
+        // A single blocked sample usually catches a thin crease. It cannot
+        // support a shadow gradient across the rest of the plane.
+        if total.y == 6.0 { m.y = 1.0 }
+    }
+    moments
+}
+
+priv fn GraniteLight.step(mut g: GraniteLight, grid: Grid, mesh: Mesh, sky: [math.Vec3], sun: math.Vec3, budget: u64) {
+    let count = mesh.indices.len() / 3
+    let left = budget
+    while g.next < count && left > 0 {
+        let k = 3 * g.next
+        g.next += 1
+        left -= 1
+        let ids = [mesh.indices[k], mesh.indices[k + 1], mesh.indices[k + 2]]
+        let a = mesh.vertices[ids[0]]
+        if a.nw != live3d.Grain.Stone.code() { continue }
+        let p = [live3d.position(a), live3d.position(mesh.vertices[ids[1]]), live3d.position(mesh.vertices[ids[2]])]
+        let u = p[1].sub(p[0])
+        let v = p[2].sub(p[0])
+        // Keep ordinary corner lighting for small chips.
+        if u.length_sq().max(v.length_sq()).max(p[2].sub(p[1]).length_sq()) < 0.7 * 0.7 { continue }
+        let n = unit_or(u.cross(v), live3d.normal(a))
+        let values = facet_light(grid, sky, sun, p, n)
+        for i in 0..3 {
+            g.sums[ids[i]] = g.sums[ids[i]].add(values[i].extend(1.0))
+        }
+        left -= std.num.min(left, 6)
     }
 }
 
@@ -322,6 +413,10 @@ priv fn Trace.advance_trace(mut t: Trace, geo: live3d.Geo, budget: u64, rays: u6
             let v = t.mesh.vertices[i]
             t.group(v)
         }
+        return false
+    }
+    if !t.granite.sums.is_empty() && t.granite.next < triangles {
+        t.granite.step(t.grid, t.mesh, t.sky, t.suns[0], rays)
         return false
     }
     let end = std.num.min(t.lit + std.num.min(rays, count), count)

@@ -83,3 +83,37 @@ test "stepped scene matches synchronous models layout lighting and obstacles" {
     assert s.layout.meshes.len() == expected.layout.meshes.len()
     for i in 0..s.layout.meshes.len() { assert same_mesh_bits(s.layout.meshes[i], expected.layout.meshes[i]) }
 }
+
+test "granite keeps a lit plane under a clipped corner and shades a real overhang" {
+    let code = live3d.Grain.Stone.code()
+    for width in [0.35f32, 5.0] {
+        let g = live3d.Geo.new()
+        let uv = [math.Vec2.ZERO; 3]
+        g.face(.Granite, 1.0, math.Vec3.Z, [math.Vec3.ZERO, math.Vec3.X.scale(3.0), math.Vec3.Y.scale(3.0)], uv)
+        let at = math.Vec3.new(0.0, 0.0, 0.4)
+        g.face(.Granite, 1.0, math.Vec3.Z, [at, at.add(math.Vec3.X.scale(width)), at.add(math.Vec3.Y.scale(width))], uv)
+        // The original corner ray hits both sizes of shelf.
+        assert bake_occlusion(g, [live3d.SUN]).vertices[0].nw < code
+        let t = stone_trace(g)
+        while !step_scenery(mut t, g, 1) {}
+        let lit = Trace.finish(move t)
+        assert lit.indices == g.indices && lit.vertices.len() == g.vertices.len()
+        for i in 0..3 {
+            let v = lit.vertices[i]
+            if width < 1.0 { assert v.nw > code - 0.01 && v.a > 220 }
+            else { assert v.nw < code - 0.4 && v.a < 160 }
+        }
+    }
+}
+
+test "granite light is identical for incremental and immediate walk builds" {
+    for size in [1u64, 3] {
+        let kind = Kind.Stones { shape: 5, size }
+        let job = start_nature(kind)
+        assert !step_scenery(mut job.trace, job.geo, 0)
+        while !step_scenery(mut job.trace, job.geo, 17) {}
+        let bank = Models {}
+        let (_, expected) = nature_meshes(mut bank, kind)
+        assert same_mesh_bits(expected, Trace.finish(move job.trace))
+    }
+}

@@ -74,8 +74,8 @@ priv fn start_nature(kind: Kind) -> NatureBake requires kind is .Tree { .. } | .
         _ => live3d.Geo.new()
     }
     let ink = hull(geo, if tree { 0.0 } else { 1.0 }, 1.0, { v => !tree || v.nw == 1.0 })
-    let suns: Vec<math.Vec3> = if tree { suns_round(8) } else { [live3d.SUN] }
-    NatureBake { trace: Trace.new(geo, suns), geo, ink }
+    let trace = if tree { Trace.new(geo, suns_round(8)) } else { stone_trace(geo) }
+    NatureBake { trace, geo, ink }
 }
 
 priv fn nature_meshes(mut bank: Models, kind: Kind) -> (Mesh, Mesh) {
