@@ -1,0 +1,282 @@
+/// Demolition keeps the surviving lists in order. Their indices are both save
+/// references and tie breakers for routing, staffing and dispatch.
+namespace sim
+
+/// What would be removed. These indices are valid only until the next edit.
+/// Commands carry a node instead, just like construction.
+@derive(Copy, Eq, Show)
+pub enum Demolition {
+    Building(u32)
+    Road(u32)
+    /// Includes every road meeting this flag.
+    Flag(u32)
+}
+
+/// The preview and the command use the same rules. A building keeps its
+/// delivery flag until the building itself is gone, even at a restoration.
+pub fn World.demolition_at(w: World, n: u32) -> Demolition fails { Refused } {
+    if n >= w.map.len() { fail Refused { why: "Outside the map" } }
+    if w.ruins.at(n).is_some() { fail Refused { why: "Ruins are permanent" } }
+    match w.map.at(n) {
+        .Building(b) => {
+            if b == w.hq || w.buildings[b].kind == .Headquarters { fail Refused { why: "Headquarters is permanent" } }
+            if w.buildings[b].kind == .DigSite { fail Refused { why: "Restoration yards are permanent" } }
+            .Building(b)
+        }
+        .Flag(f) => {
+            if w.flags[f].building is .Some(b) {
+                if !w.buildings[b].kind.placeable() { fail Refused { why: "This delivery flag is permanent" } }
+                fail Refused { why: "Remove the building before its flag" }
+            }
+            .Flag(f)
+        }
+        _ => {
+            if w.map.road[n] is .Some(r) { return .Road(r) }
+            fail Refused { why: "No building, road or flag here" }
+        }
+    }
+}
+
+/// Salvage goes into the nearest other warehouse on the original network.
+/// Headquarters takes it when the site is already cut off.
+priv fn salvage_depot(w: World, from: [u32], skip: Option<u32> = .None) -> u32 {
+    let steps = road_steps_from(w, from)
+    let depot = w.hq
+    let best = UNREACHABLE
+    for b in 0..w.buildings.len().to_u32() {
+        if skip == .Some(b) || !is_warehouse(w, b) { continue }
+        let d = steps[w.buildings[b].flag]
+        if d < best {
+            best = d
+            depot = b
+        }
+    }
+    depot
+}
+
+priv fn demolish(mut w: World, target: Demolition) {
+    match target {
+        .Building(b) => remove_building(mut w, b)
+        .Road(r) => {
+            let depot = salvage_depot(w, w.roads[r].ends)
+            remove_links(mut w, [r], .None, depot)
+        }
+        .Flag(f) => {
+            let depot = salvage_depot(w, [f])
+            remove_links(mut w, w.flags[f].roads.clone(), .Some(f), depot)
+        }
+    }
+    // A surviving carrier may still have been fetching a cancelled order.
+    // Leave it at the node it has reached, not its previous stop.
+    for c in mut w.carriers {
+        let .Fetch { good, .. } = c.job else { continue }
+        let i = w.goods.pos(good)
+        if w.goods.vals[i].next_road == .Some(c.road) { continue }
+        w.goods.vals[i].reserved = false
+        c.idx = index_in(w.roads[c.road].path, c.walker.pos) ?? c.idx
+        stop_walker(mut c.walker)
+        c.job = .Idle
+    }
+}
+
+priv fn after_removal(id: u32, removed: u32) -> u32 { if id > removed { id - 1 } else { id } }
+
+priv fn remove_building(mut w: World, id: u32) {
+    let b = w.buildings[id]
+    let flag = b.flag
+    let depot = salvage_depot(w, [flag], .Some(id))
+    // Only loose supplies come back. Materials spent on a finished building
+    // and inputs already consumed by a production cycle stay spent.
+    let salvage = b.stock
+    if b.state is .Construction { delivered, .. } { salvage.add(delivered) }
+    for ware in b.output { salvage.gain(ware) }
+    if b.kind.needs_tool() && (b.staffed || w.recruit_for(id).is_some()) { salvage.gain(.Tools) }
+    if b.worker is .Some(i) {
+        let k = w.workers[i]
+        if k.target is .Some(n) { w.reserved[n] = false }
+        if k.prey is .Some(prey) && w.animals.find(prey) is .Some(a) { w.animals.vals[a].hunted = false }
+        if k.carrying is .Some(ware) {
+            salvage.gain(ware)
+            w.produced.gain(ware)
+        }
+        let _ = w.workers.try_remove(i.to_u64())
+    }
+    w.buildings[depot].stock.add(salvage)
+    w.flags[flag].building = .None
+    let _ = w.buildings.try_remove(id.to_u64())
+    w.hq = after_removal(w.hq, id)
+    for n in 0..w.map.len() {
+        if w.map.at(n) is .Building(i) && i >= id {
+            w.map.object.set(n, if i == id { .None } else { .Building(i - 1) })
+        }
+    }
+    for f in mut w.flags {
+        if f.building is .Some(i) { f.building = .Some(after_removal(i, id)) }
+    }
+    for i in 0..w.workers.len() {
+        let owner = after_removal(w.workers[i].building, id)
+        w.workers[i].building = owner
+        w.buildings[owner].worker = .Some(i.to_u32())
+    }
+    w.recruits.retain { k => k.building != id }
+    for k in mut w.recruits { k.building = after_removal(k.building, id) }
+    for g in mut w.goods.vals {
+        let .Some(d) = g.dest else { continue }
+        if d == id {
+            // Loose goods can be dispatched again. Goods in transit finish
+            // the current leg and become available at the next flag.
+            g.dest = .None
+            g.next_road = .None
+        } else { g.dest = .Some(after_removal(d, id)) }
+    }
+}
+
+/// Withdraw a promise so a surviving consumer can order a replacement.
+/// Warehouses accept surplus without adding it to their incoming count.
+priv fn withdraw(mut w: World, g: Good) {
+    if g.dest is .Some(d) {
+        let n = w.buildings[d].incoming.at(g.ware)
+        w.buildings[d].incoming.put(g.ware, n.saturating_sub(1))
+    }
+}
+
+/// A removed flag or carrier has nowhere to leave its load. Recover it
+/// directly, even if both end flags are already full.
+priv fn recover_load(mut w: World, id: u32, depot: u32) {
+    let .Some(g) = w.goods.remove(id) else { return }
+    withdraw(mut w, g)
+    w.buildings[depot].stock.gain(g.ware)
+}
+
+/// Translate an adjacency list or a queue without disturbing its order.
+priv fn remap_ids(mut ids: Vec<u32>, kept: [Option<u32>]) {
+    let count: u64 = 0
+    for i in 0..ids.len() {
+        if kept[ids[i]] is .Some(id) {
+            ids[count] = id
+            count += 1
+        }
+    }
+    ids.truncate(count)
+}
+
+priv fn remove_links(mut w: World, remove: Vec<u32>, flag: Option<u32>, depot: u32) {
+    let cut: Set<u32> = Set.new()
+    if flag is .Some(at) {
+        let n = w.flags[at].node
+        let _ = cut.insert(n)
+        w.map.object.set(n, .None)
+        if w.flags.try_remove(at.to_u64()) is .Some(old) {
+            for id in old.goods { recover_load(mut w, id, depot) }
+        }
+        for f in at..w.flags.len().to_u32() { w.map.object.set(w.flags[f].node, .Flag(f)) }
+        for b in mut w.buildings { b.flag = after_removal(b.flag, at) }
+        for g in mut w.goods.vals {
+            if g.flag is .Some(f) { g.flag = .Some(after_removal(f, at)) }
+        }
+    }
+    let roads = std.mem.take(mut w.roads)
+    let kept: Vec<Option<u32>> = []
+    for r in move roads {
+        if remove.contains(kept.len().to_u32()) {
+            for n in r.path[1..r.path.len() - 1] { let _ = cut.insert(n) }
+            kept.push(.None)
+            continue
+        }
+        if flag is .Some(at) {
+            for i in 0..2 { r.ends[i] = after_removal(r.ends[i], at) }
+        }
+        kept.push(.Some(w.roads.len().to_u32()))
+        w.roads.push(move r)
+    }
+    for tile in mut w.map.road {
+        if tile is .Some(r) { tile = kept[r] }
+    }
+    for f in mut w.flags { remap_ids(mut f.roads, kept) }
+    for g in mut w.goods.vals {
+        if g.next_road is .Some(r) { g.next_road = kept[r] }
+    }
+    move_crew(mut w, kept, cut, depot)
+    reroute_deliveries(mut w)
+}
+
+/// Keep an ongoing step unless it leads onto a removed tile. Re-plan only
+/// journeys that actually crossed the cut, including joining donkeys.
+priv fn interrupted(mut k: Walker, cut: Set<u32>) -> bool {
+    if cut.contains(k.stop_node()) {
+        stop_walker(mut k)
+        return true
+    }
+    k.ahead().any({ n => cut.contains(n) })
+}
+
+priv fn move_crew(mut w: World, roads: [Option<u32>], cut: Set<u32>, depot: u32) {
+    let carriers = std.mem.take(mut w.carriers)
+    let kept: Vec<Option<u32>> = []
+    for c in move carriers {
+        let .Some(r) = roads[c.road] else {
+            if c.job is .Fetch { good, .. } && w.goods.find(good) is .Some(i) { w.goods.vals[i].reserved = false }
+            if c.carrying is .Some(id) { recover_load(mut w, id, depot) }
+            if c.donkey { w.buildings[depot].stock.gain(.Donkey) }
+            kept.push(.None)
+            continue
+        }
+        c.road = r
+        if c.job == .Joining && interrupted(mut c.walker, cut) {
+            let .Some(path) = w.route_to_road(c.walker.stop_node(), r) else {
+                w.buildings[depot].stock.gain(.Donkey)
+                w.roads[r].donkey = .None
+                kept.push(.None)
+                continue
+            }
+            reroute_walker(mut c.walker, path)
+        }
+        let id = w.carriers.len().to_u32()
+        if c.donkey { w.roads[r].donkey = .Some(id) } else { w.roads[r].carrier = id }
+        kept.push(.Some(id))
+        w.carriers.push(move c)
+    }
+    for f in mut w.flags { remap_ids(mut f.waiting, kept) }
+    let recruits = std.mem.take(mut w.recruits)
+    for k in move recruits {
+        if interrupted(mut k.walker, cut) {
+            let b = w.buildings[k.building]
+            let .Some(path) = w.road_route(k.walker.stop_node(), b.flag) else {
+                if b.kind.needs_tool() { w.buildings[depot].stock.gain(.Tools) }
+                continue
+            }
+            path.push(b.node)
+            reroute_walker(mut k.walker, path)
+        }
+        w.recruits.push(move k)
+    }
+}
+
+/// A load already on a surviving road finishes this leg. Check reachability
+/// from the arrival flag so a cut farther along releases the request too.
+priv fn reroute_deliveries(mut w: World) {
+    let cache = RouteCache { tables: Vec.from_fn(w.flags.len()) { _ => Routes { dist: [], via: [] } } }
+    for i in 0..w.goods.len() {
+        if w.goods.vals[i].flag is .Some(f) { reroute_load(mut w, mut cache, i, f) }
+    }
+    for i in 0..w.carriers.len() {
+        if w.carriers[i].carrying is .Some(id) && w.carriers[i].job is .Deliver(end) {
+            let f = w.roads[w.carriers[i].road].ends[end]
+            reroute_load(mut w, mut cache, w.goods.pos(id), f)
+        }
+    }
+}
+
+priv fn reroute_load(mut w: World, mut cache: RouteCache, i: u64, from: u32) {
+    let g = w.goods.vals[i]
+    let .Some(d) = g.dest else { return }
+    let to = w.buildings[d].flag
+    cache_routes(mut cache, w, to)
+    if cache.tables[to].dist[from] == UNREACHABLE {
+        withdraw(mut w, g)
+        w.goods.vals[i].dest = .None
+        w.goods.vals[i].next_road = .None
+    } else if g.flag.is_some() {
+        w.goods.vals[i].next_road = cache.tables[to].via[from]
+    }
+}

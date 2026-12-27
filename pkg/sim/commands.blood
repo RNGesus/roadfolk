@@ -8,6 +8,8 @@ pub enum Command {
     BuildRoad { from: u32, to: u32 }
     /// Use the landmark centre for DigSite. Its yard is chosen by the world.
     PlaceBuilding { kind: BuildingKind, node: u32 }
+    /// Any tile of a building, a standalone flag, or an interior node of a road.
+    Demolish { node: u32 }
     KeepAll { ware: Ware, on: bool }
     /// The player saw the ruin covering this node (any node of its footprint). Idempotent.
     DiscoverRuin { node: u32 }
@@ -51,6 +53,10 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
         .PlaceFlag(n) => {
             if !w.can_place_flag(n) { fail Refused { why: "Can't place a flag here (too close to another flag?)" } }
             let _ = flag_or_split(mut w, n)
+        }
+        .Demolish(n) => {
+            let target = w.demolition_at(n)?
+            demolish(mut w, target)
         }
         .BuildRoad { from, to } => {
             let .Some(tail) = w.find_road_path(from, to) else { fail Refused { why: "No valid road path" } }

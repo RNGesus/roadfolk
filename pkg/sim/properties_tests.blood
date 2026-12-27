@@ -13,6 +13,7 @@ priv enum HistoryStep {
     Place(BuildingKind, i32, i32)
     Auto(BuildingKind)
     Connect(u64)
+    Demolish(u64, u64)
     Keep(Ware, bool)
     Target(Ware, u32)
     Discover(u64, i32, i32)
@@ -28,7 +29,8 @@ priv fn draw_kind(mut t: std.Tape) -> BuildingKind {
 }
 
 priv fn draw_step(mut t: std.Tape) -> HistoryStep {
-    let tag = t.pick(30)
+    let tag = t.pick(36)
+    if tag >= 30 { return .Demolish(tag % 3, t.pick(64)) }
     if tag < 9 {
         let x = t.int_span(-12, 12).to_i32()
         let y = t.int_span(-12, 12).to_i32()
@@ -87,6 +89,7 @@ priv fn promised(mut w: World, cmd: Command) -> bool {
         .PlaceFlag(n) => .Some(w.can_place_flag(n))
         .PlaceBuilding { kind, node: n } => .Some(w.can_place(kind, n))
         .BuildRoad { from, to } => .Some(w.find_road_path(from, to).is_some())
+        .Demolish(n) => .Some((try w.demolition_at(n)).is_ok())
         _ => .None
     }
     let before = w.to_bytes()
@@ -97,6 +100,7 @@ priv fn promised(mut w: World, cmd: Command) -> bool {
     if !accepted { return w.to_bytes() == before }
     match cmd {
         .PlaceFlag(n) => w.flag_at(n).is_some()
+        .Demolish(n) => w.map.at(n) == .None && w.map.road[n].is_none()
         .PlaceBuilding { kind, node: n } => w.buildings.len() == buildings + 1 &&
             w.buildings[buildings].kind == kind && w.buildings[buildings].node == n
         .BuildRoad { from, to } => {
@@ -128,6 +132,15 @@ priv fn play_step(mut w: World, step: HistoryStep, check: bool = false) -> bool 
             let count = w.flags.len()
             if count > 0 { let _ = sim.scenario.connect_flag(mut w, (i % count).to_u32()) }
             return true
+        }
+        .Demolish(kind, i) => {
+            let n = if kind == 0 {
+                w.buildings[i % w.buildings.len()].node
+            } else if kind == 1 && !w.roads.is_empty() {
+                let path = w.roads[i % w.roads.len()].path
+                path[path.len() / 2]
+            } else { w.flags[i % w.flags.len()].node }
+            .Demolish(n)
         }
         .Keep(ware, on) => .KeepAll { ware, on }
         .Target(ware, target) => .SetStockTarget { ware, target }
@@ -183,6 +196,8 @@ priv fn roads_agree(w: World) -> bool {
     }
     for i in 0..w.roads.len() {
         let road = w.roads[i]
+        if road.carrier >= w.carriers.len() || w.carriers[road.carrier].road != i || w.carriers[road.carrier].donkey { return false }
+        if road.donkey is .Some(c) && (c >= w.carriers.len() || w.carriers[c].road != i || !w.carriers[c].donkey) { return false }
         let p = road.path
         if p.len() < 2 { return false }
         for j in 0..2 {
@@ -195,6 +210,7 @@ priv fn roads_agree(w: World) -> bool {
             if j + 1 < p.len() && w.map.road[p[j]] != .Some(i.to_u32()) { return false }
         }
     }
+    if w.carriers.len() != w.roads.len() + w.roads.count({ r => r.donkey.is_some() }) { return false }
     for n in 0..w.map.len() {
         if w.map.at(n) is .Flag(f) && (f >= w.flags.len() || w.flags[f].node != n) { return false }
         if w.map.road[n] is .Some(r) {
@@ -235,6 +251,11 @@ priv fn buildings_agree(w: World) -> bool {
             owner[n] = .Some(id)
         }
         if b.flag >= w.flags.len() || w.flags[b.flag].building != .Some(id) { return false }
+        if b.worker is .Some(k) && (k >= w.workers.len() || w.workers[k].building != id) { return false }
+    }
+    for i in 0..w.workers.len() {
+        let k = w.workers[i]
+        if k.building >= w.buildings.len() || w.buildings[k.building].worker != .Some(i.to_u32()) || w.buildings[k.building].kind != k.kind { return false }
     }
     for i in 0..w.flags.len() {
         if w.flags[i].building is .Some(b) && (b >= w.buildings.len() || w.buildings[b].flag != i) { return false }
@@ -248,7 +269,18 @@ priv fn buildings_agree(w: World) -> bool {
 /// In-transit goods are neither duplicated nor lost at a hand-off.
 priv fn goods_agree(w: World) -> bool {
     let seen: Set<u32> = Set.new()
+    let incoming = Vec.filled(w.buildings.len(), NO_STOCK)
+    for g in w.goods.vals {
+        if g.dest is .Some(b) {
+            if b >= w.buildings.len() { return false }
+            if !is_warehouse(w, b) { incoming[b].gain(g.ware) }
+        }
+        if g.next_road is .Some(r) && r >= w.roads.len() { return false }
+    }
+    for i in 0..incoming.len() { if incoming[i] != w.buildings[i].incoming { return false } }
     for i in 0..w.flags.len() {
+        if w.flags[i].goods.len() > FLAG_CAPACITY { return false }
+        for c in w.flags[i].waiting { if !queued_here(w, c, i) { return false } }
         for id in w.flags[i].goods {
             let .Some(g) = w.goods.find(id) else { return false }
             if !seen.insert(id) || w.goods.vals[g].flag != .Some(i.to_u32()) { return false }
