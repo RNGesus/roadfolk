@@ -1,6 +1,81 @@
 /// Save compatibility for the derived ruins and portal sites (#100, #113).
 namespace sim
 
+test "restoration access: mainland replacements keep the other landmarks and survive a reload" {
+    // All four kinds used to appear on islands. The small northern
+    // island of seed 922 has only five tiles and no room for a portal.
+    // On 534, 732, 778 and 980 the only dry path went along the
+    // outermost row. A carrier can cross it, but a player cannot.
+    for seed in [30u64, 46, 276, 534, 732, 778, 922, 980, 981] {
+        let w = World.new(seed)
+        let hq = w.flags[w.hq_flag()].node
+        let paths = bfs(w.map, [hq], UNREACHABLE, .None) { n => w.map.is_interior(n) && w.map.terrain[n] != .Water }
+        assert w.ruins.all().len() == 5
+        for r in w.ruins.all() {
+            assert paths.parent[r.node] != UNREACHABLE && r.arch.is_some()
+            w.apply(.DiscoverRuin(r.node))?
+        }
+        let loaded = World.from_bytes(w.to_bytes())?
+        assert same_ruins(w.ruins, loaded.ruins) && w.found == loaded.found
+        if seed == 46 {
+            for n in [1038u32, 2249, 659] { assert w.ruins.at(n) is .Some(r) && r.node == n }
+        }
+    }
+}
+
+test "restoration access: a mainland replacement leaves an existing tower portal in place" {
+    // The original shrine at 3084 was on an island. A replacement at
+    // 1000 would crowd the landing of the existing tower at 877.
+    let w = World.new(478)
+    w.apply(.DiscoverRuin(877))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: 877 })?
+    let .Some(id) = w.dig_site(877) else { fail std.NotFound {} }
+    w.buildings[id].state = .Active
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.ruins.at(877) is .Some(tower) && tower.arch == .Some(875)
+    assert loaded.portals().len() == 2
+    assert loaded.buildings[id].node == 940 && loaded.flags[loaded.buildings[id].flag].node == 1005
+    assert same_ruins(w.ruins, loaded.ruins)
+}
+
+test "restoration access: an older flag on the mainland keeps the undiscovered island ruin" {
+    let w = World.new(30)
+    assert w.ruins.at(2184) is .Some(tower) && tower.node == 2184
+    w.ruins = Ruins.none()
+    w.apply(.PlaceFlag(2184))?
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.flag_at(2184).is_some() && loaded.ruins.at(2184).is_none()
+    assert loaded.ruins.all().len() == 5
+    assert loaded.ruins.at(3131) is .Some(r) && r.kind == .Watchtower && r.node == 3131
+    assert same_ruins(loaded.ruins, World.from_bytes(loaded.to_bytes())?.ruins)
+}
+
+test "restoration access: new trees at a harbour landing do not move its arch on reload" {
+    let w = World.new(678)
+    let before = w.ruins.clone()
+    let .Some(beacon) = before.at(3347) else { fail std.NotFound {} }
+    let .Some(arch) = beacon.arch else { fail std.NotFound {} }
+    let near = w.map.neighbors(arch)
+    for n in near.items() {
+        if w.map.at(n) == .None && !w.ruins.blocks(n) && w.map.terrain[n] == .Grass {
+            w.map.object.set(n, .Tree { age: 1 })
+        }
+    }
+    assert same_ruins(before, World.from_bytes(w.to_bytes())?.ruins)
+}
+
+test "restoration access: a project saved on an island retains its actual yard and flag" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("fixtures/restoration/seed46-ring-5076153.rfworld")?
+        let w = World.from_bytes(bytes)?
+        let .Some(id) = w.dig_site(885) else { fail std.NotFound {} }
+        assert w.ruins.at(885) is .Some(r) && r.kind == .StoneRing && r.node == 885
+        assert w.restoration(885) == Restoration { working: true }
+        assert w.buildings[id].node == 949 && w.flags[w.buildings[id].flag].node == 1076
+        assert w.to_bytes() == bytes
+    }
+}
+
 test "ruins: an older save keeps its shrine yard flag without moving other ruins" {
     let w = World.new(7)
     let fresh = w.ruins.clone()

@@ -992,6 +992,12 @@ priv fn is_ruin_gate(w: World, r: Ruin, site: u32, n: u32) -> bool {
         return false
     }
     if n == site || w.ruins.blocks(n) { return false }
+    // The permanent south-east upright overhangs this one edge tile
+    // of the stone ring. Keep its foot clear before and after the lift.
+    if r.kind == .StoneRing {
+        let (x, y) = m.xy(r.node)
+        if m.xy(n) == (x + 2, y + 2) { return false }
+    }
     let touches = false
     for p in near.items() {
         if w.ruins.at(p) is .Some(other) && other.node == r.node { touches = true }

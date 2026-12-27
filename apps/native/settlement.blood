@@ -362,8 +362,8 @@ priv fn landmark_state(w: sim.World) -> u64 {
     state
 }
 
-/// Finds the portals and seals in view. A ruin's picture includes its whole apron, so its portal comes
-/// after it even on the far side.
+/// A far-side portal goes behind the masonry. Keep a portal beside the
+/// ruin above its painted ground even if a slope projects it slightly higher.
 priv fn Frame.add_portals(mut f: Frame, g: Game) {
     let state = (g.map_revision, landmark_state(g.world))
     if f.portals_of != .Some(state) {
@@ -374,7 +374,9 @@ priv fn Frame.add_portals(mut f: Frame, g: Game) {
         let m = f.portals[i]
         let p = m.screen(g.world.map, { n => g.node_pos[n] })
         if !f.view.sees(p.x, p.y, 50.0) { continue }
-        let y = if m.portal is .Ruin { node } { std.f32.max(p.y, g.node_pos[node].y) } else { p.y }
+        let y = if m.portal is .Ruin { node } && g.world.map.xy(m.arch).1 >= g.world.map.xy(node).1 {
+            std.f32.max(p.y, g.node_pos[node].y)
+        } else { p.y }
         f.items.push(scene.DrawItem { kind: .Ruin, id: PORTALS + i.to_u32(), x: p.x, y: p.y, depth: y * f.view.z() })
     }
 }

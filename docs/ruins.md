@@ -713,6 +713,14 @@ landscape, the seed and the headquarters, and are never saved:
   around the yard but keeps the slab's footing fairly level.
 - The harbour light needs grass with two to four water neighbours, so it stands on the shoreline with open water on one side.
 
+**Road and foot access.** After selecting all original sites, the generator checks
+which ones have a dry connection to home inside the playable border. For a
+disconnected landmark it repeats the same search on connected land, leaving space
+for the other landmarks and their portals. A forest along the route may still need
+clearing. Discoveries and projects in older saves keep their original centres, even
+on an island. An undiscovered island ruin also stays put if an older settlement
+already occupies the proposed mainland site.
+
 **Names** come from the region root: "the Tower of Hartriren", "the Beacon of Harrola", "the Shrine of Fendola",
 "the Stones of Arra" (seed 7). A map with two lakeshore regions gets two harbour lights; the second ("the Beacon of
 Arlimor" on seed 7) is variant 1 and takes the second accent (see Shared look).
@@ -748,6 +756,8 @@ The first project claims a free flag, splits a passing road or places a flag at 
 shrine favours the entrance two rows in front unless an existing connection or a blocked approach
 calls for another spot. The other ruins use the edge of their grounds. Connect the highlighted
 flag to your road network. A long route may need relay flags. One flag serves all three stages.
+At a stone ring the flag stays clear of the permanent south-east upright, which reaches
+beyond the edge of the reserved ground.
 
 **Ordering repairs.** Select the ruin to check deliveries and work progress. When the crew
 finishes, the scaffolding comes down and the repairs remain. The panel offers the next job and
@@ -782,7 +792,10 @@ Only the player travels. Carriers, goods and donkeys keep to the roads. The walk
   or planted there. Roads can cross it. The landscape determines the tiles. When loading an older save
   with an occupied tile, the next clear candidate is used.
   - A ruin's approach (`Ruin::arch`) is one step beyond its siting radius, or two at the stone ring to
-    clear its fallen stones. The seal sits up to 17.5 walk units inward along that approach, allowing
+    clear its fallen stones. If a harbour has no safe spot on the first ring, the search
+    extends up to two steps farther along the bank, leaving a landing beyond the yard.
+    All other landmarks get their usual choice first.
+    The seal sits up to 17.5 walk units inward along that approach, allowing
     room for its corners against the landmark. If a tree, rock or building occupies that spot, the
     seal stays closer to its approach. Both states use the same slope.
   - The headquarters' approach (`Ruins::hq_arch`) is two steps out, preferably west or east, away
