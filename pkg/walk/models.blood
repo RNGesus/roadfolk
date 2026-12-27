@@ -68,13 +68,13 @@ priv struct NatureBake {
 
 priv fn start_nature(kind: Kind) -> NatureBake requires kind is .Tree { .. } | .Stones { .. } {
     let tree = kind is .Tree { .. }
-    let geo = match kind {
-        .Tree { pine, variant, young } => live3d.walk_tree(if pine { .Pine } else { .Oak }, variant, young).geo
-        .Stones { shape, size } => live3d.stone_heap(shape, size).geo
-        _ => live3d.Geo.new()
+    let (geo, core) = match kind {
+        .Tree { pine, variant, young } => (live3d.walk_tree(if pine { .Pine } else { .Oak }, variant, young).geo, 0u64)
+        .Stones { shape, size } => live3d.stone_geometry(shape, size)
+        _ => (live3d.Geo.new(), 0u64)
     }
     let ink = hull(geo, if tree { 0.0 } else { 1.0 }, 1.0, { v => !tree || v.nw == 1.0 })
-    let trace = if tree { Trace.new(geo, suns_round(8)) } else { stone_trace(geo) }
+    let trace = if tree { Trace.new(geo, suns_round(8)) } else { stone_trace(geo, core) }
     NatureBake { trace, geo, ink }
 }
 

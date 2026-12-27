@@ -387,14 +387,12 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   split in two, and a crag with an overhanging capstone. A whole heap stands well over a
   settler's head, broader than a hut, on a low bed of rock that fuses its lumps, with two or
   three boulders in front and a patch of bare earth, scree and grass tufts round the foot.
-  Each lump (`Lump`) is one ink part, so ink follows the crevices between lumps. The small
-  boulders taper to low ridges. For the taller crags, [Loft](../pkg/live3d/API.md#sculpted-forms)
-  joins irregular eight-sided rings into broad facets, a sloping ledge and a bevelled top.
-  The ledges and tops dip in the same direction across a heap, with small variations.
-  Keep each slope broad enough to catch the light and leave the ledges uninked.
-  Quarrying cuts the heap down from the top (`heap_cut`, by `stone_size`). Slice the tall
-  crags through their existing triangles so the stone beneath the pale cut face stays put.
-  More chips gather at the foot as the heap shrinks. Every size uses the same scale.
+  Each lump (`Lump`) is one ink part, so ink runs only along the crevices between lumps: a
+  column of irregular eight-sided rings (per-corner chamfers and bumps) that narrows and leans
+  as it rises, joined by triangles so its sides break into uneven facets. Quarrying cuts the
+  heap down from the top (`heap_cut`, by `stone_size`): each lump is cut off flat where the masons
+  stopped, the cut face pale and fresh, the rock below the cut exactly as it stood, and more chips gather at the foot. The
+  game draws every size at the same scale.
 - **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads, and one
   plant model for each of the five `live3d::nature::FIELD_STAGES`. Rows of shoots grow
   into blades, then green stalks with upright ears. Those stages show the soil. Ripe grain is

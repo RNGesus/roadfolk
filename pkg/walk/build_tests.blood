@@ -94,7 +94,7 @@ test "granite keeps a lit plane under a clipped corner and shades a real overhan
         g.face(.Granite, 1.0, math.Vec3.Z, [at, at.add(math.Vec3.X.scale(width)), at.add(math.Vec3.Y.scale(width))], uv)
         // The original corner ray hits both sizes of shelf.
         assert bake_occlusion(g, [live3d.SUN]).vertices[0].nw < code
-        let t = stone_trace(g)
+        let t = stone_trace(g, g.vertices.len())
         while !step_scenery(mut t, g, 1) {}
         let lit = Trace.finish(move t)
         assert lit.indices == g.indices && lit.vertices.len() == g.vertices.len()
@@ -116,4 +116,33 @@ test "granite light is identical for incremental and immediate walk builds" {
         let (_, expected) = nature_meshes(mut bank, kind)
         assert same_mesh_bits(expected, Trace.finish(move job.trace))
     }
+}
+
+test "granite shares visibility across split vertices and leaves the soil on corner lighting" {
+    let (geo, core) = live3d.stone_geometry(2, 3)
+    let t = stone_trace(geo, core)
+    let reference = stone_trace(geo, 0)
+    while !t.step(geo) {}
+    while !reference.step(geo) {}
+    let shared: u64 = 0
+    let changed: u64 = 0
+    let first = Vec.filled(core, core)
+    for i in 0..geo.vertices.len() {
+        let v = t.mesh.vertices[i]
+        let w = reference.mesh.vertices[i]
+        if i >= core {
+            assert v.a == w.a && v.nw == w.nw
+            continue
+        }
+        let group = t.ids[i]
+        if t.granite.sums[group].z == 0.0 { continue }
+        if first[group] == core { first[group] = i }
+        else {
+            let other = t.mesh.vertices[first[group]]
+            assert v.a == other.a && v.nw == other.nw
+            shared += 1
+        }
+        if v.a != w.a || v.nw != w.nw { changed += 1 }
+    }
+    assert shared > 0 && changed > 0
 }

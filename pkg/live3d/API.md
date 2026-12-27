@@ -335,6 +335,7 @@ pub fn leaf_box(mut g: Geo, o: math.Vec3, axes: [math.Vec3; 3], rgb: math.Vec3, 
 pub fn cube_crown(look: Look, mut g: Geo, mut rng: Rng, centre: math.Vec3, rx: f32, rz: f32, s: f32, palette: (math.Vec3, math.Vec3))
 pub struct Lump
 pub fn stone_heap(shape: u64, size: u64) -> Model
+pub fn stone_geometry(shape: u64, size: u64) -> (Geo, u64)
 pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32)
 pub const FIELD_HALF: f32
 pub fn soil() -> Model

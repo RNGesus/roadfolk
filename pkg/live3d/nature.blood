@@ -510,7 +510,6 @@ pub struct Lump {
     pub height: f32
     pub lean: math.Vec2
     pub hold: f32
-    pub downhill: math.Vec2 = math.Vec2.X
 }
 
 /// The rock of a heap of `shape`, before any of it is quarried, as the early games' quarry rock
@@ -578,16 +577,6 @@ priv fn heap_rock(shape: u64) -> Vec<Lump> {
             1.1 + 0.1 * k.to_f32(),
         ))
     }
-    // The seams and broken crowns of neighbouring lumps dip the same way.
-    let downhill = match shape % STONE_SHAPES {
-        0 => math.Vec2.new(1.0, -0.4),
-        1 => math.Vec2.new(-0.3, 1.0),
-        2 => math.Vec2.new(1.0, 0.65),
-        3 => math.Vec2.new(0.55, 1.0),
-        4 => math.Vec2.new(-1.0, 0.35),
-        _ => math.Vec2.new(1.0, -0.25),
-    }
-    for l in mut rock { l.downhill = unit2(downhill) }
     rock
 }
 
@@ -604,12 +593,12 @@ priv fn heap_cut(size: u64) -> f32 {
 /// flat where the masons stopped, the cut face pale and fresh, the chips gathering round the
 /// foot.
 pub fn stone_heap(shape: u64, size: u64) -> Model {
-    Model { geo: heap(shape, size).0 }
+    Model { geo: stone_geometry(shape, size).0 }
 }
 
-/// The geometry of [`stone_heap`], and how many of its vertices are rock (laid first, so a
-/// test can check quarrying leaves the rock below the cut where it was).
-priv fn heap(shape: u64, size: u64) -> (Geo, u64) {
+/// The geometry of [`stone_heap`], and the vertex count of the crags laid first.
+/// The soil, scree and foliage that follow use ordinary corner lighting in the walk.
+pub fn stone_geometry(shape: u64, size: u64) -> (Geo, u64) {
     let cut = heap_cut(size)
     let g = Geo.new()
     let entries = heap_rock(shape)
@@ -657,8 +646,8 @@ priv fn heap(shape: u64, size: u64) -> (Geo, u64) {
 
 /// Lays lump `l` up to `top` (its height, or lower where it has been cut), in `tone`: rings of
 /// eight corners, each corner of the rectangle cut by its own chamfer and every ring a little
-/// off the one below. The bigger outcrops share a sloping fracture. Quarry cuts leave
-/// a flat pale face. One ink part per lump.
+/// off the one below, joined by triangles so each face breaks into facets. Uncut, it ends in a
+/// low ridge; cut, in a flat pale face. One part.
 pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32) {
     // A ring about every one and a half units up. Every ring is drawn from the same numbers
     // whatever the cut, so the rock below a cut is the rock that stood there.
@@ -675,10 +664,6 @@ pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32) {
         (l.at.truncate().add(off), half, cut, l.height * std.f32.pow(f, 0.9), bump)
     })
     let pts: Vec<[math.Vec3; 8]> = mapped(rings, { ring => crag_corners(ring, l) })
-    if l.height >= 2.6 {
-        fractured_crag(mut g, l, top, mat, tone, pts, rings[2].2)
-        return
-    }
     let cut = top < l.height - 1e-3
     if cut {
         // Keep the rings under the cut and end in one where it was made, along the lump's sides.
