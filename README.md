@@ -148,6 +148,7 @@ fields and flags. To step into the walk somewhere other than home, add `--look-a
 | Input | Action |
 |---|---|
 | `1` / `2` | Flag tool / road tool |
+| `3` | Remove a building, road or flag. Click once to select, then click the same target to confirm. |
 | `B` | Build menu (hover a tile for cost, size and inputs/outputs) |
 | `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far, each ware's stock target (**-**/**+**, Shift for 10) and **Keep all** |
 | Left click | Use tool (after placing a building, you're dropped into road mode from its flag); inspect otherwise |
@@ -171,6 +172,24 @@ zero-scaling where the window gets raw pixels) and scales both the map and the H
 window is too narrow for the top bar.
 
 Tip: put flags on long roads (tool `1`): each split adds a carrier and increases throughput.
+
+### Removing buildings, roads and flags
+
+On the map or on foot, press **3** or choose **3 Remove**. Point at a target to see
+what would go. Click once to turn the highlight red, then click the same target again
+to confirm. Moving off the target, right-clicking or pressing **Esc** cancels the selection.
+
+- **Building or construction site.** Its flag and roads stay. You can reuse the flag
+  for another building. Headquarters, ruins, restoration yards and their flags are permanent.
+- **Road.** Click between two flags to remove just that stretch. Both flags stay.
+- **Flag.** Remove its building first. Removing a standalone flag also removes all
+  the roads meeting it. The preview highlights those roads and gives their count.
+
+Loose stock, finished goods, tools, donkeys and supplies delivered to an unfinished site
+return to the nearest remaining warehouse on the original network. Headquarters takes
+them if no warehouse is reachable. Materials spent on finished buildings stay spent.
+Workers and donkeys on their way to a job take a detour when possible. A cut-off
+building can request fresh deliveries and staff once you reconnect its flag.
 
 ## Menu, saves and seeds
 The start menu (and `Esc` or the **Menu** button in game, which pauses) has **Continue** (the most recent
