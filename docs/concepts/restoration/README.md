@@ -48,4 +48,38 @@ seed, location and zoom under **Recreate the views**. Use its map command
 without `--dig-stage` for the first column and with `1,4`, `2,4` or `3,4` for
 the completed stages. Set a different screenshot path each time.
 
+### Comparing repairs
+
+Pink marks pixels that differ between the untouched shrine and the final
+repair. On the left, the trees and rocks changed too. The new comparison
+on the right isolates the shrine, its flag and the portal.
+
+![Changes between two shrine captures with the old and new texture layouts](packing.png)
+
+The preview stages all four kinds of ruin. Finishing the watchtower removes
+one floating piece from the texture sheet, even when the camera is at the
+shrine. Moving a tree by one pixel on that sheet changes which colours
+the GPU averages at map zoom. For a full upload, the game now packs the
+scenery and buildings before the landmarks.
+
+Capture both pictures with the same build. The individual art reviews
+above retain the pictures taken on their respective branches. The overview
+uses the new layout. During live loading, models arrive in smaller batches
+and their positions on the sheet can differ from a prepared capture.
+
+```sh
+bin=target/release/roadfolk
+out=$(mktemp -d)
+"$bin" --seed 7 --size 1280x1240 --look-at 36,55 --zoom 3.45 \
+    --screenshot-frame 10 --screenshot "$out/found.png"
+"$bin" --seed 7 --size 1280x1240 --look-at 36,55 --zoom 3.45 \
+    --screenshot-frame 10 --dig-stage 3,4 --screenshot "$out/restored.png"
+python3 -I tools/pngdiff.py "$out/found.png" "$out/restored.png" \
+    --out "$out/changes.png" --threshold 100
+```
+
+The two pictures should differ, so the command allows any percentage
+and reports the bounds of the changed area. Inspect `changes.png` for
+changes away from the work site.
+
 [Playing a restoration](../../ruins.md#restoration) · [Review cameras](../../ruins.md#reviewing-restoration) · [Support checks](../../painting-to-model.md) · [Measure all four models](../../performance.md#restoration-cost)
