@@ -18,6 +18,7 @@ pub enum Tool {
     Inspect
     Flag
     Road
+    Demolish
     Build(sim.BuildingKind)
 }
 
@@ -70,6 +71,7 @@ priv struct WordKey {
     edits: u64
     tool: Tool
     is_road_begun: bool
+    confirming_removal: bool
     speed: u32
     paused: bool
     /// On foot the way to a pinned node changes with every step and turn.
@@ -111,6 +113,10 @@ pub struct Game {
 
     pub tool: Tool = .Inspect
     pub road_start: Option<u32> = .None
+    /// The first click selects an entire object, even across several tiles.
+    pub removal: Option<sim.Demolition> = .None
+    /// The map presenter consumes these in order before its next frame.
+    priv removed_buildings: Vec<u32> = []
     /// The node under the mouse, unless a panel is.
     pub hover: Option<u32> = .None
     priv stonework: Stonework = Stonework {}
@@ -121,7 +127,7 @@ pub struct Game {
     pub drag: Option<Drag> = .None
     /// The keys held down that matter while they are, one bit each (`controls.blood`).
     pub held: u32 = 0
-    /// The right button on foot: since the last frame, and now.
+    /// State of the right button on foot.
     pub look: Look = Look {}
 
     pub palette_open: bool = false
@@ -255,6 +261,7 @@ pub fn Game.hold(mut g: Game) {
     g.real_step = 0.0
     g.game_step = 0.0
     g.hover = .None
+    g.removal = .None
     g.drag = .None
 }
 
@@ -272,18 +279,25 @@ pub fn Game.refresh_overview(mut g: Game) {
     g.edits += 1
 }
 
+/// Check the selection both when the pointer moves and when the view changes.
+priv fn update_hover(mut g: Game) {
+    g.hover = if is_over_hud(g, g.mouse) { .None } else { g.pick(g.mouse) }
+    if g.removal.is_some() && g.removal != removal_at_cursor(g) { g.removal = .None }
+}
+
 /// Brings everything the HUD says and where it goes up to date for the next picture.
 pub fn Game.settle(mut g: Game) {
     g.frames += 1
     g.view.ui = fit_ui_scale(g)
-    g.hover = if is_over_hud(g, g.mouse) { .None } else { g.pick(g.mouse) }
+    update_hover(mut g)
     let key = WordKey {
         node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
+        confirming_removal: g.removal.is_some()
         is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused, walked: if g.on_foot && g.pinned.is_some() { g.frames } else { 0 }
     }
     if g.words.key == .Some(key) { return }
     let words = Words { key: .Some(key), help: help_text(g), status: status_texts(g), counts: counts_text(g) }
-    if g.hover is .Some(n) { words.inspector = describe(g, n) }
+    if g.hover is .Some(n) { words.inspector = if g.tool == .Demolish { removal_text(g, n) } else { describe(g, n) } }
     if g.site_open is .Some(site) {
         words.site = describe(g, g.world.buildings[site].node)
         if postable_dig(g, site) is .Some(tier) && g.world.buildings[site].dig is .Some(dig) && g.world.ruins.at(dig.ruin) is .Some(r) {
@@ -325,7 +339,7 @@ pub fn Game.walk_hit(g: Game, mouse: math.Vec2) -> Option<u32> {
     if !g.on_foot { return .None }
     let trek = g.treks[0]
     let cam = trek.player.pose.camera(g.world.map, g.screen_size())
-    if g.tool == .Build(.DigSite) || g.tool == .Inspect {
+    if g.tool == .Build(.DigSite) || g.tool == .Inspect || g.tool == .Demolish {
         trek.scene.pick_stone(g.world.map, cam, mouse, g.time.to_f32())
     } else { cam.pick(g.world.map, trek.scene.obstacles, mouse) }
 }
@@ -336,11 +350,11 @@ pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
     if g.on_foot { return g.walk_hit(mouse).map({ move n => walk.dig_hover(g.world, tool, n) }) }
     let at = g.view.to_world(mouse)
     let ground = g.view.pick_node(at.x, at.y, g.world.map, g.node_pos)
-    if tool == .Build(.DigSite) || tool == .Inspect {
+    if tool == .Build(.DigSite) || tool == .Inspect || tool == .Demolish {
         // The player can pan or zoom between the last draw and this click.
         let camera = g.stonework.camera ?? g.view
         let pixel = if camera == g.view { mouse } else { camera.to_screen(at) }
-        if hit_stonework(g.stonework, pixel) is .Some(node) {
+        if hit_stonework(g.stonework, pixel, tool == .Demolish) is .Some(node) {
             if ground is .Some(n) && g.world.flag_at(n).is_some() && g.node_pos[n].y >= g.node_pos[node].y {
                 return .Some(n)
             }
@@ -357,7 +371,13 @@ pub fn Game.screen_size(g: Game) -> math.Vec2 { math.Vec2 { x: g.view.screen_w, 
 /// Applies `cmd`, or says why not.
 pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
     try {
+        let target: Option<sim.Demolition> = if cmd is .Demolish(n) { .Some(g.world.demolition_at(n)?) } else { .None }
+        // A flag may have split a road since the last observed tick.
+        // Record its actual neighbours before removing the junction.
+        if target is .Some(.Flag(_)) { g.metrics.sync_roads(g.world) }
         g.world.apply(cmd)?
+        if target is .Some(removed) { g.after_demolition(removed) }
+        if cmd is .BuildRoad { .. } | .PlaceFlag(_) | .PlaceBuilding { .. } { g.removal = .None }
         g.edits += 1
         true
     } catch {
@@ -366,6 +386,42 @@ pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
             false
         }
     }
+}
+
+priv fn Game.after_demolition(mut g: Game, removed: sim.Demolition) {
+    g.removal = .None
+    g.road_start = .None
+    g.close_panels()
+    if g.pinned is .Some(n) && g.world.map.at(n) == .None && g.world.map.road[n].is_none() { g.pinned = .None }
+    if removed is .Building(b) {
+        g.removed_buildings.push(b)
+        if !g.treks.is_empty() { g.treks[0].scene.remove_building(b) }
+    }
+    if g.on_foot { g.treks[0].scene.sync(g.world) }
+    g.metrics.after_demolition(g.world, removed)
+    g.refresh_overview()
+}
+
+priv fn removal_at_cursor(g: Game) -> Option<sim.Demolition> {
+    let .Some(n) = g.hover else { return .None }
+    (try g.world.demolition_at(n)).ok()
+}
+
+priv fn Game.select_removal(mut g: Game, n: u32) {
+    let target = g.world.demolition_at(n) catch {
+        sim.Refused { why } => {
+            g.removal = .None
+            g.say(why)
+            return
+        }
+    }
+    if g.removal != .Some(target) {
+        g.removal = .Some(target)
+        g.toast = ""
+        return
+    }
+    let name = removal_name(g.world, target)
+    if g.order(.Demolish(n)) { g.say("Removed $name.") }
 }
 
 /// What a click on - or + makes of a stock target: `None` at either end and while all is kept.
@@ -386,10 +442,15 @@ pub fn Game.close_panels(mut g: Game) {
 priv fn Game.has_office(g: Game) -> bool { g.world.buildings.any({ b => b.kind == .WorksOffice && b.is_active() }) }
 
 pub fn Game.run(mut g: Game, action: Action) {
+    g.removal = .None
     match action {
         .Menu => { g.wants_menu = true }
         .Tool(tool) => {
             g.tool = tool
+            if tool == .Demolish {
+                g.toast = ""
+                g.stock_open = false
+            }
             g.road_start = .None
             g.palette_open = false
             g.office_open = false
@@ -463,12 +524,20 @@ pub fn Game.run(mut g: Game, action: Action) {
     }
 }
 
-/// Takes back one step: the road begun, then the tool.
-pub fn Game.cancel(mut g: Game) { if g.road_start.is_some() { g.road_start = .None } else { g.tool = .Inspect } }
+/// Cancel a selection first, then put the tool away.
+pub fn Game.cancel(mut g: Game) {
+    if g.removal.is_some() {
+        g.drag = .None
+        g.removal = .None
+    } else if g.road_start.is_some() { g.road_start = .None }
+    else { g.tool = .Inspect }
+}
 
 /// Esc: closes what is open, one thing at a time, and then asks for the menu.
 pub fn Game.escape(mut g: Game) {
-    if g.office_open {
+    if g.removal.is_some() {
+        g.cancel()
+    } else if g.office_open {
         g.office_open = false
     } else if g.site_open.is_some() {
         g.site_open = .None
@@ -494,6 +563,7 @@ pub fn Game.click(mut g: Game, n: u32) {
     match g.tool {
         .Inspect => g.inspect(n)
         .Flag => { let _ = g.order(.PlaceFlag(n)) }
+        .Demolish => g.select_removal(n)
         .Road => {
             let .Some(start) = g.road_start else {
                 if g.world.flag_at(n).is_some() { g.road_start = .Some(n) } else { g.say("Roads start at a flag: click one.") }

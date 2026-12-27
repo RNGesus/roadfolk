@@ -26,13 +26,14 @@ pub enum Surface {
 }
 
 @derive(Copy, Eq)
-pub enum Tool { Inspect, Build(sim.BuildingKind), Flag, Road }
+pub enum Tool { Inspect, Build(sim.BuildingKind), Flag, Road, Demolish }
 
 @derive(Copy)
 pub struct Preview {
     pub tool: Tool = .Inspect
     pub hover: Option<u32> = .None
     pub road_start: Option<u32> = .None
+    pub confirming: bool = false
 }
 
 @derive(Copy)
@@ -186,6 +187,14 @@ pub fn WalkScene.mesh(s: WalkScene, f: WalkFrame, id: u64) -> view Mesh {
 /// during construction, and tree growth and work phases are read at draw time.
 pub fn WalkScene.sync(mut s: WalkScene, world: sim.World) {
     s.sync_layout(world, s.models.defer_repairs)
+}
+
+/// Keep the animation of each surviving building with its owner, even
+/// when the map was edited between walks.
+pub fn WalkScene.remove_building(mut s: WalkScene, id: u32) {
+    let _ = s.sails.try_remove(id.to_u64())
+    s.effects.remove_building(id)
+    s.herd.remove_building(id)
 }
 
 priv fn WalkScene.sync_layout(mut s: WalkScene, world: sim.World, displayed: bool) {

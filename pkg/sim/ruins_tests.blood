@@ -11,7 +11,7 @@ test "restoration access: mainland replacements keep the other landmarks and sur
         let hq = w.flags[w.hq_flag()].node
         let paths = bfs(w.map, [hq], UNREACHABLE, .None) { n => w.map.is_interior(n) && w.map.terrain[n] != .Water }
         assert w.ruins.all().len() == 5
-        for r in w.ruins.all() {
+        for r in w.ruins.all().to_vec() {
             assert paths.parent[r.node] != UNREACHABLE && r.arch.is_some()
             w.apply(.DiscoverRuin(r.node))?
         }
@@ -89,6 +89,14 @@ test "ruins: an older save keeps its shrine yard flag without moving other ruins
     let loaded = World.from_bytes(w.to_bytes())?
     assert loaded.flag_at(yard).is_some()
     assert [r.node for r in loaded.ruins.all()] == [r.node for r in fresh.all() if r.node != shrine]
+    loaded.apply(.Demolish(yard))?
+    assert same_ruins(fresh, loaded.ruins) && !loaded.can_place_flag(yard)
+    let again = World.from_bytes(loaded.to_bytes())?
+    for _ in 0..1800 {
+        loaded.tick()
+        again.tick()
+    }
+    assert loaded.to_bytes() == again.to_bytes()
 }
 
 test "ruins: a flag on the old headquarters arch moves only that arch" {
@@ -103,6 +111,9 @@ test "ruins: a flag on the old headquarters arch moves only that arch" {
     assert moved < w.map.len() && moved != arch && loaded.map.dist(moved, loaded.buildings[loaded.hq].node) == 2
     assert !loaded.can_place_flag(moved)
     assert [(r.node, r.arch) for r in loaded.ruins.all()] == [(r.node, r.arch) for r in fresh.all()]
+    loaded.apply(.Demolish(arch))?
+    assert same_ruins(fresh, loaded.ruins)
+    check_replay(loaded)?
 }
 
 /// Start next to the work site without having to build a supply network.
@@ -312,4 +323,25 @@ test "restoration: real deliveries still reproduce all three pre-restoration sav
             assert w.to_bytes() == bytes
         }
     }
+}
+
+test "demolition: releasing a farmer's old planting target restores an arch over a road" {
+    let old = World.new(7)
+    let .Some(arch) = old.ruins.hq_arch() else { fail NotFound {} }
+    nearby_worker(mut old, .Farm, arch)?
+    old.ruins = Ruins.none()
+    old.reserved[arch] = true
+    old.workers[0].target = .Some(arch)
+    old.workers[0].state = .GoingOut
+    let w = World.from_bytes(old.to_bytes())?
+    assert w.ruins.hq_arch() != .Some(arch)
+    let from = w.map.node(30, 31)
+    let to = w.map.node(29, 33)
+    w.apply(.PlaceFlag(from))?
+    w.apply(.BuildRoad { from, to })?
+    assert w.map.road[arch].is_some()
+    let farm = w.buildings[1].node
+    w.apply(.Demolish(farm))?
+    assert !w.reserved[arch] && w.ruins.hq_arch() == .Some(arch) && w.map.road[arch].is_some()
+    check_replay(w)?
 }

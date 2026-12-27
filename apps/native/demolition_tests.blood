@@ -1,0 +1,255 @@
+namespace native
+
+test "demolition: the toolbar previews a whole road and requires a second click on that road" {
+    let g = game_of("--seed 7 --zoom 2")
+    let home = g.world.flags[g.world.hq_flag()].node
+    let site = g.world.map.node(30, 34)
+    g.run(.Tool(.Build(.Woodcutter)))
+    click_node(mut g, site)
+    click_node(mut g, home)
+    let flag = g.world.flags[1].node
+    let path = g.world.roads[0].path.clone()
+    assert path.len() > 3
+    let before = g.world.to_bytes()
+    press(mut g, .Space)
+    let remove = for b in top_buttons(g, g.view.ui) {
+        if b.action == .Tool(.Demolish) { break b.rect.center() }
+    } else { fail NotFound {} }
+    click_at(mut g, remove, .Left)
+    assert g.paused && g.tool == .Demolish && g.road_start.is_none()
+    click_node(mut g, flag)
+    assert g.removal.is_none() && g.toast.contains("building before its flag")
+    click_node(mut g, path[1])
+    assert g.removal == .Some(.Road(0)) && g.words.inspector.contains("Click again to confirm.")
+    assert g.words.help.contains("again") && !g.has_toast()
+    press(mut g, .Escape)
+    assert g.removal.is_none() && g.tool == .Demolish
+    click_node(mut g, path[1])
+    click_at(mut g, g.screen_of(path[1]), .Right)
+    assert g.removal.is_none() && g.world.to_bytes() == before
+    click_node(mut g, path[1])
+    click_node(mut g, site)
+    assert g.removal == .Some(.Building(1)) && g.words.inspector[0] == "Remove Woodcutter site?"
+    click_node(mut g, path[1])
+    assert g.removal == .Some(.Road(0)) && g.world.to_bytes() == before
+    click_node(mut g, path[2])
+    assert g.world.roads.is_empty() && g.world.flags.len() == 2 && g.removal.is_none()
+    assert g.overview.summary.disconnected_sites == 1
+    press(mut g, .Escape)
+    assert g.tool == .Inspect && !g.wants_menu
+    press(mut g, .Digit3)
+    click_node(mut g, site)
+    click_node(mut g, site)
+    assert g.world.buildings.len() == 1 && g.world.flags.len() == 2
+    assert g.overview.summary.disconnected_sites == 0
+    click_node(mut g, flag)
+    click_node(mut g, flag)
+    assert g.world.flags.len() == 1 && g.world.can_place(.Woodcutter, site)
+}
+
+test "demolition: junctions name their roads, protected landmarks refuse and switching tools disarms" {
+    let g = game_of("--seed 7 --zoom 2")
+    let home = g.world.flags[g.world.hq_flag()].node
+    let mid = g.world.map.node(31, 34)
+    assert g.order(.BuildRoad { from: home, to: mid })
+    assert g.order(.BuildRoad { from: mid, to: g.world.map.node(29, 33) })
+    let original = g.world.to_bytes()
+    press(mut g, .Digit3)
+    click_node(mut g, mid)
+    assert g.words.inspector[0] == "Remove flag and 2 roads?" && g.removal == .Some(.Flag(1))
+    let frame = Frame.new()
+    frame.prepare(mut g, Art.new(), Life {})
+    assert !frame.plan.vertices.is_empty()
+    press(mut g, .Digit1)
+    press(mut g, .Digit3)
+    click_node(mut g, mid)
+    assert g.removal == .Some(.Flag(1))
+    click_node(mut g, g.world.buildings[g.world.hq].node)
+    assert g.removal.is_none() && g.toast.contains("Headquarters")
+    let ruin = g.world.ruins.all()[0].node
+    g.look_at(ruin)
+    click_node(mut g, ruin)
+    assert g.removal.is_none() && g.toast.contains("Ruins") && g.world.to_bytes() == original
+    g.look_at(mid)
+    click_node(mut g, mid)
+    click_node(mut g, mid)
+    assert g.world.roads.is_empty() && g.world.flags.len() == 2
+}
+
+priv fn facing_woodcutter() -> Game {
+    let g = game_of("--seed 7")
+    let site = g.world.map.node(30, 34)
+    assert g.order(.PlaceBuilding { kind: .Woodcutter, node: site })
+    g.world.buildings[1].state = .Active
+    g.look_at(site)
+    press(mut g, .F)
+    press(mut g, .Digit3)
+    let center = g.screen_size().scale(0.5)
+    let at = walk.point(g.world.map, site)
+    g.treks[0].player.pose.look_at(g.world.map, at.add(math.Vec3.Z.scale(2.0)))
+    assert g.pick(center) == .Some(site)
+    move g
+}
+
+test "demolition: on foot the same click removes the building and clears the obstacle" {
+    let g = facing_woodcutter()
+    let site = g.world.buildings[1].node
+    let center = g.screen_size().scale(0.5)
+    let before = g.treks[0].scene.revision
+    click_at(mut g, center, .Left)
+    assert g.removal == .Some(.Building(1)) && g.world.buildings.len() == 2
+    let preview = g.walk_frame()
+    assert preview.draws.any({ d => d.pass == .Placement })
+    // Both clicks can be delivered before the walk advances its camera.
+    // The right click cancels the old selection. The left selects afresh.
+    act(mut g, [
+        .MouseDown { button: .Right, x: center.x, y: center.y },
+        .MouseUp { button: .Right, x: center.x, y: center.y },
+        .MouseDown { button: .Left, x: center.x, y: center.y },
+        .MouseUp { button: .Left, x: center.x, y: center.y },
+    ])
+    g.glide(0.016)
+    assert g.world.buildings.len() == 2 && g.removal == .Some(.Building(1))
+    // A longer right click must be consumed just once across frames.
+    act(mut g, [.MouseDown { button: .Right, x: center.x, y: center.y }])
+    g.glide(0.016)
+    assert g.removal.is_none()
+    act(mut g, [.MouseUp { button: .Right, x: center.x, y: center.y }])
+    g.glide(0.016)
+    assert g.tool == .Demolish && g.removal.is_none()
+    click_at(mut g, center, .Left)
+    assert g.removal == .Some(.Building(1))
+    click_at(mut g, center, .Left)
+    assert g.world.buildings.len() == 1 && g.world.flags[1].building.is_none()
+    assert g.treks[0].scene.revision > before
+    assert !g.treks[0].scene.obstacles.buildings.any({ b => b.node == site })
+    let after = g.walk_frame()
+    assert !after.draws.any({ d => d.pass == .Buildings && d.node == .Some(site) })
+}
+
+test "demolition: on foot a right click puts the tool away before later clicks in the same frame" {
+    let g = facing_woodcutter()
+    let p = g.screen_size().scale(0.5)
+    act(mut g, [
+        .MouseDown { button: .Right, x: p.x, y: p.y },
+        .MouseUp { button: .Right, x: p.x, y: p.y },
+        .MouseDown { button: .Left, x: p.x, y: p.y },
+        .MouseUp { button: .Left, x: p.x, y: p.y },
+        .MouseDown { button: .Left, x: p.x, y: p.y },
+        .MouseUp { button: .Left, x: p.x, y: p.y },
+    ])
+    g.glide(0.016)
+    assert g.world.buildings.len() == 2 && g.tool == .Inspect && g.removal.is_none()
+}
+
+test "demolition: a quick camera turn or an interrupted right press leaves the tool out" {
+    let g = facing_woodcutter()
+    let p = g.screen_size().scale(0.5)
+    click_at(mut g, p, .Left)
+    assert g.removal == .Some(.Building(1))
+    act(mut g, [
+        .MouseDown { button: .Right, x: p.x, y: p.y },
+        .Focus(false),
+        .MouseUp { button: .Right, x: p.x, y: p.y },
+        .Focus(true),
+    ])
+    assert g.tool == .Demolish && g.removal.is_none()
+    let yaw = g.treks[0].player.pose.yaw
+    act(mut g, [
+        .MouseDown { button: .Right, x: p.x, y: p.y },
+        .MouseMove { x: p.x + 45.0, y: p.y },
+        .MouseUp { button: .Right, x: p.x + 45.0, y: p.y },
+    ])
+    g.glide(0.016)
+    assert g.tool == .Demolish && g.treks[0].player.pose.yaw != yaw
+}
+
+test "demolition: slow and fast pans from the centre of a flag keep it selected" {
+    for step in [2.0f32, 40.0, 120.0] {
+        let g = game_of("--seed 7")
+        let at = g.world.map.node(31, 34)
+        assert g.order(.PlaceFlag(at))
+        press(mut g, .Digit3)
+        click_node(mut g, at)
+        let p = g.screen_of(at)
+        act(mut g, [.MouseDown { button: .Left, x: p.x, y: p.y }])
+        let x = step
+        while x < 120.0 {
+            act(mut g, [.MouseMove { x: p.x + x, y: p.y }])
+            x += step
+        }
+        act(mut g, [.MouseUp { button: .Left, x: p.x + x, y: p.y }])
+        assert g.hover == .Some(at) && g.removal == .Some(.Flag(1))
+    }
+}
+
+test "demolition: leaving and returning to a flag within one frame cancels confirmation" {
+    let g = game_of("--seed 7")
+    let at = g.world.map.node(31, 34)
+    assert g.order(.PlaceFlag(at))
+    press(mut g, .Digit3)
+    click_node(mut g, at)
+    assert g.removal == .Some(.Flag(1))
+    let p = g.screen_of(at)
+    let away = g.screen_of(g.world.buildings[g.world.hq].node)
+    act(mut g, [
+        .MouseMove { x: away.x, y: away.y },
+        .MouseMove { x: p.x, y: p.y },
+        .MouseDown { button: .Left, x: p.x, y: p.y },
+        .MouseUp { button: .Left, x: p.x, y: p.y },
+    ])
+    assert g.world.flag_at(at) == .Some(1) && g.removal == .Some(.Flag(1))
+}
+
+test "demolition: cancelling while the left button is down discards the pending click" {
+    let g = game_of("--seed 7")
+    let at = g.world.map.node(31, 34)
+    let p = g.screen_of(at)
+    assert g.order(.PlaceFlag(at))
+    press(mut g, .Digit3)
+    let cancels: [(platform.Event, platform.Event)] = [
+        (.MouseDown { button: .Right, x: p.x, y: p.y }, .MouseUp { button: .Right, x: p.x, y: p.y }),
+        (.KeyDown { key: .Escape, repeat: false }, .KeyUp(.Escape)),
+        (.Focus(false), .Focus(true)),
+    ]
+    for (down, up) in cancels {
+        click_node(mut g, at)
+        assert g.removal == .Some(.Flag(1))
+        act(mut g, [
+            .MouseDown { button: .Left, x: p.x, y: p.y },
+            down, up,
+            .MouseUp { button: .Left, x: p.x, y: p.y },
+        ])
+        assert g.world.flag_at(at) == .Some(1) && g.removal.is_none() && g.tool == .Demolish
+    }
+}
+
+test "demolition: Escape disarms the selection before closing a panel" {
+    let g = game_of("--seed 7 --size 1280x800")
+    let at = g.world.map.node(31, 34)
+    assert g.order(.PlaceFlag(at))
+    g.look_at(at)
+    press(mut g, .Digit3)
+    press(mut g, .I)
+    click_node(mut g, at)
+    assert g.removal == .Some(.Flag(1)) && g.stock_open
+    press(mut g, .Escape)
+    assert g.removal.is_none() && g.stock_open
+    click_node(mut g, at)
+    assert g.removal == .Some(.Flag(1)) && g.world.flag_at(at).is_some()
+}
+
+test "demolition: a split and removal during pause preserves other road peaks" {
+    let g = game_of("--demo long-road --seed 7")
+    press(mut g, .Space)
+    let path = g.world.roads[0].path.clone()
+    let node = path[path.len() / 2]
+    let last = g.world.roads.len() - 1
+    let route = g.world.roads[last].path.clone()
+    g.world.roads[last].load = 99
+    g.metrics = sim.TransportMetrics.new(g.world)
+    g.world.roads[last].load = 0
+    assert g.order(.PlaceFlag(node)) && g.order(.Demolish(node))
+    assert g.world.roads[last - 1].path == route
+    assert g.overview.summary.worst_road is .Some(peak) && peak.road == last - 1 && peak.load == 99
+}

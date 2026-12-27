@@ -132,6 +132,7 @@ priv fn sight(session: native.Session) -> page.Sight {
         hover: g.hover
         pin: g.pinned
         road_start: g.road_start
+        confirming_removal: g.removal.is_some()
         paused: g.paused
         speed: g.speed
         walker

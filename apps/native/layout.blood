@@ -44,7 +44,7 @@ pub struct Button {
     pub is_on: bool
 }
 
-pub const BUTTON_COUNT: u64 = 11
+pub const BUTTON_COUNT: u64 = 12
 
 /// What a button of the top bar says.
 pub fn button_label(action: Action, on_foot: bool) -> str {
@@ -52,6 +52,7 @@ pub fn button_label(action: Action, on_foot: bool) -> str {
         .Menu => "Menu"
         .Tool(.Flag) => "1 Flag"
         .Tool(.Road) => "2 Road"
+        .Tool(.Demolish) => "3 Remove"
         .Palette => "B Build"
         .Stock => "I Stock"
         .Walk => if on_foot { "F Map" } else { "F Walk" }
@@ -65,11 +66,12 @@ pub fn button_label(action: Action, on_foot: bool) -> str {
 }
 
 /// The top bar's buttons from the left. On foot there are no regions to show, and that one is nowhere.
-pub fn top_buttons(g: Game, s: f32) -> [Button; 11] {
-    let items: [(Action, bool); 11] = [
+pub fn top_buttons(g: Game, s: f32) -> [Button; 12] {
+    let items: [(Action, bool); 12] = [
         (.Menu, false),
         (.Tool(.Flag), g.tool == .Flag),
         (.Tool(.Road), g.tool == .Road),
+        (.Tool(.Demolish), g.tool == .Demolish),
         (.Palette, g.palette_open || g.tool is .Build(_)),
         (.Stock, g.stock_open),
         (.Walk, false),
@@ -79,7 +81,7 @@ pub fn top_buttons(g: Game, s: f32) -> [Button; 11] {
         (.Pause, g.paused),
         (.Faster, false),
     ]
-    let out: [Button; 11] = [Button { rect: NOWHERE, action: .Pause, is_on: false }; 11]
+    let out: [Button; 12] = [Button { rect: NOWHERE, action: .Pause, is_on: false }; 12]
     let x = 8.0 * s
     for i in 0..BUTTON_COUNT {
         let item = items[i]

@@ -185,7 +185,7 @@ priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, life: Life, item: sc
     if b.kind == .Mill && b.is_active() {
         f.add_mill(g, life, item.id, at, s)
         if art.still_mill is .Some(mill) {
-            in_front(mut f.stonework, StonePrint { node: b.node, key: .Building(.Mill), place: mill.place(at, s.z) })
+            in_front(mut f.stonework, StonePrint { node: b.node, key: .Building(.Mill), place: mill.place(at, s.z) }, g.tool == .Demolish)
         }
     } else if b.is_active() {
         f.add_finished(g, art, life, item.id, at, s)
@@ -195,7 +195,7 @@ priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, life: Life, item: sc
         f.shade(image, p, item.growth, s)
         f.sprites.push_image(image, p, faint(41))
         let (risen, top) = p.rising(item.growth)
-        in_front(mut f.stonework, StonePrint { node: b.node, key: bake.building_key(b.kind, hq), place: p, cut: top })
+        in_front(mut f.stonework, StonePrint { node: b.node, key: bake.building_key(b.kind, hq), place: p, cut: top }, g.tool == .Demolish)
         f.sprites.push_part(image.sheet, risen, (image.uv.0, image.uv.1 + (image.uv.3 - image.uv.1) * top, image.uv.2, image.uv.3), scene.WHITE)
     } else {
         f.add_plot(at, b.kind.size(), s)
@@ -227,7 +227,7 @@ priv fn Frame.add_finished(mut f: Frame, g: Game, art: Art, life: Life, id: u32,
     let frame = m.facts.frame_index(life.phase(id.to_u64(), b))
     let pose = if frame is .Some(i) { m.frames[i] } else { m.base }
     let p = pose.place(at, s.z)
-    in_front(mut f.stonework, StonePrint { node: b.node, key, place: p, pose: frame })
+    in_front(mut f.stonework, StonePrint { node: b.node, key, place: p, pose: frame }, g.tool == .Demolish)
     if m.cast is .Some(cast) { f.shadows.push_cast(cast, at, s.z) } else { f.shade(pose, p, 1.0, s) }
     if m.weathers { f.sprites.push_weathered(pose, p, sunlight.condition(g.world, b)) } else { f.sprites.push_image(pose, p, scene.WHITE) }
 }
@@ -371,8 +371,11 @@ priv fn Frame.add_bill(mut f: Frame, art: Art, s: Site) {
 /// Seven possible looks per landmark, from untouched to fully restored.
 /// A delivery changes the piles without scheduling another bake.
 priv fn landmark_state(w: sim.World) -> u64 {
-    let state: u64 = 1
+    let state = (w.ruins.hq_arch() ?? sim.UNREACHABLE).to_u64()
     for r in w.ruins.all() {
+        // Removing a legacy obstruction can restore a missing landmark
+        // or the original portal location without changing a repair tier.
+        state = sim.mix64(state ^ (r.node.to_u64() << 32) ^ (r.arch ?? sim.UNREACHABLE).to_u64())
         let stage = w.restoration(r.node)
         state = state.wrapping_mul(7).wrapping_add(stage.finished.to_u64() * 2 + (if stage.working { 1 } else { 0 }))
     }

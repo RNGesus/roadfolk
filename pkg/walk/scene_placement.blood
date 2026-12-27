@@ -72,6 +72,33 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
         return
     }
     let n = dig_hover(world, tool, picked)
+    if tool == .Demolish {
+        let .Ok(target) = try world.demolition_at(n) else { return }
+        let color = if preview.confirming { rgb(240, 94, 77) } else { rgb(255, 230, 76) }
+        match target {
+            .Building(i) => {
+                let b = world.buildings[i]
+                // Follow the terrain just outside the footing. A tile
+                // outline would disappear inside the walls.
+                let center = point(map, b.node).truncate()
+                let half = live3d.footprint_half(b.kind.size())
+                let inner = rim(map, center, half + 0.7, MODEL_YAW)
+                let outer = rim(map, center, half + 1.5, MODEL_YAW)
+                let lift = math.Vec3.Z.scale(0.28)
+                for j in 0..outer.len() {
+                    let k = (j + 1) % outer.len()
+                    m.face3([outer[j].add(lift), outer[k].add(lift), inner[k].add(lift), inner[j].add(lift)], color)
+                }
+            }
+            .Road(r) => mark_road(mut m, map, world.roads[r], color)
+            .Flag(i) => {
+                outline(mut m, map, n, color)
+                for r in world.flags[i].roads { mark_road(mut m, map, world.roads[r], color) }
+            }
+        }
+        f.append(.Placement, move m)
+        return
+    }
     let valid = false
     if tool == .Road {
         if preview.road_start is .Some(start) {
@@ -107,4 +134,8 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
         f.draws.push(InstanceParams { pass: .Placement, mesh_id: bank.buildings[id].1.at(0.0), model: model_at(p, MODEL_YAW),
             ghost: color.extend(1.0), lighting: .Building, node: .Some(n) })
     }
+}
+
+priv fn mark_road(mut m: Mesh, map: sim.Map, road: sim.Road, color: math.Vec3) {
+    for i in 1..road.path.len() { m.strip(map, road.path[i - 1], road.path[i], 0.9, 0.28, color) }
 }

@@ -768,11 +768,16 @@ priv fn piece(xs: [u32], from: u64, to: u64, back: bool) -> Vec<u32> {
 }
 
 /// Steps along the roads from flag `from` to every flag (`UNREACHABLE` where there is no way).
-pub fn World.road_steps(w: World, from: u32) -> Vec<u32> {
+pub fn World.road_steps(w: World, from: u32) -> Vec<u32> { road_steps_from(w, [from]) }
+
+/// A dismantled road can return supplies from either end.
+priv fn road_steps_from(w: World, starts: [u32]) -> Vec<u32> {
     let dist: Vec<u32> = Vec.filled(w.flags.len(), UNREACHABLE)
     let heap = new_frontier()
-    dist[from] = 0
-    frontier_push(mut heap, 0, from)
+    for from in starts {
+        dist[from] = 0
+        frontier_push(mut heap, 0, from)
+    }
     while frontier_pop(mut heap) is .Some(top) {
         let d = top.0
         let f = top.1

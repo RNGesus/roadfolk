@@ -495,6 +495,34 @@ test "player: a walk's scene gets most of every frame while somebody waits for i
     }
 }
 
+test "demolition: a map drag during walk loading leaves the first click on foot usable" {
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        let app = app_of("--seed 7")
+        app.game.walk_notice = 2
+        let site = app.game.world.map.node(30, 34)
+        assert app.game.order(.PlaceBuilding { kind: .Woodcutter, node: site })
+        app.game.look_at(site)
+        let p = app.game.screen_size().scale(0.5)
+        live_key(mut app, .Digit3)
+        live_key(mut app, .F)
+        assert !app.game.on_foot && app.game.walk_due > 0
+        live(mut app, [
+            .MouseDown { button: .Right, x: p.x - 12.0, y: p.y },
+            .MouseMove { x: p.x, y: p.y },
+        ])
+        assert app.game.on_foot
+        live(mut app, [.MouseUp { button: .Right, x: p.x, y: p.y }])
+        let target = walk.point(app.game.world.map, site).add(math.Vec3.Z.scale(2.0))
+        app.game.treks[0].player.pose.look_at(app.game.world.map, target)
+        assert app.game.pick(p) == .Some(site)
+        live(mut app, [
+            .MouseDown { button: .Left, x: p.x, y: p.y },
+            .MouseUp { button: .Left, x: p.x, y: p.y },
+        ])
+        assert app.game.removal == .Some(.Building(1))
+    }
+}
+
 test "time: the office's figures are kept right up to the last tick there is" {
     let g = game_of("--demo --seed 7")
     g.world.tick = std.u64.MAX - 3
@@ -835,6 +863,21 @@ test "frames: ground and roads are handed over only when they change" {
         app.game.reset(sim.World.with_size(8, 96))
         play_frame(mut p, mut app, CAPTURE_STEP)?
         assert Notebook.notes().terrains == 2 && Notebook.notes().road_updates == 3 && Notebook.notes().terrain_triangles == 2 * 95 * 95
+    }
+}
+
+test "demolition: map animations stay with their buildings and only the road mesh is replaced" {
+    provide { RenderSink.Recorder(1280, 800), Clock.Mock, SaveStore.Memory } {
+        let app = app_of("--demo --seed 7 --warmup 1000")
+        let p = Presenter.new(blank_art(app.game.world))
+        play_frame(mut p, mut app, CAPTURE_STEP)?
+        app.game.paused = true
+        p.life.sails[2] = (1.2, 0.125)
+        let site = app.game.world.buildings[1].node
+        assert app.game.order(.Demolish(site))
+        play_frame(mut p, mut app, CAPTURE_STEP)?
+        assert p.life.sails[1] == (1.2, 0.125) && p.life.sails.len() == app.game.world.buildings.len()
+        assert Notebook.notes().terrains == 1 && Notebook.notes().road_updates == 2
     }
 }
 
@@ -2278,4 +2321,34 @@ test "restoration: only the opaque roof in front of a ruin can intercept a click
     g.view.cam_x += 32.0
     g.view.zoom = 3.5
     assert g.pick(g.view.to_screen(world)) == .Some(front)
+}
+
+@tag("gpu")
+test "demolition: a click on the visible roof selects the building above its ground tile" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(800, 600)?)?
+        let app = app_of("--seed 7 --size 800x600 --zoom 2.5")
+        let site = app.game.world.map.node(30, 34)
+        assert app.game.order(.PlaceBuilding { kind: .Woodcutter, node: site })
+        app.game.world.buildings[1].state = .Active
+        app.game.look_at(site)
+        let baker = bake.Baker.new(mut st.ctx)?
+        let .Some(house) = live3d.model(.Woodcutter, app.game.world.hq_size()) else { fail NotFound {} }
+        st.studio.parts.insert(.Building(.Woodcutter), baker.bake_model(mut st.ctx, move house)?)
+        baker.destroy(mut st.ctx)
+        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
+        let roof = app.game.screen_of(site).sub(math.Vec2.Y.scale(20.0 * app.game.view.z()))
+        assert app.game.pick(roof) != .Some(site)
+        press(mut app.game, .Digit3)
+        st.show(mut app)?
+        click_at(mut app.game, roof, .Left)
+        assert app.game.removal == .Some(.Building(1))
+        st.show(mut app)?
+        click_at(mut app.game, roof, .Left)
+        st.show(mut app)?
+        assert app.game.world.map.at(site) == .None && app.game.pick(roof) != .Some(site)
+        st.ctx.check()?
+        st.ctx.close()
+    }
 }

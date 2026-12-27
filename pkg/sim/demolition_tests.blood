@@ -1,0 +1,356 @@
+namespace sim
+
+/// Short enough to have one carrier, long enough to interrupt either leg.
+priv fn woodcutter_road() -> World fails { Refused } {
+    let w = World.new(7)
+    w.apply(.PlaceBuilding { kind: .Woodcutter, node: w.map.node(30, 34) })?
+    w.apply(.BuildRoad { from: w.flags[w.hq_flag()].node, to: w.flags[1].node })?
+    w
+}
+
+priv fn check_replay(w: World) fails { LoadError } {
+    assert buildings_agree(w) && roads_agree(w) && goods_agree(w)
+    let bytes = w.to_bytes()
+    let loaded = World.from_bytes(bytes)?
+    assert loaded.to_bytes() == bytes && same_ruins(w.ruins, loaded.ruins)
+    let live = w.clone()
+    for _ in 0..100 {
+        live.tick()
+        loaded.tick()
+    }
+    assert live.to_bytes() == loaded.to_bytes()
+}
+
+test "demolition: reject protected targets without changing a byte" {
+    let w = woodcutter_road()?
+    let ruins = w.ruins.clone()
+    for r in ruins.all() {
+        w.apply(.DiscoverRuin(r.node))?
+        w.apply(.PlaceBuilding { kind: .DigSite, node: r.node })?
+    }
+    w.buildings[2].state = .Active
+    let before = w.to_bytes()
+    let targets = w.footprint(w.hq_size(), w.buildings[w.hq].node)
+    targets.push(w.buildings[w.hq].node)
+    for f in w.flags { targets.push(f.node) }
+    for b in w.buildings { if b.kind == .DigSite { targets.push(b.node) } }
+    for r in ruins.all() { for n in r.footprint { targets.push(n) } }
+    targets.push(0)
+    targets.push(w.map.len())
+    targets.push(std.u32.MAX)
+    for n in targets {
+        assert (try w.demolition_at(n)).is_err()
+        assert !why_not(mut w, .Demolish(n)).is_empty()
+    }
+    assert w.to_bytes() == before && w.portals().len() == 2
+
+    // Shrinking both lists before all the yards keeps their projects and portals.
+    let first = w.buildings[1].node
+    let flag = w.flags[1].node
+    w.apply(.Demolish(first))?
+    w.apply(.Demolish(flag))?
+    assert w.portals().len() == 2 && w.dig_site(ruins.all()[0].node) == .Some(1)
+    check_replay(w)?
+}
+
+test "demolition: any tile clears the whole farm, leaving a reusable delivery flag and road" {
+    let w = World.new(7)
+    let .Some(farm) = sim.scenario.auto_place(mut w, .Farm) else { fail NotFound {} }
+    let at = w.buildings[farm].node
+    let gate = w.buildings[farm].flag
+    let roads = w.roads.len()
+    let nodes = w.footprint(.Large, at)
+    assert nodes.len() == 4 && roads > 0
+    nodes.push(at)
+    for n in nodes { assert w.demolition_at(n)? == .Building(farm) }
+    w.apply(.Demolish(nodes[2]))?
+    for n in nodes { assert w.map.at(n) == .None }
+    assert w.flags[gate].building.is_none() && w.connected_to_hq(gate) && w.roads.len() == roads
+    w.apply(.PlaceBuilding { kind: .Farm, node: at })?
+    assert w.buildings[farm].flag == gate && w.flags[gate].building == .Some(farm)
+    check_replay(w)?
+}
+
+test "demolition: cutting a road mid-fetch or mid-delivery frees orders and permits rebuilding" {
+    for ticks in [5u64, 18] {
+        let w = woodcutter_road()?
+        let before = w.stored()
+        let from = w.flags[0].node
+        let to = w.flags[1].node
+        let path = w.roads[0].path.clone()
+        for _ in 0..ticks { w.tick() }
+        assert w.buildings[1].incoming.at(.Plank) == 2
+        if ticks == 5 { assert w.carriers[0].job is .Fetch { .. } } else { assert w.carriers[0].carrying.is_some() }
+        w.apply(.Demolish(path[1]))?
+        assert w.flags.len() == 2 && w.roads.is_empty() && w.carriers.is_empty()
+        assert !w.connected_to_hq(1) && w.buildings[1].incoming == NO_STOCK
+        assert !w.goods.vals.any({ g => g.reserved || g.dest.is_some() || g.next_road.is_some() })
+        for n in path { assert w.map.road[n].is_none() }
+        check_replay(w)?
+        for _ in 0..4 { w.tick() }
+        assert w.stored() == before && w.goods.len() == 0
+        w.apply(.BuildRoad { from, to })?
+        assert w.roads[0].path == path
+        for _ in 0..800 { w.tick() }
+        assert w.buildings[1].staffed
+    }
+}
+
+test "demolition: a cancelled site recovers delivered materials and redirects loose and carried goods" {
+    for ticks in [5u64, 18, 40, 100] {
+        let w = woodcutter_road()?
+        let before = w.stored()
+        for _ in 0..ticks { w.tick() }
+        assert !w.buildings[1].is_active()
+        let n = w.buildings[1].node
+        w.apply(.Demolish(n))?
+        assert w.flags[1].building.is_none() && w.roads.len() == 1
+        assert !w.goods.vals.any({ g => g.dest.is_some() || g.next_road.is_some() })
+        assert !(w.carriers[0].job is .Fetch { .. })
+        check_replay(w)?
+        for _ in 0..160 { w.tick() }
+        assert w.goods.len() == 0 && w.stored() == before
+    }
+}
+
+test "demolition: interrupted recruits detour or return their tool, even when already on the road" {
+    let original = woodcutter_road()?
+    let tools = original.stored().at(.Tools)
+    for _ in 0..800 {
+        original.tick()
+        if !original.recruits.is_empty() { break }
+    }
+    assert original.recruits.len() == 1 && original.stored().at(.Tools) == tools - 1
+    let road = original.roads[0].path[1]
+    let site = original.buildings[1].node
+    let bypass = original.clone()
+    bypass.apply(.BuildRoad { from: bypass.flags[0].node, to: bypass.flags[1].node })?
+    bypass.apply(.Demolish(road))?
+    assert bypass.recruits.len() == 1 && !bypass.recruits[0].walker.ahead().any({ n => n == road })
+    check_replay(bypass)?
+    for _ in 0..120 { bypass.tick() }
+    assert bypass.buildings[1].staffed && bypass.stored().at(.Tools) == tools - 1
+    for _ in 0..2 * STEP_TICKS + 1 { original.tick() }
+    assert original.recruits[0].walker.pos == road
+    for n in [road, site] {
+        let w = original.clone()
+        w.apply(.Demolish(n))?
+        assert w.recruits.is_empty() && w.stored().at(.Tools) == tools
+        check_replay(w)?
+        if n == road {
+            assert w.needs_recruit(1)
+            w.apply(.BuildRoad { from: w.flags[0].node, to: w.flags[1].node })?
+            for _ in 0..100 { w.tick() }
+            assert w.buildings[1].staffed && w.stored().at(.Tools) == tools - 1
+        }
+    }
+}
+
+test "demolition: a hunter releases the prey and target, and the next worker keeps its job" {
+    let w = World.new(7)
+    let target = stone_ring(w)?
+    nearby_worker(mut w, .Hunter, target)?
+    let .Some(second) = sim.scenario.auto_place(mut w, .Woodcutter) else { fail NotFound {} }
+    w.buildings[second].state = .Active
+    staff(mut w, second.to_u64())
+    w.animals.ids.truncate(1)
+    w.animals.vals.truncate(1)
+    w.animals.vals[0].walker = Walker.new(target)
+    w.tick()
+    assert w.reserved[target] && w.animals.vals[0].hunted
+    let at = w.buildings[1].node
+    w.apply(.Demolish(at))?
+    assert !w.reserved[target] && !w.animals.vals[0].hunted
+    assert w.workers.len() == 1 && w.workers[0].building == 1 && w.buildings[1].worker == .Some(0)
+    assert w.workers[0].kind == .Woodcutter && w.buildings[1].kind == .Woodcutter
+    check_replay(w)?
+}
+
+test "demolition: a junction takes just its incident roads and the goods at its flag" {
+    let w = World.new(7)
+    let _ = sim.scenario.build_long_road_demo(mut w)
+    let path = w.roads[0].path.clone()
+    let node = path[path.len() / 2]
+    w.apply(.PlaceFlag(node))?
+    let .Some(f) = w.flag_at(node) else { fail NotFound {} }
+    assert w.flags[f].roads.len() == 2
+    let roads = w.roads.len()
+    let before = w.stored().at(.Bread)
+    spawn_good(mut w, .Bread, f, .None)
+    w.apply(.Demolish(node))?
+    assert w.roads.len() == roads - 2 && w.carriers.len() == roads - 2 && w.can_place_flag(node)
+    assert w.goods.len() == 0 && w.stored().at(.Bread) == before + 1
+    assert w.flags[0].roads.is_empty() && !w.connected_to_hq(1)
+    for n in path { assert w.map.road[n].is_none() }
+    check_replay(w)?
+    w.apply(.BuildRoad { from: path[0], to: path[path.len() - 1] })?
+    assert w.connected_to_hq(1)
+}
+
+test "demolition: a joining donkey changes route or returns to stock when its approach disappears" {
+    let w = woodcutter_road()?
+    w.apply(.BuildRoad { from: w.flags[1].node, to: w.map.node(29, 33) })?
+    let road = w.roads[0].path[1]
+    w.buildings[w.hq].stock = Stock.of([(.Donkey, 1)])
+    w.roads[1].load = DONKEY_LOAD * 2
+    for _ in 0..4 { w.tick() }
+    let .Some(d) = w.roads[1].donkey else { fail NotFound {} }
+    assert w.carriers[d].job == .Joining && w.carriers[d].walker.next == .Some(road)
+    let bypass = w.clone()
+    bypass.apply(.BuildRoad { from: w.flags[0].node, to: w.flags[1].node })?
+    bypass.apply(.Demolish(road))?
+    let .Some(other) = bypass.roads[0].donkey else { fail NotFound {} }
+    assert bypass.carriers[other].walker.next != .Some(road) && bypass.stored().at(.Donkey) == 0
+    check_replay(bypass)?
+    for _ in 0..400 { bypass.tick() }
+    assert bypass.carriers[other].job == .Idle && bypass.carriers[other].road == 0
+    w.apply(.Demolish(road))?
+    assert w.roads[0].donkey.is_none() && w.carriers.len() == w.roads.len() && w.stored().at(.Donkey) == 1
+    check_replay(w)?
+}
+
+/// Put a carrier with a load into the actual unloading queue at a full flag.
+priv fn queue_load(mut w: World, c: u32) {
+    let id = w.next_good
+    w.next_good += 1
+    let r = w.carriers[c].road
+    w.goods.insert(id, Good { ware: .Iron, flag: .None, dest: .None, next_road: .Some(r), reserved: true })
+    w.carriers[c].walker = Walker.new(w.flags[0].node)
+    w.carriers[c].carrying = .Some(id)
+    w.carriers[c].job = .Deliver(0)
+    update_carrier(mut w, c)
+}
+
+test "demolition: a full flag keeps its unloading order and never has to fit an extra load" {
+    let w = woodcutter_road()?
+    w.apply(.BuildRoad { from: w.flags[0].node, to: w.flags[1].node })?
+    for _ in 0..FLAG_CAPACITY { spawn_good(mut w, .Water, 0, .None) }
+    w.carriers.push(new_carrier(1, w.flags[0].node, 0, true))
+    w.roads[1].donkey = .Some(2)
+    for c in [2u32, 0, 1] { queue_load(mut w, c) }
+    assert w.flags[0].waiting == [2, 0, 1]
+    let road = w.roads[0].path[1]
+    w.apply(.Demolish(road))?
+    assert w.stored().at(.Iron) == 1 && w.flags[0].goods.len() == FLAG_CAPACITY
+    assert w.flags[0].waiting == [1, 0] && w.roads[0].carrier == 0 && w.roads[0].donkey == .Some(1)
+    check_replay(w)?
+    let other = w.roads[0].path[1]
+    w.apply(.Demolish(other))?
+    assert w.stored().at(.Iron) == 3 && w.stored().at(.Donkey) == 1 && w.flags[0].waiting.is_empty()
+    check_replay(w)?
+}
+
+test "demolition: removing a warehouse salvages its stock once and keeps finished buildings paid for" {
+    let w = woodcutter_road()?
+    let wood = w.buildings[1].node
+    let initial = w.stored()
+    for _ in 0..500 { w.tick() }
+    assert w.buildings[1].staffed
+    w.apply(.Demolish(wood))?
+    assert w.stored().at(.Plank) == initial.at(.Plank) - 2 && w.stored().at(.Tools) == initial.at(.Tools)
+    let .Some(store) = sim.scenario.auto_place(mut w, .Storehouse) else { fail NotFound {} }
+    w.buildings[store].state = .Active
+    w.buildings[store].stock = Stock.of([(.Beer, 14), (.Coin, 7)])
+    let total = w.stored()
+    let site = w.buildings[store].node
+    w.apply(.Demolish(site))?
+    assert !w.try_apply(.Demolish(site)) && w.stored() == total
+    check_replay(w)?
+}
+
+test "demolition: old saves resume with the same deliveries, workers and restoration progress" {
+    provide { std.sys.Host } {
+        for name in ["jammed-flags-f240d52.rfworld", "tool-on-road-0c35669.rfworld", "walk-in-072a6c2.rfworld", "dig-economy-0c73355.sav"] {
+            let bytes = std.sys.Fs.read("$FIXTURES/$name")?
+            let original = World.from_bytes(world_part(bytes))?
+            let w = original.clone()
+            let site = for b in w.buildings { if b.kind.placeable() { break b.node } } else { fail NotFound {} }
+            w.apply(.Demolish(site))?
+            assert w.portals() == original.portals() && w.portal_cooldown == original.portal_cooldown
+            check_replay(w)?
+            // Cut the road of a loaded carrier first if there is one.
+            let r = for c in original.carriers { if c.carrying.is_some() { break c.road } } else { 0 }
+            let tile = original.roads[r].path[1]
+            original.apply(.Demolish(tile))?
+            check_replay(original)?
+        }
+    }
+}
+
+test "demolition: a cut farther along the route cancels a promise even while the first leg survives" {
+    let original = woodcutter_road()?
+    let old = original.buildings[1].node
+    original.apply(.Demolish(old))?
+    original.apply(.PlaceBuilding { kind: .Well, node: original.map.node(29, 32) })?
+    original.apply(.BuildRoad { from: original.flags[1].node, to: original.flags[2].node })?
+    let cut = original.roads[1].path[1]
+    for ticks in [5u64, 18] {
+        let w = original.clone()
+        for _ in 0..ticks { w.tick() }
+        assert w.buildings[1].incoming.at(.Plank) == 2
+        w.apply(.Demolish(cut))?
+        assert !w.connected_to_hq(2) && w.connected_to_hq(1) && w.buildings[1].incoming == NO_STOCK
+        assert !w.goods.vals.any({ g => g.dest.is_some() || g.next_road.is_some() })
+        if ticks == 5 {
+            assert w.carriers[0].job == .Idle && !w.goods.vals.any({ g => g.reserved })
+        } else { assert w.carriers[0].carrying.is_some() }
+        check_replay(w)?
+        for _ in 0..160 { w.tick() }
+        assert w.stored() == original.stored() && w.goods.len() == 0
+    }
+}
+
+test "demolition: a bypass preserves promised deliveries without a second order" {
+    let w = woodcutter_road()?
+    let initial = w.stored().at(.Plank)
+    for _ in 0..5 { w.tick() }
+    let cut = w.roads[0].path[1]
+    let goods = w.goods.ids.clone()
+    w.apply(.BuildRoad { from: w.flags[0].node, to: w.flags[1].node })?
+    w.apply(.Demolish(cut))?
+    assert w.connected_to_hq(1) && w.buildings[1].incoming.at(.Plank) == 2 && w.goods.ids == goods
+    for g in w.goods.vals { assert !g.reserved && g.dest == .Some(1) && g.next_road == .Some(0) }
+    check_replay(w)?
+    for _ in 0..600 { w.tick() }
+    assert w.buildings[1].staffed && w.stored().at(.Plank) == initial - 2
+}
+
+test "demolition: the nearer storehouse gets the worker's tool and the log on the way home" {
+    let w = World.new(7)
+    let .Some(store) = sim.scenario.auto_place(mut w, .Storehouse) else { fail NotFound {} }
+    w.buildings[store].state = .Active
+    let .Some(site) = sim.scenario.auto_place(mut w, .Woodcutter) else { fail NotFound {} }
+    let distance = w.road_steps(w.buildings[site].flag)
+    assert distance[w.buildings[store].flag] < distance[w.hq_flag()]
+    w.buildings[site].state = .Active
+    staff(mut w, site.to_u64())
+    let .Some(k) = w.buildings[site].worker else { fail NotFound {} }
+    w.workers[k].carrying = .Some(.Log)
+    w.workers[k].state = .Returning
+    let before = all_wares(w)
+    let node = w.buildings[site].node
+    w.apply(.Demolish(node))?
+    assert w.buildings[store].stock == Stock.of([(.Log, 1), (.Tools, 1)])
+    assert w.produced.at(.Log) == 1 && all_wares(w) == before
+    check_replay(w)?
+}
+
+test "demolition: removing an isolated flag leaves other deliveries exactly where they were" {
+    let w = World.new(7)
+    w.apply(.PlaceBuilding { kind: .Woodcutter, node: w.map.node(30, 34) })?
+    let from = w.flags[0].node
+    let to = w.flags[1].node
+    let via = w.map.node(29, 33)
+    w.apply(.BuildRoad { from, to: via })?
+    w.apply(.BuildRoad { from: via, to })?
+    for _ in 0..6 { w.tick() }
+    assert w.carriers[0].job is .Fetch { .. }
+    // A shorter path has just become available. Dispatch has not yet run.
+    w.apply(.BuildRoad { from, to })?
+    assert w.flag_dijkstra(1).via[0] == .Some(2)
+    let before = w.to_bytes()
+    let isolated = w.map.node(35, 32)
+    w.apply(.PlaceFlag(isolated))?
+    w.apply(.Demolish(isolated))?
+    assert w.to_bytes() == before
+}
