@@ -84,6 +84,23 @@ priv fn shifted(m: Map, n: u32, dx: i32, dy: i32) -> u32 {
         std.num.clamp(y.to_i32() + dy, 0, m.h.to_i32() - 1).to_u32())
 }
 
+/// Count each ware once, wherever it is. Incoming stock is a promise
+/// about an existing good. Tools travel with workers, donkeys with roads.
+priv fn all_wares(w: World) -> Stock {
+    let total = NO_STOCK
+    for i in 0..w.buildings.len() {
+        let b = w.buildings[i]
+        total.add(b.stock)
+        if b.state is .Construction { delivered, .. } { total.add(delivered) }
+        for ware in b.output { total.gain(ware) }
+        if b.kind.needs_tool() && (b.staffed || w.recruit_for(i.to_u32()).is_some()) { total.gain(.Tools) }
+    }
+    for k in w.workers { if k.carrying is .Some(ware) { total.gain(ware) } }
+    for c in w.carriers { if c.donkey { total.gain(.Donkey) } }
+    for g in w.goods.vals { total.gain(g.ware) }
+    total
+}
+
 priv fn promised(mut w: World, cmd: Command) -> bool {
     let expected: Option<bool> = match cmd {
         .PlaceFlag(n) => .Some(w.can_place_flag(n))
@@ -93,6 +110,7 @@ priv fn promised(mut w: World, cmd: Command) -> bool {
         _ => .None
     }
     let before = w.to_bytes()
+    let supply = if cmd is .Demolish(_) { all_wares(w) } else { NO_STOCK }
     let buildings = w.buildings.len()
     let roads = w.roads.len()
     let accepted = w.try_apply(cmd)
@@ -100,7 +118,7 @@ priv fn promised(mut w: World, cmd: Command) -> bool {
     if !accepted { return w.to_bytes() == before }
     match cmd {
         .PlaceFlag(n) => w.flag_at(n).is_some()
-        .Demolish(n) => w.map.at(n) == .None && w.map.road[n].is_none()
+        .Demolish(n) => w.map.at(n) == .None && w.map.road[n].is_none() && all_wares(w) == supply
         .PlaceBuilding { kind, node: n } => w.buildings.len() == buildings + 1 &&
             w.buildings[buildings].kind == kind && w.buildings[buildings].node == n
         .BuildRoad { from, to } => {
@@ -253,14 +271,20 @@ priv fn buildings_agree(w: World) -> bool {
         if b.flag >= w.flags.len() || w.flags[b.flag].building != .Some(id) { return false }
         if b.worker is .Some(k) && (k >= w.workers.len() || w.workers[k].building != id) { return false }
     }
+    let targets: Set<u32> = Set.new()
+    let prey: Set<u32> = Set.new()
     for i in 0..w.workers.len() {
         let k = w.workers[i]
         if k.building >= w.buildings.len() || w.buildings[k.building].worker != .Some(i.to_u32()) || w.buildings[k.building].kind != k.kind { return false }
+        if k.target is .Some(t) && !targets.insert(t) { return false }
+        if k.prey is .Some(a) && (!w.animals.has(a) || !prey.insert(a)) { return false }
     }
+    for i in 0..w.animals.len() { if w.animals.vals[i].hunted != prey.contains(w.animals.ids[i]) { return false } }
     for i in 0..w.flags.len() {
         if w.flags[i].building is .Some(b) && (b >= w.buildings.len() || w.buildings[b].flag != i) { return false }
     }
     for n in 0..w.map.len() {
+        if w.reserved[n] != targets.contains(n) { return false }
         if w.map.at(n) is .Building(b) && owner[n] != .Some(b) { return false }
     }
     true
@@ -269,6 +293,13 @@ priv fn buildings_agree(w: World) -> bool {
 /// In-transit goods are neither duplicated nor lost at a hand-off.
 priv fn goods_agree(w: World) -> bool {
     let seen: Set<u32> = Set.new()
+    let fetching: Set<u32> = Set.new()
+    for c in w.carriers {
+        if c.job is .Fetch { good, end } {
+            let .Some(i) = w.goods.find(good) else { return false }
+            if !fetching.insert(good) || w.goods.vals[i].flag != .Some(w.roads[c.road].ends[end]) { return false }
+        }
+    }
     let incoming = Vec.filled(w.buildings.len(), NO_STOCK)
     for g in w.goods.vals {
         if g.dest is .Some(b) {
@@ -284,6 +315,8 @@ priv fn goods_agree(w: World) -> bool {
         for id in w.flags[i].goods {
             let .Some(g) = w.goods.find(id) else { return false }
             if !seen.insert(id) || w.goods.vals[g].flag != .Some(i.to_u32()) { return false }
+            if w.goods.vals[g].reserved != fetching.contains(id) { return false }
+            if w.goods.vals[g].next_road is .Some(r) && !w.flags[i].roads.contains(r) { return false }
         }
     }
     for c in w.carriers {

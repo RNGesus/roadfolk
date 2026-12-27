@@ -1103,10 +1103,10 @@ test "restoration: scaffold feet leave entrances, flags and portal approaches cl
 test "restoration: the shrine clears its loose stones on the frame that replaces them and on reload" {
     let w = sim.World.new(7)
     let shrine = w.map.node(36, 55)
-    let .Some(r) = w.ruins.at(shrine) else { fail std.NotFound {} }
-    assert r.kind == .Shrine
     assert w.try_apply(.DiscoverRuin(shrine))
     assert w.try_apply(.PlaceBuilding { kind: .DigSite, node: shrine })
+    let .Some(r) = w.ruins.at(shrine) else { fail std.NotFound {} }
+    assert r.kind == .Shrine
     let .Some(id) = w.dig_site(shrine) else { fail std.NotFound {} }
     let s = WalkScene.new(w, w.regions())
     let pose = WalkPose.enter(w, s.obstacles, shrine)

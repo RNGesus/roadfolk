@@ -71,7 +71,7 @@ priv struct WordKey {
     edits: u64
     tool: Tool
     is_road_begun: bool
-    removal: Option<sim.Demolition>
+    confirming_removal: bool
     speed: u32
     paused: bool
     /// On foot the way to a pinned node changes with every step and turn.
@@ -287,7 +287,7 @@ pub fn Game.settle(mut g: Game) {
     if g.removal.is_some() && g.removal != removal_at_cursor(g) { g.removal = .None }
     let key = WordKey {
         node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
-        removal: g.removal
+        confirming_removal: g.removal.is_some()
         is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused, walked: if g.on_foot && g.pinned.is_some() { g.frames } else { 0 }
     }
     if g.words.key == .Some(key) { return }

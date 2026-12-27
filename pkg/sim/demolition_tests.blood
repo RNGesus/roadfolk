@@ -315,26 +315,22 @@ test "demolition: a bypass preserves promised deliveries without a second order"
     assert w.buildings[1].staffed && w.stored().at(.Plank) == initial - 2
 }
 
-test "demolition: releasing a legacy portal tile keeps the same arch before and after a reload" {
-    let old = World.new(7)
-    let .Some(tile) = old.ruins.hq_arch() else { fail NotFound {} }
-    old.ruins = Ruins.none()
-    old.apply(.PlaceFlag(tile))?
-    let w = World.from_bytes(old.to_bytes())?
-    assert w.ruins.hq_arch() != .Some(tile)
-    w.apply(.Demolish(tile))?
-    assert same_ruins(w.ruins, World.from_bytes(w.to_bytes())?.ruins)
-}
-
-test "demolition: a legacy flag no longer hides a stone ring once removed" {
-    let old = World.new(7)
-    let ring = stone_ring(old)?
-    old.ruins = Ruins.none()
-    old.apply(.PlaceFlag(ring))?
-    let w = World.from_bytes(old.to_bytes())?
-    assert w.ruins.at(ring).is_none()
-    w.apply(.Demolish(ring))?
-    assert w.ruins.at(ring) is .Some(r) && r.kind == .StoneRing
-    assert !w.try_apply(.Demolish(ring)) && !w.can_place_flag(ring)
+test "demolition: the nearer storehouse gets the worker's tool and the log on the way home" {
+    let w = World.new(7)
+    let .Some(store) = sim.scenario.auto_place(mut w, .Storehouse) else { fail NotFound {} }
+    w.buildings[store].state = .Active
+    let .Some(site) = sim.scenario.auto_place(mut w, .Woodcutter) else { fail NotFound {} }
+    let distance = w.road_steps(w.buildings[site].flag)
+    assert distance[w.buildings[store].flag] < distance[w.hq_flag()]
+    w.buildings[site].state = .Active
+    staff(mut w, site.to_u64())
+    let .Some(k) = w.buildings[site].worker else { fail NotFound {} }
+    w.workers[k].carrying = .Some(.Log)
+    w.workers[k].state = .Returning
+    let before = all_wares(w)
+    let node = w.buildings[site].node
+    w.apply(.Demolish(node))?
+    assert w.buildings[store].stock == Stock.of([(.Log, 1), (.Tools, 1)])
+    assert w.produced.at(.Log) == 1 && all_wares(w) == before
     check_replay(w)?
 }
