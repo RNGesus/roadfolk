@@ -177,7 +177,7 @@ priv fn Frame.add_building(mut f: Frame, g: Game, art: Art, life: Life, item: sc
     // A restoration has no second building. Only its supplies sit at the yard.
     if b.kind == .DigSite {
         if b.state is .Construction { delivered, .. } {
-            f.lay_bill(off(at, -9.0 * s.z, 5.0 * s.z), s.z, b.cost(), delivered)
+            f.lay_bill(supply_corner(g, b, at, s.z), s.z, b.cost(), delivered)
             f.add_bill(art, s)
         }
         return
@@ -287,6 +287,17 @@ pub struct BillSlot {
     pub level: u32
     pub present: bool
     foot: f32
+}
+
+/// The ring's usual yard projects onto the fallen slab. Stack supplies
+/// left of the plinth, clear of the repair. Old yards keep their own tile.
+priv fn supply_corner(g: Game, b: sim.Building, at: math.Vec2, z: f32) -> math.Vec2 {
+    let beside = off(at, -9.0 * z, 5.0 * z)
+    let .Some(dig) = b.dig else { return beside }
+    let .Some(ruin) = g.world.ruins.at(dig.ruin) else { return beside }
+    if ruin.node != dig.ruin || ruin.kind != .StoneRing { return beside }
+    if g.world.map.neighbor(ruin.node, sim.SW) != .Some(b.node) { return beside }
+    off(g.screen_of(ruin.node), -42.0 * z, 0.0)
 }
 
 /// Where the piles start beside an ordinary building.

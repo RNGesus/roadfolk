@@ -1,0 +1,233 @@
+namespace live3d
+
+/// Wear the existing ground, right down its sloping skirt. Sample the grassy
+/// half of the meadow grain here so the old intermittent trail doesn't show
+/// through the new one. The bends still follow the old feet through the gate.
+priv fn worn_ring_path(mut v: scene.SceneLitVertex, front: math.Vec2, ground: math.Vec2 -> f32) {
+    let p = position(v).truncate()
+    let d = p.dot(front)
+    if d <= 0.0 { return }
+    // The whole apron follows rising ground. A narrow strip would
+    // expose two hard edges through the grass in the walk.
+    v.z += std.f32.max(ground(p), 0.0) * smoothstep(0.0, 2.0, d)
+    set_uv(mut v, math.Vec2.new(-p.y, -p.x))
+    let a = p.dot(perp(front))
+    if a.abs() > 8.0 { return }
+    // Swing back across the opening between the stones. The lawn cells
+    // spread out towards the rim, so keep the worn centre narrow there too.
+    let bend = 1.89 * (d * 0.27 - 2.67).sin() + 0.56 * (d * 0.42 + 0.6).sin()
+    let fray = 0.22 * (a * 2.3 + d * 1.2).sin() + 0.18 * (a * 1.8 - d * 0.61).cos()
+    let width = 2.04 + 0.16 * (d * 0.6).sin() + fray
+    let worn = 1.0 - smoothstep(width - 1.1, width + 1.1, (a - bend).abs())
+    let earth = math.Vec3.new(153.0, 113.0, 80.0).scale(1.0 + fray * 0.065)
+    let sod = math.Vec3.new(v.r.to_f32(), v.g.to_f32(), v.b.to_f32())
+    set_rgb(mut v, map3(to_array(sod.lerp(earth, worn)), { c => c.round().to_u8() }))
+}
+
+/// Front is +X. The broad outlines at the foot use the thickness and
+/// width of the fallen stones. Their old breaks face in towards the path.
+/// Each rim walks anticlockwise from the near left corner, in half-widths
+/// across the base and walk units above the turf.
+priv fn reset_stone(mut g: Geo, size: math.Vec3, left: bool) {
+    let half = math.Vec2.new(size.z, size.y).scale(0.5)
+    let outline: [(f32, f32); 12] = [
+        (0.76, -0.71), (1.0, -0.32), (0.98, 0.30), (0.69, 0.77),
+        (0.17, 0.98), (-0.38, 0.94), (-0.88, 0.58), (-1.0, 0.03),
+        (-0.92, -0.58), (-0.52, -0.90), (-0.10, -0.99), (0.46, -0.91),
+    ]
+    let cuts: [(f32, f32, f32); 12] = if left {
+        // A thin high edge, then a deep nick and the low shelf left behind.
+        [(0.61, -0.68, 13.95), (0.81, -0.33, 12.85), (0.77, 0.24, 11.6), (0.57, 0.53, 8.77),
+         (0.24, 0.96, 7.54), (-0.36, 0.94, 8.04), (-0.61, 0.39, 9.18), (-0.79, 0.16, 11.88),
+         (-0.78, -0.42, 13.76), (-0.43, -0.74, 14.81), (-0.07, -0.88, 15.5), (0.38, -0.89, 14.86)]
+    } else {
+        // The stump keeps its broad blunt sloping top and broken left shoulder.
+        [(0.68, -0.68, 7.88), (0.91, -0.44, 8.64), (0.78, -0.13, 11.14), (0.58, 0.65, 12.04),
+         (0.18, 0.87, 12.53), (-0.26, 0.89, 12.82), (-0.63, 0.56, 12.59), (-0.75, -0.26, 11.54),
+         (-0.80, -0.50, 10.48), (-0.57, -0.63, 8.78), (-0.16, -0.97, 7.38), (0.31, -0.89, 7.55)]
+    }
+    let base = mapped(outline, { p => math.Vec2.new(p.0, p.1).mul(half) })
+    let heel = mapped(base, { p => p.extend(-3.2) })
+    let root = mapped(enumerated(base), { row =>
+        let (i, p) = row
+        p.extend(0.28 + 0.6 * hash01(i.to_u32() * 37 + 5))
+    })
+    let edge = mapped(enumerated(cuts), { row =>
+        let (i, cut) = row
+        let p = math.Vec2.new(cut.0, cut.1).mul(half)
+        p.extend(cut.2 - 0.57 - 1.34 * hash01(i.to_u32() * 83 + 11))
+    })
+    let crown = mapped(enumerated(edge), { row =>
+        let (i, p) = row
+        p.truncate().scale(0.82 + 0.09 * hash01(i.to_u32() * 43 + 19)).extend(cuts[i].2)
+    })
+    let waist = mapped(enumerated(base), { row =>
+        let (i, p) = row
+        let reach = 0.05 + 0.15 * hash01(i.to_u32() * 37 + 9)
+        p.lerp(edge[i].truncate(), reach).extend(2.6 + 0.28 * edge[i].z * hash01(i.to_u32() * 47 + 3))
+    })
+    let ridge = if left {
+        [math.Vec3.new(-0.15, -0.58, 13.12), math.Vec3.new(0.03, 0.51, 11.72), math.Vec3.new(0.10, 1.33, 8.32)]
+    } else {
+        [math.Vec3.new(0.10, -2.42, 8.34), math.Vec3.new(0.22, -1.17, 10.82), math.Vec3.new(0.32, 1.14, 12.26)]
+    }
+    let rock = Geo.new()
+    layered_lump(mut rock, .Megalith, 1.03, [crown, edge, waist, root, heel], ridge, [math.Vec3.new(0.0, 0.0, -3.2)], true,
+        { band, i => (Mat.Megalith, if band == 0 { 1.06 } else { 0.96 + 0.075 * hash01(i.to_u32() * 71 + band.to_u32()) }) })
+    // Along the face, height, half-width of the mend. The lower ends
+    // vanish into the ground, the upper ends die out in the stone.
+    let seam: [(f32, f32, f32); 9] = if left {
+        [(-2.37, -0.2, 0.05), (-1.72, 1.18, 0.19), (-0.94, 2.52, 0.38),
+         (-0.20, 2.94, 0.18), (-0.40, 3.76, 0.25), (0.27, 4.24, 0.40),
+         (0.67, 5.50, 0.29), (1.45, 6.42, 0.21), (1.60, 7.36, 0.02)]
+    } else {
+        [(2.28, -0.2, 0.05), (1.92, 1.76, 0.19), (1.20, 2.94, 0.31),
+         (0.90, 3.77, 0.21), (-0.08, 4.19, 0.38), (0.02, 5.22, 0.25),
+         (-0.92, 6.27, 0.36), (-1.83, 6.96, 0.27), (-3.04, 7.74, 0.02)]
+    }
+    let first = g.indices.len()
+    let start = g.vertices.len()
+    g.one_part({ g =>
+        for tri in triples(rock.vertices) { ring_joint(mut g, tri, seam) }
+    })
+    // The old soil line runs out unevenly. Keep the moss on the high,
+    // upward-facing break of the long slab as it comes off the ground.
+    for vi in start..g.vertices.len() {
+        let v = g.vertices[vi]
+        if v.nw != Grain.Megalith.code() { continue }
+        let foot = 1.0 - smoothstep(0.3, 3.7 + 0.67 * (v.x + v.y).sin(), v.z)
+        let shade = 0.88 + 0.15 * smoothstep(0.0, 13.0, v.z) - foot * if left { 0.09 } else { 0.18 }
+        set_rgb(mut v, map3([v.r, v.g, v.b], { c => (c.to_f32() * shade).round().to_u8() }))
+        if left && v.nz > 0.42 {
+            v.nw = Grain.MossyMegalith.code()
+            // Fade down from the crest, staying on the mossy side of the
+            // grain's UV cutoff so it never draws a line across a facet.
+            set_uv(mut v, math.Vec2.new(v.x / half.x + 0.045 * v.y, 0.75 + (size.x - v.z) * 0.235))
+        }
+        g.vertices[vi] = v
+    }
+    let end = g.indices.len()
+    let rng = Rng.new(0x5_7021)
+    g.one_part({ g =>
+        let colonies: [(f32, f32, f32)] = if left {
+            [(-1.04, 9.52, 0.76), (0.26, 8.19, 0.53), (-1.88, 11.55, 0.43)]
+        } else { [(1.26, 9.84, 0.52), (2.43, 10.37, 0.31)] }
+        for (y, z, r) in colonies { menhir_lichen(mut g, mut rng, math.Vec2.new(y, z), r, 1.0, first, end) }
+    })
+    for i in [2u64, 6] {
+        let (a, b) = (seam[i - 1], seam[i + 1])
+        ring_cramp(mut g, rock, math.Vec2.new(seam[i].0, seam[i].1), unit2(math.Vec2.new(b.1 - a.1, a.0 - b.0)))
+    }
+}
+
+priv fn ring_panel(mut g: Geo, poly: [math.Vec2], origin: math.Vec3, n: math.Vec3, mat: Mat, shade: f32) {
+    if poly.len() < 3 { return }
+    let points = mapped(poly, { p =>
+        let dx = ((p.x - origin.y) * n.y + (p.y - origin.z) * n.z) / n.x
+        math.Vec3.new(origin.x - dx, p.x, p.y)
+    })
+    g.face(mat, shade, n, points, poly)
+}
+
+priv fn ring_margin(p: math.Vec2, sign: f32, a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
+    let t = (p.y - a.1) / (b.1 - a.1)
+    sign * (p.x - mix_scalar(a.0, b.0, t)) - 0.78 * mix_scalar(a.2, b.2, t)
+}
+
+/// Divide the original triangles at both margins of the fracture in the
+/// YZ plane. Mortar and rock share edges and normals, with no face behind
+/// the fill to bleed through at a distance.
+priv fn ring_joint(mut g: Geo, tri: [scene.SceneLitVertex; 3], seam: [(f32, f32, f32)]) {
+    let n = normal(tri[0])
+    let shade = tri[0].r.to_f32() / rgb_vector(.Megalith).x
+    // On the far side of the notch a facet can face forward too.
+    if n.x < 0.2 || tri.all({ v => v.x < 0.0 }) ||
+        tri.all({ v => v.z > seam[seam.len() - 1].1 }) || tri.all({ v => v.z < seam[0].1 }) {
+        face_to(mut g, .Megalith, shade, n, map3(tri, position))
+        return
+    }
+    let origin = position(tri[0])
+    let face = map3(tri, { v => math.Vec2.new(v.y, v.z) })
+    for i in 0..=seam.len() {
+        let band = mapped(face, { p => p })
+        if i > 0 { band = clip(band, { p => p.y - seam[i - 1].1 }) }
+        if i < seam.len() { band = clip(band, { p => seam[i].1 - p.y }) }
+        if band.len() < 3 { continue }
+        if i == 0 || i == seam.len() {
+            ring_panel(mut g, band, origin, n, .Megalith, shade)
+            continue
+        }
+        let (a, b) = (seam[i - 1], seam[i])
+        for sign in [-1.0f32, 1.0] {
+            let outer = clip(band, { p => ring_margin(p, sign, a, b) })
+            ring_panel(mut g, outer, origin, n, .Megalith, shade)
+        }
+        let fill = clip(clip(band, { p => -ring_margin(p, 1.0, a, b) }), { p => -ring_margin(p, -1.0, a, b) })
+        ring_panel(mut g, fill, origin, n, .Limestone, 0.88)
+    }
+}
+
+/// Seat both ends on the actual facets. The iron flat follows the pitch
+/// between its two sockets. Squared bronze heads stand just proud of it.
+priv fn ring_cramp(mut g: Geo, rock: Geo, center: math.Vec2, along: math.Vec2) {
+    let half = along.scale(0.83)
+    let .Some(a) = menhir_on(rock, center.sub(half), 1.0, 0, rock.indices.len()) else { return }
+    let .Some(b) = menhir_on(rock, center.add(half), 1.0, 0, rock.indices.len()) else { return }
+    let bar = b.sub(a)
+    let side = unit3(math.Vec3.X.cross(bar))
+    let out = unit3(bar.cross(side))
+    g.one_part({ g =>
+        // Carry the full width of the flat past both sunken pins.
+        let lip = unit3(bar).scale(0.23)
+        cuboid(mut g, .Iron, 1.14, a.sub(lip).sub(side.scale(0.225)).sub(out.scale(0.10)),
+            bar.add(lip.scale(2.0)), side.scale(0.45), out.scale(0.24), 0.05)
+        for end in [a, b] {
+            let bed = end.sub(lip.scale(0.5)).sub(side.scale(0.115)).sub(out.scale(0.26))
+            cuboid(mut g, .OldCopper, 0.76, bed, lip, side.scale(0.23), out.scale(0.48), 0.04)
+        }
+    })
+}
+
+/// Only a broken fringe of short yellow blades remains around the newly
+/// exposed feet. Keep tall tufts clear of the ironwork and the worn track.
+priv fn ring_foot_grass(mut g: Geo, ground: math.Vec2 -> f32) {
+    let rng = Rng.new(0x5_7022)
+    for (angle, _, _, size) in FALLEN {
+        let center = raised_foot(angle, size).0
+        let half = math.Vec2.new(size.z, size.y).scale(0.5)
+        for i in 0..19 {
+            let ray = from_angle(i.to_f32() * std.f32.TAU / 19.0 + rng.range(-0.15, 0.15))
+            let p = center.add(rotate2(ring_spot(angle, 1.0), ray.mul(half).scale(rng.range(1.06, 1.19))))
+            let h = rng.range(1.08, 1.72) * (1.0 - 0.20 * std.f32.max(ray.x, 0.0))
+            golden_tuft(mut g, mut rng, p.extend(std.f32.max(ground(p), 0.08)), h)
+        }
+    }
+}
+
+priv fn ring_platforms(tier: u8) -> Vec<Scaffold> {
+    if tier == 1 {
+        // Reach over the ragged rear lip of the plinth. The ladder and
+        // all four feet stay off the track to its near edge.
+        return [Scaffold { center: math.Vec2.new(-4.52, -12.59), along: ring_spot(135.0, 1.0),
+            half: 4.1, deck: 6.3, grounded: true }]
+    }
+    if tier == 2 {
+        // Work from the inner edges of the two fallen stones. The hoist
+        // faces out past the stump, well to the side of the entrance.
+        let decks: Vec<Scaffold> = []
+        for i in 0..FALLEN.len() {
+            let (angle, distance, turn, _) = FALLEN[i]
+            let out = ring_spot(angle + turn, 1.0)
+            let center = ring_spot(angle, distance).sub(out.scale(if i == 0 { 6.45 } else { 7.2 }))
+            decks.push(Scaffold { center, along: perp(out), half: if i == 0 { 5.8 } else { 4.2 },
+                deck: if i == 0 { 9.8 } else { 13.1 }, grounded: true, hoist: i == 1 })
+        }
+        return decks
+    }
+    // The pair of cantilevers follows the two inner faces. Pitch each
+    // run in plan to seat both sets of putlogs on the tapering uprights.
+    [
+        Scaffold { center: math.Vec2.new(-4.40, -24.43), along: ring_spot(-12.6, 1.0), half: 12.53, deck: 26.0 },
+        Scaffold { center: math.Vec2.new(-26.67, 0.86), along: ring_spot(-76.69, 1.0), half: 13.60, deck: 23.5 },
+    ]
+}

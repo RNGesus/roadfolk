@@ -1,0 +1,198 @@
+namespace live3d
+
+priv fn ring_plinth_faces(g: Geo) -> Vec<scene.SceneLitVertex> {
+    let faces = selected(g.vertices, { v =>
+        v.nw == Grain.Megalith.code() && position(v).truncate().length() < 17.0
+    })
+    // The part number advances when the gate is repaired.
+    for v in mut faces { v.a = 1 }
+    faces
+}
+
+priv fn ring_plants_near(g: Geo, across: f32, toward: f32, radius: f32) -> Vec<scene.SceneLitVertex> {
+    let front = unit2(math.Vec2.new(1.0, 1.0))
+    let at = perp(front).scale(across).add(front.scale(toward))
+    let plants = selected(g.vertices, { v =>
+        v.nw == Grain.GrassBlade.code() && position(v).truncate().distance(at) < radius
+    })
+    // Removing earlier plants renumbers the ink parts, but must leave
+    // every vertex and its colour in place.
+    for v in mut plants { v.a = 1 }
+    plants
+}
+
+test "ring repairs: clearing the path and raising the stones leave surviving plants in place" {
+    let found = ruin_model(.StoneRing, 0)
+    let cleared = ruin_model(.StoneRing, 0, sim.Restoration { finished: 1 })
+    let raised = ruin_model(.StoneRing, 0, sim.Restoration { finished: 2 })
+    // The last fern and both side banks follow removals in their random streams.
+    for (a, d, radius) in [(-13.6f32, 8.0f32, 1.6f32), (-26.0, 27.0, 4.5), (25.5, 25.0, 4.5)] {
+        let plants = ring_plants_near(found.geo, a, d, radius)
+        assert !plants.is_empty()
+        assert ring_plants_near(cleared.geo, a, d, radius) == plants
+        assert ring_plants_near(raised.geo, a, d, radius) == plants
+    }
+    // The entrance ferns stay until the stones rise.
+    for (a, d) in [(12.6f32, 43.0f32), (-17.0, 41.4)] {
+        let plants = ring_plants_near(found.geo, a, d, 3.0)
+        assert !plants.is_empty()
+        assert ring_plants_near(cleared.geo, a, d, 3.0) == plants
+        assert ring_plants_near(raised.geo, a, d, 1.0).is_empty()
+    }
+}
+
+test "ring repairs: seven poses retain the six megaliths, plinth and both unlit accents" {
+    let old = ruin_model(.StoneRing, 0)
+    let plinth = ring_plinth_faces(old.geo)
+    assert !plinth.is_empty()
+    // The first mossy face starts the fallen slab. The plinth starts
+    // after the two pieces in the grass, untouched by the first job.
+    let six: u64 = 0
+    while old.geo.vertices[six].nw != Grain.MossyMegalith.code() { six += 1 }
+    let fallen = six
+    while position(old.geo.vertices[fallen]).truncate().length() > 17.0 { fallen += 1 }
+    for i in 0u8..=6 {
+        let stage = sim.Restoration { finished: i / 2, working: i % 2 == 1 }
+        let red = ruin_model(.StoneRing, 0, stage)
+        let green = ruin_model(.StoneRing, 1, stage)
+        check_mesh(red.geo)
+        assert red.accent == accent(.StoneRing, 0).light && green.accent == accent(.StoneRing, 1).light
+        assert red.accent != green.accent && red.geo.vertices == green.geo.vertices && red.geo.indices == green.geo.indices
+        assert red.halos.is_empty() && red.floating.len() == 2 && red.mist.len() == 2
+        let kept = if stage.finished < 2 { fallen } else { six }
+        for j in 0..kept { assert red.geo.vertices[j] == old.geo.vertices[j] }
+        assert ring_plinth_faces(red.geo) == plinth
+        assert !red.geo.vertices.any({ v => v.nw == Grain.Rune.code() || v.nw == Grain.Glow.code() })
+        let covered = red.geo.vertices.any({ v => v.nw == Grain.RingMeadow.code() && v.z > 0.2 })
+        assert covered == (stage.finished == 0)
+        for k in 0..2 {
+            let piece = red.floating[k]
+            assert piece.geo.vertices == green.floating[k].geo.vertices
+            assert red.mist[k].source == .Capstone && red.mist[k].follow == .Some(k)
+            assert red.mist[k].tune == "stone-ring.vapour" && red.mist[k].shell == old.mist[k].shell
+            if stage.finished < 3 {
+                let found = old.floating[k]
+                assert piece.geo.vertices == found.geo.vertices && piece.pivot == found.pivot
+                assert piece.bob == found.bob && piece.turn == found.turn && piece.phase == found.phase
+            }
+        }
+        let circles = colliders(.StoneRing, stage)
+        for k in 0..FALLEN.len() {
+            let (angle, distance, _, size) = FALLEN[k]
+            let foot = circles[6 + k]
+            if stage.finished < 2 {
+                assert foot.0 == ring_spot(angle, distance) && foot.1 == size.x * 0.45
+            } else {
+                assert foot.0 == ring_spot(angle, 35.5) && foot.1 == size.y * 0.5
+            }
+        }
+    }
+}
+
+test "ring repairs: both shoulders and their ironwork stay inside the old feet" {
+    for k in 0..FALLEN.len() {
+        let (angle, _, _, size) = FALLEN[k]
+        let radius = raised_foot(angle, size).1
+        let stone = Geo.new()
+        reset_stone(mut stone, size, k == 0)
+        assert stone.vertices.all({ v => position(v).truncate().length() <= radius })
+        assert (stone.bounds().1.z - [15.5f32, 12.82][k]).abs() < 0.001
+    }
+}
+
+// The two bearings and the sockets are inside broad faces. Probe the
+// triangles themselves, since the useful part of each end is bevelled.
+priv fn ring_stone_depth(g: Geo, at: math.Vec3, out: math.Vec3) -> f32 {
+    let hit = std.f32.MAX
+    for i in 0..g.indices.len() / 3 {
+        let v = g.vertices[g.indices[3 * i]]
+        if v.nw != Grain.Megalith.code() && v.nw != Grain.MossyMegalith.code() { continue }
+        let a = position(v).sub(at)
+        let b = position(g.vertices[g.indices[3 * i + 1]]).sub(at)
+        let c = position(g.vertices[g.indices[3 * i + 2]]).sub(at)
+        let u = b.cross(c).dot(out)
+        let v = c.cross(a).dot(out)
+        let w = a.cross(b).dot(out)
+        if u < -0.00001 || v < -0.00001 || w < -0.00001 || u + v + w < 1e-6 { continue }
+        let depth = -(u * a.dot(out) + v * b.dot(out) + w * c.dot(out)) / (u + v + w)
+        if depth > 0.0 { hit = std.f32.min(hit, depth) }
+    }
+    hit
+}
+
+test "ring repairs: paired beds cover all four bearings through a complete float" {
+    let stage = sim.Restoration { finished: 3 }
+    let m = ruin_model(.StoneRing, 0, stage)
+    let before = ruin_model(.StoneRing, 0, sim.Restoration { finished: 2 })
+    assert m.geo.vertices == before.geo.vertices && m.geo.indices == before.geo.indices
+    let (_, pieces, fx) = ruin_for_map(.StoneRing, 1, 0.0, stage)
+    assert pieces.len() == 2 && fx.pieces.len() == 2 && fx.mist.len() == 2
+    let standing = uprights()
+    let high = m.geo.bounds().1.z
+    assert high > 32.9
+    for k in 0..2 {
+        let first = standing[k * 2]
+        let second = standing[k * 2 + 1]
+        let a = ring_spot(first.angle, first.r)
+        let b = ring_spot(second.angle, second.r)
+        let along = unit2(b.sub(a))
+        let cap = m.floating[k]
+        check_mesh(cap.geo)
+        assert cap.pivot.truncate().distance(a.lerp(b, 0.5)) < 0.0001
+        assert m.mist[k].along.distance(along.extend(0.0)) < 0.0001
+        assert cap.turn == 0.0 && cap.bob == (0.50, 8.0) && cap.phase == 0.0
+        // At zero angular velocity the lower bound is exact for every
+        // point of every triangle, including times between sampled frames.
+        let low = cap.geo.bounds().0.z - cap.bob.0
+        assert (low - 39.0).abs() < 0.001 && low - high >= 4.5
+        assert low - before.floating[k].geo.bounds().0.z > 3.5
+        for (bearing, sign) in [(a, -1.0f32), (b, 1.0)] {
+            let top = 40.0 - ring_stone_depth(m.geo, bearing.extend(40.0), math.Vec3.Z)
+            assert top > 23.0
+            for point in [bearing, bearing.add(along.scale(sign * 1.65))] {
+                let bed = ring_stone_depth(cap.geo, point.extend(0.0), math.Vec3.Z.neg())
+                assert bed < 44.0 && bed - cap.bob.0 - top >= 4.5
+            }
+        }
+        // Besides the bed height, check the actual profile against the
+        // unrotated stone. Neither the tip nor the old yaw can survive.
+        let rock = Geo.new()
+        let rng = Rng.new(0xca9 + k)
+        let size = m.mist[k].shell.scale(2.0)
+        capstone(mut rock, mut rng, (size.x, size.y, size.z), k == 1)
+        let rise = cap.geo.bounds().0.z - rock.bounds().0.z
+        assert cap.geo.indices == rock.indices && cap.geo.vertices.len() == rock.vertices.len()
+        for i in 0..rock.vertices.len() {
+            let p = position(rock.vertices[i])
+            let expected = rotate2(along, p.truncate()).add(cap.pivot.truncate()).extend(p.z + rise)
+            assert position(cap.geo.vertices[i]).distance(expected) < 0.0001
+        }
+        // Compare both views at 60 Hz, including the crest, trough and loop.
+        let p = position(cap.geo.vertices[0])
+        for j in 0..=480 {
+            let t = j.to_f32() / 60.0
+            let delta = cap.transform(math.Mat4.IDENTITY, t).transform_point3(p).sub(p)
+            assert delta.truncate().length() < 0.0001
+            assert (delta.z - 0.5 * (std.f32.TAU * t / 8.0).sin()).abs() < 0.0001
+            for zoom in [1.45f32, 2.8, 3.45] {
+                assert (fx.lift(k, t, zoom) + delta.z * 0.866 * MAP_SCALE * UNIT * zoom).abs() < 0.0001
+            }
+        }
+    }
+}
+
+test "ring repairs: both cantilever decks fasten to the insides of their uprights" {
+    let circle = ruin_model(.StoneRing, 0, sim.Restoration { finished: 2 })
+    let work = ring_platforms(3)
+    assert work.len() == 2
+    for s in work {
+        let out = perp(s.along).extend(0.0)
+        for x in [-s.half, s.half] {
+            for z in [-1.06f32, -5.0] {
+                let centre = s.center.add(s.along.scale(x)).extend(s.deck + z)
+                let depth = ring_stone_depth(circle.geo, centre, out)
+                assert depth > 1.65 && depth < 3.95
+            }
+        }
+    }
+}
