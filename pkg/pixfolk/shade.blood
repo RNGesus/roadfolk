@@ -1,6 +1,7 @@
 namespace pixfolk
 
 /// Straight RGBA8, top row first. The anchor is the footprint centre in texels.
+@derive(bind.Pack)
 pub struct PixelImage {
     pub width: u32
     pub height: u32
@@ -11,6 +12,7 @@ pub struct PixelImage {
 }
 
 /// A single image for animals and loads, or three bodies and one shared shirt mask.
+@derive(bind.Pack)
 pub struct Baked {
     pub bodies: Vec<PixelImage>
     pub shirt: Option<PixelImage> = .None

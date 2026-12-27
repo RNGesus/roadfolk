@@ -90,7 +90,7 @@ pub struct Stage {
     debug_buildings: u64 = 0
 }
 
-priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error, std.sys.IoError } {
+priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage needs { platform.Gpu, std.sys.Fs, std.sys.Env } fails { platform.Error, assets.Error, std.sys.IoError } {
     let art = Art.new()
     let studio = Studio.open(mut ctx, assets.find_assets_root()?, mut art, lineup)?
     Stage { ctx, studio, presenter: Presenter.new(move art) }
@@ -98,7 +98,7 @@ priv fn open_stage(move ctx: platform.Context, lineup: bool = false) -> Stage ne
 
 /// Makes the pictures the first frame needs. On foot that is none of the map's: they would only show
 /// in the build palette.
-pub fn Stage.prepare(mut st: Stage, app: App) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+pub fn Stage.prepare(mut st: Stage, app: App) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     if app.game.on_foot && !app.game.palette_open { return }
     if st.debug_parts { st.prepare_parts(app.game)? }
     st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
@@ -169,7 +169,7 @@ priv fn sequence_path(path: str, index: u32) -> str {
 }
 
 /// A still or a sequence from one scene and one fixed 60 Hz clock.
-pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     let app = App.new(args, 1.0, false)
     app.tune_once(args)?
     let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
@@ -189,7 +189,7 @@ pub fn capture(args: contracts.Args, path: str) -> App needs { platform.Gpu, std
 
 /// Draws `frames` frames off screen as fast as they go and measures them. A frame's time runs until
 /// the GPU has finished it.
-pub fn bench(args: contracts.Args, frames: u32, started: u64) -> contracts.BenchReport needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+pub fn bench(args: contracts.Args, frames: u32, started: u64) -> contracts.BenchReport needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     let app = App.new(args, 1.0, false)
     app.tune_once(args)?
     let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
@@ -237,7 +237,7 @@ priv fn measure(move st: Stage, move app: App, args: contracts.Args, frames: u32
 
 /// Draws every checkpoint of a rehearsal next to `path`, and the settlement as the script left it to
 /// `path` itself.
-pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     let app = App.new(args, 1.0, false)
     app.tune_once(args)?
     let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?

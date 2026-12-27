@@ -55,7 +55,7 @@ priv fn Stage.bake_review(mut st: Stage, mut baker: bake.Baker, key: bake.ModelK
 /// Only a picture to keep insists on every painting. On screen the sheet says which is missing.
 priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts.Args) -> Review needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let carrier = pixfolk.BakeJob.Walker { outfit: .CarrierCap, facing: 0, frame: pixfolk.STAND, carrying: false }
-    let figure = carrier.bake()
+    let figure = bake_figure(st.studio.figure_cache, carrier)
     let review = Review { carrier: st.studio.file_figure(st.ctx, figure.bodies[0])? }
     if figure.shirt is .Some(shirt) { review.shirt = .Some(st.studio.file_figure(st.ctx, shirt)?) }
     let baker = bake.Baker.new(mut st.ctx)?
@@ -88,7 +88,8 @@ priv fn Stage.prepare_sheet(mut st: Stage, sheet: live3d.Lineup, args: contracts
                         for facing in 0..pixfolk.FACINGS {
                             for frame in 0..vox.WALK_FRAMES {
                                 let job = animal_job(species, facing, frame)
-                                review.animals.insert(job.slot(), st.studio.file_figure(st.ctx, job.bake().bodies[0])?)
+                                let animal = bake_figure(st.studio.figure_cache, job)
+                                review.animals.insert(job.slot(), st.studio.file_figure(st.ctx, animal.bodies[0])?)
                             }
                         }
                     }
@@ -239,7 +240,7 @@ pub struct ReviewSession {
 }
 
 /// Opens a window and makes everything that `--lineup` shows.
-pub fn ReviewSession.open(move args: contracts.Args) -> ReviewSession needs { std.sys.Fs, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
+pub fn ReviewSession.open(move args: contracts.Args) -> ReviewSession needs { std.sys.Fs, std.sys.Env, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
     // Mistakes come before any window or world.
     let knobs = review_knobs(args)?
     let ctx = platform.Context.window("Roadfolk lineup", args.width, args.height, 1, args.allow_software)?
@@ -248,7 +249,7 @@ pub fn ReviewSession.open(move args: contracts.Args) -> ReviewSession needs { st
 }
 
 /// `ReviewSession.open` with a context that is there already.
-priv fn open_review(move ctx: platform.Context, move args: contracts.Args, move knobs: Knobs) -> ReviewSession needs { std.sys.Fs, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError } {
+priv fn open_review(move ctx: platform.Context, move args: contracts.Args, move knobs: Knobs) -> ReviewSession needs { std.sys.Fs, std.sys.Env, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError } {
     let r = ReviewSession { stage: open_stage(move ctx, !args.animals)?, args, knobs }
     if r.args.animals {
         let (app, scene) = r.stage.open_scene(r.args)?
@@ -328,7 +329,7 @@ pub fn ReviewSession.close(move r: ReviewSession) needs { platform.Gpu } {
     ctx.close()
 }
 
-priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Stdio, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+priv fn review(args: contracts.Args) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     if args.walk_lineup is .Some(dir) {
         // Mistakes come before any window or world.
         if args.ruins { let _ = ruins_named(args.ruin_names)? }

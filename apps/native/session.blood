@@ -43,7 +43,7 @@ pub fn Session.open(move args: contracts.Args, is_patient: bool = false) -> Sess
 
 /// Bakes every model at once, for pictures that must not depend on how fast that goes, and lets every
 /// frame from now on last a sixtieth of a second.
-pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     s.fixed_dt = .Some(CAPTURE_STEP)
     if s.stage.debug_parts { s.stage.prepare_parts(s.app.game)? }
     s.stage.studio.follow(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game)?

@@ -70,6 +70,7 @@ pub struct Studio {
 
     /// Every figure there is, in `BakeJob.slot()` order.
     priv jobs: Vec<pixfolk.BakeJob>
+    priv figure_cache: Option<FigureCache>
     priv figure_shelves: Shelves
     pub figures: platform.Texture
     pub font: platform.Texture
@@ -98,7 +99,7 @@ priv const SMOOTH: platform.TextureOptions = platform.TextureOptions { mipmaps: 
 priv const CRISP: platform.TextureOptions = platform.TextureOptions { filter: .Crisp, mipmaps: true }
 
 /// Opens the studio with next to nothing in it: `work` still has to bake.
-pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, lineup: bool = false) -> Studio needs { platform.Gpu, std.sys.Fs } fails { platform.Error, std.sys.IoError } {
+pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, lineup: bool = false) -> Studio needs { platform.Gpu, std.sys.Fs, std.sys.Env } fails { platform.Error, std.sys.IoError } {
     let linen_png = std.sys.Fs.read(std.path.join(root, LINEN_FILE))?
     let bank = bake.ModelBank.new(mut ctx)?
     let mill = bake.MillRenderer.new(mut ctx, linen_png)?
@@ -125,6 +126,7 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         still_mill
         still_at
         jobs
+        figure_cache: open_figure_cache()
         figure_shelves: Shelves { width: SHEET_W, height: FIGURE_ROWS }
         figures: empty_sheet(ctx, SHEET_W, FIGURE_ROWS, CRISP)?
         font: ctx.create_texture(glyphs.width, glyphs.height, glyphs.rgba, platform.TextureOptions { filter: .Crisp })?
@@ -132,7 +134,10 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         root
         linen_png
     }
-    for w in sim.WARES { art.wares.push(st.file_figure(ctx, pixfolk.ware(w))?) }
+    for w in sim.WARES {
+        let ware = bake_figure(st.figure_cache, .Ware(w))
+        art.wares.push(st.file_figure(ctx, ware.bodies[0])?)
+    }
     let _ = st.file_loose(ctx, mut art)?
     st.refresh(ctx)?
     st
@@ -347,15 +352,16 @@ pub fn Studio.is_working(st: Studio, art: Art) -> bool {
 }
 
 /// Bakes the next `size` figures, each on a thread of its own.
-priv fn Studio.bake_figures(mut st: Studio, ctx: platform.Context, mut art: Art, size: u64) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+priv fn Studio.bake_figures(mut st: Studio, ctx: platform.Context, mut art: Art, size: u64) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     let done = art.figures.len()
     let batch = st.jobs[done..std.num.min(done + size, st.jobs.len())]
-    let baked = std.tasks.par_map_dynamic(batch, 1, { j => j.bake() })
+    let cache: view Option<FigureCache> = st.figure_cache
+    let baked = std.tasks.par_map_dynamic(batch, 1, { j => bake_figure(cache, j) })
     st.file_figures(ctx, mut art, baked)?
 }
 
 /// Bakes for about `seconds`, the models here and the figures on the other threads.
-pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World, seconds: f64) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World, seconds: f64) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     if !st.is_working(art) { return }
     let until = platform.now_ns() + (seconds * 1_000_000_000.0).to_u64()
     // Few cores get fewer figures done in time.
@@ -372,10 +378,11 @@ pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: s
 }
 
 /// Bakes all that is still missing. Pictures, captures and benchmarks start with everything there.
-pub fn Studio.finish(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu, std.tasks.Tasks } fails { platform.Error } {
+pub fn Studio.finish(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     let left = st.jobs[art.figures.len()..].to_vec()
+    let cache: view Option<FigureCache> = st.figure_cache
     let (models, baked) = scope {
-        let folk = fork { std.tasks.par_map_dynamic(left, left.len() / FIGURE_CREW + 1, { j => j.bake() }) }
+        let folk = fork { std.tasks.par_map_dynamic(left, left.len() / FIGURE_CREW + 1, { j => bake_figure(cache, j) }) }
         let models = try st.bank.finish_baking(mut ctx)
         (models, std.tasks.Task.join_ok(move folk))
     }

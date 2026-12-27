@@ -1933,7 +1933,7 @@ test "restoration: ring supplies clear the left stone at the standard southwest 
 
 /// Measure visible geometry and check that each replacement retires the previous meshes.
 priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, circle: str, pitch: str)
-    needs { platform.Gpu, std.sys.Fs, std.sys.Stdio, Clock, SaveStore }
+    needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Stdio, Clock, SaveStore }
     fails { platform.Error, assets.Error, std.sys.IoError, std.NotFound } {
     let st = open_stage(platform.Context.headless(640, 480)?)?
     let app = app_of("--seed 7 --walk --look-at $x,$y --circle $circle --look-up $pitch")
