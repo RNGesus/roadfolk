@@ -35,6 +35,13 @@ where the time goes.
 
 ## Map renderer
 
+Native captures and benchmarks reuse settler, animal and ware bakes. For a cold
+run, use a fresh `XDG_CACHE_HOME`. Run the same executable again for a warm
+measurement. Give each build its own directory when alternating binaries, since
+new bakes replace old ones in the same slots. Keep Mesa's shader cache fixed with
+`MESA_SHADER_CACHE_DIR` across runs. Set `ROADFOLK_FIGURE_CACHE=0` to measure
+the original bake path without reading or populating the figure cache.
+
 ```sh
 target/release/roadfolk --demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8 \
   --size 1600x1000 --screenshot-frame 100 --screenshot target/map.png

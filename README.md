@@ -90,6 +90,12 @@ For a [short motion study](docs/art-review.md#record-motion-in-the-running-game)
 `--screenshot-count 120` to capture two seconds in one run. The first file is
 `shot-000001.png` at the requested frame. A single screenshot still uses `shot.png`.
 
+On Linux, Roadfolk reuses baked settler, animal and ware images between runs of the
+same executable. The cache uses about 16 MiB in `$XDG_CACHE_HOME/roadfolk/figures`
+or `~/.cache/roadfolk/figures`. You can delete it safely. Missing or damaged entries
+are baked again. Set `ROADFOLK_FIGURE_CACHE=0` to skip both reads and writes when
+debugging or timing a full bake.
+
 ### Walking and building in first person
 
 Press **F** or click **F Walk** to step into the settlement. Use **WASD** to walk, **Shift** to run,
