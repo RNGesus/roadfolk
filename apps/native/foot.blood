@@ -13,12 +13,10 @@ pub struct Trek {
     pub player: walk.Walk
 }
 
-/// What the right button did since the last frame: it turns the head.
+/// A right press on foot can turn the head or cancel a selection.
 @derive(Copy)
 pub struct Look {
-    pub pressed: bool = false
     pub held: bool = false
-    pub released: bool = false
     /// The press already cancelled a pending removal.
     pub disarmed: bool = false
 }
@@ -138,24 +136,18 @@ pub fn Game.walk_frame(mut g: Game) -> walk.WalkFrame {
 
 // ------------------------------------------------------------------ hands
 
-/// Moves the player and turns their head by what is held down. A click with the right button takes a
-/// step back.
+/// Move the player and turn their head by the keys held down.
 pub fn Game.stroll(mut g: Game, dt: f32) {
     let held = g.held
-    let look = g.look
     let keys = walk.Input {
         w: held & W != 0, a: held & A != 0, s: held & S != 0, d: held & D != 0
         run: held & SHIFT != 0
         left: held & LEFT != 0, right: held & RIGHT != 0, up: held & UP != 0, down: held & DOWN != 0
-        mouse: g.mouse
-        pressed: look.pressed, held: look.held, released: look.released
-        over_ui: is_over_hud(g, g.mouse)
+        mouse: g.mouse, held: g.look.held
     }
-    g.look = Look { held: look.held, disarmed: look.held && look.disarmed }
     let .Ok(trek) = try g.treks.pop() else { return }
-    let stepped_back = trek.player.input(g.world.map, g.regions, trek.scene.obstacles, keys, dt)
+    let _ = trek.player.input(g.world.map, g.regions, trek.scene.obstacles, keys, dt)
     g.treks.push(move trek)
-    if stepped_back && !look.disarmed { g.cancel() }
 }
 
 /// A key for walking is down.

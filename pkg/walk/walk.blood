@@ -298,12 +298,10 @@ pub fn WalkPose.move_by(mut p: WalkPose, map: sim.Map, o: Obstacles, delta: math
     p.pos = o.slide(map, p.pos, delta)
 }
 
-/// True on a released right click that did not become a camera drag.
-pub fn Walk.input(mut w: Walk, map: sim.Map, regions: sim.Regions, o: Obstacles, keys: Input, elapsed: f32) -> bool {
+/// Handle a pointer event without advancing time. Return true when the
+/// right button was released without turning the camera.
+pub fn Walk.look(mut w: Walk, keys: Input) -> bool {
     if w.travel_menu() { return false }
-    let dt = elapsed.clamp(0.0, 0.08)
-    w.pose.yaw -= key_axis(keys.right, keys.left) * dt * 1.7
-    w.pose.pitch += key_axis(keys.up, keys.down) * dt * 1.4
     if keys.pressed && !keys.over_ui { w.drag = .Some((keys.mouse, keys.mouse, false)) }
     else if !keys.held && !keys.released { w.drag = .None }
     let click = false
@@ -318,6 +316,16 @@ pub fn Walk.input(mut w: Walk, map: sim.Map, regions: sim.Regions, o: Obstacles,
         w.drag = if keys.released { .None } else { .Some((start, keys.mouse, dragging)) }
     }
     w.pose.pitch = w.pose.pitch.clamp(-1.4, 1.3)
+    click
+}
+
+/// True on a released right click that did not become a camera drag.
+pub fn Walk.input(mut w: Walk, map: sim.Map, regions: sim.Regions, o: Obstacles, keys: Input, elapsed: f32) -> bool {
+    if w.travel_menu() { return false }
+    let dt = elapsed.clamp(0.0, 0.08)
+    w.pose.yaw -= key_axis(keys.right, keys.left) * dt * 1.7
+    w.pose.pitch += key_axis(keys.up, keys.down) * dt * 1.4
+    let click = w.look(keys)
     let dir = w.pose.forward().scale(key_axis(keys.w, keys.s)).add(w.pose.right().scale(key_axis(keys.d, keys.a)))
     let speed: f32 = if keys.run { 29.0 } else { 16.0 }
     w.pose.move_by(map, o, live3d.unit2(dir).scale(dt).scale(speed))

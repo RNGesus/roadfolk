@@ -50,8 +50,12 @@ pub fn Game.note(mut g: Game, event: platform.Event) {
         .MouseMove { x, y } | .MouseDown { x, y, .. } => { g.mouse = math.Vec2 { x, y } }
         .MouseUp { button, x, y } => {
             g.mouse = math.Vec2 { x, y }
-            if button == .Right && g.look.held { g.look = Look { released: true, ..g.look } }
             if button == .Right { g.look.held = false }
+        }
+        .Focus(false) => {
+            // Forget a camera drag before the host releases the button.
+            if g.on_foot && g.look.held { let _ = g.treks[0].player.look(walk.Input {}) }
+            g.look = Look {}
         }
         _ => {}
     }
@@ -60,19 +64,16 @@ pub fn Game.note(mut g: Game, event: platform.Event) {
 /// What the player did, after `note` has seen it.
 pub fn Game.handle(mut g: Game, event: platform.Event) {
     if g.on_foot && g.travel(event) { return }
-    // The cursor can leave the selected object and return before the
-    // next frame. Process each such event before accepting another click.
+    // Panning carries the selected object with the cursor. Move the
+    // camera before checking whether the cursor left it.
+    if event is .MouseMove { .. } | .MouseUp { .. } { g.pull() }
     if g.removal.is_some() && event is .MouseMove { .. } | .MouseDown { .. } | .MouseUp { .. } {
         update_hover(mut g)
     }
     match event {
         .KeyDown { key, repeat: false } => g.press(key)
-        .MouseMove { .. } => g.pull()
         .MouseDown { button, .. } => g.button_down(button)
-        .MouseUp { button, .. } => {
-            g.pull()
-            g.button_up(button)
-        }
+        .MouseUp { button, .. } => g.button_up(button)
         .Wheel { y, .. } => g.wheel(y)
         .Focus(false) => if g.tool == .Demolish {
             g.drag = .None
@@ -142,8 +143,11 @@ priv fn Game.wheel(mut g: Game, notches: f32) {
     }
 }
 
-/// Moves the map with the mouse once a drag has gone far enough.
+/// Move the map or turn the player's head as the mouse moves.
 priv fn Game.pull(mut g: Game) {
+    if g.on_foot && g.look.held {
+        let _ = g.treks[0].player.look(walk.Input { held: true, mouse: g.mouse })
+    }
     let .Some(drag) = g.drag else { return }
     let way = g.mouse.sub(drag.from)
     if way.length() > DRAG_START * g.view.ui { drag.moved = true }
@@ -158,9 +162,9 @@ priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
     // A right click can interrupt a left press before its release.
     if button == .Right && g.removal.is_some() { g.drag = .None }
     if button == .Right && g.on_foot {
-        // Turning the camera is deferred to stroll. Disarming must happen
-        // now, before another button in this batch can confirm the removal.
-        g.look = Look { pressed: true, held: true, disarmed: g.removal.is_some() }
+        let keys = walk.Input { pressed: true, mouse: g.mouse, over_ui: is_over_hud(g, g.mouse) }
+        let _ = g.treks[0].player.look(keys)
+        g.look = Look { held: true, disarmed: g.removal.is_some() }
         g.removal = .None
         return
     }
@@ -181,6 +185,12 @@ priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
 }
 
 priv fn Game.button_up(mut g: Game, button: platform.MouseButton) {
+    if button == .Right && g.on_foot {
+        // A click can be followed by more clicks before the next frame.
+        let click = g.treks[0].player.look(walk.Input { released: true, mouse: g.mouse })
+        if click && !g.look.disarmed { g.cancel() }
+        return
+    }
     let .Some(drag) = g.drag else { return }
     if drag.button != button { return }
     g.drag = .None

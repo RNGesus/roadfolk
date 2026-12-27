@@ -76,7 +76,7 @@ test "demolition: junctions name their roads, protected landmarks refuse and swi
     assert g.world.roads.is_empty() && g.world.flags.len() == 2
 }
 
-test "demolition: on foot the same click removes the building and clears the obstacle" {
+priv fn facing_woodcutter() -> Game {
     let g = game_of("--seed 7")
     let site = g.world.map.node(30, 34)
     assert g.order(.PlaceBuilding { kind: .Woodcutter, node: site })
@@ -88,6 +88,13 @@ test "demolition: on foot the same click removes the building and clears the obs
     let at = walk.point(g.world.map, site)
     g.treks[0].player.pose.look_at(g.world.map, at.add(math.Vec3.Z.scale(2.0)))
     assert g.pick(center) == .Some(site)
+    move g
+}
+
+test "demolition: on foot the same click removes the building and clears the obstacle" {
+    let g = facing_woodcutter()
+    let site = g.world.buildings[1].node
+    let center = g.screen_size().scale(0.5)
     let before = g.treks[0].scene.revision
     click_at(mut g, center, .Left)
     assert g.removal == .Some(.Building(1)) && g.world.buildings.len() == 2
@@ -118,6 +125,62 @@ test "demolition: on foot the same click removes the building and clears the obs
     assert !g.treks[0].scene.obstacles.buildings.any({ b => b.node == site })
     let after = g.walk_frame()
     assert !after.draws.any({ d => d.pass == .Buildings && d.node == .Some(site) })
+}
+
+test "demolition: on foot a right click puts the tool away before later clicks in the same frame" {
+    let g = facing_woodcutter()
+    let p = g.screen_size().scale(0.5)
+    act(mut g, [
+        .MouseDown { button: .Right, x: p.x, y: p.y },
+        .MouseUp { button: .Right, x: p.x, y: p.y },
+        .MouseDown { button: .Left, x: p.x, y: p.y },
+        .MouseUp { button: .Left, x: p.x, y: p.y },
+        .MouseDown { button: .Left, x: p.x, y: p.y },
+        .MouseUp { button: .Left, x: p.x, y: p.y },
+    ])
+    g.glide(0.016)
+    assert g.world.buildings.len() == 2 && g.tool == .Inspect && g.removal.is_none()
+}
+
+test "demolition: a quick camera turn or an interrupted right press leaves the tool out" {
+    let g = facing_woodcutter()
+    let p = g.screen_size().scale(0.5)
+    click_at(mut g, p, .Left)
+    assert g.removal == .Some(.Building(1))
+    act(mut g, [
+        .MouseDown { button: .Right, x: p.x, y: p.y },
+        .Focus(false),
+        .MouseUp { button: .Right, x: p.x, y: p.y },
+        .Focus(true),
+    ])
+    assert g.tool == .Demolish && g.removal.is_none()
+    let yaw = g.treks[0].player.pose.yaw
+    act(mut g, [
+        .MouseDown { button: .Right, x: p.x, y: p.y },
+        .MouseMove { x: p.x + 45.0, y: p.y },
+        .MouseUp { button: .Right, x: p.x + 45.0, y: p.y },
+    ])
+    g.glide(0.016)
+    assert g.tool == .Demolish && g.treks[0].player.pose.yaw != yaw
+}
+
+test "demolition: panning keeps the selected flag under the cursor at any speed" {
+    for step in [2.0f32, 40.0, 120.0] {
+        let g = game_of("--seed 7")
+        let at = g.world.map.node(31, 34)
+        assert g.order(.PlaceFlag(at))
+        press(mut g, .Digit3)
+        click_node(mut g, at)
+        let p = g.screen_of(at)
+        act(mut g, [.MouseDown { button: .Left, x: p.x, y: p.y }])
+        let x = step
+        while x < 120.0 {
+            act(mut g, [.MouseMove { x: p.x + x, y: p.y }])
+            x += step
+        }
+        act(mut g, [.MouseUp { button: .Left, x: p.x + x, y: p.y }])
+        assert g.hover == .Some(at) && g.removal == .Some(.Flag(1))
+    }
 }
 
 test "demolition: leaving and returning to a flag within one frame cancels confirmation" {

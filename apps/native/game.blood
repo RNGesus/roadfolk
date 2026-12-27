@@ -127,7 +127,7 @@ pub struct Game {
     pub drag: Option<Drag> = .None
     /// The keys held down that matter while they are, one bit each (`controls.blood`).
     pub held: u32 = 0
-    /// The right button on foot: since the last frame, and now.
+    /// State of the right button on foot.
     pub look: Look = Look {}
 
     pub palette_open: bool = false
