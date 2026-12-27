@@ -19,7 +19,7 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 
 ## Native Blood workflow
 
-Work at the checkout root. Install Blood 0.0.24, Clang and LLD (LLVM 22), Mesa EGL/GLES3
+Work at the checkout root. Install Blood 0.0.25, Clang and LLD (LLVM 22), Mesa EGL/GLES3
 and X11 headers on Linux. Use the default compiler and linker. Run `blood --version` and
 `tools/sync-blood-skill.sh --strict` to check the pinned version and link its local skill.
 See the [migration report](docs/blood-migration-experiment.md).
