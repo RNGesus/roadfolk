@@ -370,6 +370,12 @@ and the ice-blue repeat with `--walk --look-at 55,5 --look-up 28`. For the landw
 `--walk --look-at 26,11 --circle -5,2.6 --look-up 6`. Turn to `--circle -35,3.2 --look-up 12` at
 the same node to check light inside the cleft. The close view is also in the tuning page.
 
+The [daylight comparison](concepts/ruins/harbour-light-sunlight.mp4) shows the original
+harbour on the left and moving sunlight on the right. Follow the crescent across the grass,
+then look at the [mooring posts and quay](concepts/ruins/harbour-sun-quay.jpg) as the
+sun drops. The crystal stays luminous. The bushes transmit a quarter of direct sunlight.
+The [walking view](concepts/ruins/harbour-sun-walk.jpg) uses `--circle -45,4.6 --look-up 23`.
+
 In the [next pass](concepts/ruins/harbour-light-lineup.png), the curved crown blocks share smooth
 normals along each arc and skip per-facet noise so the ring stays free of horizontal striping while
 keeping the straight planar ellipse over the piers ([sides](concepts/ruins/harbour-light-sides.png)).

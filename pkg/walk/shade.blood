@@ -15,7 +15,7 @@ pub const SHADE_UNIFORMS: [(str, u32); 1] = [("Day", 4)]
 pub const SKY_UNIFORMS: [(str, u32); 2] = [("Day", 4), ("Horizon", 1)]
 
 @derive(Copy, Eq, std.arena.Ordinal)
-pub enum Lighting { Open, Scenery, Building, Granite, Tree, Shrine }
+pub enum Lighting { Open, Scenery, Building, Granite, Tree, Ruin }
 
 pub struct Instance {
     pub model: [f32; 16] = scene.IDENTITY
@@ -215,8 +215,8 @@ void main() {
         // one face (a road's shoulder fading into the grass) blends between the two.
         float lit = clamp(length(nrm.xyz), 0.0, 1.0);
         if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
-        if (Shrine.w > 0.0 && kind > -1.5) {
-            c *= 1.0 - 0.36 * Day.y * Shrine.w * (1.0 - shrineLight(vec3(0.,0.,1.)));
+        if (Ruin.w > 0.0 && kind > -1.5) {
+            c *= 1.0 - 0.36 * Day.y * Ruin.w * (1.0 - ruinLight(vec3(0.,0.,1.)));
         }
         if (kind < -1.5) {
             // A footing's dry stone: courses with staggered joints, each stone its own shade.
@@ -233,10 +233,10 @@ void main() {
         // Traced sun shadow, kept under the grain (`occlusion::SHADE`): 1 in the sun.
         float shadow = clamp(1.0 + (kind - float(k)) / 0.45, 0.0, 1.0);
         if (Occluded > 4.5) {
-            shadow = mix(shadow, shrineLight(n), Shrine.w);
-        } else if (Shrine.w > 0.0 && Occluded > 0.5 && Occluded < 1.5) {
+            shadow = mix(shadow, ruinLight(n), Ruin.w);
+        } else if (Ruin.w > 0.0 && Occluded > 0.5 && Occluded < 1.5) {
             // A nearby portal plinth retains its own baked self-shadow.
-            shadow *= mix(1.0, shrineLight(n), Shrine.w);
+            shadow *= mix(1.0, ruinLight(n), Ruin.w);
         }
         shadow *= Day.y;
         float g = 1.0;
@@ -396,7 +396,7 @@ pub fn scene_fragment() -> str {
     source.push(bake.LEAF_LIGHT)
     source.push(bake.HIGHLAND_LIGHT)
     source.push(bake.RING_LIGHT)
-    shrine_receiver(mut source)
+    ruin_receiver(mut source)
     source.push(SCENE_FRAGMENT_MAIN)
     source
 }

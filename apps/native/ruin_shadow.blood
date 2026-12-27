@@ -3,7 +3,7 @@ namespace native
 /// The walk can see the same landmark for many frames while paused.
 /// Reuse its depth map until the sun or the restoration mesh changes.
 @derive(Copy)
-priv struct ShrineShadow {
+priv struct RuinShadow {
     depth: TrailPass
     target: platform.RenderTarget
     shader: platform.Shader
@@ -14,29 +14,29 @@ priv struct ShrineShadow {
     origin: math.Vec3 = math.Vec3.ZERO
 }
 
-priv fn shrine_shadow(ctx: platform.Context) -> ShrineShadow needs { platform.Gpu } fails { platform.Error } {
-    let shader = ctx.create_shader(walk.shrine_vertex(), walk.SHRINE_FRAGMENT)?
+priv fn ruin_shadow(ctx: platform.Context) -> RuinShadow needs { platform.Gpu } fails { platform.Error } {
+    let shader = ctx.create_shader(walk.ruin_vertex(), walk.RUIN_FRAGMENT)?
     errdefer ctx.destroy_shader(shader)
     let depth = trail_pass(ctx, walk.scene_vertex(), r"#version 100
 precision highp float;
 void main() { gl_FragColor = vec4(0.0); }")?
     errdefer ctx.destroy_shader(depth.shader)
-    ShrineShadow {
+    RuinShadow {
         depth
-        target: ctx.create_render_target(walk.SHRINE_SIDE, walk.SHRINE_SIDE, platform.TargetOptions { depth: true, linear: false })?
+        target: ctx.create_render_target(walk.RUIN_SIDE, walk.RUIN_SIDE, platform.TargetOptions { depth: true, linear: false })?
         shader
         model: ctx.get_uniform_location(shader, "Model")
         sun: ctx.get_uniform_location(shader, "Sun")
     }
 }
 
-priv fn ready_shrine(mut t: Trail, ctx: platform.Context, w: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
+priv fn ready_ruin(mut t: Trail, ctx: platform.Context, w: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
     for d in w.draws {
-        if d.lighting != .Shrine { continue }
+        if d.lighting != .Ruin { continue }
         let .Some(part) = t.models.slices[d.mesh_id] else { continue }
-        if t.shrine.is_none() { t.shrine = .Some(shrine_shadow(ctx)?) }
+        if t.ruin.is_none() { t.ruin = .Some(ruin_shadow(ctx)?) }
         let sun = w.viewpoint.sun
-        let .Some(s) = t.shrine else { return }
+        let .Some(s) = t.ruin else { return }
         if s.mesh == .Some(d.mesh_id) && s.direction == sun { return }
         let c = t.models.chunks[part.chunk]
         ctx.bind_texture(1, ctx.white_texture())
@@ -53,26 +53,28 @@ priv fn ready_shrine(mut t: Trail, ctx: platform.Context, w: walk.WalkFrame) nee
         ctx.set_color_mask(platform.ColorMask { b: false, a: false })
         let solid = part.count - part.leaves
         ctx.draw_indexed(c.vertices, c.indices, part.first, solid)?
-        ctx.clear_depth(1.0)
-        ctx.set_color_mask(platform.ColorMask { r: false, g: false })
-        ctx.draw_indexed(c.vertices, c.indices, part.first + solid, part.leaves)?
+        if part.leaves > 0 {
+            ctx.clear_depth(1.0)
+            ctx.set_color_mask(platform.ColorMask { r: false, g: false })
+            ctx.draw_indexed(c.vertices, c.indices, part.first + solid, part.leaves)?
+        }
         ctx.bind_render_target(platform.SCREEN)?
         s.mesh = .Some(d.mesh_id)
         s.direction = sun
         s.origin = math.Vec3.new(d.model[12], d.model[13], d.model[14])
-        t.shrine = .Some(s)
+        t.ruin = .Some(s)
         return
     }
 }
 
-/// At walking distance the courtyard and several layers of stone can
+/// At walking distance the approach and several layers of stone can
 /// cover the same pixel. Fill depth first so only the visible surface
 /// pays for filtered sunlight. Farther away the extra draw costs more.
-priv fn shrine_depth(t: Trail, ctx: platform.Context, w: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
-    let .Some(s) = t.shrine else { return }
+priv fn ruin_depth(t: Trail, ctx: platform.Context, w: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(s) = t.ruin else { return }
     if s.origin.distance(w.viewpoint.eye) > 100.0 { return }
     for d in w.draws {
-        if d.lighting != .Shrine || s.mesh != .Some(d.mesh_id) { continue }
+        if d.lighting != .Ruin || s.mesh != .Some(d.mesh_id) { continue }
         let .Some(part) = t.models.slices[d.mesh_id] else { return }
         let c = t.models.chunks[part.chunk]
         ctx.use_shader(s.depth.shader)

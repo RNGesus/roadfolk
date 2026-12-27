@@ -715,7 +715,7 @@ test "landmark frames ground and light all four ruins and move only the floating
         for d in a.draws {
             if d.pass != .Ruins || d.node != .Some(r.node) { continue }
             assert d.mesh_id < LAYOUT_BASE
-            let expected: Lighting = if r.kind == .Shrine && !d.ink_hull { .Shrine } else { .Scenery }
+            let expected: Lighting = if (r.kind == .Shrine || r.kind == .HarbourLight) && !d.ink_hull && !d.aloft { .Ruin } else { .Scenery }
             assert d.lighting == expected
             let mesh = s.mesh(a, d.mesh_id)
             valid(mesh)
@@ -1096,6 +1096,24 @@ test "restoration: scaffold feet leave entrances, flags and portal approaches cl
                     }
                 }
             }
+        }
+    }
+}
+
+test "the harbour light fits the sun map and five tile limit at any shore angle" {
+    let sun = sunlight.directions()[0]
+    let slope = sun.truncate().length_sq().sqrt() / sun.z
+    for tier in 0u8..=3 {
+        let m = live3d.ruin_model(.HarbourLight, 0, sim.Restoration { finished: tier })
+        for v in m.geo.vertices {
+            let p = live3d.position(v)
+            let radius = p.truncate().length_sq().sqrt()
+            // Bound every rotation by a sphere around the map centre
+            // (0, 7, 17), leaving a margin for the filter at its edge.
+            let r = radius + 7.0
+            let z = p.z - 17.0
+            assert r*r + z*z < 49.0*49.0
+            assert radius + p.z.abs() * slope < 5.0 * STEP
         }
     }
 }

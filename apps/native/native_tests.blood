@@ -2069,8 +2069,8 @@ priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, ci
         for d in frame.draws {
             if d.pass == .Ruins && d.node == .Some(site) {
                 let mesh = models.meshes[d.mesh_id]
-                if kind == .Shrine && !d.ink_hull {
-                    let .Some(shadow) = st.studio.trails[0].shrine else { fail std.NotFound {} }
+                if (kind == .Shrine || kind == .HarbourLight) && !d.ink_hull && !d.aloft {
+                    let .Some(shadow) = st.studio.trails[0].ruin else { fail std.NotFound {} }
                     assert shadow.mesh == .Some(d.mesh_id) && shadow.direction == frame.viewpoint.sun
                     let .Some(part) = gpu.slices[d.mesh_id] else { fail std.NotFound {} }
                     assert part.leaves > 0 && part.leaves < part.count && part.leaves % 3 == 0
@@ -2118,11 +2118,11 @@ test "shrine sunlight: a night upload casts both kinds of shadow when the sun re
         let app = app_of("--seed 7 --walk --look-at 36,55 --circle 0,3.8 --look-up 16")
         app.game.world.tick = sunlight.DAY / 2
         st.show(mut app)?
-        assert st.studio.trails[0].shrine.is_none()
+        assert st.studio.trails[0].ruin.is_none()
         app.game.world.tick = 0
         st.show(mut app)?
-        let .Some(noon) = st.studio.trails[0].shrine else { fail std.NotFound {} }
-        let side = walk.SHRINE_SIDE
+        let .Some(noon) = st.studio.trails[0].ruin else { fail std.NotFound {} }
+        let side = walk.RUIN_SIDE
         let pixels: Vec<u8> = []
         st.ctx.read_target_rgba_raw(noon.target, 0, 0, side.to_i32(), side.to_i32(), mut pixels)?
         let stone = false
@@ -2138,18 +2138,18 @@ test "shrine sunlight: a night upload casts both kinds of shadow when the sun re
         assert stone && ivy && both
         let .Some(frame) = st.presenter.frame.walk else { fail std.NotFound {} }
         st.ctx.stats_reset()
-        ready_shrine(mut st.studio.trails[0], st.ctx, frame)?
+        ready_ruin(mut st.studio.trails[0], st.ctx, frame)?
         assert st.ctx.stats().draw_calls == 0
         // A warm shadow map still needs camera depth up close, but
         // distant views must not submit the whole body a second time.
-        shrine_depth(st.studio.trails[0], st.ctx, frame)?
+        ruin_depth(st.studio.trails[0], st.ctx, frame)?
         assert st.ctx.stats().draw_calls == 1
         frame.viewpoint.eye = noon.origin.add(math.Vec3.Y.scale(150.0))
-        shrine_depth(st.studio.trails[0], st.ctx, frame)?
+        ruin_depth(st.studio.trails[0], st.ctx, frame)?
         assert st.ctx.stats().draw_calls == 1
         app.game.world.tick = 1700
         st.show(mut app)?
-        let .Some(late) = st.studio.trails[0].shrine else { fail std.NotFound {} }
+        let .Some(late) = st.studio.trails[0].ruin else { fail std.NotFound {} }
         assert late.mesh == noon.mesh && late.direction != noon.direction
         assert late.target == noon.target
         st.ctx.check()?
