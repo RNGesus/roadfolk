@@ -208,11 +208,16 @@ priv fn ModelBank.complete(mut bank: ModelBank, key: ModelKey, move sprite: Bake
 /// A hit consumes one step and joins the same completed prefix as a fresh bake.
 pub fn ModelBank.step_with_buildings(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32,
     load: ModelKey -> Option<BakedSprite>, keep: (ModelKey, BakedSprite) -> ()) -> bool needs { platform.Gpu } fails { platform.Error } {
+    bank.step_jobs(mut ctx, max_steps, true, load, keep)?
+}
+
+priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32, reuse: bool,
+    load: ModelKey -> Option<BakedSprite>, keep: (ModelKey, BakedSprite) -> ()) -> bool needs { platform.Gpu } fails { platform.Error } {
     for _ in 0..max_steps {
         let i = bank.sprites.len()
         if i == bank.order.len() { return false }
         let key = bank.order[i]
-        let building = key is .Building(_) | .Castle
+        let building = reuse && (key is .Building(_) | .Castle)
         if !bank.baker.busy() {
             if building && load(key) is .Some(sprite) {
                 bank.complete(key, move sprite)
@@ -229,7 +234,12 @@ pub fn ModelBank.step_with_buildings(mut bank: ModelBank, mut ctx: platform.Cont
             bank.baker.start(mut ctx, move model)?
         }
         if bank.baker.step(mut ctx)? is .Some(sprite) {
-            if building { keep(key, sprite) }
+            if building {
+                // A readback can succeed with a deferred draw error. Never
+                // publish those pixels for another run.
+                ctx.check()?
+                keep(key, sprite)
+            }
             bank.complete(key, move sprite)
         }
     }
@@ -238,7 +248,7 @@ pub fn ModelBank.step_with_buildings(mut bank: ModelBank, mut ctx: platform.Cont
 
 /// Each budget unit advances one Baker step. True means work remains.
 pub fn ModelBank.step(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32) -> bool needs { platform.Gpu } fails { platform.Error } {
-    bank.step_with_buildings(mut ctx, max_steps, { _ => .None }, { _, _ => () })?
+    bank.step_jobs(mut ctx, max_steps, false, { _ => .None }, { _, _ => () })?
 }
 
 pub fn ModelBank.finish_baking(mut bank: ModelBank, mut ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {

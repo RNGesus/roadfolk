@@ -352,6 +352,7 @@ pub fn Studio.is_working(st: Studio, art: Art) -> bool {
 }
 
 priv fn Studio.step_models(mut st: Studio, mut ctx: platform.Context, steps: u32) -> bool needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
+    if std.os.target() == .Wasm || st.cache.models.is_none() { return st.bank.step(mut ctx, steps)? }
     let cache: view Option<BakeCache> = st.cache.models
     st.bank.step_with_buildings(mut ctx, steps,
         { key => load_building(cache, key, false) },

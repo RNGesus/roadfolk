@@ -98,6 +98,8 @@ building images. A different executable invalidates both caches. A change in the
 reported GPU or driver also invalidates building images.
 
 Both folders are safe to delete. Missing or damaged entries are baked again.
+If a process is killed during a write, it can leave a hidden temporary file.
+You can remove those files when the game and capture tools are closed.
 Set `ROADFOLK_FIGURE_CACHE=0` or `ROADFOLK_MODEL_CACHE=0` to skip reads and writes
 for that cache. Set both for a [full bake](docs/performance.md#map-renderer).
 

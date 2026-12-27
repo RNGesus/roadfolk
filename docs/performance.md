@@ -44,10 +44,10 @@ directory when alternating binaries. Keep Mesa's shader cache fixed with
 `MESA_SHADER_CACHE_DIR`.
 Set `ROADFOLK_FIGURE_CACHE=0` and `ROADFOLK_MODEL_CACHE=0` to bypass both caches.
 
-To isolate the building cost, start with a private cache directory. The first
-command below warms just the figures. Then run the same capture twice with
-the building cache enabled. Compare PNG bytes as well as elapsed time and
-user plus system CPU time.
+To isolate the building cost, start with a private cache directory. Warm the
+figures and Mesa shaders once. Then time the same capture with the building
+cache bypassed, empty and warm. Compare PNG bytes as well as elapsed time
+and user plus system CPU time.
 
 ```sh
 cache=$(mktemp -d)
@@ -56,7 +56,8 @@ capture() {
     --seed 2 --size 1200x960 --look-at 10,7 --dig-stage 1,4 --zoom 3.0 \
     --screenshot-frame 10 --screenshot "$cache/$1.png"
 }
-ROADFOLK_MODEL_CACHE=0 capture bypass
+ROADFOLK_MODEL_CACHE=0 capture prime
+time ROADFOLK_MODEL_CACHE=0 capture bypass
 time capture cold
 time capture warm
 cmp "$cache/bypass.png" "$cache/cold.png"
@@ -89,6 +90,8 @@ On the Linux release build at [68899c0](https://github.com/RNGesus/roadfolk/comm
 same map capture took 3.85 s with `ROADFOLK_FIGURE_CACHE=0`, 3.83 s with an empty
 cache and 3.78 s warm. CPU time across threads was 9.16, 9.10 and 2.74 s.
 These are medians of three runs per mode with a fixed Mesa shader cache.
+To repeat this figure-only comparison on builds with a building cache,
+set `ROADFOLK_MODEL_CACHE=0` for every run.
 
 ```sh
 target/release/roadfolk --seed 2 --size 1200x960 --look-at 10,7 --dig-stage 1,4 \

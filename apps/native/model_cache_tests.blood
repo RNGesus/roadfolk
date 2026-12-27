@@ -18,15 +18,20 @@ test "model cache: the executable and GPU identify a bake and either cache can b
             let .Some(models) = caches.models else { fail std.NotFound {} }
             let .Some(figures) = caches.figures else { fail std.NotFound {} }
             assert models.folder == "/cache/roadfolk/models" && figures.folder != models.folder
-            for field in 0..3 {
+            for field in 0..5 {
                 let info = test_gpu()
                 if field == 0 { info.vendor = "New" }
                 if field == 1 { info.renderer = "New" }
                 if field == 2 { info.version = "New" }
+                if field == 3 { info.max_samples = 8 }
+                if field == 4 { info.is_software = true }
                 let other = open_bake_caches(info)
                 assert other.models is .Some(m) && m.build != models.build
                 assert other.figures is .Some(f) && f.build == figures.build
             }
+            let unknown = test_gpu()
+            unknown.version = ""
+            assert open_bake_caches(unknown).models.is_none()
             std.sys.Fs.write("/proc/self/exe", [2, 1])?
             assert open_bake_caches(test_gpu()).models is .Some(rebuilt) && rebuilt.build != models.build
         }
@@ -169,9 +174,66 @@ test "model cache: all buildings and both headquarters round-trip in order witho
             let .Some(hit) = st.studio.bank.get(key) else { fail std.NotFound {} }
             compare_building(fresh, hit)
         }
+
+        // A bad entry in the middle must not move or rewrite its neighbours.
+        let .Some(cache) = st.studio.cache.models else { fail std.NotFound {} }
+        let paths: Vec<str> = []
+        for key in keys {
+            let .Some(slot) = building_slot(key, false) else { fail std.NotFound {} }
+            paths.push(cache_path(cache, slot))
+        }
+        let before = [std.sys.Fs.stat(path)? for path in paths]
+        let broken = keys.len() / 2
+        std.sys.Fs.write(paths[broken], [0])?
+        let warm = std.mem.replace(mut st.studio.bank, bake.ModelBank.new(mut st.ctx)?)
+        warm.destroy(mut st.ctx)
+        for size in [sim.Size.Castle, .Large] { st.studio.bank.queue_all_buildings(size) }
+        st.ctx.stats_reset()
+        st.studio.finish(mut st.ctx, mut st.presenter.art, world)?
+        assert st.ctx.stats_draw_calls() > 0
+        assert st.studio.bank.take_ready() == keys
+        for i in 0..keys.len() {
+            assert (std.sys.Fs.stat(paths[i])? != before[i]) == (i == broken)
+        }
+        let .Some(fresh) = first.get(keys[broken]) else { fail std.NotFound {} }
+        let .Some(repaired) = load_building(st.studio.cache.models, keys[broken], false) else { fail std.NotFound {} }
+        compare_building(fresh, repaired)
         first.destroy(mut st.ctx)
         st.ctx.check()?
         st.ctx.close()
+    }
+}
+
+@tag("gpu")
+@tag("slow")
+@timeout(ms: 180_000)
+test "model cache: the diagnostic map and lineups share part colours separately from normal bakes" {
+    provide { platform.Gpu, std.sys.Host, Clock.Live } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-model-colours")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", dir.path().clone())])?
+        provide { std.sys.Env.Fixed(move env), SaveStore.Disk(dir.path().clone(), false) } {
+            let st = open_stage(platform.Context.headless(640, 480)?)?
+            let setup = st.ctx.stats_draw_calls()
+            let key = bake.ModelKey.Building(.Well)
+            st.prepare_parts(game_of("--seed 7"))?
+            let .Some(parts) = st.studio.parts.get_view(key) else { fail std.NotFound {} }
+            assert load_building(st.studio.cache.models, key, false).is_none()
+            st.ctx.check()?
+            st.ctx.close()
+            // Only the first ordinary sheet needs a bake in addition to the mill at startup.
+            for (debug, miss) in [(true, false), (false, true), (true, false), (false, false)] {
+                let args = args_of("--lineup --kinds Well --size 640x480 --zoom 4")
+                args.debug_parts = debug
+                let r = open_review(platform.Context.headless(640, 480)?, move args, Knobs.new())?
+                let draws = r.stage.ctx.stats_draw_calls()
+                if miss { assert draws > setup } else { assert draws == setup }
+                let .Some(hit) = load_building(r.stage.studio.cache.models, key, debug) else { fail std.NotFound {} }
+                assert (hit.rgba == parts.rgba) == debug
+                r.stage.ctx.check()?
+                r.close()
+            }
+        }
     }
 }
 
@@ -188,6 +250,35 @@ test "model cache: concurrent normal and part-colour writes publish separate com
         })
         for ok in complete { assert ok }
         assert std.sys.Fs.list(dir.path())?.len() == 2
+    }
+}
+
+@tag("gpu")
+test "model cache: a pending GL error stops publication in the bank and the review baker" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("roadfolk-model-error")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", dir.path().clone())])?
+        let st = provide { std.sys.Env.Fixed(move env) } { open_stage(platform.Context.headless(320, 200)?)? }
+        let game = game_of("--seed 7")
+        st.studio.jobs.clear()
+        st.studio.bank.queue_all_buildings(.Castle)
+        for parts in [false, true] {
+            st.ctx.check()?
+            // Write an integer to a matrix uniform. GL records the error until
+            // check(), even across otherwise successful draws and readbacks.
+            let pass = st.studio.pipeline.terrain
+            st.ctx.use_shader(pass.shader)
+            st.ctx.set_uniform_i32(pass.projection, 0)
+            let result = if parts { try st.prepare_parts(game) } else {
+                try st.studio.finish(mut st.ctx, mut st.presenter.art, game.world)
+            }
+            assert std.sys.Fs.list(dir.join("roadfolk/models")?)?.is_empty()
+            assert result is .Err(platform.Error { kind: .Gl, .. })
+            assert st.studio.bank.take_ready().is_empty()
+        }
+        st.ctx.check()?
+        st.ctx.close()
     }
 }
 

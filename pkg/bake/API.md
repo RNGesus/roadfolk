@@ -12,7 +12,8 @@ All functions use the `bake` namespace. The frontend owns its map textures, subm
 For a frontend with persistent storage, `bank.step_with_buildings(mut ctx, budget, load, keep)`
 uses the same queue. `load(key)` can supply a complete building sprite before
 the first GPU step. A hit costs one budget unit and produces the usual ready
-notification. On a miss, `keep(key, sprite)` receives the finished bake.
+notification. On a miss, `keep(key, sprite)` receives the finished bake
+after a check for deferred GPU errors. A failed check leaves the key pending.
 The callbacks run only for buildings and castles. Once a job starts it runs
 to completion even if another process supplies its sprite.
 
