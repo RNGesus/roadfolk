@@ -1,0 +1,70 @@
+// Exercise the real event listener, the retained pictures (including poses),
+// and the game's own picking and save code. No DOM image matching.
+const key = (code, key) => {
+  for (const type of ["keydown", "keyup"]) window.dispatchEvent(new KeyboardEvent(type, { code, key, cancelable: true }));
+};
+function check(ok, message) { if (!ok) throw Error(message); }
+
+export async function playChecks(canvas, report, walk) {
+  const agent = window.roadfolk;
+  const checkpoints = report.steps = [];
+  async function state(name, mode = "map", panel = "none") {
+    const s = await agent.fullState();
+    checkpoints.push([name, s.mode, s.panel, s.tool, s.hover, s.tick]);
+    check(s.mode === mode && s.panel === panel, "Wrong mode or panel at " + name);
+    return s;
+  }
+  const start = await state("start");
+  check(start.seed === "7" && start.buildings.length > 10, "No test economy");
+  key("Space", " ");
+  const paused = await state("pause");
+  check(paused.paused, "Space did not pause");
+  const save = await agent.save();
+  check(save.tick === paused.tick && save.size > 100 && atob(save.base64).length === save.size, "Save mismatch");
+  report.saveBytes = save.size;
+  key("KeyB", "b");
+  await state("palette", "map", "palette");
+  key("Escape", "Escape");
+  key("KeyI", "i");
+  await state("stock", "map", "stock");
+  key("Escape", "Escape");
+  key("Digit3", "3");
+  const remove = await state("removal");
+  check(remove.tool === "demolish", "Wrong tool");
+  // Move well above the ground diamond onto the HQ's upper storey.
+  const hq = start.buildings.find(b => b.kind === "Headquarters").tile;
+  const point = agent.screen(...hq);
+  const x = point.x, y = point.y - 100;
+  window.dispatchEvent(new MouseEvent("mousemove", { clientX: x, clientY: y }));
+  const roof = await state("roof");
+  check(String(roof.hover) === String(hq), "Roof did not use the silhouette");
+  key("Escape", "Escape");
+  canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }));
+  const zoom = await state("zoom");
+  check(zoom.camera.zoom < start.camera.zoom, "Wheel did not zoom");
+  canvas.style.width = "960px";
+  canvas.style.height = "600px";
+  await state("resize");
+  check(canvas.width === 960 && canvas.height === 600, "Canvas did not resize");
+  canvas.style.width = canvas.style.height = "";
+  await state("restore");
+  if (walk) {
+    key("KeyF", "f");
+    const deadline = performance.now() + 90000;
+    let s;
+    do {
+      check(performance.now() < deadline, "Walk did not open");
+      s = await agent.fullState();
+    } while (s.mode !== "walk");
+    await state("walk", "walk");
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW", key: "w" }));
+    for (let i = 0; i < 10; i++) await agent.fullState();
+    window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW", key: "w" }));
+    const moved = await state("move", "walk");
+    check(JSON.stringify(s.player) !== JSON.stringify(moved.player), "Walker did not move");
+    key("KeyF", "f");
+    await state("return");
+  }
+  const after = await agent.save();
+  check(after.base64 === save.base64, "Viewing a paused world changed the save");
+}

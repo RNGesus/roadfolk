@@ -189,3 +189,41 @@ pub fn close(id: u64) {
         }
     }
 }
+
+/// Optional release measurements. No storage calls, alternate shader build
+/// or diagnostic traffic in a normal frame.
+@export("roadfolk_loading")
+pub fn loading(id: u64, mut out: [u32]) -> i32 {
+    if out.len() != 6 { return 0 }
+    let .Some(tab) = std.hot.try_box_take<Tab>(id) else { return 0 }
+    let result = 0i32
+    if std.mem.take(mut tab.show) is .Some(show) {
+        match move show {
+            .Game(session) => {
+                session.loading(mut out)
+                tab.show = .Some(.Game(session))
+                result = 1
+            }
+            .Review(review) => { tab.show = .Some(.Review(review)) }
+        }
+    }
+    std.hot.box_put(id, move tab)
+    result
+}
+
+@export("roadfolk_catalogue")
+pub fn catalogue(id: u64, prepare: u32) -> u32 {
+    let .Some(tab) = std.hot.try_box_take<Tab>(id) else { return 0 }
+    let count = 0u32
+    if std.mem.take(mut tab.show) is .Some(show) {
+        match move show {
+            .Game(session) => {
+                provide { platform.Gpu } { count = session.catalogue(prepare != 0) ?? 0 }
+                tab.show = .Some(.Game(session))
+            }
+            .Review(review) => { tab.show = .Some(.Review(review)) }
+        }
+    }
+    std.hot.box_put(id, move tab)
+    count
+}

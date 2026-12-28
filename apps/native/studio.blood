@@ -303,6 +303,20 @@ pub fn Studio.refresh(mut st: Studio, ctx: platform.Context) needs { platform.Gp
     }
 }
 
+/// Keep the same placement rules on a growth repack or a full catalogue.
+priv fn reset_sheet(mut st: Studio, ctx: platform.Context, mut art: Art, rows: u32) -> bool needs { platform.Gpu } fails { platform.Error } {
+    st.sheet.shelves = Shelves { width: SHEET_W, height: rows }
+    st.sheet.shade_count = 0
+    st.sheet.freed.clear()
+    st.sheet.freed_shades.clear()
+    ctx.destroy_texture(st.sheet.models)
+    ctx.destroy_texture(st.sheet.surfaces)
+    st.sheet.models = empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
+    st.sheet.surfaces = empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
+    art.clear_models()
+    st.file_loose(ctx, mut art)?
+}
+
 /// Files the models of `w` that are there, on larger sheets if these are full.
 priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu } fails { platform.Error } {
     for key in st.bank.retire_ruins(w) { st.sheet.recycle(mut art, key) }
@@ -312,16 +326,7 @@ priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, 
         // Earlier worlds' ruins go first, as far as this one doesn't have them too.
         let rows = st.sheet.shelves.height + (if is_first { 0 } else { MORE_ROWS })
         is_first = false
-        st.sheet.shelves = Shelves { width: SHEET_W, height: rows }
-        st.sheet.shade_count = 0
-        st.sheet.freed.clear()
-        st.sheet.freed_shades.clear()
-        ctx.destroy_texture(st.sheet.models)
-        ctx.destroy_texture(st.sheet.surfaces)
-        st.sheet.models = empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
-        st.sheet.surfaces = empty_sheet(ctx, SHEET_W, rows, SMOOTH)?
-        art.clear_models()
-        if st.file_loose(ctx, mut art)? && st.file_ready(ctx, mut art, w)? { return }
+        if reset_sheet(mut st, ctx, mut art, rows)? && st.file_ready(ctx, mut art, w)? { return }
     }
 }
 

@@ -251,7 +251,7 @@ export async function launch(canvas, status, search, observe) {
     if (canvas.dataset) canvas.dataset.backend = platform.backend;
     const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal, bakes) };
     const imports = validateImports(module, env);
-    observe?.setup?.({ platform, env, bakes, wasm, files });
+    observe?.setup?.({ platform, env, bakes, wasm, files, mem });
     for (const name of platform.suspend ?? []) env[name] = new WebAssembly.Suspending(env[name]);
     e = (await WebAssembly.instantiate(module, { env })).exports;
     // Polling frontends already receive the same input via platform.Context.
@@ -262,7 +262,7 @@ export async function launch(canvas, status, search, observe) {
     const tick = platform.suspend ? WebAssembly.promising(e.roadfolk_frame) : e.roadfolk_frame;
     id = await open(e, files, argv, width, height, dpi, platform);
     if (stopped) return;
-    observe?.open?.(e, id);
+    if (observe?.open && await observe.open(e, id) === false) return;
     function input(kind, code = 0, x = 0, y = 0) {
       if (poll) platform.event(kind, code, x, y);
       else {

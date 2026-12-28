@@ -1,0 +1,50 @@
+/// The release browser comparison uses the game's own Studio. An offline
+/// catalogue owns a disposable session and is never entered by normal play.
+namespace native
+
+/// Counters after a complete frame. Model progress alone does not include
+/// figures or a pending first-person scene. Persistence may finish later.
+pub fn Session.loading(s: Session, mut out: [u32]) {
+    let st: view Studio = s.stage.studio
+    let (ready, wanted) = st.bank.progress()
+    out[0] = ready
+    out[1] = wanted
+    out[2] = s.stage.presenter.art.figures.len().to_u32()
+    out[3] = st.jobs.len().to_u32()
+    out[4] = if s.app.game.on_foot { 1 } else { 0 }
+    out[5] = st.snapshots.len().to_u32()
+}
+
+/// Queue exactly the full catalogue used for the resident bake comparison.
+/// Include both headquarters, the animals, and every kind of ruin. Drain
+/// setup before timing the next call (geometry through mip generation).
+pub fn Session.catalogue(mut s: Session, prepare: bool) -> u32 needs { platform.Gpu } fails { platform.Error } {
+    let count = fill_catalogue(mut s.stage.studio, mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world, prepare)?
+    s.stage.ctx.check()?
+    s.stage.ctx.swap_buffers()?
+    count
+}
+
+priv fn fill_catalogue(mut st: Studio, mut ctx: platform.Context, mut art: Art, world: sim.World, prepare: bool) -> u32 needs { platform.Gpu } fails { platform.Error } {
+    let (ready, wanted) = st.bank.progress()
+    if ready != 0 || prepare == (wanted != 0) { return 0 }
+    if prepare {
+        st.bank.queue_for_world(world)
+        let kinds: Set<sim.RuinKind> = Set.new()
+        for r in world.ruins.all() { let _ = kinds.insert(r.kind) }
+        for kind in sim.RUIN_KINDS {
+            if !kinds.contains(kind) { st.bank.want_ruin(bake.RuinKey { kind, variant: 0, turn: 0 }) }
+        }
+        st.bank.queue_all_buildings(.Large)
+        // The extra HQ and animal poses are never all filed during play.
+        if !reset_sheet(mut st, ctx, mut art, SHEET_W)? { return 0 }
+    } else {
+        st.bank.finish_baking(mut ctx)?
+        for key in st.bank.take_ready() {
+            let .Some(sprite) = st.bank.get(key) else { return 0 }
+            if !st.sheet.file_model(ctx, mut art, key, sprite)? { return 0 }
+        }
+    }
+    st.refresh(ctx)?
+    if prepare { st.bank.progress().1 } else { st.bank.progress().0 }
+}

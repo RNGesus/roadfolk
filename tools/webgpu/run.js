@@ -1,0 +1,213 @@
+// One real launch per navigation. Use the same release module, host and
+// assets as /web/. Never combine hardware timings with pixel diagnostics.
+import { launch } from "../../web/host.js";
+import { counts, identity, summarize } from "./measure.js";
+
+const query = new URLSearchParams(location.search);
+const backend = query.get("backend") ?? "webgpu";
+const mode = query.get("mode") ?? "play";
+const scene = query.get("scene") ?? "map";
+const cache = query.get("cache") ?? "off";
+const batch = mode === "catalogue";
+const capture = mode === "capture";
+const smoke = mode === "input";
+const fault = ["loss", "unsupported", "fallback"].includes(mode);
+const diagnostic = query.has("diagnose");
+const canvas = document.querySelector("canvas");
+const status = document.querySelector("#status");
+const output = document.querySelector("#result");
+const report = { backend, mode, scene, cache, diagnostic, browser: navigator.userAgent,
+  contexts: [], hits: { models: 0, figures: 0 }, writes: { models: 0, figures: 0 } };
+const now = () => performance.now();
+let gl, platform, counters, failed;
+const next = () => new Promise(resolve => requestAnimationFrame(resolve));
+function require(condition, message) { if (!condition) throw Error(message); }
+function finish(state, data) {
+  output.textContent = JSON.stringify(data);
+  output.dataset.status = state;
+}
+function fail(error) {
+  if (failed) return;
+  failed = true;
+  finish("failed", { error: String(error), stack: error?.stack, report });
+  console.error(error);
+}
+window.addEventListener("unhandledrejection", e => fail(e.reason));
+window.addEventListener("error", e => fail(e.error ?? e.message));
+window.addEventListener("pagehide", () => { if (!output.dataset.status) fail(Error("Page closed")); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && !output.dataset.status) fail(Error("Hidden page")); });
+
+// Guard the whole page, including detached probes and OffscreenCanvas.
+for (const prototype of [HTMLCanvasElement.prototype, globalThis.OffscreenCanvas?.prototype]) {
+  if (!prototype) continue;
+  const get = prototype.getContext;
+  prototype.getContext = function(name, ...args) {
+    report.contexts.push(name);
+    if (name !== (mode === "fallback" ? "webgl2" : backend)) {
+      const error = Error("Forbidden context: " + name);
+      fail(error);
+      throw error;
+    }
+    const context = get.call(this, name, ...args);
+    if (name === "webgl2") gl = context;
+    return context;
+  };
+}
+
+async function drain() {
+  if (platform.device) await platform.device.queue.onSubmittedWorkDone();
+  else {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    require(gl.getError() === 0 && !gl.isContextLost(), "GL fence failed");
+  }
+}
+
+function trackStorage(bakes) {
+  if (!bakes) return;
+  if (cache === "off") {
+    bakes.start = () => {};
+    return;
+  }
+  for (const [name, field] of [["read", "hits"], ["write", "writes"]]) {
+    const original = bakes[name];
+    bakes[name] = (path, ...args) => {
+      const value = original(path, ...args);
+      if (value || name === "write") report[field][path.split("/")[1]]++;
+      return value;
+    };
+  }
+}
+
+const play = { map: "", far: "&zoom=0.5", walk: "&walk", forest: "&walk&look-at=forest",
+  palette: "&palette", stock: "&stock", menu: "&menu=main", ruin: "&look-at=56,44&dig-stage=3,4&zoom=3",
+  tower: "&walk&look-at=56,44&dig-stage=3,4", lineup: "&lineup&kinds=Headquarters,Well,Mill&zoom=4" };
+require(Object.hasOwn(play, scene), "Unknown scene");
+const world = batch ? "?demo&seed=7&map-size=128" : "?demo&seed=7&warmup=12000&zoom=2.8" + play[scene];
+const search = world + "&backend=" + backend + (smoke ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+const loading = [], steady = [];
+const isWalk = ["walk", "forest", "tower"].includes(scene);
+let last, settled, frame = 0, ptr, inspect;
+async function catalogue(e, id) {
+  const planned = e.roadfolk_catalogue(id, 1);
+  require(planned === 95, "Unexpected catalogue size " + planned);
+  await drain();
+  inspect?.reset();
+  const start = now();
+  report.models = e.roadfolk_catalogue(id, 0);
+  report.submit = now() - start;
+  await drain();
+  report.complete = now() - start;
+  require(report.models === planned, "Incomplete catalogue");
+  await done();
+  return false;
+}
+
+async function done() {
+  await drain();
+  if (inspect) report.details = await inspect.finish();
+  await next();
+  if (failed) return;
+  require(report.contexts.length === 1 && report.contexts[0] === backend, "Unexpected contexts");
+  if (cache === "cold") require(!report.hits.models && !report.hits.figures, "Cold cache contained hits");
+  if (cache === "warm") require(report.hits.models && report.hits.figures, "Missing warm cache hits");
+  if (last) {
+    report.loading = summarize(loading);
+    report.steady = summarize(steady);
+    report.counters = counters;
+  }
+  require(!document.hidden && !canvas.dataset.fallback, "Hidden or fallback");
+  finish("completed", report);
+}
+
+function sample(e, id) {
+  const t = now();
+  frame++;
+  if (failed) return false;
+  if (frame === 1) {
+    report.first = t;
+    next().then(() => { report.nextRefresh = now(); });
+  }
+  if (fault) {
+    if (mode === "loss") {
+      platform.device.destroy();
+    } else {
+      require(mode === "fallback" && canvas.dataset.fallback && platform.backend === "webgl2", "No explicit fallback");
+      finish("completed", report);
+    }
+    return false;
+  }
+  if (capture) {
+    if (frame !== Number(query.get("frame") ?? 10)) return;
+    done().catch(fail);
+    return false;
+  }
+  if (smoke && report.ready) return;
+  counters = counts(e, id, ptr);
+  if (counters.foot && !report.walk) report.walk = t;
+  if (!report.ready) {
+    if (last) loading.push(t - last);
+    if (counters.wanted && counters.wanted === counters.models && counters.jobs === counters.figures &&
+        (!isWalk || counters.foot)) {
+      require(counters.models === 93 && !!counters.foot === isWalk, "Unexpected workload " + JSON.stringify(counters));
+      report.ready = t;
+      report.frames = frame;
+      inspect?.ready();
+      if (smoke) {
+        import("./smoke.js").then(m => m.playChecks(canvas, report, query.has("switch")))
+          .then(done).catch(fail);
+      }
+    }
+  } else if (settled) {
+    steady.push(t - last);
+    if (steady.length === Number(query.get("gaps") ?? 300)) {
+      require(!counters.pending, "Undrained persistence");
+      done().catch(fail);
+      return false;
+    }
+  } else if (t - report.ready >= 3000) {
+    settled = true;
+    inspect?.steady();
+  }
+  last = t;
+}
+
+async function run() {
+  require(!document.hidden && devicePixelRatio === 1 && innerWidth >= 1280 && innerHeight >= 720, "Hidden or wrong viewport");
+  if (mode === "clear") {
+    const drop = indexedDB.deleteDatabase("roadfolk-bakes");
+    drop.onsuccess = () => finish("completed", { cleared: true });
+    drop.onerror = drop.onblocked = () => fail(Error("Could not clear the disposable origin's bake cache"));
+    return;
+  }
+  if (mode === "unsupported" || mode === "fallback") {
+    Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => null } });
+  }
+  if (diagnostic) inspect = (await import("./diagnostics.js")).diagnostics(report);
+  await launch(canvas, status, search, {
+    setup(options) {
+      platform = options.platform;
+      trackStorage(options.bakes);
+      inspect?.setup(options);
+    },
+    open(e, id) {
+      report.driver = identity(platform, mode === "fallback" ? "webgl2" : backend);
+      report.open = now();
+      require(canvas.width === 1280 && canvas.height === 720, "Different framebuffer");
+      if (batch) return catalogue(e, id);
+      ptr = e.blood_alloc(24, 16) >>> 0;
+      require(ptr, "Missing counter space");
+    },
+    frame: sample,
+    stop(error) {
+      if (["unsupported", "loss"].includes(mode) && error &&
+          (mode === "loss" ? /device lost/.test(error.message) : /hardware adapter|unavailable/.test(error.message))) {
+        require(status.querySelector('a[href*="backend=webgl2"]'), "Missing fallback link");
+        require(!window.roadfolk && !report.contexts.includes("webgl2"), "Unsafe recovery");
+        report.failure = error.message;
+        finish("completed", report);
+      } else if (error || !output.dataset.status) fail(error ?? Error("Closed early"));
+    },
+  });
+}
+run().catch(fail);
