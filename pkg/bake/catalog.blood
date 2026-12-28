@@ -265,12 +265,6 @@ pub fn ModelBank.building(bank: ModelBank, kind: sim.BuildingKind) -> Option<vie
     bank.get(building_key(kind, bank.hq))
 }
 
-pub fn ModelBank.building_pose(bank: ModelBank, kind: sim.BuildingKind, phase: f32) -> Option<view Frame> {
-    let .Some(sprite) = bank.building(kind) else { return .None }
-    let .Some(i) = sprite.frame_index(phase) else { return .None }
-    sprite.frames.get_view(i)
-}
-
 pub fn ModelBank.portal(bank: ModelBank, art: live3d.PortalArt) -> Option<view BakedSprite> { bank.get(portal_key(art)) }
 
 pub fn ModelBank.ruin(bank: ModelBank, key: RuinKey, piece: Option<u64> = .None) -> Option<view BakedSprite> {

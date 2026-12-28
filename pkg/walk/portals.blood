@@ -15,13 +15,6 @@ pub fn Gate.facing(g: Gate, map: sim.Map) -> math.Vec2 {
     live3d.unit2(point(map, g.front).sub(point(map, g.arch)).truncate())
 }
 
-pub fn Gate.screen(g: Gate, map: sim.Map, project: u32 -> math.Vec2) -> math.Vec2 {
-    let .Some(tri) = face(map, g.at.truncate()) else { return project(g.arch) }
-    let pos = math.Vec2.ZERO
-    for (n, w) in tri { pos = pos.add(project(n).scale(w)) }
-    pos
-}
-
 priv fn landing(map: sim.Map, o: Obstacles, arch: u32, front: u32) -> Option<u32> {
     let dir = for i in 0..6 { if map.neighbor(arch, i) == .Some(front) { break i } } else { return .None }
     let base = point(map, arch).truncate()

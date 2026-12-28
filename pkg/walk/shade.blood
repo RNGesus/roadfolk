@@ -10,9 +10,6 @@ pub const INSTANCE_UNIFORMS: [(str, u32); 10] = [
     ("Cut", 1), ("Sun", 3), ("Eye", 3), ("Lamp", 4), ("Ghost", 4),
     ("Occluded", 1), ("Aloft", 1), ("Haze", 1), ("Day", 4), ("Condition", 4)
 ]
-pub const CONTACT_UNIFORMS: [(str, u32); 2] = [("Strength", 1), ("Eye", 2)]
-pub const SHADE_UNIFORMS: [(str, u32); 1] = [("Day", 4)]
-pub const SKY_UNIFORMS: [(str, u32); 2] = [("Day", 4), ("Horizon", 1)]
 
 @derive(Copy, Eq, std.arena.Ordinal)
 pub enum Lighting { Open, Scenery, Building }

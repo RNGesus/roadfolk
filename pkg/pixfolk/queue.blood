@@ -164,8 +164,3 @@ pub fn PixBakeQueue.animal(q: PixBakeQueue, kind: AnimalKind, dir: [f32; 2], mot
 }
 
 pub fn PixBakeQueue.ware(q: PixBakeQueue, w: sim.Ware) -> Option<view Baked> { q.get(.Ware(w)) }
-
-/// Frontends can upload the completed range since their last advance.
-pub fn PixBakeQueue.at(q: PixBakeQueue, slot: u64) -> Option<view Baked> { q.done.get_view(slot) }
-
-pub fn PixBakeQueue.job(q: PixBakeQueue, slot: u64) -> Option<BakeJob> { q.order.get_cloned(slot) }

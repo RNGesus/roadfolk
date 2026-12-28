@@ -60,6 +60,112 @@ test "view: picking finds the node under the mouse, and nothing off the map" {
     assert VIEW.pick_node(-400.0, 100.0, map, at) is .None
 }
 
+priv fn brute_pick(world_x: f32, world_y: f32, map: sim.Map, node_pos: [math.Vec2]) -> Option<u32> {
+    let best: Option<u32> = .None
+    let nearest = TW * TW
+    for n in 0..map.len() {
+        let dx = node_pos[n].x - world_x
+        let dy = node_pos[n].y - world_y
+        let d = dx * dx + dy * dy
+        if d < nearest {
+            nearest = d
+            best = .Some(n)
+        }
+    }
+    best
+}
+
+priv fn check_pick(world_x: f32, world_y: f32, map: sim.Map, node_pos: [math.Vec2]) -> Option<u32> {
+    let got = VIEW.pick_node(world_x, world_y, map, node_pos)
+    let want = brute_pick(world_x, world_y, map, node_pos)
+    assert got == want
+    got
+}
+
+test "view: picking matches a brute force scan across the map" {
+    let map = sim.Map.generate(64, 64, 7)
+    // Varied, non-zero terrain heights keep the rows at different world y positions.
+    for n in 0..map.len() { map.height[n] = ((n * 5 + 3) % 17).to_i32() }
+    // Flatten two local bands so the exact midpoint ties below are not spoiled by lift.
+    for x in 0..map.w {
+        for y in 0..11u32 { map.height[map.node(x, y)] = 0 }
+        map.height[map.node(x, 5)] = 5
+        for y in 18..25u32 { map.height[map.node(x, y)] = 4 }
+    }
+    let at = node_positions(map)
+
+    // Corners, edges, and rows of both parities, at and near node centres.
+    for y in 0..map.h {
+        for x in [0u32, 1, map.w / 2, map.w - 1] {
+            let n = map.node(x, y)
+            let _ = check_pick(at[n].x, at[n].y, map, at)
+        }
+    }
+    for x in 0..map.w {
+        for y in [0u32, 1, map.h / 2, map.h - 1] {
+            let n = map.node(x, y)
+            let _ = check_pick(at[n].x + 3.25, at[n].y - 4.5, map, at)
+        }
+    }
+
+    // Exact horizontal midpoints on an even and an odd row tie: the lower node index wins.
+    let ha = map.node(10, 20)
+    let hb = map.node(11, 20)
+    assert at[ha].y == at[hb].y
+    let hmid = math.Vec2 { x: (at[ha].x + at[hb].x) * 0.5, y: at[ha].y }
+    assert check_pick(hmid.x, hmid.y, map, at) == .Some(ha)
+    let oa = map.node(10, 21)
+    let ob = map.node(11, 21)
+    assert at[oa].y == at[ob].y
+    let omid = math.Vec2 { x: (at[oa].x + at[ob].x) * 0.5, y: at[oa].y }
+    assert check_pick(omid.x, omid.y, map, at) == .Some(oa)
+
+    // Exact vertical midpoint between nodes two rows apart in the same column.
+    let va = map.node(10, 4)
+    let vb = map.node(10, 6)
+    assert at[va].x == at[vb].x && at[va].y < at[vb].y
+    let vmid = math.Vec2 { x: at[va].x, y: (at[va].y + at[vb].y) * 0.5 }
+    assert check_pick(vmid.x, vmid.y, map, at) == .Some(va)
+
+    // Negative, fringe, far out-of-bounds and infinite coordinates.
+    assert check_pick(-1.0, at[0].y, map, at) == .Some(0)
+    let far: [math.Vec2] = [
+        math.Vec2 { x: -1.5 * TW, y: 0.0 },
+        math.Vec2 { x: -1.5 * TW + 0.25, y: 100.0 },
+        math.Vec2 { x: -400.0, y: 100.0 },
+        math.Vec2 { x: -1000000.0, y: -1000000.0 },
+        math.Vec2 { x: at[0].x, y: -100.0 },
+        math.Vec2 { x: map.w.to_f32() * TW / 2.0, y: -100.0 },
+        math.Vec2 { x: at[map.len() - 1].x, y: map.h.to_f32() * TH + 100.0 },
+        math.Vec2 { x: map.w.to_f32() * TW + 400.0, y: 100.0 },
+        math.Vec2 { x: (map.w.to_f32() + 1.5) * TW, y: 50.0 },
+        math.Vec2 { x: (map.w.to_f32() + 1.5) * TW - 0.25, y: 50.0 },
+        math.Vec2 { x: 1000000.0, y: 1000000.0 },
+        math.Vec2 { x: -1000000.0, y: 1000000.0 },
+        math.Vec2 { x: std.f32.INFINITY, y: 100.0 },
+        math.Vec2 { x: std.f32.NEG_INFINITY, y: 100.0 },
+    ]
+    for p in far {
+        let got = check_pick(p.x, p.y, map, at)
+        if !(p.x > -1.5 * TW && p.x < (map.w.to_f32() + 1.5) * TW) { assert got is .None }
+    }
+
+    // NaN must cleanly return nothing, for either coordinate or both.
+    assert check_pick(std.f32.NAN, at[0].y, map, at) is .None
+    assert check_pick(at[0].x, std.f32.NAN, map, at) is .None
+    assert check_pick(std.f32.NAN, std.f32.NAN, map, at) is .None
+    assert VIEW.pick_node(std.f32.NAN, 100.0, map, at) is .None
+
+    // A fractional sweep over the whole map and its fringes catches boundary mistakes.
+    for yi in 0..16u32 {
+        let wy = yi.to_f32() * (map.h.to_f32() * TH / 15.0) - 10.0
+        for xi in 0..8u32 {
+            let wx = xi.to_f32() * (map.w.to_f32() * TW / 7.0) - 12.0
+            let _ = check_pick(wx, wy, map, at)
+        }
+    }
+}
+
 priv fn check_terrain(size: u32) {
     let w = sim.World.with_size(7, size)
     let at = node_positions(w.map)

@@ -146,10 +146,6 @@ pub const PINE: Sprite = Sprite { picture: .Pine, world_w: 20.0 }
 pub const STONES: Sprite = Sprite { picture: .Stones, world_w: 21.0 }
 /// Ripe grain.
 pub const WHEAT: Sprite = Sprite { picture: .Wheat, world_w: 23.0 }
-/// An open portal at the headquarters, an open one at a ruin, and a sealed one at a ruin.
-pub const PORTAL: Sprite = Sprite { picture: .Portal, world_w: 43.0 }
-pub const PORTAL_OVAL: Sprite = Sprite { picture: .Oval, world_w: 17.0 }
-pub const PORTAL_DORMANT: Sprite = Sprite { picture: .Dormant, world_w: 17.0 }
 
 /// Footprint widths in world pixels.
 priv fn world_width(size: sim.Size) -> f32 {

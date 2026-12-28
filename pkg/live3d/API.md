@@ -1,6 +1,6 @@
 # Live models in Blood
 
-All files use `namespace live3d`. The package has no host or GPU capabilities. Run `export BLOOD_CC=clang-19` from `blood/`, then `blood map --sig pkg/live3d` for the current signatures. [Mesh parity](PARITY.md) records the Rust reference counts and comparison results. Follow the file links for fields, variant definitions and units.
+All files use `namespace live3d`. The package has no host or GPU capabilities. Run `blood map --sig pkg/live3d` from the repository root for the current signatures. [Mesh parity](PARITY.md) records the Rust reference counts and comparison results. Follow the file links for fields, variant definitions and units.
 
 ## Building and bake entry points
 
@@ -21,7 +21,7 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 - `nature_models()` returns 38 map models with silhouette shadows. `nature_model(index)` builds one or returns `.None` outside that range. `tree(species, variant, young)` selects three mature variants and one sapling per species. Use `.Oak` or `.Pine`. `tree_model` takes a projected-height lookup and returns the index and growth compensation when both heights are available. `walk_tree` builds an all-round crown.
 - `stones(shape, size)` indexes the six heaps at four depletion levels. `stone_size(amount)` maps 1–8 stones to 0–3. `stone_heap` builds the mesh directly. `SOIL` indexes the separate field bed. `field(field_stage(growth))` selects one of five plant models. `leaf_box`, `cube_crown`, `Lump` and `crag` are available for other landscape builders.
 - `animal_models()` returns the 16 map herd models. `animal_model(index)` selects a pig, piglet, donkey or foal in that order, with four consecutive facings per animal. The planted base and two stride poses use `pose_of(frame)`. `HERD_UNIT` converts herd units to model units. `DONKEYS_PENS` contains the bounds and gates of the donkey breeder. The other animal poses remain available for inspection.
-- `animal_mesh(animal, frame)` builds an eye-level sculpt in herd units facing +X. The source for these sculpts is Rust's `walk/models/animals.rs`. `Animal` includes deer with optional antlers, pack donkeys with a rack at `DONKEY_LOAD_Z`, and pigs and donkeys of both ages. Frame `GRAZE` lowers a deer's head.
+- `animal_mesh(animal, frame)` builds an eye-level sculpt in herd units facing +X (implemented in [sculpts.blood](sculpts.blood), wrapped for the walk in `pkg/walk/animals.blood`). `Animal` includes deer with optional antlers, pack donkeys with a rack at `DONKEY_LOAD_Z`, and pigs and donkeys of both ages. Frame `GRAZE` lowers a deer's head.
 - `yard_clusters(kind)` gives the walk slot order for each of nine trades, or an empty list. `yard_model(cluster)` and `cluster.build()` return the same local `Geo`, with the working side facing −Y. Use `cluster.radius()` for clearance. `cluster.wear()` supplies the ground tint, radius and peak blend strength. The walk chooses placement and applies terrain wear.
 
 ## Restoration, portals and ruins
@@ -176,7 +176,6 @@ pub fn portal_markers(world: sim.World) -> Vec<PortalMarker>
 ```blood
 pub struct Floating
 pub struct Halo
-pub fn Halo.tuned(this: Halo) -> (f32, f32)
 pub fn Halo.tuned_with(this: Halo, knob: (str, str) -> f32) -> (f32, f32)
 pub struct Mist
 pub enum MistSource
@@ -388,7 +387,6 @@ pub fn jitter(mut rng: Rng, amount: f32) -> f32
 pub fn lathe(mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, axis: math.Vec3, profile: [(f32, f32)], segments: u64)
 pub fn lathe_arc(mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, direction: math.Vec3, profile: [(f32, f32)], segments: u64, start_angle: f32, to: f32)
 pub fn own_stream(at: math.Vec3) -> Rng
-pub fn plate(mut g: Geo, mat: Mat, shade: f32, at: math.Vec3, axes: (math.Vec3, math.Vec3), outline: [(f32, f32)], thick: f32)
 pub fn prism(mut g: Geo, mat: Mat, shade: f32, profile: [math.Vec2], across: math.Vec3, a: math.Vec3, b: math.Vec3)
 pub fn rod(mut g: Geo, side: Mat, ends: Mat, shade: f32, a: math.Vec3, b: math.Vec3, r: f32, segments: u64)
 pub fn wallow(mut g: Geo, mut rng: Rng, centre: math.Vec3, r: f32)

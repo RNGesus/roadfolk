@@ -249,8 +249,8 @@ warehouse, works office, field worker, workshop, mine or restoration).
   Connect either source and a well to a medium **Tofu press**. It ferments one basket of
   soybeans with one water and presses one tofu block. Miners eat the finished blocks.
 - **Build menu tooltips** show the build cost, what one cycle uses and makes, and the time per ware relative
-  to a sawmill plank (1x), rounded to 0.5x / 1x / 1.5x / 2x / 3x / 4x… (`BuildingKind::cycle_ticks`; field
-  workers include their walk and rest).
+  to a sawmill plank (1x), rounded to 0.25x / 0.5x / 0.75x / 1x / 1.5x / 2x / 3x / 4x / 6x / 8x
+  (`BuildingKind.cycle_ticks`; field workers include their walk and rest).
 - **Grain farms.** The farmer harvests a ripe field if there is one, otherwise sows a free grass spot within 4 steps
   (not next to a building or flag); fields ripen in 50 s and each grain takes two trips. Output grows with
   free spots up to about 5 (≈4 grain/min) and is limited by the farmer's walking after that.
@@ -274,11 +274,11 @@ warehouse, works office, field worker, workshop, mine or restoration).
   (a requested ware waiting at a bottleneck flag, which it names), **BOTTLENECK** (a busy or stalled flag, or
   one with blocked carriers) and **NO STOCK** (no reachable storehouse has the ware). The building inspector
   shows a delivery still **on the road** (with an ETA; `+N on the way` on a working building) and an unstaffed
-  tool trade as **no tool in any storehouse** or **worker on the road** (with an ETA); these are inspector
-  messages, not board labels. Click an issue to pin it; on the map the view also jumps there. The figures come
-  from `pkg/sim/metrics.blood`, an observer that never changes `World.checksum` or saves: a delivery is
-  congested above 4× its free-flow walking time; a good waiting at a flag is busy after 10 s and stalled after
-  25 s. `--demo disconnected|long-road|bottleneck|shortage` builds each case on purpose
+  tool trade as **None in storehouse stock (Tools)**, **Waiting for a worker** or **Worker on the road**
+  (with an ETA); these are inspector messages, not board labels. Click an issue to pin it; on the map the
+  view also jumps there. The figures come from `pkg/sim/metrics.blood`, an observer that never changes
+  `World.checksum` or saves: a good waiting at a flag is busy after 10 s and stalled after 25 s.
+  `--demo disconnected|long-road|bottleneck|shortage` builds each case on purpose
   (`pkg/sim/metrics_tests.blood`).
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10,
   whatever the map size.
@@ -296,10 +296,11 @@ warehouse, works office, field worker, workshop, mine or restoration).
 
 ## Game views and art
 
-- **Pixel settlers** keep their faces and trade outfits in both views. Capped carriers are ready
-  before the first frame. Each trade outfit and the bare-headed carrier appear as soon as their
+- **Pixel settlers** keep their faces and trade outfits in both views. Capped carriers and
+  counter poses are queued first and baked progressively across the opening frames within the
+  per-frame budget. Each trade outfit and the bare-headed carrier appear as soon as their
   walking and carrying frames are ready. The map bakes work poses and animals as you play.
-  Wares on carriers, donkeys and flags are ready from the first frame.
+  Wares on carriers, donkeys and flags are baked up front and ready from the first frame.
 - **First-person walk:** explore and build in the same settlement at ground level. Pixel settlers
   and [animals](docs/concepts/animals/road-and-pens/README.md) move among live building models.
   Walk around a donkey to see all 24 views of the animal and its pack.

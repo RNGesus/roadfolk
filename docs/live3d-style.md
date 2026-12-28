@@ -110,7 +110,7 @@ Parts:
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of thick drooping boughs),
   `bush` (broad leaves shingled over a dark heart, for shrubs at the foot of rock and walls),
   `broad_leaf` (its blunt leaf, also for vines and saplings), `sheaf` (bound wheat, ears up),
-  `straw_heap`, `hay_bale` (ragged at both ends), `plate` (a board cut to an outline), `leaf_in`
+  `straw_heap`, `hay_bale` (ragged at both ends), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
 - Use `corbel_ring` and `cone_roof` for the overhanging stone course and steep
   tiled roof on a tower. The cone returns its tip for a `banner` with a pole, knob and
@@ -292,7 +292,8 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
 
 1. Write `pkg/live3d/<name>.blood` with a function that returns a `Model` from kit parts. Use emitters for
    smoke and glow.
-2. Add it to `live3d::models()`. The illustrated style now draws it.
+2. Wire it into `BAKE_ORDER` and `model()` in `pkg/live3d/models.blood` (and `sim.KINDS` / `SPECS` in
+   `pkg/sim/economy.blood` for a new building kind). The illustrated style now draws it.
 3. Add its mesh to `pkg/live3d/live3d_tests.blood` and run `blood test pkg/live3d`.
 4. Review in the lineup: `?lineup` (native: `--lineup`) shows the baked building models beside
    their paintings, with the footprint and a carrier, at zoom 2. Up close, one kind fits the
@@ -341,13 +342,15 @@ During startup, `castle.png` is a reduced bake with transparent padding to place
 castle on the same diamond as the live model. The illustrated `headquarters.png`
 stays in the comparison lineup as a record of the original concept.
 
-`?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
-with the donkey breeder, so a close-up loads fast. The buildings lineup bakes no
-nature and the nature lineup only nature (`live3d::NATURE_LINEUP`).
-In a settlement the headquarters bakes first, as the view opens on it, followed by the
-remaining models in `models()` order, a step at a time (`Baker::step`: the depth from the sun,
-three sky directions, one pose or the ground shadow), as many steps as fit in about 30 ms a
-frame, so no frame waits for a whole model. The lineups keep `models()` order. Native
+`?lineup&kinds=…` passes its kind filter to `live3d.lineup` (`pkg/live3d/lineup.blood`, wired in
+`apps/native/lineup.blood`), baking only those kinds (and pen animals only with the donkey breeder)
+so a close-up loads fast. The buildings lineup bakes no nature and the nature lineup (`live3d.nature_lineup`)
+bakes only nature.
+In a settlement `ModelBank.queue_for_world` (`pkg/bake/catalog.blood`) queues the headquarters first,
+as the view opens on it, followed by portals, remaining buildings, ruins, nature and animals, a step
+at a time (`Baker.step`: the depth from the sun, three sky directions, one pose or the ground shadow),
+as many steps as fit in `BAKE_BUDGET` (`0.02` s = 20 ms a frame in `apps/native/studio.blood`), so no
+frame waits for a whole model. The lineups keep `models()` order. Native
 `--lineup --screenshot` finishes all the required bakes first and uses a fixed frame clock,
 including for `--nature`. For a filtered before/after pair, use the same `--kinds`, `--zoom`
 and `--screenshot-frame` on both revisions, then run `python3 -I tools/pngdiff.py BASE NEW`.

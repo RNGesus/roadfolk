@@ -247,16 +247,6 @@ pub fn Context.update_vertex_buffer(_ctx: Context, buffer: VertexBuffer, vertice
     expect(Gpu.vertices_update(buffer.raw, 24, first, vertices))?
 }
 
-/// `update_vertex_buffer` for `LitVertex`.
-pub fn Context.update_lit_vertex_buffer(_ctx: Context, buffer: VertexBuffer, vertices: [LitVertex], first: u64 = 0) needs { Gpu } fails { Error } {
-    expect(Gpu.lit_vertices_update(buffer.raw, 40, first, vertices))?
-}
-
-/// `update_vertex_buffer` for `FloatVertex`.
-pub fn Context.update_float_vertex_buffer(_ctx: Context, buffer: VertexBuffer, vertices: [FloatVertex], first: u64 = 0) needs { Gpu } fails { Error } {
-    expect(Gpu.float_vertices_update(buffer.raw, 36, first, vertices))?
-}
-
 /// `update_vertex_buffer` for a custom layout; `first` counts floats.
 pub fn Context.update_raw_vertex_buffer(_ctx: Context, buffer: VertexBuffer, data: [f32], first: u64 = 0) needs { Gpu } fails { Error } {
     expect(Gpu.raw_vertices_update(buffer.raw, 4, first, data))?
@@ -270,11 +260,6 @@ pub fn Context.create_index_buffer(_ctx: Context, indices: [u16], usage: Usage) 
 
 pub fn Context.create_wide_index_buffer(_ctx: Context, indices: [u32], usage: Usage) -> IndexBuffer needs { Gpu } fails { Error } {
     IndexBuffer { raw: expect_id(Gpu.wide_indices_create(indices, 1, usage))? }
-}
-
-/// Replaces every index. Fails if the buffer holds `u32` indices.
-pub fn Context.update_index_buffer(_ctx: Context, buffer: IndexBuffer, indices: [u16]) needs { Gpu } fails { Error } {
-    expect(Gpu.indices_update(buffer.raw, indices, 0))?
 }
 
 /// Replaces every index. Fails if the buffer holds `u16` indices.
@@ -300,11 +285,6 @@ pub fn Context.draw_mesh_immediate(_ctx: Context, vertices: [Vertex], indices: [
 /// `draw_mesh_immediate` for `LitVertex`.
 pub fn Context.draw_lit_mesh_immediate(_ctx: Context, vertices: [LitVertex], indices: [u16], primitive: Primitive = .Triangles) needs { Gpu } fails { Error } {
     expect(Gpu.draw_lit_immediate(LIT_LAYOUT, 40, vertices, indices, primitive))?
-}
-
-/// `draw_mesh_immediate` for `FloatVertex`.
-pub fn Context.draw_float_mesh_immediate(_ctx: Context, vertices: [FloatVertex], indices: [u16], primitive: Primitive = .Triangles) needs { Gpu } fails { Error } {
-    expect(Gpu.draw_float_immediate(FLOAT_LAYOUT, 36, vertices, indices, primitive))?
 }
 
 // Textures
@@ -438,8 +418,6 @@ pub fn Context.stats(_ctx: Context) -> Stats needs { Gpu } {
 pub fn Context.stats_reset(_ctx: Context) needs { Gpu } { Gpu.stats_reset() }
 
 pub fn Context.stats_draw_calls(_ctx: Context) -> u64 needs { Gpu } { Gpu.stats_draw_calls() }
-
-pub fn Context.stats_triangles(_ctx: Context) -> u64 needs { Gpu } { Gpu.stats_triangles() }
 
 // Pictures
 

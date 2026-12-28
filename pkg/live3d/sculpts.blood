@@ -31,7 +31,7 @@ pub fn animal_mesh(animal: Animal, frame: u64) -> Geo {
     g
 }
 
-// Same neutral 6-bit palette as pixfolk.walk_albedo for an untinted material.
+// Same neutral 6-bit palette scaling as pixfolk's untinted walk albedo.
 priv fn sculpt_channel(c: u8) -> f32 { ((c.to_f32() * 0.84).to_u32() & 252).to_f32() }
 
 priv fn sculpt_paint(material: Mat) -> math.Vec3 {

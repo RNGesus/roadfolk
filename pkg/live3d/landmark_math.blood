@@ -3,7 +3,6 @@ namespace live3d
 priv fn mix_scalar(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 priv fn perp(p: math.Vec2) -> math.Vec2 { math.Vec2.new(-p.y, p.x) }
 priv fn sign_of(x: f32) -> f32 { if x.to_bits() >> 31 == 0 { 1.0 } else { -1.0 } }
-priv fn sign2(p: math.Vec2) -> math.Vec2 { math.Vec2.new(sign_of(p.x), sign_of(p.y)) }
 priv fn sin_cos(a: f32) -> (f32, f32) { (a.sin(), a.cos()) }
 
 priv fn sum2(points: [math.Vec2]) -> math.Vec2 {
@@ -47,7 +46,6 @@ priv fn is_some_and<T>(value: Option<T>, f: T -> bool) -> bool {
     if value is .Some(v) { f(v) } else { false }
 }
 
-priv fn power6(x: f32) -> f32 { square(x) * square(square(x)) }
 priv fn saturating_sub(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
 
 priv fn perp_dot(a: math.Vec2, b: math.Vec2) -> f32 { a.x * b.y - a.y * b.x }

@@ -18,10 +18,6 @@ pub struct Halo {
 }
 
 /// Its strength and reach as drawn now, after its knobs.
-pub fn Halo.tuned(this: Halo) -> (f32, f32) {
-    Halo.tuned_with(this, ruin_knob)
-}
-
 pub fn Halo.tuned_with(this: Halo, knob: (str, str) -> f32) -> (f32, f32) {
     if this.tune.is_empty() { return (this.strength, this.r) }
     (this.strength * knob(this.tune, "glow"), this.r * knob(this.tune, "reach"))
