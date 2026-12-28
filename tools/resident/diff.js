@@ -72,10 +72,26 @@ async function verifySheets({device, sheets}, images) {
   return checked;
 }
 
+export function sceneDiff(scene, a, b) {
+  const visible = stats();
+  diff(a, b, visible);
+  strip({key: scene, w: 1280, h: 720, a, b});
+  return visible;
+}
+
 export function comparison(reference) {
   const parts = stats(), colour = stats(), surface = stats();
   let poses = 0, invalidTags = 0, depthOverOne = 0, coverageMismatch = 0;
   const worst = [], images = [];
+  const mismatch = {id: [0,0,0], tag: [0,0,0]};
+  let wall;
+  function wallMean(w, data) {
+    const sum = [0,0,0];
+    for (let y = 315; y < 395; y++) for (let x = 275; x < 309; x++) {
+      for (let c = 0; c < 3; c++) sum[c] += data[4*(y*w+x)+c];
+    }
+    return sum.map(n => n / (34*80));
+  }
   return {
     compare(key, pose, w, h, raw, rgba, map) {
       const [name, width, height, ids, a, s] = reference[poses] ?? [];
@@ -84,12 +100,21 @@ export function comparison(reference) {
       for (let i = 3; i < raw.length; i += 4) {
         const tag = raw[i];
         if (!!tag !== !!ids[i]) coverageMismatch++;
-        if (Math.abs(255 * (raw[i-2] - ids[i-2]) + raw[i-1] - ids[i-1]) > 1) depthOverOne++;
+        const depth = Math.abs(255 * (raw[i-2] - ids[i-2]) + raw[i-1] - ids[i-1]);
+        if (depth > 1) depthOverOne++;
+        // Coverage transitions, same quantized depth (±1), other overlapping geometry.
+        const group = !tag || !ids[i] ? 0 : depth <= 1 ? 1 : 2;
+        if (raw[i-3] !== ids[i-3]) mismatch.id[group]++;
+        if (tag !== ids[i]) mismatch.tag[group]++;
         if (tag !== 0 && tag !== 128 && (tag < 200 || tag > 249)) invalidTags++;
       }
       const large = diff(a, rgba, colour);
       diff(s, map, surface);
       const b = rgba.slice();
+      if (key === 'ModelKey.Castle') {
+        wall = [wallMean(w, a), wallMean(w, b)];
+        strip({key, w, h, a, b});
+      }
       images.push({...pose, data: [b, map.slice()]});
       worst.push({key, pose: poses++, w, h, large, a, b});
       worst.sort((x, y) => y.large - x.large);
@@ -97,9 +122,9 @@ export function comparison(reference) {
     },
     async summary(gpu) {
       if (!poses || poses !== reference.length) throw Error('Incomplete comparison');
-      worst.forEach(strip);
+      worst.filter(row => row.key !== 'ModelKey.Castle').forEach(strip);
       const atlasPixels = await verifySheets(gpu, images);
-      return {poses, parts, invalidTags, depthOverOne, coverageMismatch, atlasPixels, colour, surface, worst: worst.map(({key, pose, large}) => ({key, pose, large}))};
+      return {poses, parts, mismatch, wall, invalidTags, depthOverOne, coverageMismatch, atlasPixels, colour, surface, worst: worst.map(({key, pose, large}) => ({key, pose, large}))};
     },
   };
 }

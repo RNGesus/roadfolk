@@ -1,4 +1,6 @@
 // One ordered queue, one reusable rig. Nothing here owns the game's WebGL canvas.
+import {skyCells} from './cells.js';
+import {readback} from './readback.js';
 const T = globalThis.GPUTextureUsage, B = globalThis.GPUBufferUsage;
 const format = 'rgba8unorm';
 const depthFormat = 'depth24plus-stencil8';
@@ -15,9 +17,32 @@ async function shader(device, name) {
 
 export async function prepare(adapter, fail, {bridge, compare}) {
   const device = await adapter.requestDevice();
-  device.pushErrorScope('validation');
-  device.lost.then(info => { if (info.reason !== 'destroyed') fail(Error('Device lost: ' + info.message)); });
-  device.onuncapturederror = event => fail(Error(event.error.message));
+  const reads = readback(size => device.createBuffer({size, usage: B.MAP_READ | B.COPY_DST}), fail);
+  let closed = false;
+  function stop(error) {
+    if (closed) return;
+    closed = true;
+    reads.cancel(error);
+    device.destroy();
+    if (error) fail(error);
+  }
+  device.lost.then(info => stop(Error('Device lost: ' + info.message)));
+  device.onuncapturederror = event => stop(Error(event.error.message));
+  try {
+    device.pushErrorScope('validation');
+    const rig = await createRig(device, reads, bridge, compare);
+    const error = await device.popErrorScope();
+    if (error) throw Error(error.message);
+    // Do not swallow asynchronous validation errors during normal shutdown.
+    device.pushErrorScope('validation');
+    return {...rig, reads, stop};
+  } catch (error) {
+    stop();
+    throw error;
+  }
+}
+
+async function createRig(device, reads, bridge, compare) {
   const [lighting, post] = await Promise.all(['lighting', 'post'].map(name => shader(device, name)));
   const buffers = [{arrayStride: 40, attributes: [
     {shaderLocation: 0, offset: 0, format: 'float32x3'},
@@ -36,6 +61,7 @@ export async function prepare(adapter, fail, {bridge, compare}) {
     compute('reduce'), compute('file'), compute('consume'),
   ]);
   const {queue} = device;
+  const cells = skyCells();
   function texture(width, height, usage, sampleCount = 1, type = format) {
     return device.createTexture({size: [width, height], usage, format: type, sampleCount});
   }
@@ -70,8 +96,8 @@ export async function prepare(adapter, fail, {bridge, compare}) {
   }
   const depthGroup = group(depth, [params]), partsGroup = group(parts, [params]);
   const litGroup = group(lit, [params, sun.view, sky.createView(), device.createSampler()]);
-  let image, ids, reduced, pixels, staging, vertices, indices, reduceGroup, fileGroup, consumeGroup;
-  let diagnostics, pitch, data, top = 0;
+  let image, ids, reduced, pixels, vertices, indices, reduceGroup, fileGroup, consumeGroup;
+  let data, top = 0;
   const shelves = [];
   // Same best-fit rule as native.Shelves, in submission order, on a dedicated sheet.
   function place(w, h) {
@@ -96,16 +122,11 @@ export async function prepare(adapter, fail, {bridge, compare}) {
       w = Math.max(w, (image?.colour.width || 0) / 2);
       h = Math.max(h, (image?.colour.height || 0) / 2);
     }
-    for (const old of [image, ids, reduced, pixels, staging, diagnostics]) old?.destroy();
+    for (const old of [image, ids, reduced, pixels]) old?.destroy();
     image = target(2*w, 2*h, 4, T.TEXTURE_BINDING);
     ids = target(2*w, 2*h, 1, T.TEXTURE_BINDING | T.COPY_SRC);
     reduced = buffer(w*h*4, B.STORAGE);
     pixels = buffer(w*h*8, B.STORAGE | B.COPY_SRC);
-    if (bridge) staging = buffer(w*h*8, B.MAP_READ | B.COPY_DST);
-    if (compare) {
-      pitch = Math.ceil(w * 8 / 256) * 256;
-      diagnostics = buffer(pitch * 2*h, B.MAP_READ | B.COPY_DST);
-    }
     reduceGroup = group(reduce, [job, image.view, ids.view, reduced]);
     fileGroup = group(file, {0: job, 2: ids.view, 3: reduced, 4: models, 5: surfaces});
     consumeGroup = group(consume, {0: job, 6: models, 7: surfaces, 8: pixels});
@@ -118,12 +139,14 @@ export async function prepare(adapter, fail, {bridge, compare}) {
     queue.writeBuffer(old, 0, bytes);
     return old;
   }
-  function submit(mesh, projection, shrink = false) {
+  function submit(mesh, projection, shrink = false, staged = false) {
+    if (remaining) throw Error('Rig already in use');
     const base = projection.length !== 0;
     if (base) {
       if (projection.length !== 524) throw Error('Unexpected camera / AO layout');
-      data = projection.slice(0, 8);
-      queue.writeBuffer(params, 0, projection);
+      data = projection.slice();
+      for (let i = 0; i < cells.length; i++) data[428 + i*4 + 3] = cells[i];
+      queue.writeBuffer(params, 0, data);
     }
     const [w, h, extent, fine, , , , weather] = data;
     const [x, y] = place(w, h);
@@ -133,7 +156,12 @@ export async function prepare(adapter, fail, {bridge, compare}) {
     queue.writeBuffer(job, 0, spec);
     vertices = upload(vertices, mesh.vertices, B.VERTEX);
     indices = upload(indices, mesh.indices, B.INDEX);
-    const encoder = device.createCommandEncoder();
+    // Do not retain Wasm views while the game advances between chunks.
+    remaining = passes(mesh.indices.byteLength / 4, base, staged, {w, h, x, y, weather});
+    return advance();
+  }
+  function* passes(count, base, staged, {w, h, x, y, weather}) {
+    let encoder = device.createCommandEncoder();
     function draw(rt, pipeline, bindings, width, height, instance = 0) {
       const clearValue = pipeline === depth ? [1,1,1,1] : [0,0,0,0];
       const pass = encoder.beginRenderPass({colorAttachments: [{view: rt.ms ?? rt.view,
@@ -144,12 +172,17 @@ export async function prepare(adapter, fail, {bridge, compare}) {
       pass.setBindGroup(0, bindings);
       pass.setVertexBuffer(0, vertices);
       pass.setIndexBuffer(indices, 'uint32');
-      pass.drawIndexed(mesh.indices.byteLength / 4, 1, 0, 0, instance);
+      pass.drawIndexed(count, 1, 0, 0, instance);
       pass.end();
     }
     if (base) {
       draw(sun, depth, depthGroup, 1536, 1536, 24);
       for (let i = 0; i < 24; i++) {
+        if (staged && i && i % 8 === 0) {
+          queue.submit([encoder.finish()]);
+          yield;
+          encoder = device.createCommandEncoder();
+        }
         draw(scratch, depth, depthGroup, tile, tile, i);
         encoder.copyTextureToTexture({texture: scratch.colour},
           {texture: sky, origin: [i % 6 * tile, Math.floor(i / 6) * tile]}, [tile, tile]);
@@ -168,14 +201,28 @@ export async function prepare(adapter, fail, {bridge, compare}) {
     dispatch(file, fileGroup, 16);
     dispatch(consume, consumeGroup);
     const size = w*h*4*(1 + weather);
-    if (bridge) encoder.copyBufferToBuffer(pixels, 0, staging, 0, size);
-    if (compare) encoder.copyTextureToBuffer({texture: ids.colour}, {buffer: diagnostics, bytesPerRow: pitch}, [2*w, 2*h]);
+    // Diagnostic rows travel with this pose, never with the resizable rig.
+    const pitch = compare ? Math.ceil(w * 8 / 256) * 256 : 0;
+    const pose = {w, h, size, x, y, pitch, base};
+    if (bridge) {
+      const staging = reads.reserve(size + pitch*2*h);
+      encoder.copyBufferToBuffer(pixels, 0, staging, 0, size);
+      if (compare) encoder.copyTextureToBuffer({texture: ids.colour},
+        {buffer: staging, offset: size, bytesPerRow: pitch}, [2*w, 2*h]);
+    }
     queue.submit([encoder.finish()]);
-    return {w, h, size, x, y};
+    return pose;
   }
-  async function collect({w, h, size}, rgba, map, inspect, timing) {
-    if (rgba.length !== w*h*4 || rgba.length + map.length !== size) throw Error('Unexpected pose dimensions');
-    // A diagnostic-only fence separates map latency from waiting on the draws and GPU copy.
+  let remaining;
+  function advance() {
+    const {value, done} = remaining.next();
+    if (done) remaining = null;
+    return value;
+  }
+  function map(pose, inspect) {
+    reads.start(pose, pose.size + pose.pitch*2*pose.h, GPUMapMode.READ, inspect);
+  }
+  async function collect(pose, rgba, surface, inspect, timing) {
     let t;
     if (timing) {
       t = performance.now();
@@ -183,25 +230,14 @@ export async function prepare(adapter, fail, {bridge, compare}) {
       timing.fence += performance.now() - t;
       t = performance.now();
     }
-    const ready = staging.mapAsync(GPUMapMode.READ, 0, size);
-    if (compare) await diagnostics.mapAsync(GPUMapMode.READ);
-    await ready;
+    map(pose, inspect);
+    await reads.wait();
     if (timing) {
       timing.map += performance.now() - t;
       t = performance.now();
     }
-    const bytes = new Uint8Array(staging.getMappedRange(0, size));
-    rgba.set(bytes.subarray(0, rgba.length));
-    map.set(bytes.subarray(rgba.length));
-    staging.unmap();
+    reads.collect(rgba, surface);
     if (timing) timing.copy += performance.now() - t;
-    if (compare) {
-      const src = new Uint8Array(diagnostics.getMappedRange());
-      const raw = new Uint8Array(w*h*16);
-      for (let y = 0; y < 2*h; y++) raw.set(src.subarray(y*pitch, y*pitch + w*8), y*w*8);
-      diagnostics.unmap();
-      inspect(w, h, raw, rgba, map);
-    }
   }
-  return {device, submit, collect, shade, sheets};
+  return {device, submit, map, advance, collect, shade, sheets, cells};
 }

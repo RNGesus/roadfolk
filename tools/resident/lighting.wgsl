@@ -295,8 +295,9 @@ fn sky_seen(pos: vec3f, n: vec3f) -> f32 {
         let view = u.views[i];
         let s = view * vec4f(pos + n * 0.12, 1.0);
         let q = s.xyz / s.w * 0.5 + 0.5;
-        let fi = f32(i);
-        let cell = vec2f(fi % AoGrid.x, floor(fi / AoGrid.x));
+        // dirs.w carries the GL cell measured by cells.js (including edge clamps).
+        let packed = u32(u.dirs[i].w);
+        let cell = vec2f(f32(packed % 8u), f32(packed / 8u));
         let at = (cell + clamp(q.xy, vec2f(0.002), vec2f(0.998))) / AoGrid;
         var v = 0.0;
         for (var k = 0; k < 4; k++) {
