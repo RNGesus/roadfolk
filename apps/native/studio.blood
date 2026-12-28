@@ -391,7 +391,7 @@ priv fn Studio.step_models(mut st: Studio, mut ctx: platform.Context, steps: u32
                     // The bank owns the pictures. Queue just the key if all
                     // staging slots are busy, then retry between frames.
                     if pending.len() < 96 {
-                        let ticket = if pending.len() < 3 { platform.snapshot(sprite.pictures) } else { 0 }
+                        let ticket = snapshot_if_missing(web, key, sprite, pending.len())
                         if ticket != std.u32.MAX { pending.push((ticket, key)) }
                     }
                 }

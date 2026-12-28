@@ -53,6 +53,7 @@ assert.equal(cache.enabled("bakes/models"), false);
 open.onsuccess();
 assert.ok(cache.enabled("bakes/models") && cache.enabled("bakes/figures"));
 assert.equal(cache.enabled("this browser's storage"), false);
+assert.equal(cache.enabled(model(0)), false);
 assert.equal(cache.read(model(0)), undefined); // Prefetch late.
 cache.write("slot1.sav", payload);
 cache.write(model(96), payload);
@@ -76,10 +77,14 @@ async function deliver() {
   await new Promise(resolve => setImmediate(resolve));
 }
 await deliver();
+assert.equal(cache.enabled(model(0)), true); // Skip a late persistence snapshot.
+assert.equal(cache.enabled(model(1)), true); // Available during a running bake.
+assert.equal(cache.enabled(model(2)), false); // Obsolete version.
 assert.equal(cache.read(model(0)), undefined);
 cache.write(model(0), payload); // Matching late record, not another write.
 assert.equal(writes.length, 0);
 assert.deepEqual(cache.read(model(1)), new Uint8Array(32).fill(127));
+assert.equal(cache.enabled(model(1)), false); // Blood may need to repair it.
 for (const i of [1, 2, 3, 4, 5]) assert.equal(cache.read(model(i)), undefined);
 assert.equal(cache.read(figure(0))[0], 127);
 assert.equal(cache.read(figure(1)), undefined);

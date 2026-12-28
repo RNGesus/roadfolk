@@ -122,11 +122,15 @@ export function bakeCache(signal) {
     return bytes;
   }
 
+  // If a valid-looking record arrived after work began, it is too late
+  // to change the draw path. It can still save a persistence readback.
+  const present = id => late.has(id) || ready.has(id);
+
   function write(path, bytes) {
     const id = slot(path), n = bytes.length;
     // A bake may already be running when the record arrives. Never suppress
     // repairs of records actually returned to Blood and rejected by its codec.
-    if (late.has(id) || ready.has(id)) return;
+    if (present(id)) return;
     if (!db || !writable || id < 0 || (!models && id < FIGURES) || n < 8 || n > limit(id) || writing + n > 48 * MiB) return;
     try {
       // Copy just this slot, never the entire borrowed Wasm buffer. Share one
@@ -148,7 +152,7 @@ export function bakeCache(signal) {
 
   function enabled(path) {
     return !!db && (path === "bakes/figures" || (models && path === "bakes/models") ||
-      (writable && path === "bakes/writable"));
+      (writable && path === "bakes/writable") || present(slot(path)));
   }
   return { start, enabled, read, write };
 }

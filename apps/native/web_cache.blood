@@ -59,6 +59,14 @@ priv fn web_model(cache: BakeCache, key: bake.ModelKey) -> Option<bake.BakedSpri
     restore_building(move s)
 }
 
+/// Check again when a slot is available. The read-ahead window can
+/// catch up during a bake. Never copy pixels for an already present key.
+priv fn snapshot_if_missing(cache: BakeCache, key: bake.ModelKey, sprite: bake.BakedSprite, pending: u64) -> u32 needs { std.sys.Fs, platform.Gpu } {
+    let .Some(slot) = web_slot(key) else { return std.u32.MAX }
+    if std.sys.Fs.exists(cache_path(cache, slot)) ?? true { return std.u32.MAX }
+    if pending < 3 { platform.snapshot(sprite.pictures) } else { 0 }
+}
+
 /// Only persistence consumes these bytes. Never put them back into the bank.
 priv fn collect_snapshots(mut st: Studio) needs { platform.Gpu, std.sys.Fs } {
     let queue = std.mem.take(mut st.snapshots)
@@ -66,8 +74,8 @@ priv fn collect_snapshots(mut st: Studio) needs { platform.Gpu, std.sys.Fs } {
     let writable = cache.is_some() && (std.sys.Fs.exists("bakes/writable") ?? false)
     for (ticket, key) in queue {
         if ticket == 0 {
-            if writable && st.bank.get(key) is .Some(sprite) {
-                let retry = if st.snapshots.len() < 3 { platform.snapshot(sprite.pictures) } else { 0 }
+            if writable && cache is .Some(web) && st.bank.get(key) is .Some(sprite) {
+                let retry = snapshot_if_missing(web, key, sprite, st.snapshots.len())
                 if retry != std.u32.MAX { st.snapshots.push((retry, key)) }
             }
             continue
