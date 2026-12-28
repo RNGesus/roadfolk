@@ -61,6 +61,8 @@ priv fn priority(key: ModelKey) -> u64 {
 
 pub struct ModelBank {
     priv baker: Baker
+    /// A cached first tree has no camera. Resize on the first actual bake instead.
+    priv shrink_pending: bool = false
     priv hq: sim.Size = .Castle
     priv order: Vec<ModelKey> = []
     priv sprites: Map<ModelKey, BakedSprite> = Map.new()
@@ -204,6 +206,7 @@ priv fn ModelBank.complete(mut bank: ModelBank, key: ModelKey, move sprite: Bake
     bank.ready.push(key)
 }
 
+@derive(Copy)
 priv enum Reuse { None, Buildings, BuildingsAndNature }
 
 /// A frontend may supply a finished building in place of its first GPU step.
@@ -231,6 +234,9 @@ priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_
             .BuildingsAndNature => key is .Building(_) | .Castle | .Nature(_)
         }
         if !bank.baker.busy() {
+            if i > 0 && priority(key) != priority(bank.order[i - 1]) {
+                bank.shrink_pending = priority(key) >= 4
+            }
             if cacheable && load(key) is .Some(sprite) {
                 bank.complete(key, move sprite)
                 continue
@@ -238,10 +244,10 @@ priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_
             let .Some(model) = next_model(mut bank, key) else {
                 fail platform.Error { kind: .Argument, message: "Missing model $key" }
             }
-            // Drop oversized targets at the transition to small meshes.
-            if i > 0 && priority(key) >= 4 && priority(key) != priority(bank.order[i - 1]) {
+            if bank.shrink_pending {
                 let camera = fit_camera(positions(model.geo))
                 bank.baker.resize(mut ctx, (camera.w.to_u32(), camera.h.to_u32()))?
+                bank.shrink_pending = false
             }
             bank.baker.start(mut ctx, move model)?
         }

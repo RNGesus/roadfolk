@@ -180,6 +180,28 @@ test "cancel and reuse a rig for a spinning silhouette with pens" {
     }
 }
 
+@tag("gpu")
+test "a cached first tree defers target shrinking to the first nature miss" {
+    provide { platform.Gpu } {
+        let ctx = platform.Context.headless(32, 32)?
+        let bank = ModelBank.new(mut ctx)?
+        bank.order = [.Arch, .Nature(0), .Nature(1)]
+        let previous = bank.baker.bake_model(mut ctx, triangle(2.0))?
+        bank.sprites.insert(.Arch, move previous)
+        let .Some(tree) = live3d.nature_model(0) else { fail std.NotFound {} }
+        let cached = bank.baker.bake_model(mut ctx, move tree)?
+        let .Some(next) = live3d.nature_model(1) else { fail std.NotFound {} }
+        let size = Baker.room([move next])
+        bank.baker.resize(mut ctx, (size.0 + 32, size.1 + 32))?
+        assert bank.step_with_sprites(mut ctx, 1, { _ => .Some(cached.clone()) }, { _, _ => () })?
+        assert bank.step_with_sprites(mut ctx, 1, { _ => .None }, { _, _ => () })?
+        let .Some(room) = bank.baker.rig.room else { fail std.NotFound {} }
+        assert room.width == size.0 * SUPERSAMPLE.to_u32() && room.height == size.1 * SUPERSAMPLE.to_u32()
+        bank.destroy(mut ctx)
+        ctx.close()
+    }
+}
+
 priv fn visible(rgba: [u8]) -> bool {
     for i in 0..rgba.len() / 4 {
         if rgba[i * 4 + 3] > 128 { return true }
