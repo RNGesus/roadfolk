@@ -253,4 +253,5 @@ api.rf_close();
 e.blood_free(p, 1024);
 console.log("PASS argv, input queue, epoch milliseconds, save slots, paste and agent requests, focus and projection");
 await import("./test_bakes.mjs");
+await import("./test_gpu.mjs");
 await import("./test_game.mjs");

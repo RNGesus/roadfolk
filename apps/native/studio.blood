@@ -72,6 +72,8 @@ pub struct Studio {
     /// Every figure there is, in `BakeJob.slot()` order.
     priv jobs: Vec<pixfolk.BakeJob>
     priv cache: BakeCaches
+    /// Optional GPU snapshots for IndexedDB. These keys are never retired.
+    priv snapshots: Vec<(u32, bake.ModelKey)> = []
     priv figure_shelves: Shelves
     pub figures: platform.Texture
     pub font: platform.Texture
@@ -361,11 +363,22 @@ pub fn Studio.is_working(st: Studio, art: Art) -> bool {
 
 priv fn Studio.step_models(mut st: Studio, mut ctx: platform.Context, steps: u32) -> bool needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
     if std.os.target() == .Wasm {
-        if ctx.webgpu { return st.bank.step(mut ctx, steps)? }
         let .Some(web) = web_cache("bakes/models", 0x10000) else { return st.bank.step(mut ctx, steps)? }
+        let pending = std.mem.take(mut st.snapshots)
+        defer { st.snapshots = pending }
         return st.bank.step_with_sprites(mut ctx, steps,
             { key => web_model(web, key) },
-            { key, sprite => keep_web_model(web, key, sprite) })?
+            { key, sprite =>
+                if sprite.pictures.is_empty() { keep_web_model(web, key, sprite) }
+                else if std.sys.Fs.exists("bakes/writable") ?? false {
+                    // The bank owns the pictures. Queue just the key if all
+                    // staging slots are busy, then retry between frames.
+                    if pending.len() < 96 {
+                        let ticket = if pending.len() < 3 { platform.snapshot(sprite.pictures) } else { 0 }
+                        if ticket != std.u32.MAX { pending.push((ticket, key)) }
+                    }
+                }
+            })?
     }
     let cache: view Option<BakeCache> = st.cache.models
     if cache.is_none() { return st.bank.step(mut ctx, steps)? }
@@ -390,6 +403,7 @@ priv fn Studio.bake_figures(mut st: Studio, ctx: platform.Context, mut art: Art,
 
 /// Bakes for about `seconds`, the models here and the figures on the other threads.
 pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World, seconds: f64) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
+    if !st.snapshots.is_empty() { collect_snapshots(mut st) }
     if !st.is_working(art) { return }
     let until = platform.now_ns() + (seconds * 1_000_000_000.0).to_u64()
     // Few cores get fewer figures done in time.

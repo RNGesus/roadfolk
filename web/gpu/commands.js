@@ -6,7 +6,7 @@ export function commandStream(device) {
   const B = GPUBufferUsage;
   const { queue } = device;
   const alignment = device.limits.minUniformBufferOffsetAlignment;
-  const retired = [], blocks = [];
+  const retired = [], blocks = [], after = [];
   let encoder, render, block = 0;
   function commands() {
     return encoder ??= device.createCommandEncoder();
@@ -30,6 +30,8 @@ export function commandStream(device) {
     block = 0;
     queue.submit([encoder.finish()]);
     encoder = null;
+    for (const start of after) start();
+    after.length = 0;
     for (const object of retired) object.destroy();
     retired.length = 0;
   }
@@ -64,7 +66,7 @@ export function commandStream(device) {
     pass.dispatchWorkgroups(x, y);
     pass.end();
   }
-  return { commands, begin, end, uniforms, flush, retire, dispatch, get pass() { return render; } };
+  return { commands, begin, end, uniforms, flush, retire, dispatch, submitted(fn) { after.push(fn); }, get pass() { return render; } };
 }
 
 // Static meshes stay resident. Immediate draws share disjoint slices of a

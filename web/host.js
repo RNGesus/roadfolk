@@ -296,7 +296,7 @@ export async function launch(canvas, status, search, observe) {
           const bytes = wasm;
           wasm = null;
           if (bakes) setTimeout(() => bakes.start(bytes, files, platform.bakeDriver,
-            [globalThis.navigator?.userAgent, platform.backend, platform.version ?? createPlatform.toString()]), 0);
+            [globalThis.navigator?.userAgent, platform.backend, platform.version ?? createPlatform.toString()], platform.backend), 0);
         }
         if (observe?.frame?.(e, id) !== false) raf = requestAnimationFrame(frame);
       } catch (error) { stop(error); }

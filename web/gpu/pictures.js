@@ -1,5 +1,7 @@
 // Final pictures stay on the device even across atlas repacks. The bank
 // owns one padded colour texture per pose, plus a surface where applicable.
+import { snapshots } from "./persistence.js";
+
 const gutter = 8;
 export function pictures(device, stream, mem, images, targets, pipelines) {
   const B = GPUBufferUsage, T = GPUTextureUsage;
@@ -38,6 +40,8 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
     dispatch(pipelines.reduce, [params, targets.get(lit).image.view, ids, scratch], w, h);
     dispatch(pipelines.file, { 0: params, 2: ids, 3: scratch, 4: pose.colour.view,
       5: (pose.surface ?? unused).view }, pose.width, pose.height);
+    // Bound transient mesh and MSAA lifetimes in non-staged captures too.
+    stream.flush();
     return pose.id;
   }
 
@@ -98,5 +102,5 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
     stream.retire(pose.colour.texture);
     stream.retire(pose.surface?.texture);
   }
-  return { rf_wgpu_pose: bake, rf_wgpu_photo: photo, rf_wgpu_file: file, rf_wgpu_mask: mask, rf_wgpu_release: release };
+  return { ...snapshots(device, stream, mem, poses), rf_wgpu_pose: bake, rf_wgpu_photo: photo, rf_wgpu_file: file, rf_wgpu_mask: mask, rf_wgpu_release: release };
 }

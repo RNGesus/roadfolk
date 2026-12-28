@@ -42,3 +42,21 @@ pub fn picture_mask(id: u32, count: u64) -> Vec<u64> needs { Gpu } {
 pub fn release_picture(id: u32) needs { Gpu } {
     if std.os.target() == .Wasm { Gpu.wgpu_release(id) }
 }
+
+/// Persistence is independent of drawing. Zero means retry when a staging
+/// slot frees up, u32.MAX means the record cannot fit and should be skipped.
+pub fn snapshot(pictures: [u32]) -> u32 needs { Gpu } {
+    if std.os.target() == .Wasm { return Gpu.wgpu_snapshot(pictures) }
+    0
+}
+
+/// None while in flight. A failed transfer yields an empty result.
+pub fn collect_snapshot(ticket: u32) -> Option<Vec<u8>> needs { Gpu } {
+    if std.os.target() != .Wasm { return .None }
+    let size = Gpu.wgpu_snapshot_size(ticket)
+    if size == 0 { return .None }
+    if size < 0 { return .Some([]) }
+    let pixels = Vec.filled(size.to_u64(), 0u8)
+    Gpu.wgpu_snapshot_take(ticket, mut pixels)
+    .Some(pixels)
+}

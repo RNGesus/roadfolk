@@ -1,12 +1,14 @@
 // Exercise the real read-ahead and publication code, controlling IDB completion.
 import assert from "node:assert/strict";
-import { bakeCache, bakeVersion } from "./bakes.js";
+import { bakeCache, bakeVersions } from "./bakes.js";
 
 const wasm = Uint8Array.of(1), files = [["assets/tune.txt", Uint8Array.of(2)]];
 const inputs = [wasm, files, "gpu", "renderer"];
-const version = await bakeVersion(...inputs);
+const { models: version, figures } = await bakeVersions(...inputs);
 for (const [i, change] of [Uint8Array.of(3), [[files[0][0], Uint8Array.of(4)]], "gpu2", "renderer2"].entries()) {
-  assert.notEqual(await bakeVersion(...inputs.with(i, change)), version);
+  const other = await bakeVersions(...inputs.with(i, change));
+  assert.notEqual(other.models, version);
+  assert.equal(other.figures === figures, i >= 2);
 }
 
 const model = n => `bakes/models/${n}.bin`;
@@ -21,7 +23,7 @@ const db = {
       objectStore: () => ({
         index(name) { assert.equal(name, "build"); return this; },
         getAll([[build, from], [, to]], count) {
-          assert.equal(build, version);
+          assert.equal(build, from >= 96 && from < 736 ? figures : version);
           const req = {};
           pending.push(() => {
             if (rejectRead) return req.onerror();
@@ -68,7 +70,7 @@ payload.fill(0); // Borrowed Wasm memory is already gone.
 rows.set(2, { ...rows.get(1), id: 2, version: "old" });
 rows.set(3, { id: 3, version, data: "bad" });
 rows.set(4, { id: 4, version, data: Uint8Array.of(1) });
-rows.set(97, { id: 97, version, data: new Uint8Array(100 * 1024) });
+rows.set(97, { id: 97, version: figures, data: new Uint8Array(100 * 1024) });
 async function deliver() {
   while (pending.length) pending.shift()();
   await new Promise(resolve => setImmediate(resolve));
@@ -100,12 +102,33 @@ await deliver();
 assert.equal(again.read(model(0))[0], 127);
 db.onversionchange();
 assert.equal(again.enabled("bakes/models"), false);
+// A different GPU cannot evict or read the other model stream. Both
+// renderers reuse the CPU figures when the module and assets agree.
+const gpu = bakeCache(new AbortController().signal);
+await gpu.start(...inputs, "webgpu");
+open.onsuccess();
+await deliver();
+assert.equal(gpu.read(model(0)), undefined);
+assert.equal(gpu.read(figure(0))[0], 127);
+gpu.write(model(0), payload);
+const gpuWrite = writes.shift();
+assert.equal(gpuWrite.record.id, 736);
+rows.set(gpuWrite.record.id, gpuWrite.record);
+gpuWrite.tx.oncomplete();
+db.onversionchange();
+const warm = bakeCache(new AbortController().signal);
+await warm.start(...inputs, "webgpu");
+open.onsuccess();
+await deliver();
+assert.equal(warm.read(model(0))[0], 0);
+db.onversionchange();
+
 // A slow store must not pin the whole catalogue. The first four model
 // records fill the ready window; another incoming figure cannot grow it.
 rows.clear();
 const large = new Uint8Array(8 * 1024 * 1024);
 for (let id = 0; id < 4; id++) rows.set(id, { id, version, data: large });
-rows.set(96, { id: 96, version, data: payload });
+rows.set(96, { id: 96, version: figures, data: payload });
 const full = bakeCache(new AbortController().signal);
 await full.start(...inputs);
 open.onsuccess();

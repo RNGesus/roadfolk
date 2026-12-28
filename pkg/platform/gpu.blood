@@ -106,5 +106,8 @@ pub extern service Gpu {
     priv fn wgpu_photo(src: u32, mut bounds: [u32]) -> u32 = "rf_wgpu_photo"
     priv fn wgpu_file(pose: u32, colour: u32, surface: u32, x: u32, y: u32, gutter: u32) = "rf_wgpu_file"
     priv fn wgpu_mask(pose: u32, mut bits: [u64]) = "rf_wgpu_mask"
+    priv fn wgpu_snapshot(pictures: [u32]) -> u32 = "rf_wgpu_snapshot"
+    priv fn wgpu_snapshot_size(ticket: u32) -> i32 = "rf_wgpu_snapshot_size"
+    priv fn wgpu_snapshot_take(ticket: u32, mut pixels: [u8]) = "rf_wgpu_snapshot_take"
     priv fn wgpu_release(pose: u32) = "rf_wgpu_release"
 }
