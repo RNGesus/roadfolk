@@ -16,6 +16,8 @@ notification. On a miss, `keep(key, sprite)` receives the finished bake
 after a check for deferred GPU errors. A failed check leaves the key pending.
 The callbacks run only for buildings and castles. Once a job starts it runs
 to completion even if another process supplies its sprite.
+`bank.step_with_sprites` also calls the same callbacks for `Nature` keys;
+these sprites have no surface map or separate ground shadow.
 
 Use `building_key(kind, world.hq_size())` to identify a map building. Both HQ keys can coexist. `building(kind)` selects the currently requested size. For an animated pose use `sprite.frame_index(phase)`. The restoration tool has a single scaffold icon. The project itself is part of the landmark.
 

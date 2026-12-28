@@ -1,0 +1,72 @@
+/// Wasm only. The page prefetches into a small window between frames. A late
+/// answer is a miss, never a reason to interrupt the normal bake queue.
+namespace native
+
+/// Separate PageFs mounts, not the page's save directory. Include the
+/// catalogue in the checksum even when the numeric slots coincide.
+priv fn web_cache(folder: str, build: u64) -> Option<BakeCache> needs { std.sys.Fs } {
+    if std.sys.Fs.exists(folder) ?? false { .Some(BakeCache { folder: folder.clone(), build }) } else { .None }
+}
+
+/// Shared with web/bakes.js. Keep keys in queue order for read-ahead.
+/// Both headquarters can coexist. No per-world or debug keys.
+priv fn web_slot(key: bake.ModelKey) -> Option<u64> {
+    match key {
+        .Castle => .Some(0)
+        .Building(.Headquarters) => .Some(1)
+        .Building(kind) => {
+            for i in 0..live3d.BAKE_ORDER.len() {
+                if kind == live3d.BAKE_ORDER[i] && i < 30 { return .Some(2 + i) }
+            }
+            .None
+        }
+        .Nature(i) => if i < 64 { .Some(32 + i) } else { .None }
+        _ => .None
+    }
+}
+
+/// Nature has no secondary planes, animated poses, pens or emitters.
+@derive(bind.Pack)
+priv struct StoredNature {
+    width: u32
+    height: u32
+    rgba: Vec<u8>
+    anchor: (f32, f32)
+    ground: ((f32, f32), (f32, f32), (f32, f32))
+    top: f32
+}
+
+priv fn restore_nature(move s: StoredNature) -> Option<bake.BakedSprite> {
+    let StoredNature { width, height, rgba, anchor, ground, top } = move s
+    if width == 0 || height == 0 || width > SHEET_W - 2 * GUTTER || height > MODEL_ROWS - 2 * GUTTER { return .None }
+    if rgba.len() != width.to_u64() * height.to_u64() * 4 || !top.is_finite() { return .None }
+    if !point(anchor).is_finite() || anchor.0 < 0.0 || anchor.0 >= width.to_f32() || anchor.1 < 0.0 || anchor.1 >= height.to_f32() { return .None }
+    let projection = [ground.0, ground.1, ground.2]
+    for p in projection { if !point(p).is_finite() { return .None } }
+    .Some(bake.BakedSprite {
+        width, height, rgba, anchor_x: anchor.0, anchor_y: anchor.1, top, ground_map: .Some(projection)
+        pens: [], emitters: [], frames: [], cycle: 1.0, shadow: .None, surface_rgba: .None
+    })
+}
+
+priv fn web_model(cache: BakeCache, key: bake.ModelKey) -> Option<bake.BakedSprite> needs { std.sys.Fs } {
+    let .Some(slot) = web_slot(key) else { return .None }
+    if key is .Nature(_) {
+        let .Some(s) = read_bake<StoredNature>(cache, slot, MAX_MODEL_BYTES) else { return .None }
+        return restore_nature(move s)
+    }
+    let .Some(s) = read_bake<StoredBuilding>(cache, slot, MAX_MODEL_BYTES) else { return .None }
+    restore_building(move s)
+}
+
+priv fn keep_web_model(cache: BakeCache, key: bake.ModelKey, s: bake.BakedSprite) needs { std.sys.Fs } {
+    let .Some(slot) = web_slot(key) else { return }
+    if key is .Nature(_) {
+        let .Some(g) = s.ground_map else { return }
+        if s.shadow.is_some() || s.surface_rgba.is_some() || !s.frames.is_empty() || !s.pens.is_empty() || !s.emitters.is_empty() || s.cycle != 1.0 { return }
+        write_bake(cache, slot, MAX_MODEL_BYTES, StoredNature {
+            width: s.width, height: s.height, rgba: s.rgba.clone(), anchor: (s.anchor_x, s.anchor_y)
+            ground: (g[0], g[1], g[2]), top: s.top
+        })
+    } else if stored_building(s) is .Some(stored) { write_bake(cache, slot, MAX_MODEL_BYTES, stored) }
+}

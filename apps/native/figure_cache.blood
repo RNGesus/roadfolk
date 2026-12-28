@@ -23,8 +23,6 @@ priv fn load_figure(cache: BakeCache, job: pixfolk.BakeJob) -> Option<pixfolk.Ba
 }
 
 priv fn bake_figure(store: Option<BakeCache>, job: pixfolk.BakeJob) -> pixfolk.Baked needs { std.sys.Fs } {
-    // Keep the disk codec and atomic writer out of the browser binary.
-    if std.os.target() == .Wasm { return job.bake() }
     let .Some(cache) = store else { return job.bake() }
     if load_figure(cache, job) is .Some(hit) { return hit }
     let baked = job.bake()

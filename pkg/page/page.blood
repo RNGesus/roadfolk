@@ -7,6 +7,10 @@ namespace page
 /// The imports of `web/bridge.js`.
 pub shareable extern service Bridge {
     priv fn epoch_ms() -> u64 = "rf_web_epoch_ms"
+    priv fn bake_enabled(path: [u8]) -> u32 = "rf_web_bake_enabled"
+    priv fn bake_read(path: [u8]) -> i32 = "rf_web_bake_read"
+    priv fn bake_take(mut out: [u8]) -> u32 = "rf_web_bake_take"
+    priv fn bake_write(path: [u8], data: [u8]) = "rf_web_bake_write"
     priv fn storage_read(key: [u8]) -> i32 = "rf_web_storage_read"
     priv fn storage_take(mut out: [u8]) -> i32 = "rf_web_storage_take"
     priv fn storage_write(key: [u8], data: [u8]) -> i32 = "rf_web_storage_write"
@@ -123,6 +127,13 @@ priv fn key_of(path: str) -> Option<str> {
 }
 
 priv fn read_file(files: u64, path: str) -> Vec<u8> needs { Bridge } fails { std.sys.IoError } {
+    if path.starts_with("bakes/") {
+        let n = Bridge.bake_read(path)
+        if n < 8 || n > 8 * 1024 * 1024 { fail missing(path) }
+        let bytes = Vec.filled(n.to_u64(), 0u8)
+        if Bridge.bake_take(mut bytes) == 0 { fail missing(path) }
+        return bytes
+    }
     let found = if key_of(path) is .Some(key) { load(key) } else { find_file(files, path) }
     let .Some(bytes) = found else { fail missing(path) }
     bytes
@@ -134,8 +145,12 @@ pub layer PageFs(files: u64): std.sys.Fs needs { Bridge } {
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { read_file(files, path)? }
     fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } { into.push_bytes(read_file(files, path)?) }
     fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { std.text.from_utf8(read_file(files, path)?)? }
-    fn exists(path: str) -> bool { if key_of(path) is .Some(key) { load(key).is_some() } else { find_file(files, path).is_some() } }
+    fn exists(path: str) -> bool {
+        if path.starts_with("bakes/") { return Bridge.bake_enabled(path) != 0 }
+        if key_of(path) is .Some(key) { load(key).is_some() } else { find_file(files, path).is_some() }
+    }
     fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        if path.starts_with("bakes/") { Bridge.bake_write(path, bytes); return }
         let .Some(key) = key_of(path) else { fail refused(path) }
         if !store(key, bytes) { fail std.sys.io_of(std.os.ENOSPC, path) }
     }

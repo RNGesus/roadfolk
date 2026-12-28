@@ -1,6 +1,7 @@
 import { createPlatform, memoryAccess } from "./rf_webgl2.js";
 import { browserBridge } from "./bridge.js";
 import { listen } from "./input.js";
+import { bakeCache } from "./bakes.js";
 
 const encoder = new TextEncoder();
 // Source pages under /web/ share the checkout's assets and the packaged module.
@@ -157,8 +158,9 @@ export async function launch(canvas, status, search) {
   const load = async name => [name, await fetchBytes(new URL(name, assetRoot))];
   // The sheet says so itself if it has to do without a painting.
   const tryLoad = name => load(name).catch(error => { console.warn(error.message); return [name, []]; });
+  let wasm;
   const [module, needed, extra] = await Promise.all([
-    fetchBytes(wasmURL).then(bytes => WebAssembly.compile(bytes)),
+    fetchBytes(wasmURL).then(bytes => { wasm = bytes; return WebAssembly.compile(bytes); }),
     Promise.all(assets.map(load)),
     Promise.all(paintings(search).map(tryLoad)),
   ]);
@@ -168,7 +170,11 @@ export async function launch(canvas, status, search) {
   const { signal } = controller;
   const mem = memoryAccess(() => e.memory);
   const platform = createPlatform(canvas, mem);
-  const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal) };
+  // Don't mix hot-edited tuning, review sheets or debug colours with play.
+  const params = new URLSearchParams(search);
+  const staged = !tune && !["lineup", "debug-parts", "screenshot", "bench-frames"].some(k => params.has(k));
+  const bakes = staged ? bakeCache(signal) : null;
+  const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal, bakes) };
   function stop(error) {
     if (stopped) return;
     stopped = true;
@@ -225,6 +231,12 @@ export async function launch(canvas, status, search) {
         const result = e.roadfolk_frame(id, env.rf_now_ns());
         if (result < 0) throw new Error(platform.error || "roadfolk_frame failed");
         if (!result) return stop();
+        if (wasm) {
+          const bytes = wasm;
+          wasm = null;
+          if (bakes) setTimeout(() => bakes.start(bytes, files, platform.bakeDriver,
+            [globalThis.navigator?.userAgent, createPlatform.toString()]), 0);
+        }
         raf = requestAnimationFrame(frame);
       } catch (error) { stop(error); }
     }

@@ -103,6 +103,13 @@ You can remove those files when the game and capture tools are closed.
 Set `ROADFOLK_FIGURE_CACHE=0` or `ROADFOLK_MODEL_CACHE=0` to skip reads and writes
 for that cache. Set both for a [full bake](docs/performance.md#map-renderer).
 
+In a browser, normal play can reuse buildings, vegetation and figures from the
+`roadfolk-bakes` IndexedDB database (about 57 MiB for one map). To clear it,
+delete **only that database** in developer tools. Clearing all site data also
+deletes saves. Storage is optional: on a miss, or without IndexedDB or Web Crypto,
+the game bakes as usual. Live tuning, part colours, lineups, screenshots and
+fixed-frame benchmarks bypass it. See [browser caching](web/README.md#baked-sprites).
+
 ### Walking and building in first person
 
 Press **F** or click **F Walk** to step into the settlement. Use **WASD** to walk, **Shift** to run,

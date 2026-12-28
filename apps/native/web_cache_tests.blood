@@ -1,0 +1,48 @@
+namespace native
+
+test "web cache: play catalogue fits fixed, disjoint slots" {
+    let slots: Vec<u64> = []
+    for k in live3d.BAKE_ORDER {
+        let .Some(id) = web_slot(.Building(k)) else { fail std.NotFound {} }
+        assert id < 32 && !slots.contains(id)
+        slots.push(id)
+    }
+    let .Some(castle) = web_slot(.Castle) else { fail std.NotFound {} }
+    assert castle < 32 && !slots.contains(castle)
+    for i in 0..live3d.NATURE_COUNT { assert web_slot(.Nature(i)) == .Some(32 + i) }
+    assert pixfolk.JOB_COUNT - sim.WARE_COUNT <= 640
+    assert web_slot(.Arch).is_none() && web_slot(.Animal(0)).is_none()
+}
+
+test "web cache: silhouette pixels and ground projection round-trip; reject damaged slots" {
+    provide { std.sys.MemFs } {
+        let cache = BakeCache { folder: "/models", build: 1 }
+        std.sys.Fs.make_dir_all(cache.folder)?
+        let key = bake.ModelKey.Nature(0)
+        let sprite = bake.BakedSprite {
+            width: 2, height: 3, rgba: Vec.filled(24, 55), surface_rgba: .None
+            anchor_x: 0.75, anchor_y: 1.5, ground_map: .Some([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)])
+            pens: [], emitters: [], top: 3.5, frames: [], cycle: 1.0, shadow: .None
+        }
+        keep_web_model(cache, key, sprite)
+        let .Some(hit) = web_model(cache, key) else { fail std.NotFound {} }
+        assert hit.rgba == sprite.rgba && hit.ground_map == sprite.ground_map && hit.top == sprite.top
+        assert hit.anchor_x == sprite.anchor_x && hit.anchor_y == sprite.anchor_y
+        assert hit.surface_rgba.is_none() && hit.shadow.is_none()
+        let path = cache_path(cache, 32)
+        let bytes = std.sys.Fs.read(path)?
+        std.sys.Fs.write(cache_path(cache, 33), bytes)?
+        assert web_model(cache, .Nature(1)).is_none()
+        for change in 0..5 {
+            std.sys.Fs.write(path, bytes)?
+            let .Some(bad) = read_bake<StoredNature>(cache, 32, MAX_MODEL_BYTES) else { fail std.NotFound {} }
+            if change == 0 { bad.rgba.clear() }
+            if change == 1 { bad.width = 0 }
+            if change == 2 { bad.anchor = (0.0, std.f32.NAN) }
+            if change == 3 { bad.top = std.f32.NAN }
+            if change == 4 { bad.ground = ((std.f32.NAN, 1.0), bad.ground.1, bad.ground.2) }
+            write_bake(cache, 32, MAX_MODEL_BYTES, bad)
+            assert web_model(cache, key).is_none()
+        }
+    }
+}

@@ -44,7 +44,13 @@ priv fn cache_path(cache: BakeCache, slot: u64) -> str { std.path.join(cache.fol
 
 /// Check the build, slot and entire payload before decoding counts or pixels.
 priv fn read_bake<T: bind.Pack>(cache: BakeCache, slot: u64, limit: u64) -> Option<T> needs { std.sys.Fs } {
-    let file = std.sys.Fs.read_regular_bounded_nofollow(cache_path(cache, slot), limit) ?? return .None
+    let path = cache_path(cache, slot)
+    // PageFs caps each record before copying it into Wasm.
+    let file = if std.os.target() == .Wasm { std.sys.Fs.read(path) ?? return .None } else {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, limit) ?? return .None
+        std.bytes.Bytes.into_vec(move data)
+    }
+    if file.len() > limit { return .None }
     let bytes = file.view_of()
     if bytes.len() < 8 { return .None }
     let data = bytes[8..]
@@ -66,6 +72,10 @@ priv fn pack_bake<T: bind.Pack>(cache: BakeCache, slot: u64, value: T) -> Vec<u8
 
 /// Concurrent runs publish whole entries by rename. A failed write is harmless.
 priv fn write_bake<T: bind.Pack>(cache: BakeCache, slot: u64, limit: u64, value: T) needs { std.sys.Fs } {
+    if std.os.target() == .Wasm && !(std.sys.Fs.exists("bakes/writable") ?? false) { return }
     let bytes = pack_bake(cache, slot, value)
-    if bytes.len() <= limit { std.sys.Fs.write_atomic(cache_path(cache, slot), bytes) ?? () }
+    if bytes.len() > limit { return }
+    let path = cache_path(cache, slot)
+    if std.os.target() == .Wasm { std.sys.Fs.write(path, bytes) ?? () }
+    else { std.sys.Fs.write_atomic(path, bytes) ?? () }
 }
