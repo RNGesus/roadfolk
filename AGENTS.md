@@ -20,6 +20,12 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 
 **Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. Use the [Native Blood checks](README.md#testing).
 
+## Code Review Rules
+
+For read-only reviews and before marking a change ready, use
+[evidence-review](.agents/skills/evidence-review/SKILL.md) for separate
+correctness and simplicity passes. For simulation changes, check determinism and save compatibility. Keep stand-in visuals separate from finished art. This does not replace the independent `art_review` route above.
+
 ## Native Blood workflow
 
 Work at the checkout root. Install Blood 0.0.25, Clang and LLD (LLVM 22), Mesa EGL/GLES3
