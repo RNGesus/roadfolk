@@ -10,6 +10,7 @@ const cache = query.get("cache") ?? "off";
 const batch = mode === "catalogue";
 const motion = mode === "motion";
 const capture = mode === "capture" || motion;
+const staged = mode === "staged";
 const smoke = mode === "input";
 const interrupt = mode === "interrupt" || mode === "loss-picking";
 const autosave = "roadfolk/autosave.sav";
@@ -130,7 +131,7 @@ const repair = scene === "repair" && motion, zooming = scene === "zoom" && motio
 const world = interrupt || loss ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" :
   (saved ? "?continue" : "?demo&seed=7&warmup=12000&zoom=2.8") + play[scene];
 const search = mode === "recover" ? localStorage.getItem("recovery-test") :
-  world + "&backend=" + backend + (smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+  world + "&backend=" + backend + (staged || smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
 const isWalk = ["walk", "forest", "tower", "side", "traverse", "nightwalk", "noonwalk"].includes(scene);
 // The static scenes measure animation with a stationary camera. The
@@ -144,6 +145,7 @@ function travel(index) {
   }
 }
 let last, settled, frame = 0, ptr, inspect, atlas, readAtlas;
+let clockStart, lastClock, captureClock;
 async function catalogue(e, id) {
   const setup = now();
   const planned = e.roadfolk_catalogue(id, 1);
@@ -309,6 +311,24 @@ function sample(e, id) {
       return false;
     }
   } else if (t - report.ready >= 3000) {
+    if (staged) {
+      const state = window.roadfolk.state();
+      require(!counters.pending && state.paused && state.tick === 12000 &&
+        state.mode === (isWalk ? "walk" : "map"), "Staged view moved or did not finish");
+      // Pausing stops simulation time but flags, lighting and messages
+      // still use elapsed time. Align only the final, post-load picture.
+      if (!captureClock) {
+        captureClock = clockStart + 60125000000n;
+        require(captureClock > lastClock, "Loading exceeded the capture clock");
+        return;
+      }
+      const { x, y, heading, pitch } = state.player ?? {};
+      report.view = { tick: state.tick, mode: state.mode,
+        camera: isWalk ? { x, y, heading, pitch } : state.camera,
+        seconds: Number(lastClock - clockStart) / 1e9 };
+      done().catch(fail);
+      return false;
+    }
     settled = true;
     inspect?.steady();
     if (scene === "traverse") travel(0);
@@ -345,6 +365,10 @@ async function run() {
     setup(options) {
       platform = options.platform;
       if (backend === "webgpu") report.driver = identity(platform, backend);
+      if (staged) {
+        const now = options.env.rf_now_ns;
+        options.env.rf_now_ns = () => lastClock = captureClock ?? now();
+      }
       trackStorage(options.bakes);
       inspect?.setup(options);
       if (repair && platform.device) {
@@ -396,6 +420,13 @@ async function run() {
       if (atlas) readAtlas = () => atlas(e, id, verify);
       require(canvas.width === 1280 && canvas.height === 720, "Different framebuffer");
       if (batch) return catalogue(e, id);
+      // Session.open / finish_open records its origin on the final clock
+      // read. Use the normal wall clock for the whole staged bake.
+      if (staged) {
+        clockStart = lastClock;
+        platform.event(1, 32);
+        platform.event(2, 32);
+      }
       ptr = e.blood_alloc(24, 16) >>> 0;
       require(ptr, "Missing counter space");
     },

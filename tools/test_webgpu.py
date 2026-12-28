@@ -7,11 +7,28 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).with_name("webgpu")
-trials = runpy.run_path(str(HERE / "run.py"))["trials"]
+runner = runpy.run_path(str(HERE / "run.py"))
+trials = runner["trials"]
 samples = runpy.run_path(str(HERE / "report.py"))["samples"]
 
 
 class BrowserTrials(unittest.TestCase):
+    def test_wait_retry_requires_the_original_tab(self):
+        retry = runner["retry_wait"]
+        self.assertTrue(retry("timed out: Runtime.evaluate"))
+        self.assertTrue(retry('{"code":"page_wedged","data":{"replaced":false}}'))
+        self.assertFalse(retry('{"code":"page_wedged","data":{"replaced":true},"error":"timed out: Runtime.evaluate"}'))
+        self.assertFalse(retry('{"code":"page_wedged"}'))
+        self.assertFalse(retry("The renderer crashed"))
+
+    def test_staged_captures_dont_mix_cache_histories(self):
+        pages = [p for _, p in trials("staged", 1, ["map", "walk"])]
+        for i, (scene, backend) in enumerate((s, b) for s in ("map", "walk") for b in ("webgl2", "webgpu")):
+            clear, cold, warm = pages[i * 3:i * 3 + 3]
+            self.assertEqual(clear, {"mode": "clear"})
+            self.assertEqual(cold, dict(mode="staged", scene=scene, backend=backend, cache="cold"))
+            self.assertEqual(warm, dict(cold, cache="warm"))
+
     def test_equal_orders_and_isolated_cache_pairs(self):
         plan = list(trials("all", 4, ["map", "walk"]))
         first = []

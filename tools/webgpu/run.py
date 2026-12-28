@@ -35,6 +35,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def retry_wait(message):
+    """The browser may still be inside a synchronous Wasm capture."""
+    try:
+        response = json.loads(message)
+    except ValueError:
+        return "timed out: Runtime.evaluate" in message
+    if isinstance(response, dict) and response.get("code") == "page_wedged":
+        data = response.get("data")
+        return isinstance(data, dict) and data.get("replaced") is False
+    return "timed out: Runtime.evaluate" in message
+
+
 def trials(suite, runs, scenes):
     if suite == "verify":
         yield 1, dict(mode="catalogue", backend="webgl2", verify="record")
@@ -67,6 +79,13 @@ def trials(suite, runs, scenes):
                                 "lineup", "mill", "parts", "animals", "walk", "tower", "side", "forest"):
             for backend in BACKENDS:
                 yield 1, dict(mode="capture", scene=scene, backend=backend)
+        return
+    if suite == "staged":
+        for scene in scenes or ("map", "far", "walk", "forest"):
+            for backend in BACKENDS:
+                yield 1, dict(mode="clear")
+                for cache in ("cold", "warm"):
+                    yield 1, dict(mode="staged", scene=scene, backend=backend, cache=cache)
         return
     diagnose = suite == "diagnostics"
     extra = {"diagnose": 1} if diagnose else {}
@@ -101,7 +120,7 @@ def fingerprint():
 
 def bench(origin, args):
     session = "roadfolk-gpu-" + secrets.token_hex(6)
-    identity = {}
+    identity, views = {}, {}
     build = fingerprint()
 
     def browser(*command):
@@ -137,7 +156,7 @@ def bench(origin, args):
                     browser("wait", "--fn", '!!document.querySelector("#result")?.dataset.status', "--timeout", "220000")
                     break
                 except RuntimeError as err:
-                    if attempt or "timed out: Runtime.evaluate" not in str(err):
+                    if attempt or not retry_wait(str(err)):
                         raise
             result = browser("eval", 'JSON.parse(document.querySelector("#result").textContent)')["result"]
             if result.get("error"):
@@ -155,8 +174,14 @@ def bench(origin, args):
                 expect = args.expect_webgpu if backend == "webgpu" else args.expect_gl
                 if expect and expect.lower() not in json.dumps(result["driver"]).lower():
                     raise RuntimeError(f"Unverified hardware: {result['driver']}")
-            if trial["mode"] == "capture":
-                path = args.output / f"{trial['scene']}-{backend}.png"
+            if trial["mode"] in ("capture", "staged"):
+                name = trial["scene"]
+                if trial["mode"] == "staged":
+                    view = result["view"]
+                    if not view["camera"] or view != views.setdefault(name, view):
+                        raise ValueError(f"Unmatched staged camera, tick or elapsed time for {name}")
+                    name += "-" + trial["cache"]
+                path = args.output / f"{name}-{backend}.png"
                 browser("screenshot", str(path.resolve()))
                 from PIL import Image, ImageStat
                 with Image.open(path) as im:
@@ -181,7 +206,7 @@ def bench(origin, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "motion", "smoke", "verify", "interrupt"])
+    parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt"])
     parser.add_argument("--runs", type=int, default=4, help="timed rounds after round zero")
     parser.add_argument("--scenes", nargs="+", help="override play or capture scenes")
     parser.add_argument("--save", type=Path, help="use a saved world for map or walking captures")
