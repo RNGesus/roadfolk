@@ -24,6 +24,17 @@ export async function playChecks(canvas, report, walk) {
   report.saveBytes = save.size;
   key("KeyB", "b");
   await state("palette", "map", "palette");
+  // Only walking exports buildTargets. This is the documented Well
+  // button on the fixed 1280x720 map. Assert the resulting tool below.
+  const click = { clientX: 306, clientY: 221, button: 0 };
+  canvas.dispatchEvent(new MouseEvent("mousedown", click));
+  window.dispatchEvent(new MouseEvent("mouseup", click));
+  const build = await state("build");
+  check(build.tool === "Well" && build.sites.length, "No build sites");
+  const site = agent.screen(...build.sites[0]);
+  window.dispatchEvent(new MouseEvent("mousemove", { clientX: site.x, clientY: site.y }));
+  const preview = await state("preview");
+  check(preview.hoverLegal && String(preview.hover) === String(build.sites[0]), "Wrong placement preview");
   key("Escape", "Escape");
   key("KeyI", "i");
   await state("stock", "map", "stock");
@@ -61,7 +72,7 @@ export async function playChecks(canvas, report, walk) {
     for (let i = 0; i < 10; i++) await agent.fullState();
     window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW", key: "w" }));
     const moved = await state("move", "walk");
-    check(JSON.stringify(s.player) !== JSON.stringify(moved.player), "Walker did not move");
+    check(s.player.x !== moved.player.x || s.player.y !== moved.player.y, "Walker did not move");
     key("KeyF", "f");
     await state("return");
   }
