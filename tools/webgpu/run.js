@@ -118,15 +118,17 @@ async function storedSlots() {
 
 const play = { map: "", far: "&zoom=0.5", walk: "&walk", forest: "&walk&look-at=forest", traverse: "&walk",
   palette: "&palette", stock: "&stock", menu: "&menu=main", ruin: "&look-at=56,44&dig-stage=3,4&zoom=3",
+  repair: "&look-at=56,44&dig-stage=1,3&zoom=3",
   tower: "&walk&look-at=56,44&dig-stage=3,4&look-up=17", side: "&walk&circle=60,4&look-up=12",
   night: "&warmup=14400", noon: "&warmup=9600", close: "&zoom=3.5",
   lineup: "&lineup&kinds=Headquarters,Well,Mill&zoom=2", mill: "&lineup&kinds=Mill&zoom=3",
   parts: "&lineup&kinds=Headquarters&debug-parts&zoom=4", animals: "&lineup&animals" };
 require(Object.hasOwn(play, scene), "Unknown scene");
 const loss = mode.startsWith("loss"), saved = query.has("saved");
+const repair = scene === "repair" && motion;
 const world = interrupt || loss ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" :
   (saved ? "?continue" : "?demo&seed=7&warmup=12000&zoom=2.8") + play[scene];
-const search = world + "&backend=" + backend + (smoke || loss || saved ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+const search = world + "&backend=" + backend + (smoke || loss || saved || repair ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
 const isWalk = ["walk", "forest", "tower", "side", "traverse"].includes(scene);
 // The static scenes measure animation with a stationary camera. The
@@ -238,9 +240,20 @@ function sample(e, id) {
       // Only for the offline film. Capture before the browser discards
       // the canvas, every third fixed 60 Hz simulation frame.
       if (scene === "traverse") travel(frame - 1);
+      if (repair && frame === 1) {
+        report.before = window.roadfolk.state().ruins.find(r => String(r.tile) === "56,44")?.dig;
+        require(report.before?.done === false, "Missing repair in progress");
+        for (const type of ["keydown", "keyup"])
+          window.dispatchEvent(new KeyboardEvent(type, { code: "Equal", key: "=" }));
+      }
       if (frame % 3 === 1) film.push(canvas.toDataURL("image/png").split(",")[1]);
       if (film.length < 60) return;
       report.film = film.length;
+      if (repair) {
+        report.after = window.roadfolk.state().ruins.find(r => String(r.tile) === "56,44")?.dig;
+        require(report.after?.done && report.after.tier === report.before.tier, "Repair did not complete");
+        if (platform.device) require(report.retired > 0, "Previous stage pictures are still resident");
+      }
     } else if (frame !== Number(query.get("frame") ?? 10)) return;
     done().catch(fail);
     return false;
@@ -304,6 +317,11 @@ async function run() {
       if (backend === "webgpu") report.driver = identity(platform, backend);
       trackStorage(options.bakes);
       inspect?.setup(options);
+      if (repair && platform.device) {
+        const release = options.env.rf_wgpu_release;
+        report.retired = 0;
+        options.env.rf_wgpu_release = id => { report.retired++; release(id); };
+      }
       if (mode === "loss-photo" || mode === "loss-bake") {
         const name = mode === "loss-photo" ? "rf_wgpu_crop" : "rf_wgpu_pose";
         const original = options.env[name];
