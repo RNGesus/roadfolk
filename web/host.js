@@ -199,7 +199,7 @@ export async function launch(canvas, status, search, observe) {
     Promise.all(paintings(search).map(tryLoad)),
   ]);
   const files = [...needed, ...extra.filter(([, data]) => data.length)];
-  let e, id, raf, platform, stopped = false;
+  let e, id, raf, platform, quitOnLoss, stopped = false;
   const controller = new AbortController();
   const { signal } = controller;
   const mem = memoryAccess(() => e.memory);
@@ -233,13 +233,22 @@ export async function launch(canvas, status, search, observe) {
     }
     observe?.stop?.(error);
   }
+  // Device failure is delivered between Wasm calls. A live WebGPU
+  // session can run the normal quit handler without drawing or reading
+  // pixels. Never use this path for a synchronous exception or a trap.
+  function deviceFailed(error) {
+    if (stopped) return;
+    try { quitOnLoss?.(); }
+    catch (cause) { console.error("Could not save before closing WebGPU", cause); }
+    stop(error);
+  }
   function size() {
     const dpi = window.devicePixelRatio || 1;
     return [Math.max(1, Math.round(canvas.clientWidth * dpi)),
       Math.max(1, Math.round(canvas.clientHeight * dpi)), dpi];
   }
   try {
-    platform = await renderer(backend, canvas, mem, stop);
+    platform = await renderer(backend, canvas, mem, deviceFailed);
     if (stopped) return platform.env.rf_close();
     if (canvas.dataset) canvas.dataset.backend = platform.backend;
     const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal, bakes) };
@@ -296,6 +305,12 @@ export async function launch(canvas, status, search, observe) {
         if (masks) masks.then(schedule, stop);
         else schedule();
       } catch (error) { stop(error); }
+    }
+    if (poll && platform.backend === "webgpu") {
+      quitOnLoss = () => {
+        input(10);
+        e.roadfolk_frame(id, env.rf_now_ns());
+      };
     }
     listen(canvas, input, signal);
     window.addEventListener("pagehide", event => {

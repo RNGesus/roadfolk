@@ -54,7 +54,12 @@ export function pictures(device, stream, mem, images, targets, pipelines, defer)
       encode(output);
       stream.commands().copyBufferToBuffer(output, 0, staging, 0, size);
       stream.flush();
-      await staging.mapAsync(GPUMapMode.READ);
+      try {
+        await staging.mapAsync(GPUMapMode.READ);
+      } catch (error) {
+        // On loss, the buffer can be invalidated before device.lost runs.
+        throw Error("WebGPU metadata transfer failed. Reload to restart.", { cause: error });
+      }
       return staging.getMappedRange().slice(0);
     } finally {
       staging.destroy();

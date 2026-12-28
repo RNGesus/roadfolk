@@ -45,7 +45,13 @@ fn project(p: vec3f) -> vec4f {
     return Varyings(project(v.position), v.uv, vec4f(v.color) / 255.0, v.normal, 0u);
 }
 @vertex fn sheetVertex(v: Vertex) -> Varyings {
-    return Varyings(project(vec3f(v.position.xy, 0.0)), v.uv, vec4f(v.color) / 255.0, v.normal, u32(v.position.z));
+    var xy = v.position.xy;
+    // The canvas and GL use opposite vertical fill conventions at
+    // pixel-centred horizontal edges. Break only exact screen-space ties.
+    if u.y > 0.0 && v.position.z == 3.0 && fract(xy.y) == 0.5 {
+        xy.y += 1.0 / 256.0;
+    }
+    return Varyings(project(vec3f(xy, 0.0)), v.uv, vec4f(v.color) / 255.0, v.normal, u32(v.position.z));
 }
 
 fn hash(point: vec2f) -> f32 {
