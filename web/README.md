@@ -13,6 +13,27 @@ HTTP. Alternatively serve the checkout root and visit `/web/` after building. In
 layout the host fetches `/target/web/native.wasm` and `/assets/`. The only accepted
 variant is `native`, which is also the default.
 
+## Choosing a renderer
+
+The browser loads the same release Wasm and game assets for both paths. The selection applies to one URL.
+Use a secure origin such as localhost or HTTPS for WebGPU.
+
+| URL option | Behaviour |
+| --- | --- |
+| Absent or `backend=webgl2` | Open the existing WebGL 2 renderer. |
+| `backend=webgpu` | Require a hardware WebGPU adapter. Use one device and a WebGPU canvas throughout. Failure offers a link to restart explicitly with WebGL 2. |
+| `backend=auto` | Try WebGPU. On an adapter, device or shader setup failure before opening the window, select WebGL 2 and record the reason in `canvas.dataset.fallback`. |
+
+Inspect `document.querySelector("canvas").dataset.backend` for the renderer in use.
+Once the window opens, loss stops the session. A live WebGPU game handles pending input and
+the usual quit/autosave before shutdown when the failure arrives between Wasm calls.
+The save rules of menus, demos and captures still apply. A trapped instance is discarded.
+There is no in-place device migration. See [measurements and limitations](../docs/webgpu/README.md).
+
+Keep `gpu/` and the generated `gpu-version.js` beside the published host and Wasm.
+The build fingerprints the renderer modules automatically. Rebuild after editing the sources,
+including when serving the checkout at `/web/`.
+
 ## Frontend contract
 
 Use Blood 0.0.25 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
@@ -29,6 +50,7 @@ in JavaScript, including opaque handles whose high bit is set.
 | `roadfolk_create() -> u64` | Create the state, typically with `std.hot.box_new`. Zero signals failure. |
 | `roadfolk_asset(id: u64, name: [u8], data: [u8]) -> i32` | Called once per file before opening. With `?tune` also called with a newer `assets/tune.txt` between frames, which replaces the last. Copy or decode both borrowed slices before return. Return 1 on success, 0 on failure. |
 | `roadfolk_open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32` | Open a window context using the supplied framebuffer size. Return 1 on success, 0 on failure. |
+| `roadfolk_ready(id: u64) -> i32` | WebGPU only. Finish opening after the host obtains the cropped mill bounds. Return 1 on success. |
 | `roadfolk_resize(id: u64, width: u32, height: u32, dpi: f32)` | Update a callback-based frontend after the canvas changes size. |
 | `roadfolk_event(id: u64, kind: u32, code: u32, x: f32, y: f32)` | Receive one platform RawEvent in a callback-based frontend. |
 | `roadfolk_frame(id: u64, now_ns: u64) -> i32` | Advance and present one frame. Return 1 to continue, 0 to close or a negative value on failure. |
@@ -40,13 +62,23 @@ sheet shows, `assets/buildings/sprites/illustrated/*.png`: those of `kinds` (all
 or of `nature`, and none for `animals` or `kinds=DigSite`. One that can't be fetched is left out, and
 the sheet says so. The argv slice holds UTF-8 strings separated by
 NUL bytes with no trailing NUL or executable name. An empty slice means no arguments.
-The host strips `variant` and `agent` and translates `walk=1` to the bare flag `--walk`.
+The host strips `variant`, `backend` and `agent` and translates `walk=1` to the bare flag `--walk`.
 All borrowed slices expire when the export returns.
 
 If a module imports `rf_poll_events`, use `Context.poll_events` for all input including
 resize and close. The host skips both callback exports in this mode to avoid duplicate
 delivery. Coordinates and dimensions are framebuffer pixels. The agent API converts
 them to CSS pixels. The browser controls vsync through requestAnimationFrame.
+
+The WebGPU host starts two kinds of metadata reads. The still mill needs four crop
+coordinates before `roadfolk_ready`. The next input needs one bit per texel for new
+pickable silhouettes. Wait between calls with only JS-owned memory in flight. A page
+can deliver Quit synchronously while a mask is pending. The separate snapshot pool
+for IndexedDB never delays a game frame waiting for a particular model.
+
+The comparison harness also calls `roadfolk_loading` for progress, `roadfolk_catalogue`
+on a disposable session for offline timings, and `roadfolk_placements` for atlas verification.
+The normal host never calls these three exports.
 
 ## Optional browser imports
 
@@ -59,7 +91,9 @@ operation returns 1 for a successful copy or 0 for missing data or insufficient 
 - `rf_web_storage_write(key: [u8], data: [u8]) -> i32` and
   `rf_web_storage_remove(key: [u8]) -> i32` return 1 on success.
 - `rf_web_bake_enabled(path: [u8]) -> u32` tests the `bakes/models`, `bakes/figures`
-  or `bakes/writable` capability. `rf_web_bake_read(path: [u8]) -> i32` returns the
+  or `bakes/writable` capability. For a cache file it also reports whether a
+  prefetched or late record is already known, to avoid a redundant snapshot.
+  `rf_web_bake_read(path: [u8]) -> i32` returns the
   prefetched length or -1. `rf_web_bake_take(mut out: [u8]) -> u32` consumes it.
   `rf_web_bake_write(path: [u8], data: [u8])` queues a best-effort write.
 - The clipboard of `platform.Context` (`rf_clipboard_set` and `rf_clipboard_get`) is the desktop's and
@@ -76,11 +110,13 @@ operation returns 1 for a successful copy or 0 for missing data or insufficient 
 
 ## Baked sprites
 
-Only staged play uses the cache. After the first frame, the page hashes the actual
-Wasm (including geometry, shaders and bake settings), loaded assets including tune,
-WebGL implementation, browser and GPU information. Models need an identifiable
-renderer. Different builds share fixed slots but cannot read one another's entries.
-An index on version and slot avoids loading obsolete bytes. No WebGPU is needed.
+Only staged play uses the cache. After the first frame the page hashes the actual
+Wasm and loaded assets, including tuning. These inputs identify the Blood-rendered
+figures across both backends. Models additionally require an identifiable renderer,
+browser version and backend. WebGL 2 uses the driver details and JS implementation,
+with its GLSL in the Wasm. WebGPU uses adapter details, the module fingerprint and
+the actual text of all seven WGSL files. A driver change invisible to the browser
+can go undetected. The storage index includes version and slot.
 
 Read-ahead follows model and figure order independently. A missing, late or
 invalid entry costs a normal bake; the first jobs (often the HQ and a few walkers)
@@ -91,16 +127,21 @@ are replaced on a successful bake. A failed write disables writes for that page.
 
 The ready window holds at most 32 MiB, plus one outstanding range per stream
 (up to four buildings, 32 nature entries or 128 figures). Pending writes are
-limited to 48 MiB. The fixed slots cap persisted payloads at 348 MiB even
-across builds (32 × 8 MiB, 64 × 512 KiB, 640 × 96 KiB). No map state, atlas
-coordinates, live mills or world-specific ruins are stored.
+limited to 48 MiB. WebGPU uses at most three active snapshot transfers within a
+24 MiB staging pool. The fixed slots bound persisted payloads across builds at
+288 MiB per backend for models (32 × 8 MiB and 64 × 512 KiB), plus 60 MiB for
+shared figures (640 × 96 KiB), or 636 MiB total. Storage is allocated only for written records.
+No map state, atlas coordinates, live mills or world-specific ruins are stored.
 
 ## Verification
 
 Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.25. It copies the
 platform and sim packages into a temporary workspace, builds the probe, checks all
-imports against both the Blood declarations and the C implementation, and exercises
+imports against the Blood declarations, matches the native subset to the C implementation, and exercises
 the real Wasm module with a mock GL driver. The test removes its workspace on exit.
 `web/test_game.mjs`, which it runs last, plays the whole game the same way: captures and
 benchmarks must leave `localStorage` alone, `?lineup` must show the comparison sheet with its
 paintings, and `?tune` must reach a running game and that sheet's digs.
+
+For hardware comparisons, use the [WebGPU runner](../docs/webgpu/README.md#reproduce).
+It rejects hidden pages, unverified devices, unexpected contexts and silent fallback.

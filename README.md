@@ -50,6 +50,12 @@ you can open e.g. `http://t3code:8080/?demo`. Pass game options in the URL query
 `?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in the browser's
 local storage, per site address. The game bakes models in stages.
 
+WebGL 2 is the default. To try the [experimental WebGPU renderer](docs/webgpu/README.md)
+on localhost or HTTPS, open `/?backend=webgpu&demo&seed=7&zoom=2.8`. Add `&walk` for first person.
+The strict selection uses only WebGPU, including for baking and presentation. If setup fails or
+the device is lost, the page offers a WebGL 2 restart. `?backend=auto` allows a fallback during
+the initial capability check. Neither option changes the default for other visits.
+
 For repeatable [browser timings](docs/browser-performance.md), run `python3 -I tools/web-dev.py --once`
 then `python3 -I tools/bench-web.py`. The benchmark uses a private Chromium session on the GPU and
 reports WASM transfer, time to the first game frame, and frame pacing on the map and on foot.
