@@ -89,7 +89,7 @@ priv fn Subject.view(subject: Subject, mut s: walk.WalkScene, world: sim.World, 
             let mode: walk.Grove = if fields { .Fields { against: i % 2 == 1, close: i >= 2 } } else {
                 [walk.Grove.Eye, .Map, .Trees, .Stones][i.to_u64()]
             }
-            s.grove(mode, size)
+            s.grove(mode, size, 0.0, world.tick)
         }
     }
 }
@@ -102,7 +102,7 @@ pub fn Stage.portraits(mut st: Stage, mut s: walk.WalkScene, world: sim.World, a
     let subjects: Vec<(str, Subject)> = []
     if args.nature {
         let target = st.start_portrait()?
-        let close = s.grove(.Close, size)
+        let close = s.grove(.Close, size, 0.0, world.tick)
         st.panel(s, move close, 1, 0)?
         st.end_portrait(target, Batch {})?
         st.write_view(dir, "trees")?

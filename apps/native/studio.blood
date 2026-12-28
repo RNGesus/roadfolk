@@ -518,4 +518,5 @@ pub fn Studio.ready_trail(mut st: Studio, ctx: platform.Context, g: Game, f: Fra
     let .Some(w) = f.walk else { return }
     if st.trails.is_empty() { st.trails.push(Trail.open(ctx, st.root, st.linen_png)?) }
     st.trails[0].ready(ctx, g.treks[0].scene, w)?
+    ready_ruin(mut st.trails[0], ctx, w)?
 }

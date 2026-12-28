@@ -96,7 +96,7 @@ pub fn WalkScene.portrait(mut s: WalkScene, world: sim.World, kind: sim.Building
     .Some(f)
 }
 
-pub fn WalkScene.grove(mut s: WalkScene, mode: Grove, size: math.Vec2, seconds: f32 = 0.0) -> WalkFrame {
+pub fn WalkScene.grove(mut s: WalkScene, mode: Grove, size: math.Vec2, seconds: f32 = 0.0, tick: u64 = 0) -> WalkFrame {
     let centre = math.Vec2.new(20.0, 90.0)
     let aim = math.Vec2.new(0.4741, 0.8805)
     let across = perp(aim).scale(live3d.FIELD_HALF * NATURE_SCALE * 2.5)
@@ -112,8 +112,8 @@ pub fn WalkScene.grove(mut s: WalkScene, mode: Grove, size: math.Vec2, seconds: 
             (at.sub(look.scale(if close { 15.0 } else { 42.0 })).extend(EYE), at.extend(if close { 2.2 } else { 1.0 }), if close { 50.0 } else { 55.0 })
         }
     }
-    let f = inspection(pos, target, size, degrees * DEG, 0.01, 10000.0, 0, rgb(138, 164, 88), 120.0, 0.0, s.revision)
-    f.viewpoint.sun = SUN
+    let f = inspection(pos, target, size, degrees * DEG, 0.01, 10000.0, tick, rgb(138, 164, 88), 120.0, 0.0, s.revision)
+    f.viewpoint.sun = f.viewpoint.light.world_sun(MODEL_YAW)
     let ink: Vec<InstanceParams> = []
     if mode is .Fields { .. } {
         for stage in 1..live3d.FIELD_STAGES {

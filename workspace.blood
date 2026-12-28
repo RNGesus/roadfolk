@@ -8,6 +8,7 @@ Workspace {
         "pkg/assets"
         "pkg/scene"
         "pkg/sunlight"
+        "pkg/bloodshot"
         "pkg/live3d"
         "pkg/bake"
         "pkg/pixfolk"

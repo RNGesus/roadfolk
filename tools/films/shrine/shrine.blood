@@ -1,0 +1,129 @@
+namespace bloodshot.shrine
+
+priv fn v(x:f32,y:f32,z:f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+priv fn word(b:[u8],i:u64) -> u32 {
+    b[i].to_u32() | (b[i+1].to_u32()<<8) | (b[i+2].to_u32()<<16) | (b[i+3].to_u32()<<24)
+}
+priv fn f(b:[u8],i:u64) -> f32 { std.f32.from_bits(word(b,i)) }
+priv fn xyz(b:[u8],i:u64) -> bloodshot.V3 { v(f(b,i),f(b,i+4),f(b,i+8)) }
+priv struct Shrine {
+    stone: bloodshot.Map3D
+    parts: Vec<(bloodshot.MeshId,u32)>
+    panel: bloodshot.MeshId
+}
+priv fn bank(mut g:bloodshot.Geometry3D,b:[u8],texture:[u8]) -> Shrine fails { bloodshot.Error } {
+    let parts:Vec<(bloodshot.MeshId,u32)> = []
+    let i=0u64
+    while i<b.len {
+        let kind=word(b,i)
+        let n=word(b,i+4).to_u64()
+        let m=word(b,i+8).to_u64()
+        i+=12
+        let mesh=bloodshot.Mesh3D {}
+        let paint:Vec<bloodshot.Paint3D> = []
+        for _ in 0..n {
+            let p=xyz(b,i)
+            mesh.positions.push(p)
+            mesh.normals.push(xyz(b,i+12))
+            mesh.uvs.push(bloodshot.UV3D {u:(p.x+0.58*p.z)/14.0,v:(p.y+0.29*p.x-0.18*p.z)/13.0})
+            paint.push(bloodshot.Paint3D.srgb(b[i+32],b[i+33],b[i+34],p))
+            i+=36
+        }
+        for _ in 0..m { mesh.indices.push(word(b,i)); i+=4 }
+        parts.push((g.painted_mesh(move mesh,paint)?,kind))
+    }
+    Shrine {stone:g.image(512u32,512u32,texture)?,parts:move parts,panel:g.add(bloodshot.Mesh3D.panel())}
+}
+
+// Same nine camera poses as the in-game inspection. In Bloodshot Y is up.
+priv fn path(i:u64,aim:bool) -> bloodshot.V3 {
+    if aim {
+        [v(16.0,6.0,8.0),v(12.0,9.0,4.0),v(3.0,17.0,-1.0),v(0.0,25.0,-2.0),
+         v(2.0,34.0,-3.0),v(4.0,37.0,-3.0),v(4.0,31.0,-3.0),v(1.0,25.0,-3.0),v(0.0,24.0,-1.0)][i]
+    } else {
+        [v(24.0,7.0,23.0),v(15.0,9.0,25.0),v(3.0,14.0,29.0),v(-6.0,23.0,30.0),
+         v(-3.0,33.0,25.0),v(12.0,43.0,23.0),v(24.0,40.0,37.0),v(16.0,29.0,63.0),v(0.0,19.0,79.0)][i]
+    }
+}
+priv fn spline(t:f32,aim:bool) -> bloodshot.V3 {
+    let h=t*t*(3.0-2.0*t)*8.0
+    let i=std.num.min(7u64,h.to_u64())
+    let u=h-i.to_f32()
+    let a=path(i.saturating_sub(1),aim)
+    let b=path(i,aim)
+    let c=path(i+1,aim)
+    let d=path(std.num.min(8u64,i+2),aim)
+    b.lerp(c,u*u*(3.0-2.0*u)).add(c.sub(a).mul(0.5*u*(1.0-u)*(1.0-u))).add(d.sub(b).mul(0.5*u*u*(u-1.0)))
+}
+priv fn material(k:u32,stone:bloodshot.Map3D) -> bloodshot.Material3D {
+    let white=v(1.0,1.0,1.0)
+    match k {
+        1 => bloodshot.Material3D {albedo:white,grain:.Bark,texture_strength:0.33,texture_scale:0.77,roughness:0.86}
+        12 => bloodshot.Material3D {albedo:white, emission:v(0.44,0.11,1.2),roughness:0.34}
+        5 | 17 | 23 => bloodshot.Material3D {albedo:white,roughness:0.83,diffuse_transmission:0.21,base_ior:1.18}
+        99 => bloodshot.Material3D {albedo:white,roughness:0.98,grain:.Pigment,texture_scale:0.4,texture_strength:0.5}
+        97 => bloodshot.Material3D {albedo:white,roughness:0.91}
+        96 => bloodshot.Material3D {albedo:white,roughness:0.91}
+        _ => bloodshot.Material3D {albedo:white,albedo_map:stone,roughness:0.85,grain:.Pigment,texture_strength:0.27,texture_scale:0.42,weathering:0.12}
+    }
+}
+priv fn expose(r:Shrine,mut s:bloodshot.Scene3D,frame:u64) {
+    let t=frame.to_f32()/239.0
+    let eye=spline(t,false)
+    let aim=spline(t,true)
+    let camera=bloodshot.Camera3D {eye,target:aim,fov_y_deg:40.0,focus_distance:eye.sub(aim).length()}
+    s.begin(camera,bloodshot.Trace3D {
+        spp:3u32,bounces:1u32,denoise_passes:3u32,sample_key:.Some(27u64),coverage_filter:0.65
+        environment:v(0.38,0.56,0.55),zenith:v(0.0,0.18,0.92),dome_power:0.72,exposure:0.94
+        probes:bloodshot.ProbeGrid3D {origin:v(-95.0,-3.0,-130.0),spacing:8.0,width:25u32,height:8u32,depth:21u32,iterations:1u32}
+        fog:bloodshot.Fog {density:0.021,start_m:98.0,height_falloff:0.025,color:v(0.46,0.64,0.64)}
+    })
+    for (id,k) in r.parts {s.instance(id,bloodshot.Transform3D {},material(k,r.stone))}
+    s.contact_shadows(r.panel,3.8,0.46)
+    s.directional(r.panel,v(0.2475,-0.85,-0.46).unit(),1.6,v(7.5,5.49,3.65))
+    for side in [-1.0f32,1.0] {
+        let w=side*(2.15+0.7*(t*5.0).sin())
+        s.mist(r.panel,bloodshot.Transform3D.at(v(w,23.2+0.45*side*(t*6.0).cos(),1.7)).scaled(5.5,3.65,2.7),bloodshot.Mist3D {
+            extinction:v(0.126,0.13,0.12),source:v(0.33,0.12,0.55),roll:t*4.0*side,folds:0.29,seed:545
+        })
+    }
+    for j in 0..12 {
+        let h=j.to_f32()
+        let a=h*0.98-t*7.0
+        let pos=v(1.24*a.sin(),23.5+2.25*h,1.3-0.47*h+0.42*a.cos())
+        s.mist(r.panel,bloodshot.Transform3D.at(pos).scaled(2.62,4.0,2.24),bloodshot.Mist3D {
+            extinction:v(0.36,0.42,0.34),source:v(0.28,0.085,0.46),roll:a,folds:0.36,seed:j+20
+        })
+    }
+}
+impl bloodshot.Painter for Shrine {
+    fn draw(r:Shrine,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut screen:ui.View<bloodshot.PreviewMsg>) {
+        screen.stack("Shrine",ui.Box {w:ui.Sizing.Fill,h:ui.Sizing.Fill}) { mut _v =>
+            expose(r,mut stage.scene3d,sample.frame)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast:1.14,bloom_threshold:1.15,bloom_intensity:0.042,bloom_radius_px:13.0,vignette:0.12
+            })
+        }
+    }
+}
+priv fn film(b:[u8],texture:[u8]) -> bloodshot.Scene<Shrine> fails {bloodshot.Error} {
+    let g=bloodshot.Geometry3D {}
+    let rig=bank(mut g,b,texture)?
+    let seq=bloodshot.Seq.new()
+    let _=seq.beat("Ivy")
+    seq.seek(bloodshot.ms(2900))
+    let _=seq.beat("Seal")
+    seq.seek(bloodshot.ms(4450))
+    let _=seq.beat("Fracture")
+    seq.seek(bloodshot.ms(8000))
+    let spec=bloodshot.CanvasSpec {width_px:bloodshot.EvenPx(1440u32),height_px:bloodshot.EvenPx(900u32),fps:bloodshot.Fps(30u32),..bloodshot.CanvasSpec.hd1080p60()}
+    bloodshot.Scene<Shrine> {title:"Roadfolk • The woodland shrine",duration_ns:bloodshot.ms(8000),rig:move rig,geometry:move g,spec,tl:seq.compile_timeline()?,audio:[]}
+}
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let source=std.sys.Fs.read("shrine.bin") catch { std.sys.IoError {} => return 2u8 }
+        let tex=std.sys.Fs.read("mineral.rgba") catch { std.sys.IoError {} => return 4u8 }
+        let piece=film(source,tex) catch {bloodshot.Error {..} => return 3u8}
+        bloodshot.run_cli(piece)
+    }
+}

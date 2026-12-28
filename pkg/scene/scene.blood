@@ -68,15 +68,27 @@ pub fn View.sees(v: View, x: f32, y: f32, margin: f32) -> bool {
 
 /// The node nearest to a world point (`to_world` of the mouse), unless that is off the map.
 pub fn View.pick_node(_v: View, world_x: f32, world_y: f32, map: sim.Map, node_pos: [math.Vec2]) -> Option<u32> {
+    if map.w == 0 || map.h == 0 { return .None }
+    // Columns sit at `x * TW`, or half a node further on odd rows, so only columns within
+    // 1.5 * TW of `world_x` can be within `TW` horizontally. Guard before converting to
+    // integers so NaN, negative and huge coordinates cleanly return `.None`.
+    if !(world_x > -1.5 * TW && world_x < (map.w.to_f32() + 1.5) * TW) { return .None }
+    let last = map.w.to_i64() - 1
+    let t = world_x / TW
+    let x0 = std.num.clamp((t - 1.5).floor().to_i64(), 0, last).to_u32()
+    let x1 = std.num.clamp((t + 1.0).ceil().to_i64(), 0, last).to_u32()
     let best: Option<u32> = .None
     let nearest = TW * TW
-    for n in 0..map.len() {
-        let dx = node_pos[n].x - world_x
-        let dy = node_pos[n].y - world_y
-        let d = dx * dx + dy * dy
-        if d < nearest {
-            nearest = d
-            best = .Some(n)
+    for y in 0..map.h {
+        for x in x0..=x1 {
+            let n = map.node(x, y)
+            let dx = node_pos[n].x - world_x
+            let dy = node_pos[n].y - world_y
+            let d = dx * dx + dy * dy
+            if d < nearest {
+                nearest = d
+                best = .Some(n)
+            }
         }
     }
     best

@@ -110,7 +110,7 @@ Parts:
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of thick drooping boughs),
   `bush` (broad leaves shingled over a dark heart, for shrubs at the foot of rock and walls),
   `broad_leaf` (its blunt leaf, also for vines and saplings), `sheaf` (bound wheat, ears up),
-  `straw_heap`, `hay_bale` (ragged at both ends), `plate` (a board cut to an outline), `leaf_in`
+  `straw_heap`, `hay_bale` (ragged at both ends), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
 - Use `corbel_ring` and `cone_roof` for the overhanging stone course and steep
   tiled roof on a tower. The cone returns its tip for a `banner` with a pole, knob and
@@ -220,9 +220,10 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `nature::walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion
-  and sun shadow are traced once per model on the CPU into the vertices (stones from the sun as
-  on the map, so heaps stand turned as there; trees from the sun all round, since they turn any
-  way). The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
+  and sun visibility are traced once per model on the CPU. Stone heaps follow the map's
+  orientation. Each tree turns independently, so the walk samples the sun around the crown at
+  two elevations and blends the nearest directions as the day passes. The ground projection
+  uses the same rotation, growth scale and root as the tree. The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
   with its near side culled. Leaf cubes take the same leaf light as on the map (below). The whole walk takes the map's
   colour grade (`shaders::COMPOSITE_FRAGMENT`) per pixel. Check with `--walk-lineup DIR --nature`
   (`trees.png`, `nature.png`, and `fields.png` for the fields and a road flag with the sun
@@ -232,8 +233,10 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   (the map's leaf light alone left sides dark and undersides bright from the eye). Thin
   things (`nature::WALK_THIN`: grain, the sailcloth, flag cloth) are lit on whichever side the
   eye sees, and where the sun is on their far side it shines through them, deep in their own
-  colour, most when the eye looks towards the sun. All of it is in the walk's shader only;
-  the map's look stays as it is.
+  colour, most when the eye looks towards the sun. In the walk, the green parts of each tree
+  filter sunlight, including the dark interior of the oak crown. They pass 25% of direct light.
+  The branches and trunk block it. Keep the leaf surfaces opaque and let their fill and ground
+  shadows show the difference. At night the cast fades out and a little green fill remains.
 - **The mill draws live in both views.** Both cameras draw the kit tower and turn the rotor
   on its bearing at `mill::HUB`. The two views sample the tower's sky and sun exposure when
   they prepare the mesh. The mill skips the map sprite bake so the sails can turn continuously.
@@ -292,7 +295,8 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
 
 1. Write `pkg/live3d/<name>.blood` with a function that returns a `Model` from kit parts. Use emitters for
    smoke and glow.
-2. Add it to `live3d::models()`. The illustrated style now draws it.
+2. Wire it into `BAKE_ORDER` and `model()` in `pkg/live3d/models.blood` (and `sim.KINDS` / `SPECS` in
+   `pkg/sim/economy.blood` for a new building kind). The illustrated style now draws it.
 3. Add its mesh to `pkg/live3d/live3d_tests.blood` and run `blood test pkg/live3d`.
 4. Review in the lineup: `?lineup` (native: `--lineup`) shows the baked building models beside
    their paintings, with the footprint and a carrier, at zoom 2. Up close, one kind fits the
@@ -341,13 +345,15 @@ During startup, `castle.png` is a reduced bake with transparent padding to place
 castle on the same diamond as the live model. The illustrated `headquarters.png`
 stays in the comparison lineup as a record of the original concept.
 
-`?lineup&kinds=…` bakes only those kinds (`live3d::ONLY_KINDS`), and the pen animals only
-with the donkey breeder, so a close-up loads fast. The buildings lineup bakes no
-nature and the nature lineup only nature (`live3d::NATURE_LINEUP`).
-In a settlement the headquarters bakes first, as the view opens on it, followed by the
-remaining models in `models()` order, a step at a time (`Baker::step`: the depth from the sun,
-three sky directions, one pose or the ground shadow), as many steps as fit in about 30 ms a
-frame, so no frame waits for a whole model. The lineups keep `models()` order. Native
+`?lineup&kinds=…` passes its kind filter to `live3d.lineup` (`pkg/live3d/lineup.blood`, wired in
+`apps/native/lineup.blood`), baking only those kinds (and pen animals only with the donkey breeder)
+so a close-up loads fast. The buildings lineup bakes no nature and the nature lineup (`live3d.nature_lineup`)
+bakes only nature.
+In a settlement `ModelBank.queue_for_world` (`pkg/bake/catalog.blood`) queues the headquarters first,
+as the view opens on it, followed by portals, remaining buildings, ruins, nature and animals, a step
+at a time (`Baker.step`: the depth from the sun, three sky directions, one pose or the ground shadow),
+as many steps as fit in `BAKE_BUDGET` (`0.02` s = 20 ms a frame in `apps/native/studio.blood`), so no
+frame waits for a whole model. The lineups keep `models()` order. Native
 `--lineup --screenshot` finishes all the required bakes first and uses a fixed frame clock,
 including for `--nature`. For a filtered before/after pair, use the same `--kinds`, `--zoom`
 and `--screenshot-frame` on both revisions, then run `python3 -I tools/pngdiff.py BASE NEW`.

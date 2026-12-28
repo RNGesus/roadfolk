@@ -1,0 +1,48 @@
+namespace bake
+
+// A carved panel on a subdivided plinth exercises both modellers in one upload.
+// The camera sees daylight through the bore and the two distinct grain codes.
+@tag("gpu")
+test "Bloodshot carved panel and subdivided plinth bake into one sprite" {
+    let model = live3d.Model.new()
+    let plinth = bloodshot.QuadMesh.box(bloodshot.v3(12.0, 2.0, 4.0))
+    for edge in [(0u32, 1u32), (1, 5), (5, 4), (4, 0), (3, 2), (2, 6), (6, 7), (7, 3)] {
+        plinth.crease(edge.0, edge.1, 1.0)
+    }
+    model.geo.bloodshot_mesh(.Oak, 1.0, math.Vec3.Z, plinth.subdivide(2).to_mesh(70.0))
+    let zero = bloodshot.v3(0.0, 0.0, 0.0)
+    let ops: [bloodshot.SdfOp3D; 3] = [
+        .Box { center: zero, half: bloodshot.v3(4.5, 4.5, 0.8), radius: 0.5 },
+        .Cylinder { a: bloodshot.v3(0.0, 0.0, -2.0), b: bloodshot.v3(0.0, 0.0, 2.0), radius: 2.6 },
+        .SmoothSubtract { k: 1.1 },
+    ]
+    let slab = bloodshot.sdf_mesh(ops, bloodshot.SdfGrid3D {
+        min: bloodshot.v3(-5.5, -5.5, -1.6), max: bloodshot.v3(5.5, 5.5, 1.6),
+        nx: 14, ny: 14, nz: 6, max_tris: 6000,
+    })?
+    for p in slab.positions { assert p.x.abs() < 5.5 && p.y.abs() < 5.5 && p.z.abs() < 1.6 }
+    let centre = math.Vec3.Z.scale(6.5)
+    model.geo.bloodshot_mesh(.Limestone, 1.0, centre, slab)
+    let camera = fit_camera(positions(model.geo))
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = platform.Context.headless(32, 32)?
+        let baker = Baker.new(mut ctx)?
+        let sprite = baker.bake_model(mut ctx, move model)?
+        baker.destroy(mut ctx)
+        ctx.check()?
+        ctx.close()
+        assert sprite.shadow.is_some()
+        let .Some(surface) = sprite.surface_rgba else { fail std.NotFound {} }
+        let (x, y) = pixel(camera, centre)
+        assert sprite.rgba[(y.to_u64() * camera.w + x.to_u64()) * 4 + 3] == 0
+        let wood = 0u64
+        let stone = 0u64
+        for i in 0..camera.w * camera.h {
+            if sprite.rgba[i * 4 + 3] < 255 { continue }
+            if surface[i * 4 + 1] == 110 { wood += 1 }
+            if surface[i * 4 + 1] == 255 { stone += 1 }
+        }
+        assert wood > 100 && stone > 100
+        platform.save_png("/tmp/bake-bloodshot.png", sprite.width, sprite.height, sprite.rgba)?
+    }
+}

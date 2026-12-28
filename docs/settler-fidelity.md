@@ -39,7 +39,7 @@ same poses read at the two camera heights.
 ### 1. Resolution and texel snapping
 
 - Raised `DENSITY` from `1.4` to **`2.0`** and set `FOLK = 1.0`, so a walking figure stands **35–36 texels tall** (tested within `32..=38`).
-- Kept whole-device-pixel snapping in `crate::art::pixel_texel`: at 1× display scale and zoom `2.0–2.8`, each texel is 1 device pixel (~36 px tall on screen, matching building door height); from zoom `3.0` upward, each texel snaps to 2 device pixels.
+- Kept whole-device-pixel snapping in `pixel_texel` (`pkg/assets/atlas.blood`): at 1× display scale and zoom `2.0–2.8`, each texel is 1 device pixel (~36 px tall on screen, matching building door height); from zoom `3.0` upward, each texel snaps to 2 device pixels.
 - `head_top(trade)` lifts carried wares by an extra `+0.45` model units for `Trade::Farm` and `Trade::Woodcutter` so loads clear the taller straw hat crown and knit cap bobble.
 
 ### 2. 2D face pass and softened skin outline
@@ -87,11 +87,8 @@ Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall
 - The sprite distance index skips faraway solids that cannot affect a short ray.
   Scenes with cuts keep the full search radius. A pose reuses its sample buffers
   and only the nearest sample of the winning material needs a part lookup.
-- **Startup (`Settlers::bake()`):** bakes 40 capped carrier slots and 12 counter poses (3 variants each) before the first frame.
-- **Background** work uses `PixelBake` and `BakeQueue`. The bare-headed carrier,
-  six worker outfits, seven actions and map animals share the per-frame queue.
-  Native batches use up to four cores and WebAssembly uses one. The queue checks
-  the deadline after each GPU upload. One batch can still take the frame over budget.
+- **Startup job order (`pkg/pixfolk/queue.blood`):** `pixfolk.jobs()` orders capped carrier slots and counter poses first, followed by the bare-headed carrier, worker outfits, field actions, map animals and wares.
+- **Progressive baking (`apps/native/studio.blood`):** `Studio.open` bakes all `sim.WARES` procedurally up front and keeps the remaining `pixfolk.jobs()` list; `Studio.work` runs one figure batch of `min(FIGURE_BATCH, Tasks.width())` (`FIGURE_BATCH = 12`) first, then model steps until the 20 ms (`BAKE_BUDGET = 0.02`) deadline, then additional figure batches while time remains. One batch can still take a frame over budget.
 - The map uses each outfit once its walking and carrying frames are complete.
 - Native `pixel_sheet` measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
@@ -104,10 +101,9 @@ use the same 4 × 4 rays per texel, face pass and palette variants. The near-hor
 depth along the view to separate overlapping limbs. The original comparison
 covered outdoor walkers. The walk now also uses the lower camera for field work.
 
-When the walk builds the scene it loads the [settler atlas](../assets/walk-settlers.png)
+When the walk builds the scene (`Trail.open` in `apps/native/trail.blood`) it loads the [settler atlas](../assets/walk-settlers.png)
 (404 poses in 1856 × 1536 pixels, each with three body variants and a shared shirt mask)
-alongside the [animal atlas](../assets/walk-animals.png); the ware icon strip loads lazily on
-first use. The map and walk use the same facing, trade and worker ID.
+alongside the [animal atlas](../assets/walk-animals.png), and bakes every ware icon procedurally via `pixfolk.ware`. The map and walk use the same facing, trade and worker ID.
 
 | Group | Layout | Cell | Foot anchor |
 | --- | --- | --- | --- |

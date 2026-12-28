@@ -1,4 +1,4 @@
-/// Pen-local live animal simulation (pigs and donkeys in building pens).
+/// Pen-local live animal simulation (donkeys and foals in building pens).
 Package {
     name: "herds"
     src: "."

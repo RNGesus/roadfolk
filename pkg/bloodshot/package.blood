@@ -1,0 +1,6 @@
+/// Pure CPU geometry extracted from Bloodshot. See README.md for the source revision.
+Package {
+    name: "bloodshot"
+    src: "."
+    caps: []
+}

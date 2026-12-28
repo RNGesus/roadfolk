@@ -15,6 +15,8 @@ namespace live3d
 
 pub struct RuinModel {
     pub geo: Geo
+    /// Half-open vertex ranges of plain-shaded bush cores in the fixed body.
+    pub foliage_cores: Vec<(u64, u64)> = []
     pub floating: Vec<Floating>
     pub accent: math.Vec3
     pub halos: Vec<Halo>

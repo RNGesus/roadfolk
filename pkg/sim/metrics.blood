@@ -11,9 +11,6 @@ pub const FLAG_DWELL_BUSY_TICKS: u64 = 200
 /// Flag dwell above which a waiting good is considered stalled/jammed (25 s of sim time; above
 /// normal startup bursts while catching long-road and bottleneck queues cleanly).
 pub const FLAG_DWELL_STALLED_TICKS: u64 = 500
-/// Ratio of actual transit time to pure free-flow walking time (`steps * STEP_TICKS`) above which a
-/// route is congested. Balanced multi-building economies average ~2-4x due to midpoint fetches.
-pub const DELAY_RATIO_CONGESTED: f32 = 4.0
 /// Maximum recent completed samples retained for percentile summaries.
 priv const SAMPLE_WINDOW: u64 = 8192
 
@@ -145,9 +142,7 @@ pub struct TransportSummary {
     pub avg_flag_dwell_secs: f32
     pub p95_flag_dwell_secs: f32
     pub max_flag_dwell_secs: f32
-    pub max_flag_occupancy: u64
     pub blocked_carrier_secs: f32
-    pub max_road_load: u32
     /// The flag with the longest observed wait.
     pub worst_flag: Option<WorstFlag>
     /// The busiest road segment.
@@ -244,7 +239,11 @@ priv struct FreeFlow { tables: Vec<Vec<u32>> }
 priv fn no_free_flow() -> FreeFlow { FreeFlow { tables: [] } }
 
 priv fn flow_steps(mut c: FreeFlow, w: World, src: u32, dst: u32) -> u32 {
-    while c.tables.len() <= src { c.tables.push([]) }
+    let need = src.to_u64() + 1
+    if c.tables.len() < need {
+        c.tables.reserve(need - c.tables.len())
+        while c.tables.len() < need { c.tables.push([]) }
+    }
     if c.tables[src].is_empty() { c.tables[src] = w.road_steps(src) }
     c.tables[src][dst]
 }
@@ -600,9 +599,35 @@ priv fn has_demand(b: Building) -> bool {
     false
 }
 
+/// Per-snapshot good/carrier index built once by `overview` so `diagnose_need` inspects only
+/// goods destined for the building in question and looks up their carrier in O(1).
+priv struct SnapshotGoods {
+    by_dest: Vec<Vec<u64>>
+    carrier_by_slot: Vec<Option<u64>>
+}
+
+priv fn snapshot_goods(w: World) -> SnapshotGoods {
+    let by_dest: Vec<Vec<u64>> = Vec.with_capacity(w.buildings.len())
+    for _ in 0..w.buildings.len() { by_dest.push([]) }
+    for i in 0..w.goods.len() {
+        if w.goods.vals[i].dest is .Some(d) { by_dest[d].push(i) }
+    }
+    let carrier_by_slot: Vec<Option<u64>> = Vec.filled(w.goods.len(), .None)
+    for ci in 0..w.carriers.len() {
+        if w.carriers[ci].carrying is .Some(gid) && w.goods.find(gid) is .Some(slot) && carrier_by_slot[slot].is_none() {
+            carrier_by_slot[slot] = .Some(ci)
+        }
+    }
+    SnapshotGoods { by_dest, carrier_by_slot }
+}
+
 /// Diagnose unmet construction or input wares for building `bi` (the Works Office and site-board
 /// view). Returns one entry per ware (or food slot) that still needs delivery.
 pub fn TransportMetrics.diagnose_building(m: TransportMetrics, w: World, bi: u64) -> Vec<WareSupplyDiagnosis> {
+    diagnose_building_with(m, w, bi, .None)
+}
+
+priv fn diagnose_building_with(m: TransportMetrics, w: World, bi: u64, index: Option<view SnapshotGoods>) -> Vec<WareSupplyDiagnosis> {
     let out: Vec<WareSupplyDiagnosis> = []
     let b = w.buildings[bi]
     // Skip flag-graph searches when the building has nothing waiting on delivery.
@@ -617,11 +642,11 @@ pub fn TransportMetrics.diagnose_building(m: TransportMetrics, w: World, bi: u64
         for x in WARES {
             if delivered.at(x) >= cost.at(x) { continue }
             let need = Need { building: bi, wares: one_ware(x), key: x, food: false, here: delivered.at(x), incoming: b.incoming.at(x), missing: b.demand(x) }
-            out.push(diagnose_need(m, w, need, reach))
+            out.push(diagnose_need(m, w, need, reach, index))
         }
         return out
     }
-    if !b.staffed && b.kind.needs_tool() && b.stock.at(.Tools) == 0 && diagnose_tool(m, w, bi, reach) is .Some(d) { out.push(d) }
+    if !b.staffed && b.kind.needs_tool() && b.stock.at(.Tools) == 0 && diagnose_tool(m, w, bi, reach, index) is .Some(d) { out.push(d) }
     let slots = b.kind.inputs()
     for slot in slots.items() {
         let here = stock_sum(b.stock, slot.wares)
@@ -629,7 +654,7 @@ pub fn TransportMetrics.diagnose_building(m: TransportMetrics, w: World, bi: u64
         let incoming = stock_sum(b.incoming, slot.wares)
         let missing = slot.cap.saturating_sub(here + incoming)
         let need = Need { building: bi, wares: slot.wares, key: slot.wares.items()[0], food: slot.wares == FOOD, here, incoming, missing }
-        let d = diagnose_need(m, w, need, reach)
+        let d = diagnose_need(m, w, need, reach, index)
         // Only surface active input lines when empty (waiting) or delayed in transit.
         if here == 0 || d.issue is .RouteDisconnected | .DelayedOnRoad { .. } { out.push(d) }
     }
@@ -638,7 +663,7 @@ pub fn TransportMetrics.diagnose_building(m: TransportMetrics, w: World, bi: u64
 
 /// An unstaffed tool trade's worker: on the road with its tool, or waiting because no connected
 /// warehouse has one. A tool on the road from a save made before #39 is diagnosed like any ware.
-priv fn diagnose_tool(m: TransportMetrics, w: World, bi: u64, reach: Reach) -> Option<WareSupplyDiagnosis> {
+priv fn diagnose_tool(m: TransportMetrics, w: World, bi: u64, reach: Reach, index: Option<view SnapshotGoods>) -> Option<WareSupplyDiagnosis> {
     let line = WareSupplyDiagnosis {
         ware: .Tools
         is_food_group: false
@@ -656,7 +681,7 @@ priv fn diagnose_tool(m: TransportMetrics, w: World, bi: u64, reach: Reach) -> O
     }
     let incoming = w.buildings[bi].incoming.at(.Tools)
     if incoming > 0 {
-        return .Some(diagnose_need(m, w, Need { building: bi, wares: one_ware(.Tools), key: .Tools, food: false, here: 0, incoming, missing: 0 }, reach))
+        return .Some(diagnose_need(m, w, Need { building: bi, wares: one_ware(.Tools), key: .Tools, food: false, here: 0, incoming, missing: 0 }, reach, index))
     }
     if reach.warehouses.is_empty() { return .Some(line) }
     // A worker leaves at the next dispatch once a connected warehouse has a tool.
@@ -677,7 +702,32 @@ priv struct Delay {
     blocked: bool
 }
 
-priv fn diagnose_need(m: TransportMetrics, w: World, need: Need, reach: Reach) -> WareSupplyDiagnosis {
+priv fn inspect_good(m: TransportMetrics, w: World, i: u64, carrier: Option<u64>, reach: Reach, mut worst: Option<Delay>, mut eta: Option<(Ware, u64)>) {
+    let g = w.goods.vals[i]
+    let left: Option<u64> = .None
+    if g.flag is .Some(f) {
+        let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { w.tick.saturating_sub(m.goods.vals[t].flag_since) } else { 0 }
+        let full = w.flags[f].goods.len() >= FLAG_CAPACITY
+        let blocked = f < m.flags.len() && m.flags[f].blocked_carriers > 0
+        if FlowState.from_flag_dwell(dwell, full && blocked) != .Flowing && !(worst is .Some(x) && dwell <= x.dwell) {
+            worst = .Some(Delay { ware: g.ware, flag: f, dwell, full, blocked })
+        }
+        left = .Some(steps_ticks(reach, f) + STEP_TICKS.to_u64())
+    } else if carrier is .Some(ci) && delivery_flag(w, w.carriers[ci]) is .Some(f) {
+        // Carried: is that carrier blocked at a full flag?
+        if w.carriers[ci].walker.is_moving() {
+            left = .Some(road_left(w.carriers[ci]) + steps_ticks(reach, f))
+        } else {
+            let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { m.goods.vals[t].blocked_ticks } else { 0 }
+            if !(worst is .Some(x) && x.blocked && dwell <= x.dwell) {
+                worst = .Some(Delay { ware: g.ware, flag: f, dwell, full: w.flags[f].goods.len() >= FLAG_CAPACITY, blocked: true })
+            }
+        }
+    }
+    if left is .Some(ticks) && !(eta is .Some(e) && ticks >= e.1) { eta = .Some((g.ware, ticks)) }
+}
+
+priv fn diagnose_need(m: TransportMetrics, w: World, need: Need, reach: Reach, index: Option<view SnapshotGoods>) -> WareSupplyDiagnosis {
     let row = WareSupplyDiagnosis {
         ware: need.key
         is_food_group: need.food
@@ -691,30 +741,18 @@ priv fn diagnose_need(m: TransportMetrics, w: World, need: Need, reach: Reach) -
     let worst: Option<Delay> = .None
     let eta: Option<(Ware, u64)> = .None
     // Inspect live goods heading to this building for any of its wares.
-    for i in 0..w.goods.len() {
-        let g = w.goods.vals[i]
-        if !(g.dest is .Some(d) && d == need.building) || !need.wares.has(g.ware) { continue }
-        let left: Option<u64> = .None
-        if g.flag is .Some(f) {
-            let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { w.tick.saturating_sub(m.goods.vals[t].flag_since) } else { 0 }
-            let full = w.flags[f].goods.len() >= FLAG_CAPACITY
-            let blocked = f < m.flags.len() && m.flags[f].blocked_carriers > 0
-            if FlowState.from_flag_dwell(dwell, full && blocked) != .Flowing && !(worst is .Some(x) && dwell <= x.dwell) {
-                worst = .Some(Delay { ware: g.ware, flag: f, dwell, full, blocked })
-            }
-            left = .Some(steps_ticks(reach, f) + STEP_TICKS.to_u64())
-        } else if carrier_of(w, w.goods.ids[i]) is .Some(ci) && delivery_flag(w, w.carriers[ci]) is .Some(f) {
-            // Carried: is that carrier blocked at a full flag?
-            if w.carriers[ci].walker.is_moving() {
-                left = .Some(road_left(w.carriers[ci]) + steps_ticks(reach, f))
-            } else {
-                let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { m.goods.vals[t].blocked_ticks } else { 0 }
-                if !(worst is .Some(x) && x.blocked && dwell <= x.dwell) {
-                    worst = .Some(Delay { ware: g.ware, flag: f, dwell, full: w.flags[f].goods.len() >= FLAG_CAPACITY, blocked: true })
-                }
-            }
+    if index is .Some(sg) {
+        for i in sg.by_dest[need.building] {
+            if !need.wares.has(w.goods.vals[i].ware) { continue }
+            inspect_good(m, w, i, sg.carrier_by_slot[i], reach, mut worst, mut eta)
         }
-        if left is .Some(ticks) && !(eta is .Some(e) && ticks >= e.1) { eta = .Some((g.ware, ticks)) }
+    } else {
+        for i in 0..w.goods.len() {
+            let g = w.goods.vals[i]
+            if !(g.dest is .Some(d) && d == need.building) || !need.wares.has(g.ware) { continue }
+            let carrier: Option<u64> = if g.flag.is_none() { carrier_of(w, w.goods.ids[i]) } else { .None }
+            inspect_good(m, w, i, carrier, reach, mut worst, mut eta)
+        }
     }
     if worst is .Some(x) {
         row.ware = x.ware
@@ -786,7 +824,8 @@ priv struct SiteCounts {
 pub fn TransportMetrics.overview(m: TransportMetrics, w: World) -> Overview {
     let issues: Vec<SettlementIssue> = []
     let sites = SiteCounts {}
-    for bi in 0..w.buildings.len() { add_site_issues(m, w, bi, mut issues, mut sites) }
+    let index = snapshot_goods(w)
+    for bi in 0..w.buildings.len() { add_site_issues(m, w, bi, index, mut issues, mut sites) }
     for fi in 0..w.flags.len().to_u32() {
         let snap = m.flag_snapshot(w, fi)
         if snap.state == .Flowing && snap.blocked_carriers == 0 { continue }
@@ -817,8 +856,8 @@ priv fn issue_rank(i: SettlementIssue) -> (IssueSeverity, u8, u64, u32) {
     (i.severity, rank.0, std.u64.MAX - rank.1, i.target_node)
 }
 
-priv fn add_site_issues(m: TransportMetrics, w: World, bi: u64, mut issues: Vec<SettlementIssue>, mut sites: SiteCounts) {
-    let rows = m.diagnose_building(w, bi)
+priv fn add_site_issues(m: TransportMetrics, w: World, bi: u64, index: SnapshotGoods, mut issues: Vec<SettlementIssue>, mut sites: SiteCounts) {
+    let rows = diagnose_building_with(m, w, bi, .Some(index))
     let building = bi.to_u32()
     if rows.any({ d => d.issue is .RouteDisconnected }) {
         sites.disconnected += 1
@@ -861,12 +900,10 @@ priv fn secs(ticks: u64) -> f32 { ticks.to_f32() / TICKS_PER_SECOND.to_f32() }
 priv fn mean_secs(total: u64, count: u64) -> f32 { if count > 0 { total.to_f32() / count.to_f32() / TICKS_PER_SECOND.to_f32() } else { 0.0 } }
 
 priv fn build_summary(m: TransportMetrics, w: World, sites: SiteCounts) -> TransportSummary {
-    let max_occupancy: u64 = 0
     let worst_flag: Option<WorstFlag> = .None
     for i in 0..m.flags.len() {
         let s = m.flags[i]
         let occupancy = if i < w.flags.len() { std.num.max(s.max_occupancy, w.flags[i].goods.len()) } else { s.max_occupancy }
-        max_occupancy = std.num.max(max_occupancy, occupancy)
         let dwell = secs(s.max_dwell_ticks)
         if s.max_dwell_ticks > 0 && !(worst_flag is .Some(x) && dwell <= x.dwell_secs) {
             worst_flag = .Some(WorstFlag { flag: i.to_u32(), dwell_secs: dwell, occupancy })
@@ -899,9 +936,7 @@ priv fn build_summary(m: TransportMetrics, w: World, sites: SiteCounts) -> Trans
         avg_flag_dwell_secs: mean_secs(m.total_dwell_ticks, m.completed_dwells)
         p95_flag_dwell_secs: secs(percentile(dwells, 0.95))
         max_flag_dwell_secs: secs(m.max_dwell_ticks)
-        max_flag_occupancy: max_occupancy
         blocked_carrier_secs: secs(m.blocked_carrier_ticks)
-        max_road_load: max_load
         worst_flag
         worst_road
         disconnected_sites: sites.disconnected

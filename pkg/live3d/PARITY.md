@@ -35,7 +35,10 @@ An additional run against the Rust builders at `a48a291` used Blood 0.0.23 and C
 | Stone ring | 10 | 1,452,848 | 2,090,676 |
 | **Additional total** | **53** | **3,413,351** | **4,756,797** |
 
-This table records the migration baseline. Restoration retired the 13 excavation meshes. The original, untouched ruins still have their parity checks.
+This table records the migration baseline. Restoration retired the 13 excavation meshes.
+The woodland shrine now uses Bloodshot for the broken shoulder, terrace and forked root.
+Its overgrown mesh has 216,597 vertices and 290,844 indices. The shrine fixtures check
+the new mesh in the same four configurations and retain the original bounding boxes.
 
 The Rust capture used the default `dig.depth` of 0.74 and all four stages of each tier. Each portal was sampled on flat ground, in the map bake and on a slope. Each ruin includes the body and every floating piece for both flat-ground accents and for variant 0 baked at 0.67 radians, plus the variant 0 body on a dry slope. The slope callback returns `0.13 * x - 0.04 * y`. Flat harbour captures use lake level zero. The dry pass omits foam.
 
@@ -46,6 +49,8 @@ The committed tests check both bounds corners within 0.00002, counts, finite att
 ## Buildings
 
 Counts below are for base meshes after site dressing. The castle uses the enlarged site. The mill tower and both hub-local meshes are drawn live. DigSite uses a separate shadow bake and twelve poses. All 26 simulation kinds are covered.
+
+The [Bloodshot armour](armour.blood) changes the Armory from the original Rust reference of 82,498 vertices and 120,096 indices to the counts below. The site bounds, lamp and smoke emitter are unchanged.
 
 | Model | Vertices | Indices | Extra poses |
 | --- | ---: | ---: | ---: |
@@ -69,7 +74,7 @@ Counts below are for base meshes after site dressing. The castle uses the enlarg
 | GoldMine | 36,642 | 48,240 | 0 |
 | GraniteMine | 34,360 | 45,930 | 0 |
 | IronSmelter | 127,873 | 185,925 | 4 |
-| Armory | 82,498 | 120,096 | 0 |
+| Armory | 81,768 | 123,840 | 0 |
 | Mint | 80,787 | 117,003 | 6 |
 | Headquarters (Castle) | 455,795 | 672,519 | 0 |
 | WorksOffice | 59,748 | 86,970 | 0 |
@@ -81,14 +86,18 @@ Counts below are for base meshes after site dressing. The castle uses the enlarg
 
 ## Nature and animals
 
+The [Bloodshot trunks, roots and branches](tree_wood.blood) change the tree counts
+below. The original Rust totals at the top of this page remain historical. The
+crown layouts, leaf colours, model bounds and growth thresholds are unchanged.
+
 Each row sums the indicated meshes, including all facings and poses for animals. Each map herd species has four facings with a planted frame and two stride poses. Each walk sculpt was checked at frames 0 through 4, including the grazing frame for deer.
 
 | Models | Meshes | Vertices | Indices |
 | --- | ---: | ---: | ---: |
-| Map oaks including sapling | 4 | 12,052 | 18,078 |
-| Map pines including sapling | 4 | 20,096 | 30,144 |
-| Walk oaks including sapling | 4 | 16,540 | 24,810 |
-| Walk pines including sapling | 4 | 20,096 | 30,144 |
+| Map oaks including sapling | 4 | 11,147 | 20,700 |
+| Map pines including sapling | 4 | 19,788 | 32,832 |
+| Walk oaks including sapling | 4 | 15,635 | 27,432 |
+| Walk pines including sapling | 4 | 19,788 | 32,832 |
 | Stone heap 0, sizes 0–3 | 4 | 22,048 | 28,584 |
 | Stone heap 1, sizes 0–3 | 4 | 21,952 | 28,488 |
 | Stone heap 2, sizes 0–3 | 4 | 22,408 | 28,944 |

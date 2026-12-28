@@ -96,6 +96,7 @@ pub fn Frame.prepare(mut f: Frame, mut g: Game, art: Art, life: Life) {
         return
     }
     f.add_hints(g)
+    scene.collect_sprites(g.world, g.node_pos, f.view, g.alpha(), f.time, mut f.items)
     f.add_yards(g, art)
     f.add_settlement(g, art, life)
     f.add_ghost(g, art)

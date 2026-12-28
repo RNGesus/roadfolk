@@ -118,6 +118,16 @@ priv struct Landmark {
     surfaces: Vec<Grid>
 }
 
+/// Only the fixed body casts. Keep moving pieces and their ink out of
+/// the cached map so animation never forces a redraw of all the stone.
+priv fn casts_shadow(kind: sim.RuinKind) -> bool { kind is .Shrine | .HarbourLight }
+
+/// Also true at night and at a distance, when the first upload may
+/// precede the first shadow draw by many frames.
+pub fn Models.ruin_body(bank: Models, id: u64) -> bool {
+    bank.landmarks.any({ m => m.body.mesh == id && casts_shadow(m.key.kind) })
+}
+
 priv fn discard_stone(mut meshes: Vec<Mesh>, ids: ModelIds) {
     meshes[ids.mesh] = Mesh {}
     if ids.ink is .Some(id) { meshes[id] = Mesh {} }
@@ -145,6 +155,10 @@ priv fn start_landmark(key: LandmarkKey, map: Option<view sim.Map>, frame: math.
             { p => if surface(land, frame.transform_point3(p.extend(0.0)).truncate()) is .Some((_, h)) { h - z } else { 0.0 } },
             { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) }, key.stage)
     } else { live3d.ruin_model(key.kind, key.variant, key.stage) }
+    // Only the walk's shadow pass needs to distinguish these from plain stone.
+    for (first, end) in std.mem.take(mut m.foliage_cores) {
+        for i in first..end { m.geo.vertices[i].nw = live3d.Grain.FoliageCore.code() }
+    }
     if key.parts {
         colour_parts(mut m.geo)
         for f in mut m.floating { colour_parts(mut f.geo) }
@@ -292,6 +306,10 @@ priv fn Landmark.draw(m: Landmark, mut f: WalkFrame, frame: math.Mat4, seconds: 
 
 priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds: f32, mut dots: Vec<Dot>, knob: (str, str) -> f32) {
     let ink: Vec<InstanceParams> = []
+    // A single map follows the closest eligible ruin. Distant landmarks
+    // retain the ordinary baked visibility. Never select ink or scaffolding.
+    let nearest: Option<u64> = .None
+    let distance = 205.0f32
     for r in world.ruins.all() {
         let centre = point(world.map, r.node)
         let reach = ruin_reach(r.kind)
@@ -301,8 +319,16 @@ priv fn draw_ruins(mut f: WalkFrame, world: sim.World, mut bank: Models, seconds
         let frame = live3d.landmark_frame(at, yaw)
         let key = landmark_key(world, r)
         let id = bank.landmark(key, .Some(world.map), frame)
+        if casts_shadow(r.kind) && f.viewpoint.light.phase.y > 0.0 {
+            let range = at.distance(f.viewpoint.eye)
+            if range < distance {
+                nearest = .Some(f.draws.len())
+                distance = range
+            }
+        }
         bank.landmarks[id].draw(mut f, frame, seconds, mut ink, mut dots, knob)
     }
+    if nearest is .Some(i) { f.draws[i].lighting = .Ruin }
     for d in ink { f.draws.push(d.clone()) }
 }
 

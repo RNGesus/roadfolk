@@ -15,13 +15,6 @@ pub fn Gate.facing(g: Gate, map: sim.Map) -> math.Vec2 {
     live3d.unit2(point(map, g.front).sub(point(map, g.arch)).truncate())
 }
 
-pub fn Gate.screen(g: Gate, map: sim.Map, project: u32 -> math.Vec2) -> math.Vec2 {
-    let .Some(tri) = face(map, g.at.truncate()) else { return project(g.arch) }
-    let pos = math.Vec2.ZERO
-    for (n, w) in tri { pos = pos.add(project(n).scale(w)) }
-    pos
-}
-
 priv fn landing(map: sim.Map, o: Obstacles, arch: u32, front: u32) -> Option<u32> {
     let dir = for i in 0..6 { if map.neighbor(arch, i) == .Some(front) { break i } } else { return .None }
     let base = point(map, arch).truncate()
@@ -254,7 +247,6 @@ priv struct PortalMesh {
     at: math.Vec3
     yaw: f32
     ids: ModelIds
-    shade: Option<u64>
 }
 
 priv fn Models.portal(mut bank: Models, art: live3d.PortalArt, at: math.Vec3, yaw: f32, build: () -> live3d.Geo) -> u64 {
@@ -263,10 +255,10 @@ priv fn Models.portal(mut bank: Models, art: live3d.PortalArt, at: math.Vec3, ya
         if p.art == art && p.at == at && p.yaw == yaw { return i }
     }
     let g = build()
-    let shade: Option<u64> = if at == math.Vec3.ZERO { .None } else { .Some(bake_shadow(mut bank, g)) }
     let ids = bake_stone(mut bank, g, if art == .Arch { 0.42 } else { 0.15 }, false)
     let index = bank.portals.len()
-    bank.portals.push(PortalMesh { art, at, yaw, ids, shade })
+    if at != math.Vec3.ZERO { ids.shade = .Some(bake_shadow(mut bank, g)) }
+    bank.portals.push(PortalMesh { art, at, yaw, ids })
     index
 }
 
@@ -284,7 +276,7 @@ priv fn draw_portals(mut f: WalkFrame, world: sim.World, mut bank: Models, mut d
         if !f.visible(m.at) { continue }
         let id = bank.portal(m.art, m.at, m.yaw) { m.geometry(world.map) }
         let p = bank.portals[id]
-        if p.shade is .Some(shade) {
+        if p.ids.shade is .Some(shade) {
             let below = (surface(world.map, m.at.truncate()) ?? (m.arch, 0.0)).0
             shadow(mut f, .Portals, world.map, m.at, below, 0.0, bank, shade)
         }

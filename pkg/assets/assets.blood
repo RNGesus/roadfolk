@@ -30,13 +30,13 @@ pub fn load_image(path: str) -> DecodedImage needs { std.sys.Fs } fails { Error 
     decode_png(bytes, path)?
 }
 
-/// The repository's `assets` folder, from the repository root or from `blood/`.
+/// The repository's `assets` folder, from the repository root or one level down.
 pub fn find_assets_root() -> str needs { std.sys.Fs } fails { Error } {
     for root in ["assets", "../assets"] {
         // Look inside: a package folder may be called `assets` too.
         if std.sys.Fs.exists("$root/$WARES_FILE") ?? false { return root.clone() }
     }
-    fail Error { path: "assets", why: "not found here or in the parent folder; run from the repository or its blood/ folder" }
+    fail Error { path: "assets", why: "not found here or in the parent folder; run from the repository root" }
 }
 
 /// Everything a frontend uploads.

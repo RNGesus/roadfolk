@@ -56,8 +56,8 @@ priv fn resident(mut f: WalkFrame, at: math.Vec3, a: Architecture, kind: sim.Bui
     }
 }
 
-priv fn shadow(mut f: WalkFrame, pass: Pass, map: sim.Map, at: math.Vec3, node: u32, yard: f32, bank: Models, id: u64) {
-    let receiver = shade_mesh(f.viewpoint.light, bank.shades[id].half, at, MODEL_YAW, yard, map, .Some(node))
+priv fn shadow(mut f: WalkFrame, pass: Pass, map: sim.Map, at: math.Vec3, node: u32, yard: f32, bank: Models, id: u64, scale: f32 = 1.0) {
+    let receiver = shade_mesh(f.viewpoint.light, bank.shades[id].half * scale, at, MODEL_YAW, yard, map, .Some(node))
     let mesh_id = f.store(move receiver)
     f.draws.push(InstanceParams { pass, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false, node: .Some(node) })
 }
@@ -121,10 +121,25 @@ priv fn draw_yards(mut f: WalkFrame, world: sim.World, l: Layout, mut bank: Mode
 
 priv fn scenery(mut f: WalkFrame, mut ink: Vec<InstanceParams>, mut bank: Models, node: Option<u32>, kind: Kind, at: math.Vec3, yaw: f32, scale: f32) {
     let ids = bank.get(kind)
-    let d = InstanceParams { pass: .Scenery, mesh_id: ids.mesh, node, model: model_at(at, yaw, scale), lighting: .Scenery }
+    if node.is_none() && ids.shade is .Some(id) {
+        let half = bank.shades[id].half * scale
+        let quad = Mesh {}
+        if kind is .Tree { .. } { quad = tree_study(tree_light(f.viewpoint.light, yaw), half, at) }
+        else { shadow_quad(mut quad, f.viewpoint.light, half, at, yaw, half, 0.01, 0.0) }
+        let mesh_id = f.store(move quad)
+        f.draws.push(InstanceParams { pass: .Scenery, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false })
+    }
+    draw_nature(mut f, mut ink, bank, ids, node, at, yaw, scale, kind is .Tree { .. })
+}
+
+priv fn draw_nature(mut f: WalkFrame, mut ink: Vec<InstanceParams>, bank: Models, ids: ModelIds, node: Option<u32>, at: math.Vec3, yaw: f32, scale: f32, tree: bool) {
+    let lighting: Lighting = if tree { .Tree } else if ids.shade.is_some() { .Granite } else { .Scenery }
+    let d = InstanceParams { pass: .Scenery, mesh_id: ids.mesh, node, model: model_at(at, yaw, scale), lighting }
+    if tree { d.condition = tree_condition(tree_light(f.viewpoint.light, yaw)) }
     if !bank.meshes[ids.mesh].indices.is_empty() { f.draws.push(d.clone()) }
     if ids.ink is .Some(id) && !bank.meshes[id].indices.is_empty() {
         d.mesh_id = id
+        d.lighting = .Scenery
         d.ink_hull = true
         d.cull_face = .Front
         ink.push(d)
@@ -146,27 +161,51 @@ priv fn stone_kind(n: u32, amount: u8) -> Kind {
 
 priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look], o: Obstacles, mut bank: Models, seconds: f32) {
     let ink: Vec<InstanceParams> = []
+    let trees: Vec<(u64, u32, math.Vec3, f32, f32)> = []
+    let rocks: Vec<(u32, math.Vec3, ModelIds)> = []
+    let casters: Vec<(u64, u32, math.Vec3)> = []
     for n in l.scenery {
         let p = point(map, n)
-        if !f.visible(p) { continue }
+        let visible = f.visible(p)
+        // A low sun can throw a tall fir's shadow into the view even
+        // when the tree itself is behind the camera.
+        if !visible && (!(map.at(n) is .Tree { .. }) || !within_view(f, p, 42.0)) { continue }
         match map.at(n) {
             .Tree(age) => {
                 let kind = tree_kind(n, age, palette)
                 let .Tree { young, .. } = kind else { continue }
                 let scale = tree_size(n, age)
                 let at = if age >= sim.TREE_MATURE && l.trees.lookup(n) is .Some((root, id)) {
-                    f.draws.push(InstanceParams { pass: .Scenery, mesh_id: id, node: .Some(n) })
+                    if visible { f.draws.push(InstanceParams { pass: .Scenery, mesh_id: id, node: .Some(n) }) }
                     root
                 } else {
                     let (root, patch) = tree_foot(map, p, scale)
-                    f.append(.Scenery, move patch)
+                    if visible { f.append(.Scenery, move patch) }
                     root
                 }
-                scenery(mut f, mut ink, mut bank, .Some(n), kind, at, scene.hash01(n) * std.f32.TAU, if young { scale / live3d.YOUNG_SIZE } else { scale })
+                let yaw = scene.hash01(n) * std.f32.TAU
+                let size = if young { scale / live3d.YOUNG_SIZE } else { scale }
+                let ids = bank.get(kind)
+                if ids.shade is .Some(id) {
+                    let half = bank.shades[id].half * size
+                    if at.sub(f.camera.eye).dot(f.camera.forward) < 155.0 + half * 1.5 {
+                        trees.push((id, n, at, half, yaw))
+                    }
+                }
+                if visible { draw_nature(mut f, mut ink, bank, ids, .Some(n), at, yaw, size, true) }
             }
             .Rock(amount) => {
                 let kind = stone_kind(n, amount)
-                scenery(mut f, mut ink, mut bank, .Some(n), kind, sunk(map, p, o.rock(amount).0), MODEL_YAW, NATURE_SCALE)
+                let root = sunk(map, p, o.rock(amount).0)
+                let ids = bank.get(kind)
+                if ids.shade is .Some(id) {
+                    // The receiver shader fades to zero at 155 units of view depth.
+                    let reach = bank.shades[id].half * NATURE_SCALE * 1.414214
+                    if root.sub(f.camera.eye).dot(f.camera.forward) < 155.0 + reach {
+                        casters.push((id, n, root))
+                    }
+                }
+                rocks.push((n, root, ids))
             }
             .Field(age) => {
                 let .Some((at, id)) = l.beds.lookup(n) else { continue }
@@ -181,6 +220,19 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
             }
             _ => {}
         }
+    }
+    // Adjacent receivers with the same atlas form a single streamed draw.
+    // Draw them before the rocks so contact shade cannot cover the soil fan.
+    trees.sort_by { a, b => Ord.cmp(a.0, b.0) }
+    for (id, n, at, half, yaw) in trees {
+        tree_shadow(mut f, map, id, n, at, half, yaw)
+    }
+    casters.sort_by { a, b => Ord.cmp(a.0, b.0) }
+    for (id, n, root) in casters {
+        shadow(mut f, .Scenery, map, root, n, 0.0, bank, id, NATURE_SCALE)
+    }
+    for (n, root, ids) in rocks {
+        draw_nature(mut f, mut ink, bank, ids, .Some(n), root, MODEL_YAW, NATURE_SCALE, false)
     }
     for d in ink { f.draws.push(d.clone()) }
 }

@@ -370,6 +370,12 @@ and the ice-blue repeat with `--walk --look-at 55,5 --look-up 28`. For the landw
 `--walk --look-at 26,11 --circle -5,2.6 --look-up 6`. Turn to `--circle -35,3.2 --look-up 12` at
 the same node to check light inside the cleft. The close view is also in the tuning page.
 
+The [daylight comparison](concepts/ruins/harbour-light-sunlight.mp4) shows the original
+harbour on the left and moving sunlight on the right. Follow the crescent across the grass,
+then look at the [mooring posts and quay](concepts/ruins/harbour-sun-quay.jpg) as the
+sun drops. The crystal stays luminous. The bushes transmit a quarter of direct sunlight.
+The [walking view](concepts/ruins/harbour-sun-walk.jpg) uses `--circle -45,4.6 --look-up 23`.
+
 In the [next pass](concepts/ruins/harbour-light-lineup.png), the curved crown blocks share smooth
 normals along each arc and skip per-facet noise so the ring stays free of horizontal striping while
 keeping the straight planar ellipse over the piers ([sides](concepts/ruins/harbour-light-sides.png)).
@@ -551,6 +557,24 @@ and small pits. Three dark splits taper into the seal, each with a lighter edge.
 [walk view](concepts/ruins/woodland-shrine-pass-walk.png) for the main splits and the
 [close view](concepts/ruins/woodland-shrine-pass-close.png) for the branches. Watch the
 [cloud in motion](concepts/ruins/woodland-shrine-pass-rim.mp4) where it passes behind the ridge.
+
+The [Bloodshot shoulder](../pkg/live3d/shrine_carving.blood) uses two fitted stones to form a
+recessed break below the chipped crown. Check the right edge of the opening from an angle
+to see the two lips catch the sun at different heights. The forked root wraps over the
+terrace below and disappears when the path is cleared. The break stays visible after repair.
+
+### Woodland sunlight
+
+The [six-second daylight comparison](concepts/ruins/woodland-shrine-sunlight.mp4) holds the
+camera still and advances the sun from dawn to dusk. The original walk is on the left.
+Watch the ivy on the left pillar and the shadow moving over the approach on the right.
+The new walk keeps the game’s stone grain, ink and leaf colours. Stone blocks direct sun,
+while an ivy-only shadow lets a quarter through. The cast fades away by five tile steps
+from the shrine origin. See the [walk rendering notes](../pkg/walk/API.md#lighting-and-drawing).
+
+The [earlier studio study](concepts/ruins/woodland-shrine-renderers.mp4) compares the original
+walk against a separate Bloodshot render. The [film and exporter](../tools/films/shrine/README.md)
+can be rerun against a future studio version without adding its renderer to the game.
 
 ## Meadow: the stone ring
 
@@ -838,7 +862,7 @@ bill (1), a partial delivery (2), work nearly complete (3) or finished repairs (
 stages every ruin with room for a yard and disables saving, including with `--continue`.
 
 [The native checks](../README.md#testing) include `--dig-test` and `--portal-test`.
-[Three pre-restoration saves](../fixtures/restoration/) from `5076153` check completed tiers,
+[Pre-restoration saves](../fixtures/restoration/) from `5076153` (three seed-7 tier saves plus the seed-46 island-ring save) check completed tiers,
 real delivery routes and byte-for-byte compatibility. The [Rust save](../fixtures/saves/dig-economy-0c73355.sav)
 starts midway through the second repair with its yard outside the shrine grounds. Its original
 carriers bring the remaining supplies. The [old excavation studies](concepts/digs/README.md)
@@ -884,18 +908,18 @@ For the [map pair](concepts/portals/arch-map.png), run `--portal-test --seed 7 -
 
 ### Models and effects
 
-Each model is in `live3d::ruins` and built from the house kit (bevelled `hewn` blocks, crags, leaf-cube bushes,
+Each model is in `pkg/live3d/ruins.blood` (and its per-ruin files) and built from the house kit (bevelled `hewn` blocks, crags, leaf-cube bushes,
 tufts). Ink is drawn round the stone only.
 
-**In the walk** (`walk::ruins`):
+**In the walk** (`pkg/walk/ruins.blood`):
 - The walk fits each body to its own terrain and reuses it until its restoration stage changes.
 - Each floating piece has its own buffer. The crown and its chip become a single
   hovering stone after the third repair. The two aligned capstones keep bobbing
   together without turning out of alignment. Only the transforms change each frame.
 - Halos and vapour are soft billboard dots, tinted with the ruin's accent and worked out from the clock each frame.
-  The vapour's dots come from `Mist::puffs`, which the map uses too, so it moves the same in both.
+  The vapour's dots come from `Mist.puffs` / `Mist.puffs_with`, which the map uses too, so it moves the same in both.
   Every ruin's vapour has the stone ring's cloud knobs (`wrap`, `surround`, ...): round a shell the size of its
-  source (`Mist::shell`), or for the shrine round the door's rim (`MistSource::Rim`, limited by `arc`).
+  source (`Mist.shell`), or for the shrine round the door's rim (`MistSource.Rim`, limited by `arc`).
   The harbour’s wrap is off. The shrine uses a faint wrap at the seam.
 - The tower's seam and the shrine's door ticks use a new emissive grain (`Rune`). The lit shader draws it unlit.
 - Every ruin has walk collision: circles round its masses.
@@ -903,13 +927,13 @@ tufts). Ink is drawn round the stone only.
 - The shrine's opening under the door is open too: you walk through between the legs into the yard. A test walks
   a settler's body straight from in front of the slab to the yard's middle.
 
-**On the overhead map** (`live3d::ruins::for_map`, baked by `art::Art::want_ruins`):
+**On the overhead map** (`live3d.ruin_for_map`, queued by `ModelBank.want_ruins` in `pkg/bake/catalog.blood`):
 - Each ruin is its walk model baked to a sprite, scaled by `MAP_SCALE` (32 px a node on the map against 18 units a
   node in the walk) so it covers its footprint as in the walk.
 - The stone is cut off just under the ground, since the map's ground is flat.
 - Each floating piece is its own sprite, and the map bobs it as the walk does.
 - Halos and vapour use the accent colour. Vapour rises with the piece it follows. The map uses
-  the walk’s `Mist::puffs` with every rising sample and half the surrounding cloud samples.
+  the walk’s `Mist.puffs` / `Mist.puffs_with` with every rising sample and half the surrounding cloud samples.
 - The harbour light is baked turned to face its water, in sixteenths of a turn. The walk uses the exact shore angle.
 - Each distinct kind, accent, orientation and stage on the map gets a sprite. While a new stage bakes,
   the last complete body and its moving pieces stay together.

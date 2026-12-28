@@ -17,7 +17,7 @@ after a check for deferred GPU errors. A failed check leaves the key pending.
 The callbacks run only for buildings and castles. Once a job starts it runs
 to completion even if another process supplies its sprite.
 
-Use `building_key(kind, world.hq_size())` to identify a map building. Both HQ keys can coexist. `building(kind)` selects the currently requested size. For an animated pose use `sprite.frame_index(phase)` or `bank.building_pose(kind, phase)`. The restoration tool has a single scaffold icon. The project itself is part of the landmark.
+Use `building_key(kind, world.hq_size())` to identify a map building. Both HQ keys can coexist. `building(kind)` selects the currently requested size. For an animated pose use `sprite.frame_index(phase)`. The restoration tool has a single scaffold icon. The project itself is part of the landmark.
 
 Nature keys use the indices from `live3d.tree`, `stones`, `SOIL` and `field`. The corresponding bank lookups are `tree`, `stone_heap`, `soil` and `wheat`. Use `animal_key(animal, facing)` with `HerdAnimal` and `live3d.pose_of(frame)` for the stride index. A missing stride index means the base image.
 

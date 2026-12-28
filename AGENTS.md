@@ -7,9 +7,12 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 | `inline` | One lookup or trivial non-behavioral edit; delegation adds overhead. |
 | `flash_scout` | Evidence only: repro, code trace, seed sweep, test output, or screenshot diff. |
 | `flash_patch` | One outcome in one subsystem, at most two named editable files, agreed behavior, and a runnable local check. |
+| `art_review` | Independent visual review of 3D modelling and shading changes before recommending them for use. |
 | `lead` | Ambiguous or cross-subsystem changes, or any change to save compatibility, dispatch rules, determinism, or GPU behavior, regardless of size. Split off evidence or tests for agreed behavior. |
 
 **Dispatch.** Pin both Flash roles to Pi’s `opencode-go/deepseek-v4.1-flash` with `thinking: max`. If unavailable, tell the user and keep it with the lead. Brief with inputs, deliverable, and check; for patches include the file allowlist and expected behavior. Reproduce bugs before fixing when feasible. No secrets.
+
+**Art review.** Use Claude Opus 5.6 (`claude-opus-5-6`) at high effort for `art_review`. Give the reviewer matched before-and-after captures at gameplay scale and close up, including several angles where applicable. Ask for specific examples of any changes to the painted style, silhouette, highlights and shadows. Keep the review read-only. If Opus is unavailable, tell the user and leave the review pending.
 
 **Patch preflight (advisory pilot).** After applying the routing rules, call `roadfolk_check_patch` on each proposed `flash_patch` brief before dispatch. If the harness doesn't expose the tool, run `node tools/check-patch-brief.mjs` from the repo root and pass the brief as one JSON object on stdin. The fields are `task`, `expectedBehavior`, `editableFiles`, and `acceptanceCommand`. Send only the sanitized brief (no secrets, source text, logs, or transcript). Correct invalid briefs; record the score or `unavailable` alongside the routing reason. The score never overrides a lead-only rule or grants permission to dispatch.
 

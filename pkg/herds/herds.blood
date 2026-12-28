@@ -290,11 +290,11 @@ pub fn Herds.update_building(mut h: Herds, b: u64, dt: f32, source: Option<Sourc
         while h.herds.len() <= b { h.herds.push(Herd {}) }
     }
     let .Some(src) = source else {
-        h.herds[b] = Herd {}
+        if h.herds[b].donkey.is_some() { h.herds[b] = Herd {} }
         return
     }
     if src.pens.is_empty() {
-        h.herds[b] = Herd {}
+        if h.herds[b].donkey.is_some() { h.herds[b] = Herd {} }
         return
     }
     if h.herds[b].donkey != .Some(src.donkey) || h.herds[b].pens != src.pens {

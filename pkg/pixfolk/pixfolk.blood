@@ -1,7 +1,6 @@
 /// Shared projection, animation and outfit selection for the map and walk.
 namespace pixfolk
 
-pub const PIXFOLK_VERSION: u32 = 1
 pub const PX_PER_WORLD: f32 = 2.75
 pub const MODEL_H: f32 = 5.0
 pub const DENSITY: f32 = 2.0

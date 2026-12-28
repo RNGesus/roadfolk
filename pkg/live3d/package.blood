@@ -7,5 +7,6 @@ Package {
         Dep { name: "math", source: .Blood }
         Dep { name: "sim" }
         Dep { name: "scene" }
+        Dep { name: "bloodshot" }
     ]
 }

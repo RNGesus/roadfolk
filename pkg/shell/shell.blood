@@ -2,8 +2,6 @@
 /// Actions describe work for the frontend, including clipboard and storage operations.
 namespace shell
 
-pub const SHELL_VERSION: u32 = 1
-
 @derive(Copy, Eq, Show)
 pub enum Page { Main, Demos, New, Load, Save, Options }
 

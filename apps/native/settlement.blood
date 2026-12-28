@@ -7,7 +7,6 @@ namespace native
 priv const PORTALS: u32 = 1000
 
 pub fn Frame.add_settlement(mut f: Frame, g: Game, art: Art, life: Life) {
-    scene.collect_sprites(g.world, g.node_pos, f.view, g.alpha(), f.time, mut f.items)
     f.add_portals(g)
     scene.sort_sprites(mut f.items)
     let site = Site { z: f.view.z(), cast: f.light.shadow(), time: f.time }
@@ -91,9 +90,9 @@ pub fn Frame.add_yards(mut f: Frame, g: Game, art: Art) {
         f.under.take_shapes(mut f.shapes)
     }
     let .Some((soil, _)) = art.nature(live3d.SOIL) else { return }
-    for n in 0..g.world.map.len() {
-        if !(g.world.map.at(n) is .Field(_)) || !f.view.sees(g.node_pos[n].x, g.node_pos[n].y, 30.0) { continue }
-        f.under.push_image(soil, soil.place(g.screen_of(n), z), scene.WHITE)
+    for item in f.items {
+        if item.kind != .Field || !f.view.sees(item.x, item.y, 30.0) { continue }
+        f.under.push_image(soil, soil.place(g.screen_of(item.id), z), scene.WHITE)
     }
 }
 

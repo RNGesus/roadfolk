@@ -83,3 +83,205 @@ test "stepped scene matches synchronous models layout lighting and obstacles" {
     assert s.layout.meshes.len() == expected.layout.meshes.len()
     for i in 0..s.layout.meshes.len() { assert same_mesh_bits(s.layout.meshes[i], expected.layout.meshes[i]) }
 }
+
+priv fn granite_sample(v: scene.SceneLitVertex, hour: u32) -> u32 {
+    let low = (v.nw.to_u32() >> (5 + hour)) & 1
+    if v.nw < 4194304.0 { return low * 7 }
+    low + 2 * ((v.u.to_u32() >> hour) & 1) + 4 * ((v.v.to_u32() >> hour) & 1)
+}
+
+test "granite keeps a lit plane under a clipped corner and shades a real overhang" {
+    let code = live3d.Grain.Stone.code()
+    for width in [0.35f32, 5.0] {
+        let g = live3d.Geo.new()
+        let uv = [math.Vec2.ZERO; 3]
+        g.face(.Granite, 1.0, math.Vec3.Z, [math.Vec3.ZERO, math.Vec3.X.scale(3.0), math.Vec3.Y.scale(3.0)], uv)
+        let at = math.Vec3.new(0.0, 0.0, 0.4)
+        g.face(.Granite, 1.0, math.Vec3.Z, [at, at.add(math.Vec3.X.scale(width)), at.add(math.Vec3.Y.scale(width))], uv)
+        // The original corner ray hits both sizes of shelf.
+        assert bake_occlusion(g, [live3d.SUN]).vertices[0].nw < code
+        let t = stone_trace(g, g.vertices.len())
+        while !step_scenery(mut t, g, 1) {}
+        let lit = Trace.finish(move t)
+        assert lit.indices == g.indices && lit.vertices.len() == g.vertices.len()
+        for i in 0..3 {
+            let v = lit.vertices[i]
+            if width < 1.0 { assert granite_sample(v, 8) == 7 && v.a > 220 }
+            else { assert granite_sample(v, 8) == 0 && v.a < 160 }
+        }
+    }
+}
+
+test "granite light is identical for incremental and immediate walk builds" {
+    for size in [1u64, 3] {
+        let kind = Kind.Stones { shape: 5, size }
+        let job = start_nature(kind)
+        assert !step_nature(mut job, 0)
+        while !step_nature(mut job, 17) {}
+        let bank = Models {}
+        let expected = nature_meshes(mut bank, kind)
+        let stepped = finish_nature(move job)
+        assert same_mesh_bits(expected.lit, stepped.lit)
+        let .Some(a) = expected.shade else { assert false; return }
+        let .Some(b) = stepped.shade else { assert false; return }
+        assert a.half == b.half && a.pixels == b.pixels
+    }
+}
+
+test "granite shares visibility across split vertices and leaves the soil on corner lighting" {
+    let (geo, core) = live3d.stone_geometry(2, 3)
+    let t = stone_trace(geo, core)
+    let reference = stone_trace(geo, 0)
+    while !t.step(geo) {}
+    while !reference.step(geo) {}
+    let shared: u64 = 0
+    let changed: u64 = 0
+    let first = Vec.filled(core, core)
+    for i in 0..geo.vertices.len() {
+        let v = t.mesh.vertices[i]
+        let w = reference.mesh.vertices[i]
+        if i >= core {
+            assert v.a == w.a && v.nw == w.nw
+            continue
+        }
+        let group = t.ids[i]
+        if t.granite.sums[group].count == 0.0 { continue }
+        if first[group] == core { first[group] = i }
+        else {
+            let other = t.mesh.vertices[first[group]]
+            assert v.a == other.a && v.nw == other.nw && v.u == other.u && v.v == other.v
+            shared += 1
+        }
+        if v.a != w.a || v.nw != w.nw { changed += 1 }
+    }
+    assert shared > 0 && changed > 0
+}
+
+test "granite samples the sun across the day and reuses a shadow per quarry stage" {
+    let bank = Models {}
+    let previous: f32 = 0.0
+    for size in 0..live3d.STONE_SIZES {
+        let kind = Kind.Stones { shape: 0, size }
+        let ids = bank.get(kind)
+        let .Some(id) = ids.shade else { assert false; return }
+        assert id == size && bank.get(kind).shade == .Some(id)
+        let shade = bank.shades[id]
+        assert shade.half > previous
+        previous = shade.half
+        assert shade.pixels.len() == sunlight.WIDTH * sunlight.SIDE * 4
+        // At the two ends of the arc, the same crag casts to opposite sides.
+        let balance = [0i64; 2]
+        let contact: u64 = 0
+        for y in 0..sunlight.SIDE {
+            let delta = (2 * y).to_i64() - sunlight.SIDE.to_i64()
+            for x in 0..sunlight.SIDE {
+                let i = (y * sunlight.WIDTH + x) * 4
+                let last = i + sunlight.SIDE * 16
+                balance[0] += delta * shade.pixels[i].to_i64()
+                balance[1] += delta * shade.pixels[last].to_i64()
+                contact += shade.pixels[last + 1].to_u64()
+            }
+        }
+        assert balance[0] > 0 && balance[1] < 0 && contact > 0
+        let vertices = bank.meshes[ids.mesh].vertices
+        assert vertices.any({ v => v.nw >= 4194304.0 && granite_sample(v, 0) != granite_sample(v, 16) })
+        assert vertices.any({ v => v.nw >= 4194304.0 && granite_sample(v, 8) > 0 && granite_sample(v, 8) < 7 })
+    }
+    assert bank.shades.len() == live3d.STONE_SIZES
+}
+
+test "granite ground projection follows terrain height and keeps contact fixed" {
+    let w = sim.World.new(7)
+    let n = w.map.node(14, 14)
+    w.map.height[n] += 4
+    let at = sunk(w.map, point(w.map, n), 5.0)
+    let half = 15.0 * NATURE_SCALE
+    let a = shade_mesh(sunlight.Light.at(7900), half, at, MODEL_YAW, 0.0, w.map, .Some(n))
+    let b = shade_mesh(sunlight.Light.at(1700), half, at, MODEL_YAW, 0.0, w.map, .Some(n))
+    assert !a.vertices.is_empty() && a.indices == b.indices
+    let changed = false
+    for i in 0..a.vertices.len() {
+        let p = a.vertices[i]
+        let q = b.vertices[i]
+        assert live3d.position(p) == live3d.position(q)
+        assert p.u == q.u && p.v == q.v && p.nz == 0.0
+        if p.z > at.z + 1.0 {
+            assert p.ny < q.ny
+            changed = true
+        }
+    }
+    assert changed
+}
+
+test "tree shadow follows the world sun on a slope at any yaw and growth scale" {
+    let root = math.Vec3.new(8.0, -2.0, 1.7)
+    for tick in [7900u64, 0, 1700] {
+        let light = sunlight.Light.at(tick)
+        let sun = light.world_sun(MODEL_YAW)
+        for yaw in [0.0f32, 1.3, MODEL_YAW] {
+            let l = tree_light(light, yaw)
+            let local = rotate(axis(yaw), axis(l.bearing * std.f32.TAU))
+            assert local.sub(l.along).length() < 0.00001
+            for scale in [0.6f32, NATURE_SCALE] {
+                let half = 20.0 * scale
+                let base = tree_receiver(l, half, root, root, 0.0)
+                assert base.u == 0.5 && base.v == 0.5
+                let top = root.add(math.Vec3.Z.scale(10.0 * scale))
+                for height in [-1.0f32, 0.0, 2.0] {
+                    let p = top.sub(sun.scale((10.0 * scale - height) / sun.z))
+                    let v = tree_receiver(l, half, root, p, 0.13)
+                    assert (v.nx - 0.25).abs() < 0.00001 && (v.ny - 0.5).abs() < 0.00001
+                }
+            }
+        }
+    }
+}
+
+test "tree sunlight preserves leaf UV and distinguishes open, filtered and blocked rays" {
+    for pine in [false, true] {
+        let kind = Kind.Tree { pine, variant: 0, young: false }
+        let job = start_nature(kind)
+        assert !step_nature(mut job, 0)
+        while !step_nature(mut job, 187) {}
+        let counts = [0u64; 3]
+        for i in 0..job.geo.vertices.len() {
+            let v = job.trace.mesh.vertices[i]
+            let src = job.geo.vertices[i]
+            assert v.nw.to_u32() % 16 == src.nw.to_u32()
+            assert v.u == src.u && v.v == src.v
+            let code = v.nw.to_u32() / 16
+            for j in 0..12 {
+                counts[code % 3] += 1
+                code /= 3
+            }
+            assert code == 0
+        }
+        for n in counts { assert n > 0 }
+        let ready = finish_nature(move job)
+        let bank = Models {}
+        let ids = bank.get(kind)
+        assert same_mesh_bits(ready.lit, bank.meshes[ids.mesh])
+        let .Some(shade) = ready.shade else { assert false; return }
+        let .Some(id) = ids.shade else { assert false; return }
+        assert shade.pixels == bank.shades[id].pixels
+        assert bank.get(kind).shade == ids.shade && bank.shades.len() == 1
+    }
+}
+
+test "tree light filters through the green oak core and stops at wood" {
+    let v = scene.SceneLitVertex { x: 0.0, y: 0.0 }
+    for grain in [live3d.Grain.Plain.code(), live3d.WALK_LEAF, live3d.Grain.Wood.code()] {
+        v.nw = grain
+        assert tree_wood(v) == (grain == live3d.Grain.Wood.code())
+        let g = live3d.Geo.new()
+        g.face(.Foliage, 1.0, math.Vec3.Z,
+            [math.Vec3.new(-2.0, -2.0, 1.0), math.Vec3.new(2.0, -2.0, 1.0), math.Vec3.new(0.0, 2.0, 1.0)],
+            [math.Vec2.ZERO; 3])
+        for p in mut g.vertices { p.nw = grain }
+        let t = tree_trace(g)
+        while !t.step(g) {}
+        let ray = [math.Vec3.Z]
+        assert tree_sun(t.grid, math.Vec3.new(0.0, 0.0, 0.98), ray) == if tree_wood(v) { 0u32 } else { 1u32 }
+        assert tree_sun(t.grid, math.Vec3.new(0.0, 0.0, 1.1), ray) == 2
+    }
+}

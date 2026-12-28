@@ -613,9 +613,10 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[19].1.poses.len() == 4
     for pose in all[19].1.poses { rust_mesh(pose, (127873, 185925, (-8.578077, -8.042604, 0.0), (8.042604, 8.042604, 15.793999))) }
     assert all[20].0 == .Armory
+    // Bloodshot plate harness replaces the original lathed suit. Same site and bounds.
     rust_building(
         all[20].1,
-        (82498, 120096, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
+        (81768, 123840, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
         [(.Smoke, math.Vec3.new(-5.1, -4.7, 12.770668))],
         .Some((math.Vec3.new(3.0, -2.0, 2.2), 1.3)),
     )
@@ -681,16 +682,33 @@ test "large site headquarters and live mill match Rust" {
     assert turn.transform_point3(math.Vec3.Y).distance(HUB.add(math.Vec3.Z)) < 0.00001
 }
 
-test "all map trees stone heaps soil and grain stages match Rust" {
+// Original painted leaf cubes in vertex order. A change to the roots must not
+// advance the crown's random stream. Map oaks omit the far side of the crown.
+priv fn check_tree_paint(g: Geo, i: u64, look: Look) {
+    let map_oaks: [u64; 4] = [21845217960576, 16769187261210, 15956383286388, 14470179742200]
+    let walk_oaks: [u64; 4] = [39802266020346, 37316527983324, 37132876880454, 29742203625702]
+    let firs: [u64; 4] = [53805464207430, 52977592301292, 69410536286982, 12963254352060]
+    let expected = if i >= OAKS + 1 { firs[i - OAKS - 1] } else if look == .Map { map_oaks[i] } else { walk_oaks[i] }
+    let n: u64 = 0
+    let sum: u64 = 0
+    for v in g.vertices {
+        if v.nw != WALK_LEAF { continue }
+        n += 1
+        sum += n * (v.r.to_u64() * 65536 + v.g.to_u64() * 256 + v.b.to_u64())
+    }
+    assert sum == expected
+}
+
+test "map trees, stone heaps, soil and grain stages match their reference meshes" {
     let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 38] = [
-        (3412, 5118, (-4.588631, -4.5799875, 0.0), (4.5808496, 4.848217, 12.332801)),
-        (3076, 4614, (-5.132821, -3.653619, 0.0), (4.873313, 5.150896, 11.483606)),
-        (3028, 4542, (-4.146242, -4.357474, 0.0), (4.366336, 4.9417114, 13.029849)),
-        (2536, 3804, (-2.2341163, -2.186921, 0.0), (2.5396285, 2.6210437, 6.4867578)),
-        (5528, 8292, (-3.8315754, -3.8553462, 0.0), (3.8350892, 3.788213, 14.7)),
-        (5480, 8220, (-4.0727477, -4.149723, 0.0), (4.2096663, 3.847926, 13.9)),
-        (6224, 9336, (-3.759669, -3.8161438, 0.0), (3.5789149, 3.7491975, 15.6)),
-        (2864, 4296, (-2.0849423, -2.0403204, 0.0), (2.0878525, 2.044064, 6.6)),
+        (3113, 5760, (-4.588631, -4.5799875, 0.0), (4.5808496, 4.848217, 12.332801)),
+        (2775, 5256, (-5.132821, -3.653619, 0.0), (4.873313, 5.150896, 11.483606)),
+        (2730, 5184, (-4.146242, -4.357474, 0.0), (4.366336, 4.9417114, 13.029849)),
+        (2529, 4500, (-2.2341163, -2.186921, 0.0), (2.5396285, 2.6210437, 6.4867578)),
+        (5451, 8964, (-3.8315754, -3.8553462, 0.0), (3.8350892, 3.788213, 14.7)),
+        (5421, 8964, (-4.0727477, -4.149723, 0.0), (4.2096663, 3.847926, 13.9)),
+        (6147, 10008, (-3.759669, -3.8161438, 0.0), (3.5789149, 3.7491975, 15.6)),
+        (2769, 4896, (-2.0849423, -2.0403204, 0.0), (2.0878525, 2.044064, 6.6)),
         (5890, 7794, (-5.0874043, -5.005902, 0.0), (4.9, 4.772657, 2.425)),
         (5602, 7326, (-5.0874043, -5.005902, 0.0), (4.9, 4.772657, 3.68)),
         (5362, 6906, (-4.3139553, -5.005902, 0.0), (4.9, 4.7007146, 5.88)),
@@ -728,6 +746,7 @@ test "all map trees stone heaps soil and grain stages match Rust" {
         assert all[i].silhouette_shadow
         assert all[i].fine == (i > SOIL)
         rust_mesh(all[i].geo, expected[i])
+        if i < OAKS + PINES + 2 { check_tree_paint(all[i].geo, i, .Map) }
     }
     for shape in 0..STONE_SHAPES {
         for size in 0..STONE_SIZES {
@@ -744,22 +763,51 @@ test "all map trees stone heaps soil and grain stages match Rust" {
     assert field_stage(-0.2) == 0 && field_stage(1.2) == 4 && field(99) == field(4)
 }
 
-test "walk trees and growth selection match Rust" {
+test "quarrying preserves the granite below each cut" {
+    for shape in 0..STONE_SHAPES {
+        let lumps = heap_rock(shape)
+        for i in 0..lumps.len() {
+            let l = lumps[i]
+            let seed = 500 + shape * 97 + i
+            let full = Geo.new()
+            let rng = Rng.new(seed)
+            crag(mut full, mut rng, l, l.height, .Granite, 1.0)
+            for size in 0..STONE_SIZES - 1 {
+                let z = heap_cut(size) * l.hold
+                let top = z - l.at.z
+                if top <= 0.3 || top >= l.height - 0.001 { continue }
+                let cut = Geo.new()
+                let stream = Rng.new(seed)
+                crag(mut cut, mut stream, l, top, .Granite, 1.0)
+                check_mesh(cut)
+                assert (cut.bounds().1.z - z).abs() < 0.00002
+                let points = mapped(cut.vertices, { v => position(v) })
+                for v in full.vertices {
+                    if v.z < z - 0.00002 { assert points.contains(position(v)) }
+                }
+            }
+        }
+    }
+}
+
+test "walk trees and growth selection match the reference" {
     let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 8] = [
-        (4420, 6630, (-4.702378, -4.767722, 0.0), (4.7356205, 4.951981, 12.332801)),
-        (4324, 6486, (-4.9445543, -4.9833636, 0.0), (5.3663354, 4.805311, 11.483606)),
-        (4276, 6414, (-4.551985, -4.446151, 0.0), (4.4089346, 4.363312, 13.029849)),
-        (3520, 5280, (-2.6981254, -2.5053654, 0.0), (2.5474064, 2.520596, 6.4867578)),
-        (5528, 8292, (-3.8315754, -3.8553462, 0.0), (3.8350892, 3.788213, 14.7)),
-        (5480, 8220, (-4.0727477, -4.149723, 0.0), (4.2096663, 3.847926, 13.9)),
-        (6224, 9336, (-3.759669, -3.8161438, 0.0), (3.5789149, 3.7491975, 15.6)),
-        (2864, 4296, (-2.0849423, -2.0403204, 0.0), (2.0878525, 2.044064, 6.6)),
+        (4121, 7272, (-4.702378, -4.767722, 0.0), (4.7356205, 4.951981, 12.332801)),
+        (4023, 7128, (-4.9445543, -4.9833636, 0.0), (5.3663354, 4.805311, 11.483606)),
+        (3978, 7056, (-4.551985, -4.446151, 0.0), (4.4089346, 4.363312, 13.029849)),
+        (3513, 5976, (-2.6981254, -2.5053654, 0.0), (2.5474064, 2.520596, 6.4867578)),
+        (5451, 8964, (-3.8315754, -3.8553462, 0.0), (3.8350892, 3.788213, 14.7)),
+        (5421, 8964, (-4.0727477, -4.149723, 0.0), (4.2096663, 3.847926, 13.9)),
+        (6147, 10008, (-3.759669, -3.8161438, 0.0), (3.5789149, 3.7491975, 15.6)),
+        (2769, 4896, (-2.0849423, -2.0403204, 0.0), (2.0878525, 2.044064, 6.6)),
     ]
     for i in 0..8 {
         let species: TreeSpecies = if i < 4 { .Oak } else { .Pine }
         let young = i % 4 == 3
         assert tree(species, i % 4 + 3, young) == i
-        rust_mesh(walk_tree(species, i % 4, young).geo, expected[i])
+        let m = walk_tree(species, i % 4, young)
+        rust_mesh(m.geo, expected[i])
+        check_tree_paint(m.geo, i, .Walk)
     }
     assert tree_model(.Oak, 1, 0.3, { _ => .None }).is_none()
     assert tree_model(.Oak, 1, 0.3, { i => if i == 1 { .Some(8.0) } else { .None } }).is_none()
@@ -1111,7 +1159,7 @@ test "HarbourLight body, floating pieces, repeat, rotated bake and dry slope mat
     )
 }
 
-test "Shrine body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+test "Bloodshot shrine matches both accent fixtures, the rotated bake and the dry slope" {
     let kind = sim.RuinKind.Shrine
     assert colliders(kind).len() == 66
     assert accent(kind, 0).light != accent(kind, 1).light
@@ -1121,21 +1169,21 @@ test "Shrine body, floating pieces, repeat, rotated bake and dry slope match Rus
         assert m.accent == accent(kind, variant.to_u8()).light
         landmark_mesh(
             m.geo,
-            (219828, 291648, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0xcf43d9f6826ec42d, 93353797424630),
-            if variant == 0 { 0x257d2da0d84843c1 } else { 0x856710e06e602269 },
+            (216597, 290844, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0x0f691921eeedf683, 92133658697167),
+            if variant == 0 { 0x1849cb3bb071f69b } else { 0xc1f176f070a529b3 },
         )
     }
     let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
     assert pieces.len() == effects.pieces.len() && pieces.len() == 0
     landmark_mesh(
         body.geo,
-        (219828, 291648, (-22.039528, -35.39556, -0.2), (21.64938, 20.317986, 35.410427), 0xcf43d9f6826ec42d, 93353797424630),
-        0x257d2da0d84843c1,
+        (216597, 290844, (-22.039528, -35.39556, -0.2), (21.64938, 20.317986, 35.410427), 0x0f691921eeedf683, 92133658697167),
+        0x1849cb3bb071f69b,
     )
     landmark_mesh(
         ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
-        (219828, 291648, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0xcf43d9f6826ec42d, 93353797424630),
-        0x257d2da0d84843c1,
+        (216597, 290844, (-45.624878, -43.294914, -3.0), (29.070919, 30.536186, 48.799995), 0x0f691921eeedf683, 92133658697167),
+        0x1849cb3bb071f69b,
     )
 }
 
