@@ -90,8 +90,8 @@ How firmly each rule is established:
       tiles past the roof edge and flexing sail cloth were all invisible in game and were
       removed.
 11. **Gates and pens are sized against the animal.** (Strong.)
-    - A gate narrower than a pig was caught in review. Pens fill the plot so the animals have
-      room (pig farm, donkey breeder).
+    - A gate narrower than a pig was caught in review (from the old pig farm before the soybean
+      economy). Pens fill the plot so the animals have room (donkey breeder).
 
 ## Strategies that failed
 
@@ -150,7 +150,8 @@ What held up:
   differed by only a few silhouette pixels (PSNR 42–50 dB). Parts laid after everything else
   (tower backs, mine seams, the wheat's hidden ears) get their own stream and change nothing.
 - **A back door goes where the work goes out:** the woodcutter's to its log pile, the
-  storehouse's to the yard. Not every building needs one; the pig farm has only windows.
+  storehouse's to the yard. Not every building needs one; the soybean farm (formerly the pig
+  farm) has only windows.
 - **The same window band all round.** `kit::back_wall` sizes and spaces the windows from the
   band the front uses, so the back matches the front's rhythm.
 - **Keep the model shared when both views draw it live.** The mill uses the same kit-built

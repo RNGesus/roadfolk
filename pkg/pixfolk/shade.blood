@@ -183,13 +183,6 @@ priv fn mask(g: Grid, im: PixelImage, mat: vox.Mat) -> PixelImage {
     layer
 }
 
-pub fn render_tinted(sc: vox.Scene, scale: f32, mat: vox.Mat) -> (PixelImage, PixelImage) {
-    let g = march_view(sc, scale, false)
-    let im = shade_grid(g, Palette {}, .None)
-    let layer = mask(g, im, mat)
-    (im, layer)
-}
-
 /// Scene already turned to the given facing. Walk uses the low, eye-level projection.
 pub fn render_person(sc: vox.Scene, facing: u64, trade: Trade, walk: bool) -> Baked {
     let g = march_view(sc, 1.0, walk)

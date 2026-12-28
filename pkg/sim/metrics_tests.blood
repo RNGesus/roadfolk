@@ -87,3 +87,22 @@ test "metrics: demolition keeps unrelated demand clocks and excludes salvaged lo
     assert w.buildings[1].kind == .Well && m.diagnose_building(w, 1)[0].waiting_ticks == 9
     assert m.flags.len() == w.flags.len() && m.building_active.len() == w.buildings.len()
 }
+
+test "metrics: indexed overview matches direct building diagnosis" {
+    let w = World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let m = TransportMetrics.new(w)
+    for _ in 0..600u64 {
+        w.tick()
+        m.observe(w)
+    }
+    let index = snapshot_goods(w)
+    let saw_in_flight = false
+    for bi in 0..w.buildings.len() {
+        let indexed = diagnose_building_with(m, w, bi, .Some(index))
+        let direct = m.diagnose_building(w, bi)
+        assert indexed == direct
+        if !index.by_dest[bi].is_empty() { saw_in_flight = true }
+    }
+    assert saw_in_flight
+}

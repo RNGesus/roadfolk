@@ -268,29 +268,6 @@ priv fn lathe_arc_normal_at(i: u64, d: math.Vec3, profile: [(f32, f32)], m: u64,
     unit3((d.scale(dh).sub(axis.scale(dr))))
 }
 
-/// A flat board cut to `outline` (corners as (along `u`, along `v`) from `at`, counter-clockwise
-/// seen from its front, every one in sight of `at`), `thick` towards `u` × `v`.
-pub fn plate(mut g: Geo, mat: Mat, shade: f32, at: math.Vec3, axes: (math.Vec3, math.Vec3), outline: [(f32, f32)], thick: f32) {
-    let (u, v) = axes
-    let n = u.cross(v)
-    let c = at.add(n.scale(thick))
-    g.one_part({ g =>
-        for i in 0..outline.len() {
-            let (a, b) = outline[i]
-            let (a1, b1) = outline[(i + 1) % outline.len()]
-            let (p, q) = (c.add(u.scale(a)).add(v.scale(b)), c.add(u.scale(a1)).add(v.scale(b1)))
-            g.face(mat, shade, n, [c, p, q], [plate_uv(c, at, v, u), plate_uv(p, at, v, u), plate_uv(q, at, v, u)])
-            let side: [math.Vec3; 4] = [p.sub(n.scale(thick)), q.sub(n.scale(thick)), q, p]
-            let away = unit3((q.sub(p)).cross(n))
-            g.face(mat, shade, away, side, map4(side, { item => plate_uv(item, at, v, u) }))
-        }
-    })
-}
-
-priv fn plate_uv(p: math.Vec3, at: math.Vec3, v: math.Vec3, u: math.Vec3) -> math.Vec2 {
-    math.Vec2.new((p.sub(at)).dot(v), (p.sub(at)).dot(u))
-}
-
 /// A flat disc facing `n`.
 pub fn disc(mut g: Geo, mat: Mat, shade: f32, centre: math.Vec3, facing: math.Vec3, r: f32, segments: u64) {
     g.next_part()

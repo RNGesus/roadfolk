@@ -81,8 +81,6 @@ priv fn scaled(c: [u8; 3], k: f32) -> [u8; 3] {
     [quant(c[0].to_f32() * k), quant(c[1].to_f32() * k), quant(c[2].to_f32() * k)]
 }
 
-pub fn walk_albedo(paint: vox.Paint) -> [u8; 3] { scaled(base(paint.mat, Palette {}), 0.84 * tone_factor(paint)) }
-
 priv fn band_of(light: f32) -> u64 {
     if light < 0.58 { 0 } else if light < 0.74 { 1 } else if light < 0.89 { 2 } else { 3 }
 }

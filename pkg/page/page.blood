@@ -1,6 +1,7 @@
 /// The browser page as the services a native program gets from its host. The frontends read files,
-/// variables and the time through `std.sys`, so on the web they only need other layers for those:
-/// `PageFs`, `std.sys.Env.Fixed` and `PageClock`. No part of the host's own layers is linked.
+/// variables and the time through `std.sys`, so on the web they only need other layers for those
+/// (such as `PageFs`, `std.sys.Env.Fixed` and the web host's clock layer). No part of the host's
+/// own layers is linked.
 namespace page
 
 /// The imports of `web/bridge.js`.
@@ -205,15 +206,6 @@ pub fn time_of_last_save() -> i64 needs { Bridge } {
 
 /// The year 2100, so that a damaged save can't push the clock out of range.
 priv const MAX_SECONDS: f64 = 4_102_444_800.0
-
-/// The time at which the page called, `now` on its own clock and `start` at that clock's zero. It
-/// stands still until the call returns, and nothing can sleep in a browser.
-pub layer PageClock(start: i64, now: u64): std.sys.Clock {
-    fn now() -> u64 { now }
-    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: start + now.to_i64() } }
-    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
-    fn sleep(_d: std.time.Duration) {}
-}
 
 // -------------------------------------------------------------- arguments
 
