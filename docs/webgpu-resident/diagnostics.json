@@ -1,0 +1,579 @@
+{
+  "adapter": [
+    "amd",
+    "gcn-5",
+    false
+  ],
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "cells": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    25,
+    26,
+    27,
+    28,
+    29
+  ],
+  "renderer": "ANGLE (AMD, AMD Radeon Graphics (radeonsi renoir ACO), OpenGL ES 3.2)",
+  "batch": {
+    "gl": {
+      "transfers": {
+        "rf_vertices_create": {
+          "calls": 151,
+          "bytes": 230693160
+        },
+        "rf_indices_create": {
+          "calls": 151,
+          "bytes": 33165924
+        },
+        "rf_target_read_raw": {
+          "calls": 302,
+          "bytes": 248838080
+        },
+        "rf_texture_update": {
+          "calls": 307,
+          "bytes": 85237764
+        }
+      },
+      "diagnosticMs": {
+        "wait": 0,
+        "pad": 8.800000041723251,
+        "update": 52.59999996423721,
+        "read": 999.700000166893,
+        "fence": 0,
+        "map": 0,
+        "copy": 0,
+        "endGL": 2.0999999940395355
+      },
+      "uploadHash": "6ac5e0831325ccbbeff960f844b4c1572fa0f25d7ecfb22db612a40083ddbe9f"
+    },
+    "glpipe": {
+      "transfers": {
+        "rf_vertices_create": {
+          "calls": 151,
+          "bytes": 230693160
+        },
+        "rf_indices_create": {
+          "calls": 151,
+          "bytes": 33165924
+        },
+        "rf_target_read_raw": {
+          "calls": 302,
+          "bytes": 248838080
+        },
+        "rf_texture_update": {
+          "calls": 307,
+          "bytes": 85237764
+        }
+      },
+      "diagnosticMs": {
+        "wait": 0,
+        "pad": 5.499999970197678,
+        "update": 51.40000003576279,
+        "read": 264.10000002384186,
+        "fence": 0,
+        "map": 0,
+        "copy": 166.3000001013279,
+        "endGL": 1.5
+      },
+      "uploadHash": "6ac5e0831325ccbbeff960f844b4c1572fa0f25d7ecfb22db612a40083ddbe9f"
+    },
+    "gpupipe": {
+      "transfers": {
+        "vertices": {
+          "calls": 151,
+          "bytes": 230693160
+        },
+        "indices": {
+          "calls": 151,
+          "bytes": 33165924
+        },
+        "job": {
+          "calls": 151,
+          "bytes": 4832
+        },
+        "lighting": {
+          "calls": 95,
+          "bytes": 199120
+        },
+        "mapped": {
+          "calls": 151,
+          "bytes": 57879492
+        },
+        "rf_texture_update": {
+          "calls": 307,
+          "bytes": 85237764
+        }
+      },
+      "diagnosticMs": {
+        "wait": 930.3000000119209,
+        "pad": 8.29999989271164,
+        "update": 66.90000009536743,
+        "read": 0,
+        "fence": 0,
+        "map": 0,
+        "copy": 7.299999952316284,
+        "endGL": 1.2999999821186066
+      },
+      "uploadHash": "4ef880b92f129c7b51db03f1628828552d5e5549d04ce89bd2f745e6e78391cf",
+      "staging": {
+        "peak": 12,
+        "allocations": 25,
+        "capacity": 17842344
+      }
+    },
+    "hybrid": {
+      "transfers": {
+        "vertices": {
+          "calls": 151,
+          "bytes": 230693160
+        },
+        "indices": {
+          "calls": 151,
+          "bytes": 33165924
+        },
+        "job": {
+          "calls": 151,
+          "bytes": 4832
+        },
+        "lighting": {
+          "calls": 95,
+          "bytes": 199120
+        },
+        "mapped": {
+          "calls": 151,
+          "bytes": 57879492
+        },
+        "rf_texture_update": {
+          "calls": 307,
+          "bytes": 85237764
+        }
+      },
+      "diagnosticMs": {
+        "wait": 0,
+        "pad": 7.10000005364418,
+        "update": 51.79999992251396,
+        "read": 0,
+        "fence": 3193.399999946356,
+        "map": 56.0000002682209,
+        "copy": 7.099999934434891,
+        "endGL": 1.699999988079071
+      },
+      "uploadHash": "4ef880b92f129c7b51db03f1628828552d5e5549d04ce89bd2f745e6e78391cf",
+      "staging": {
+        "peak": 1,
+        "allocations": 2,
+        "capacity": 4969728
+      }
+    }
+  },
+  "diff": {
+    "poses": 151,
+    "parts": {
+      "pixels": 31104760,
+      "covered": 13991238,
+      "changed": 1264861,
+      "coveredChanged": 1264861,
+      "channels": [
+        8392,
+        6217,
+        1256926,
+        4762
+      ],
+      "max": 255,
+      "over8": 11506,
+      "absolute": 3382387
+    },
+    "mismatch": {
+      "id": [
+        225,
+        7541,
+        626
+      ],
+      "tag": [
+        225,
+        3959,
+        578
+      ]
+    },
+    "wall": [
+      [
+        100.12757352941176,
+        82.13308823529412,
+        73.325
+      ],
+      [
+        100.00110294117647,
+        82.0091911764706,
+        73.22536764705882
+      ]
+    ],
+    "invalidTags": 0,
+    "depthOverOne": 29177,
+    "coverageMismatch": 225,
+    "atlasPixels": 16125441,
+    "colour": {
+      "pixels": 7776190,
+      "covered": 3562558,
+      "changed": 587680,
+      "coveredChanged": 587680,
+      "channels": [
+        301333,
+        282942,
+        225463,
+        939
+      ],
+      "max": 235,
+      "over8": 10687,
+      "absolute": 1599157
+    },
+    "surface": {
+      "pixels": 6693683,
+      "covered": 3098691,
+      "changed": 1061,
+      "coveredChanged": 1060,
+      "channels": [
+        566,
+        519,
+        0,
+        38
+      ],
+      "max": 255,
+      "over8": 1061,
+      "absolute": 148246
+    },
+    "worst": [
+      {
+        "key": "ModelKey.Ruin { key: RuinKey { kind: RuinKind.Watchtower, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",
+        "pose": 55,
+        "large": 1614
+      },
+      {
+        "key": "ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",
+        "pose": 59,
+        "large": 1038
+      },
+      {
+        "key": "ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 1, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",
+        "pose": 62,
+        "large": 1038
+      },
+      {
+        "key": "ModelKey.Ruin { key: RuinKey { kind: RuinKind.Shrine, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",
+        "pose": 58,
+        "large": 816
+      },
+      {
+        "key": "ModelKey.Castle",
+        "pose": 0,
+        "large": 767
+      }
+    ],
+    "tagSamples": 54060
+  },
+  "idealCells": {
+    "wall": [
+      [
+        100.12757352941176,
+        82.13308823529412,
+        73.325
+      ],
+      [
+        88.95514705882353,
+        71.52830882352941,
+        62.86691176470588
+      ]
+    ],
+    "colour": {
+      "pixels": 7776190,
+      "covered": 3562558,
+      "changed": 1876592,
+      "coveredChanged": 1876592,
+      "channels": [
+        1449206,
+        1508759,
+        1358612,
+        939
+      ],
+      "max": 231,
+      "over8": 265355,
+      "absolute": 16041008
+    },
+    "mismatch": {
+      "id": [
+        225,
+        7541,
+        626
+      ],
+      "tag": [
+        225,
+        3959,
+        578
+      ]
+    }
+  },
+  "constantPartsDepth": {
+    "parts": {
+      "pixels": 31104760,
+      "covered": 13991238,
+      "changed": 1394943,
+      "coveredChanged": 1394943,
+      "channels": [
+        1305,
+        8389,
+        1393890,
+        3349
+      ],
+      "max": 255,
+      "over8": 9211,
+      "absolute": 3371843
+    },
+    "mismatch": {
+      "id": [
+        225,
+        21,
+        1059
+      ],
+      "tag": [
+        225,
+        1240,
+        1884
+      ]
+    }
+  },
+  "scenes": {
+    "map": {
+      "visible": {
+        "pixels": 921600,
+        "covered": 921600,
+        "changed": 39441,
+        "coveredChanged": 39441,
+        "channels": [
+          23767,
+          19429,
+          13941,
+          0
+        ],
+        "max": 54,
+        "over8": 1770,
+        "absolute": 120261
+      },
+      "control": {
+        "pixels": 921600,
+        "covered": 921600,
+        "changed": 5800,
+        "coveredChanged": 5800,
+        "channels": [
+          5145,
+          4751,
+          3536,
+          0
+        ],
+        "max": 50,
+        "over8": 1552,
+        "absolute": 62447
+      },
+      "transfers": {
+        "gl": {
+          "rf_vertices_create": {
+            "calls": 155,
+            "bytes": 208992456
+          },
+          "rf_indices_create": {
+            "calls": 155,
+            "bytes": 30182568
+          },
+          "rf_target_read_raw": {
+            "calls": 299,
+            "bytes": 231385632
+          },
+          "rf_texture_update": {
+            "calls": 4209,
+            "bytes": 297121244
+          }
+        },
+        "glpipe": {
+          "rf_vertices_create": {
+            "calls": 155,
+            "bytes": 208992456
+          },
+          "rf_indices_create": {
+            "calls": 155,
+            "bytes": 30182568
+          },
+          "rf_target_read_raw": {
+            "calls": 299,
+            "bytes": 231385632
+          },
+          "rf_texture_update": {
+            "calls": 4340,
+            "bytes": 297283140
+          }
+        },
+        "gpupipe": {
+          "rf_vertices_create": {
+            "calls": 6,
+            "bytes": 5647456
+          },
+          "rf_indices_create": {
+            "calls": 6,
+            "bytes": 1008492
+          },
+          "rf_target_read_raw": {
+            "calls": 1,
+            "bytes": 1638400
+          },
+          "rf_texture_update": {
+            "calls": 4127,
+            "bytes": 297282288
+          },
+          "vertices": {
+            "calls": 149,
+            "bytes": 203345000
+          },
+          "indices": {
+            "calls": 149,
+            "bytes": 29174076
+          },
+          "job": {
+            "calls": 149,
+            "bytes": 4768
+          },
+          "lighting": {
+            "calls": 93,
+            "bytes": 194928
+          },
+          "mapped": {
+            "calls": 149,
+            "bytes": 53510748
+          }
+        }
+      }
+    },
+    "walk": {
+      "visible": {
+        "pixels": 921600,
+        "covered": 921600,
+        "changed": 0,
+        "coveredChanged": 0,
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "max": 0,
+        "over8": 0,
+        "absolute": 0
+      },
+      "control": {
+        "pixels": 921600,
+        "covered": 921600,
+        "changed": 0,
+        "coveredChanged": 0,
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "max": 0,
+        "over8": 0,
+        "absolute": 0
+      },
+      "transfers": {
+        "gl": {
+          "rf_vertices_create": {
+            "calls": 157,
+            "bytes": 273223696
+          },
+          "rf_indices_create": {
+            "calls": 157,
+            "bytes": 39367368
+          },
+          "rf_target_read_raw": {
+            "calls": 299,
+            "bytes": 231385632
+          },
+          "rf_texture_update": {
+            "calls": 4175,
+            "bytes": 297282480
+          }
+        },
+        "glpipe": {
+          "rf_vertices_create": {
+            "calls": 157,
+            "bytes": 273223696
+          },
+          "rf_indices_create": {
+            "calls": 157,
+            "bytes": 39367368
+          },
+          "rf_target_read_raw": {
+            "calls": 299,
+            "bytes": 231385632
+          },
+          "rf_texture_update": {
+            "calls": 4265,
+            "bytes": 297282840
+          }
+        },
+        "gpupipe": {
+          "rf_vertices_create": {
+            "calls": 8,
+            "bytes": 69878696
+          },
+          "rf_indices_create": {
+            "calls": 8,
+            "bytes": 10193292
+          },
+          "rf_target_read_raw": {
+            "calls": 1,
+            "bytes": 1638400
+          },
+          "rf_texture_update": {
+            "calls": 4190,
+            "bytes": 297282540
+          },
+          "vertices": {
+            "calls": 149,
+            "bytes": 203345000
+          },
+          "indices": {
+            "calls": 149,
+            "bytes": 29174076
+          },
+          "job": {
+            "calls": 149,
+            "bytes": 4768
+          },
+          "lighting": {
+            "calls": 93,
+            "bytes": 194928
+          },
+          "mapped": {
+            "calls": 149,
+            "bytes": 53510748
+          }
+        }
+      }
+    }
+  }
+}

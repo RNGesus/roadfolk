@@ -1,5 +1,8 @@
 # What if Roadfolk kept sprite baking on the GPU?
 
+**Historical report for #182.** See the [bounded readback follow-up](pipeline.md)
+for the current runner, GL control, driver-dependent sky lookup and measurements.
+
 **Keep WebGL 2.** This is a follow-up to [#125](https://github.com/RNGesus/roadfolk/issues/125)
 and [the single-pass probe](https://github.com/RNGesus/roadfolk/pull/127), not a new game backend.
 The [experiment](../../tools/resident/) runs separately on localhost. No changes to the game,
@@ -216,7 +219,10 @@ motion parity claim.
 
 ![Castle comparison](castle.png)
 
-## Reproduce
+## Reproduce #182
+
+Use `29fe4ae` for the original schedules, shader and diagnostics below. On the
+current branch use the [pipeline instructions](pipeline.md#reproduce) instead.
 
 From the checkout root with the usual pinned toolchain and a GPU-enabled Chromium. The
 following flags are for **isolated trusted localhost only**. Use a new session after edits
