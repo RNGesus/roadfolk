@@ -121,16 +121,17 @@ const play = { map: "", far: "&zoom=0.5", walk: "&walk", forest: "&walk&look-at=
   repair: "&look-at=56,44&dig-stage=1,3&zoom=3",
   tower: "&walk&look-at=56,44&dig-stage=3,4&look-up=17", side: "&walk&circle=60,4&look-up=12",
   night: "&warmup=14400", noon: "&warmup=9600", close: "&zoom=3.5",
+  nightwalk: "&walk&warmup=14400", noonwalk: "&walk&warmup=9600", zoom: "",
   lineup: "&lineup&kinds=Headquarters,Well,Mill&zoom=2", mill: "&lineup&kinds=Mill&zoom=3",
   parts: "&lineup&kinds=Headquarters&debug-parts&zoom=4", animals: "&lineup&animals" };
 require(Object.hasOwn(play, scene), "Unknown scene");
 const loss = mode.startsWith("loss"), saved = query.has("saved");
-const repair = scene === "repair" && motion;
+const repair = scene === "repair" && motion, zooming = scene === "zoom" && motion;
 const world = interrupt || loss ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" :
   (saved ? "?continue" : "?demo&seed=7&warmup=12000&zoom=2.8") + play[scene];
-const search = world + "&backend=" + backend + (smoke || loss || saved || repair ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+const search = world + "&backend=" + backend + (smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
-const isWalk = ["walk", "forest", "tower", "side", "traverse"].includes(scene);
+const isWalk = ["walk", "forest", "tower", "side", "traverse", "nightwalk", "noonwalk"].includes(scene);
 // The static scenes measure animation with a stationary camera. The
 // extra traversal uses the normal key events on a fixed frame schedule.
 function travel(index) {
@@ -240,6 +241,16 @@ function sample(e, id) {
       // Only for the offline film. Capture before the browser discards
       // the canvas, every third fixed 60 Hz simulation frame.
       if (scene === "traverse") travel(frame - 1);
+      if (zooming) {
+        if (frame === 1) {
+          window.dispatchEvent(new MouseEvent("mousemove", { clientX: 640, clientY: 360 }));
+          report.zoom = [];
+        }
+        if ([1, 90, 178].includes(frame)) report.zoom.push(window.roadfolk.state().camera.zoom);
+        if (frame % 5 === 0 && ((frame >= 10 && frame <= 65) || (frame >= 95 && frame <= 150))) {
+          canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: frame < 90 ? 100 : -100, cancelable: true }));
+        }
+      }
       if (repair && frame === 1) {
         report.before = window.roadfolk.state().ruins.find(r => String(r.tile) === "56,44")?.dig;
         require(report.before?.done === false, "Missing repair in progress");
@@ -249,6 +260,10 @@ function sample(e, id) {
       if (frame % 3 === 1) film.push(canvas.toDataURL("image/png").split(",")[1]);
       if (film.length < 60) return;
       report.film = film.length;
+      if (zooming) {
+        const [start, far, back] = report.zoom;
+        require(far < 0.6 && Math.abs(start - back) < 0.01, "Zoom round trip failed");
+      }
       if (repair) {
         report.after = window.roadfolk.state().ruins.find(r => String(r.tile) === "56,44")?.dig;
         require(report.after?.done && report.after.tier === report.before.tier, "Repair did not complete");
