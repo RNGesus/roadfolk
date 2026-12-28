@@ -40,7 +40,7 @@ export function diagnostics(report) {
     wrap(GPUDevice.prototype, "createRenderPipeline", () => add("newRenderPipelines"));
   } else {
     const api = WebGL2RenderingContext.prototype;
-    wrap(api, "readPixels", (_, x, y, w, h) => add("rawRead", w * h * 4));
+    wrap(api, "readPixels", (_, x, y, w, h) => add(w === 1 && h === 1 ? "fence" : "rawRead", w * h * 4));
     wrap(api, "texSubImage2D", (_, kind, level, x, y, w, h) => add("texture", w * h * 4));
     wrap(api, "generateMipmap", () => add("mips"));
     wrap(api, "blitFramebuffer", (_, x, y, w, h) => add("resolves", w * h * 4));
@@ -69,13 +69,13 @@ export function diagnostics(report) {
         if (key === previous) add("adjacentSameMeshAndTextures");
         previous = key;
       } else previous = null;
-      add("triangles", Math.floor(n / 3));
+      phase.triangles = (phase.triangles ?? 0) + Math.floor(n / 3);
     });
     record("rf_draw_immediate", (_, layout, stride, p, count, ip, n) => {
       add("immediate");
       previous = null;
       if (gpu) add("draw/" + current);
-      add("triangles", Math.floor(n / 3));
+      phase.triangles = (phase.triangles ?? 0) + Math.floor(n / 3);
     });
     record("rf_swap_buffers", () => {
       if (phase === details.steady) frames++;

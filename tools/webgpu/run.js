@@ -1,6 +1,5 @@
 // One real launch per navigation. Use the same release module, host and
 // assets as /web/. Never combine hardware timings with pixel diagnostics.
-import { launch } from "../../web/host.js";
 import { counts, identity, summarize } from "./measure.js";
 
 const query = new URLSearchParams(location.search);
@@ -20,7 +19,7 @@ const diagnostic = query.has("diagnose") || !!verify;
 const canvas = document.querySelector("canvas");
 const status = document.querySelector("#status");
 const output = document.querySelector("#result");
-const report = { backend, mode, scene, cache, diagnostic, browser: navigator.userAgent,
+const report = { backend, mode, scene, cache, diagnostic, browser: navigator.userAgent, devices: 0,
   contexts: [], hits: { models: 0, figures: 0 }, writes: { models: 0, figures: 0 } };
 const now = () => performance.now();
 let gl, platform, counters, failed;
@@ -47,7 +46,7 @@ for (const prototype of [HTMLCanvasElement.prototype, globalThis.OffscreenCanvas
   const get = prototype.getContext;
   prototype.getContext = function(name, ...args) {
     report.contexts.push(name);
-    if (name !== (mode === "fallback" ? "webgl2" : backend)) {
+    if (this !== canvas || name !== (mode === "fallback" ? "webgl2" : backend)) {
       const error = Error("Forbidden context: " + name);
       fail(error);
       throw error;
@@ -55,6 +54,13 @@ for (const prototype of [HTMLCanvasElement.prototype, globalThis.OffscreenCanvas
     const context = get.call(this, name, ...args);
     if (name === "webgl2") gl = context;
     return context;
+  };
+}
+if (globalThis.GPUAdapter) {
+  const request = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = function(...args) {
+    report.devices++;
+    return request.apply(this, args);
   };
 }
 
@@ -111,18 +117,20 @@ async function catalogue(e, id) {
 }
 
 async function done() {
-  await drain();
+  if (!batch) await drain();
   if (inspect) report.details = structuredClone(await inspect.finish());
   if (readAtlas) {
     report.atlas = await readAtlas();
     if (batch) require(report.atlas.poses === 151, "Missing poses");
     if (verify === "identical") {
+      require(!report.atlas.moved, "Cache changed atlas placement");
       require(!report.atlas.colour.changed && !report.atlas.surface.changed, "Cache changed sprite pixels");
     }
   }
   await next();
   if (failed) return;
   require(report.contexts.length === 1 && report.contexts[0] === backend, "Unexpected contexts");
+  require(report.devices === (backend === "webgpu" ? 1 : 0), "Unexpected GPU device count");
   if (cache === "cold") require(!report.hits.models && !report.hits.figures, "Cold cache contained hits");
   if (cache === "warm") require(report.hits.models && report.hits.figures, "Missing warm cache hits");
   if (last) {
@@ -171,6 +179,7 @@ function sample(e, id) {
         (!isWalk || counters.foot)) {
       require(counters.models === 93 && !!counters.foot === isWalk, "Unexpected workload " + JSON.stringify(counters));
       report.ready = t;
+      report.pendingAtReady = counters.pending;
       report.frames = frame;
       inspect?.ready();
       if (smoke) {
@@ -189,10 +198,14 @@ function sample(e, id) {
     settled = true;
     inspect?.steady();
   }
+  if (report.ready && !counters.pending && !report.snapshotsDrained) report.snapshotsDrained = t;
   last = t;
 }
 
 async function run() {
+  // Only run on run.py's private loopback origin. A checkout server may
+  // have a real player's saves and cache on it.
+  require(location.hostname === "127.0.0.1" && location.pathname === "/renderer-check/", "Use tools/webgpu/run.py");
   require(!document.hidden && devicePixelRatio === 1 && innerWidth >= 1280 && innerHeight >= 720, "Hidden or wrong viewport");
   if (mode === "clear") {
     const drop = indexedDB.deleteDatabase("roadfolk-bakes");
@@ -205,6 +218,7 @@ async function run() {
   }
   if (verify) atlas = (await import("./atlas.js")).inspectAtlas;
   if (diagnostic) inspect = (await import("./diagnostics.js")).diagnostics(report);
+  const { launch } = await import("../../web/host.js");
   await launch(canvas, status, search, {
     setup(options) {
       platform = options.platform;

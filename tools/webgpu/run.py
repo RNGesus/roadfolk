@@ -53,7 +53,8 @@ def trials(suite, runs, scenes):
             yield 1, dict(mode="input", backend=backend, switch=1, diagnose=1)
         return
     if suite == "captures":
-        for scene in scenes or ("map", "far", "ruin", "palette", "stock", "menu", "lineup", "walk", "tower", "forest"):
+        for scene in scenes or ("map", "far", "close", "ruin", "palette", "stock", "menu", "noon", "night",
+                                "lineup", "mill", "parts", "animals", "walk", "tower", "side", "forest"):
             for backend in BACKENDS:
                 yield 1, dict(mode="capture", scene=scene, backend=backend)
         return
@@ -97,7 +98,7 @@ def bench(origin, args):
         for run, trial in trials(args.suite, args.runs, args.scenes):
             query = urlencode(trial)
             print(f"{session}  {run}  {query}", file=sys.stderr, flush=True)
-            browser("open", f"{origin}/tools/webgpu/?{query}")
+            browser("open", f"{origin}/renderer-check/?{query}")
             # A fixed-time capture synchronously prepares the entire world.
             # Chromium can time out a CDP evaluation during that single Wasm
             # call. Retry only the wait on the same page, never a slow trial.
@@ -148,9 +149,8 @@ def main():
     with open("/tmp/roadfolk-browser-perf.lock", "a") as lock, tempfile.TemporaryDirectory() as tmp:
         fcntl.flock(lock, fcntl.LOCK_EX)
         base = Path(tmp)
-        (base / "tools").mkdir()
         (base / "target").mkdir()
-        for path, dest in [("web", WEB), ("assets", WEB / "assets"), ("target/web", WEB), ("tools/webgpu", HERE)]:
+        for path, dest in [("web", WEB), ("assets", WEB / "assets"), ("target/web", WEB), ("renderer-check", HERE)]:
             (base / path).symlink_to(dest, target_is_directory=True)
         handler = functools.partial(Handler, directory=tmp)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:

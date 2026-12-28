@@ -22,14 +22,33 @@ function placements(e, id) {
   return { width, height, slots };
 }
 
-async function gpuPixels(device, texture, width, height) {
-  const size = width * height * 4;
+// Copy all levels in one submission when checking a staged load. Include
+// unused texels and the last 1x1 level. Hash the resulting bytes only on
+// the untimed verification path.
+async function gpuPixels(device, texture, width, height, result, checkMips) {
+  const copies = [];
+  let size = 0;
+  const levels = checkMips ? texture.mipLevelCount : 1;
+  for (let mipLevel = 0; mipLevel < levels; mipLevel++) {
+    const w = Math.max(1, width >> mipLevel), h = Math.max(1, height >> mipLevel);
+    const bytesPerRow = Math.ceil(w / 64) * 256;
+    copies.push({ mipLevel, size: [w, h], offset: size, bytesPerRow });
+    size += bytesPerRow * h;
+  }
   const staging = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const encoder = device.createCommandEncoder();
-  encoder.copyTextureToBuffer({ texture }, { buffer: staging, bytesPerRow: width * 4 }, [width, height]);
+  for (const { mipLevel, size, offset, bytesPerRow } of copies)
+    encoder.copyTextureToBuffer({ texture, mipLevel }, { buffer: staging, offset, bytesPerRow }, size);
   device.queue.submit([encoder.finish()]);
   await staging.mapAsync(GPUMapMode.READ);
-  const pixels = new Uint32Array(staging.getMappedRange().slice(0));
+  result.captureBytes += size;
+  const data = staging.getMappedRange();
+  if (checkMips) {
+    result.levels = levels;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    result.hashes.push(Array.from(digest, b => b.toString(16).padStart(2, "0")).join(""));
+  }
+  const pixels = new Uint32Array(data.slice(0, width * height * 4));
   staging.destroy();
   return pixels;
 }
@@ -120,9 +139,10 @@ export function inspectAtlas({ platform, env }, getGL) {
   return async (e, id, action) => {
     const { width, height, slots } = placements(e, id);
     check(sheets.length === 2, "Expected two model sheets");
-    const result = { width, height, poses: slots.size, captureBytes: width * height * 8, checked: 0 };
+    const result = { width, height, poses: slots.size, captureBytes: gpu ? 0 : width * height * 8, checked: 0 };
+    if (gpu && action !== "compare") result.hashes = [];
     for (const [layer, name] of ["colour", "surface"].entries()) {
-      const data = gpu ? await gpuPixels(gpu, sheets[layer], width, height) : glPixels(getGL(), sheets[layer], width, height);
+      const data = gpu ? await gpuPixels(gpu, sheets[layer], width, height, result, !!result.hashes) : glPixels(getGL(), sheets[layer], width, height);
       for (const slot of slots.values()) {
         if (layer && !slot.surface) continue;
         slot[name] = unpack(data, width, height, slot);
@@ -130,10 +150,11 @@ export function inspectAtlas({ platform, env }, getGL) {
       }
     }
     if (action === "record") {
-      await reference(slots);
+      await reference({ slots, hashes: result.hashes });
       return result;
     }
-    const before = await reference();
+    const { slots: before, hashes } = await reference();
+    if (action === "identical") check(hashes.every((h, i) => h === result.hashes[i]), "Cache changed mip contents");
     check(before?.size === slots.size, "Different pose count");
     result.colour = totals();
     result.surface = totals();
