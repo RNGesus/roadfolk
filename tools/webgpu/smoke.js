@@ -22,20 +22,6 @@ export async function playChecks(canvas, report, walk) {
   const save = await agent.save();
   check(save.tick === paused.tick && save.size > 100 && atob(save.base64).length === save.size, "Save mismatch");
   report.saveBytes = save.size;
-  key("KeyB", "b");
-  await state("palette", "map", "palette");
-  // Only walking exports buildTargets. This is the documented Well
-  // button on the fixed 1280x720 map. Assert the resulting tool below.
-  const click = { clientX: 306, clientY: 221, button: 0 };
-  canvas.dispatchEvent(new MouseEvent("mousedown", click));
-  window.dispatchEvent(new MouseEvent("mouseup", click));
-  const build = await state("build");
-  check(build.tool === "Well" && build.sites.length, "No build sites");
-  const site = agent.screen(...build.sites[0]);
-  window.dispatchEvent(new MouseEvent("mousemove", { clientX: site.x, clientY: site.y }));
-  const preview = await state("preview");
-  check(preview.hoverLegal && String(preview.hover) === String(build.sites[0]), "Wrong placement preview");
-  key("Escape", "Escape");
   key("KeyI", "i");
   await state("stock", "map", "stock");
   key("Escape", "Escape");
@@ -78,4 +64,32 @@ export async function playChecks(canvas, report, walk) {
   }
   const after = await agent.save();
   check(after.base64 === save.base64, "Viewing a paused world changed the save");
+
+  // The viewing checks above must leave the paused world untouched.
+  // Now use a legal map position to change it through real input.
+  key("KeyB", "b");
+  await state("palette", "map", "palette");
+  // Only walking exports buildTargets. This is the documented Well
+  // button on the fixed 1280x720 map. Assert the resulting tool below.
+  function click(clientX, clientY) {
+    const event = { clientX, clientY, button: 0 };
+    canvas.dispatchEvent(new MouseEvent("mousedown", event));
+    window.dispatchEvent(new MouseEvent("mouseup", event));
+  }
+  click(306, 221);
+  const build = await state("build");
+  check(build.tool === "Well" && build.sites.length, "No build sites");
+  const site = agent.screen(...build.sites[0]);
+  window.dispatchEvent(new MouseEvent("mousemove", { clientX: site.x, clientY: site.y }));
+  const preview = await state("preview");
+  check(preview.hoverLegal && String(preview.hover) === String(build.sites[0]), "Wrong placement preview");
+  click(site.x, site.y);
+  const placed = await state("placed");
+  const well = placed.buildings.at(-1);
+  check(placed.buildings.length === build.buildings.length + 1 && well.kind === "Well" &&
+    String(well.tile) === String(preview.hover) && well.progress === 0, "Well placement failed");
+  const plan = await agent.save();
+  check(plan.tick === save.tick && plan.buildings === save.buildings + 1 && plan.base64 !== save.base64,
+    "The save did not include the new building");
+  report.built = { kind: well.kind, tile: well.tile, buildings: plan.buildings };
 }
