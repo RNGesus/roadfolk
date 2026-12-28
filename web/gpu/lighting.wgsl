@@ -146,31 +146,7 @@ fn sky_seen(pos: vec3f, n: vec3f) -> f32 {
         let tv = cross(n, tu);
         return vec4f(clamp(leaf_light(albedo, n, f, tu, tv, sunDir, lit(pos, n), sky_seen(pos, n), pos, select(1.0, 0.14, kind == 23)), vec3f(0), vec3f(1)), 1.0);
     }
-    var g = 1.0;
-    if (kind == 1) {
-        // Wood: streaks along u, a few darker knots.
-        g = (0.90 + 0.14 * noise(vec3f(uv.x * 0.7, uv.y * 9.0, 0.0)) + 0.05 * noise(vec3f(uv * 3.0, 4.0))) * grime(pos);
-    } else if (kind == 2) {
-        g = (0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0)) * grime(pos);
-    } else if (kind == 3 || kind == 4) {
-        g = finish(kind, pos);
-    } else if (kind == 25) {
-        g = loam(pos);
-    } else if (kind == 5) {
-        g = 0.94 + 0.08 * noise(pos * 1.6) + 0.04 * noise(vec3f(uv * 14.0, 1.0));
-    } else if (kind == 7) {
-        // End grain: pale sawn wood round a dark pith, a few growth rings round it (centred on
-        // the heart, gently wobbling), a few radial drying checks and a darker band of sapwood
-        // under the bark. `uv` runs from the log's heart (0) to its rim (1).
-        let d = length(uv);
-        let a = atan2(uv.y, uv.x);
-        let rr = d * 4.5 + 0.12 * noise(vec3f(uv * 2.5, 5.0));
-        let ring = smoothstep(0.34, 0.47, abs(fract(rr) - 0.5)) * smoothstep(0.1, 0.2, d) * (1.0 - smoothstep(0.86, 0.94, d));
-        let check = smoothstep(0.96, 0.995, cos(a * 5.0 + 1.6 * noise(vec3f(uv * 1.5, 2.0))))
-            * smoothstep(0.12, 0.22, d) * (1.0 - smoothstep(0.5, 0.72, d));
-        g = 1.03 - 0.12 * smoothstep(0.72, 0.96, d) - 0.5 * (1.0 - smoothstep(0.07, 0.12, d)) - 0.16 * ring - 0.25 * check;
-    }
-    let base = albedo * g;
+    let base = albedo * grain(kind, uv, pos);
 
     if (kind == 19) {
         return vec4f(ring_meadow(albedo, uv, lit(pos, n), sky_seen(pos, n)), 1.0);

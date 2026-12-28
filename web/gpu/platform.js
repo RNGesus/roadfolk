@@ -7,7 +7,7 @@ import { pictures } from "./pictures.js";
 import { programs } from "./programs.js";
 
 async function sources() {
-  const names = ["materials", "lighting", "map", "passes", "post", "mips"];
+  const names = ["materials", "lighting", "map", "passes", "post", "mips", "walk"];
   return Object.fromEntries(await Promise.all(names.map(async name => {
     const response = await fetch(new URL(name + ".wgsl", import.meta.url));
     if (!response.ok) throw Error("Loading " + name + ".wgsl failed: " + response.status);
