@@ -1,0 +1,24 @@
+namespace live3d
+
+// A drum has only one window at each sill height. A flush sill would let
+// the part-ID pass pick the course below it and ink a false seam.
+priv fn raised_sill(g: Geo, bed: f32) -> bool {
+    for v in g.vertices {
+        let gap = v.z - bed
+        if gap > ASHLAR_JOINT * 0.5 && gap < ASHLAR_CHAMFER && normal(v).z > 0.999 && v.nw == Grain.Stone.code() { return true }
+    }
+    false
+}
+
+test "castle tower sills stand clear of the masonry below" {
+    let rng = Rng.new(0xCA57)
+    for t in castle_towers() {
+        let g = Geo.new()
+        ashlar_drum(mut g, mut rng, t)
+        let height = t.z.1 - t.z.0
+        let rise = height / (height / COURSE).round()
+        for (row, _) in t.windows {
+            assert raised_sill(g, t.z.0 + rise * row.to_f32())
+        }
+    }
+}

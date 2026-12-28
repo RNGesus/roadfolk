@@ -149,7 +149,9 @@ priv fn Drum.slit(this: Drum, mut g: Geo, mut rng: Rng, row: u64, unit: i32) {
     f.boxed(mut g, Mat.Interior, 0.76, (-w * 0.5, w * 0.5), h.z, (-0.34, -0.29), 0.0)
     ashlar_arch(mut g, mut rng, f, h, w, CASTLE_STONE)
     let sill: f32 = this.radius * (1.0 - angle.cos()) + 0.16
-    f.boxed(mut g, CASTLE_STONE, 1.055, (-half - 0.07, half + 0.07), (h.z.0 - 0.29, h.z.0), (-0.32, sill), 0.05)
+    // Unlike the flat walls, drum blocks reach the bed itself. Give the
+    // sill the same clearance so the ink pass never picks up their joints.
+    f.boxed(mut g, CASTLE_STONE, 1.055, (-half - 0.07, half + 0.07), (h.z.0 - 0.29, h.z.0 + ASHLAR_JOINT), (-0.32, sill), 0.05)
 }
 
 priv fn ashlar_drum(mut g: Geo, mut rng: Rng, t: Tower) {
