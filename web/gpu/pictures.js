@@ -47,11 +47,11 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
 
   // Read only the four crop coordinates or a tightly packed 1-bit hit mask.
   // Never borrow a Wasm slice across a promise, or use these bytes to draw.
-  async function metadata(kernel, source, binding, size, x, y) {
+  async function metadata(size, encode) {
     const output = device.createBuffer({ size, usage: B.STORAGE | B.COPY_SRC });
     const staging = device.createBuffer({ size, usage: B.MAP_READ | B.COPY_DST });
     try {
-      stream.dispatch(kernel, { 1: source, [binding]: { buffer: output } }, x, y);
+      encode(output);
       stream.commands().copyBufferToBuffer(output, 0, staging, 0, size);
       stream.flush();
       await staging.mapAsync(GPUMapMode.READ);
@@ -64,7 +64,9 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
   async function photo(src, p, n) {
     if (n !== 4) throw Error("Invalid mill bounds");
     const { image } = targets.get(src);
-    const bytes = await metadata(pipelines.crop, image.view, 6, 16, Math.ceil(image.w / 8), Math.ceil(image.h / 8));
+    const bytes = await metadata(16, buffer => {
+      dispatch(pipelines.crop, { 1: image.view, 6: { buffer } }, image.w, image.h);
+    });
     const [left, top, right, bottom] = new Uint32Array(bytes);
     const x = image.w - left, y = image.h - top, w = right - x, h = bottom - y;
     if (w <= 0 || h <= 0) throw Error("Empty still mill");
@@ -73,12 +75,30 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
     mem.ints.set([x, y, w, h], p >>> 2);
     return pose.id;
   }
-  async function mask(id, p, words) {
-    const pose = poses.get(id);
-    if (Math.ceil(pose.w * pose.h / 64) !== words) throw Error("Invalid silhouette size");
-    pose.mask ??= new Uint8Array(await metadata(pipelines.mask, pose.colour.view, 7,
-      words * 8, Math.ceil(words / 32), 1));
-    mem.bytes(p, words * 8).set(pose.mask);
+  async function gather(p, n) {
+    const jobs = [];
+    let total = 0;
+    const alignment = device.limits.minStorageBufferOffsetAlignment;
+    for (const id of new Set(mem.ints.subarray(p >>> 2, (p >>> 2) + n))) {
+      const pose = poses.get(id);
+      if (pose.mask) continue;
+      const size = Math.ceil(pose.w * pose.h / 64) * 8;
+      const offset = Math.ceil(total / alignment) * alignment;
+      jobs.push({ pose, offset, size });
+      total = offset + size;
+    }
+    if (!total) return;
+    const bytes = await metadata(total, buffer => {
+      for (const { pose, offset, size } of jobs) {
+        stream.dispatch(pipelines.mask, { 1: pose.colour.view, 7: { buffer, offset, size } }, Math.ceil(size / 256));
+      }
+    });
+    for (const { pose, offset, size } of jobs) pose.mask = new Uint8Array(bytes, offset, size);
+  }
+  function mask(id, p, words) {
+    const bits = poses.get(id)?.mask;
+    if (bits?.length !== words * 8) throw Error("Missing or invalid WebGPU silhouette");
+    mem.bytes(p, bits.length).set(bits);
   }
   function file(id, colour, surface, x, y, pad) {
     const pose = poses.get(id);
@@ -102,5 +122,6 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
     stream.retire(pose.colour.texture);
     stream.retire(pose.surface?.texture);
   }
-  return { ...snapshots(device, stream, mem, poses), rf_wgpu_pose: bake, rf_wgpu_photo: photo, rf_wgpu_file: file, rf_wgpu_mask: mask, rf_wgpu_release: release };
+  return { ...snapshots(device, stream, mem, poses), rf_wgpu_pose: bake, rf_wgpu_photo: photo, rf_wgpu_file: file,
+    rf_wgpu_gather: gather, rf_wgpu_mask: mask, rf_wgpu_release: release };
 }

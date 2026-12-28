@@ -504,7 +504,7 @@ export function createPlatform(canvas, mem) {
   const env = {
     rf_wgpu_active: () => 0,
     rf_wgpu_refresh: unavailable, rf_wgpu_empty: unavailable, rf_wgpu_tile: unavailable, rf_wgpu_pose: unavailable,
-    rf_wgpu_file: unavailable, rf_wgpu_photo: unavailable, rf_wgpu_mask: unavailable,
+    rf_wgpu_file: unavailable, rf_wgpu_photo: unavailable, rf_wgpu_gather: unavailable, rf_wgpu_mask: unavailable,
     rf_wgpu_release: unavailable, rf_wgpu_snapshot: unavailable,
     rf_wgpu_snapshot_size: unavailable, rf_wgpu_snapshot_take: unavailable,
 

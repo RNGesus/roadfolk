@@ -18,9 +18,17 @@ pub fn Context.copy_tile(_ctx: Context, src: RenderTarget, dest: RenderTarget, x
     if std.os.target() == .Wasm { Gpu.wgpu_tile(src.raw, dest.raw, x, y) }
 }
 
-pub fn Context.finish_pose(_ctx: Context, lit: RenderTarget, parts: RenderTarget, w: u32, h: u32,
-    extent: f32, fine: bool, weather: bool) -> u32 needs { Gpu } fails { Error } {
-    if std.os.target() == .Wasm { return expect_id(Gpu.wgpu_pose(lit.raw, parts.raw, w, h, extent, flag(fine), flag(weather)))? }
+@derive(Copy)
+pub struct PoseOptions {
+    pub extent: f32
+    pub fine: bool
+    pub weather: bool
+}
+
+pub fn Context.finish_pose(_ctx: Context, lit: RenderTarget, parts: RenderTarget, w: u32, h: u32, options: PoseOptions) -> u32 needs { Gpu } fails { Error } {
+    if std.os.target() == .Wasm {
+        return expect_id(Gpu.wgpu_pose(lit.raw, parts.raw, w, h, options.extent, flag(options.fine), flag(options.weather)))?
+    }
     fail Error { kind: .Argument, message: "No resident baker" }
 }
 
@@ -31,6 +39,11 @@ pub fn Context.photograph(_ctx: Context, src: RenderTarget, mut bounds: [u32]) -
 
 pub fn Context.file_picture(_ctx: Context, id: u32, colour: Texture, surface: Texture, x: u32, y: u32, gutter: u32) needs { Gpu } {
     if std.os.target() == .Wasm { Gpu.wgpu_file(id, colour.raw, surface.raw, x, y, gutter) }
+}
+
+/// Gather all new silhouettes in a single transfer before consuming them.
+pub fn gather_masks(ids: [u32]) needs { Gpu } {
+    if std.os.target() == .Wasm && !ids.is_empty() { Gpu.wgpu_gather(ids) }
 }
 
 pub fn picture_mask(id: u32, count: u64) -> Vec<u64> needs { Gpu } {

@@ -5,6 +5,10 @@ import { memoryAccess } from "./platform.js";
 import { options, renderer } from "./host.js";
 import { snapshots } from "./gpu/persistence.js";
 import { nextLevel } from "./gpu/images.js";
+import { rendererVersion } from "./gpu/version.js";
+import { cacheVersion } from "../tools/webgpu/cache-version.mjs";
+
+assert.equal(rendererVersion, cacheVersion(), "Renderer changed. Run node tools/webgpu/cache-version.mjs");
 
 assert.equal(options("").backend, "webgl2");
 assert.equal(options("?backend=auto").backend, "auto");

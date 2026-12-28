@@ -80,13 +80,28 @@ priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, stud
     for old in drawn {
         if !prints.any({ p => p.key == old.key }) { let _ = stone.masks.remove(old.key) }
     }
+    if studio.still_mill.picture != 0 {
+        // One request for this frame, including every animated pose. The
+        // device de-duplicates pictures shared by several buildings.
+        let ids: Vec<u32> = []
+        for p in prints {
+            if stone.masks.contains(p.key) { continue }
+            if p.key == bake.ModelKey.Building(.Mill) { ids.push(studio.still_mill.picture) }
+            else if sprite(studio.bank, studio.parts, p.key) is .Some(s) {
+                for id in s.pictures { ids.push(id) }
+            }
+        }
+        platform.gather_masks(ids)
+    }
     for p in prints {
         if stone.masks.contains(p.key) { continue }
         if p.key == bake.ModelKey.Building(.Mill) {
             // The moving sails live only on the GPU. Use the existing
             // palette view at the same scale for the mill behind them.
             let m = studio.still_mill
-            stone.masks.insert(p.key, Silhouette { width: m.w.to_u64(), height: m.h.to_u64(), bits: if m.picture != 0 { platform.picture_mask(m.picture, m.w.to_u64() * m.h.to_u64()) } else { opacity(m.rgba) } })
+            let (width, height) = (m.w.to_u64(), m.h.to_u64())
+            let bits = if m.picture != 0 { platform.picture_mask(m.picture, width * height) } else { opacity(m.rgba) }
+            stone.masks.insert(p.key, Silhouette { width, height, bits })
         } else if sprite(studio.bank, studio.parts, p.key) is .Some(s) {
             stone.masks.insert(p.key, silhouette(s))
         }

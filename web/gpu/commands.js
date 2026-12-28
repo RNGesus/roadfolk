@@ -6,7 +6,7 @@ export function commandStream(device) {
   const B = GPUBufferUsage;
   const { queue } = device;
   const alignment = device.limits.minUniformBufferOffsetAlignment;
-  const retired = [], blocks = [], after = [];
+  const retired = [], blocks = [], before = [], after = [];
   let encoder, render, block = 0;
   function commands() {
     return encoder ??= device.createCommandEncoder();
@@ -23,6 +23,7 @@ export function commandStream(device) {
   function flush() {
     end();
     if (!encoder) return;
+    for (const upload of before) upload();
     for (const b of blocks) {
       if (b.used) queue.writeBuffer(b.buffer, 0, b.bytes, 0, b.used);
       b.used = 0;
@@ -66,7 +67,9 @@ export function commandStream(device) {
     pass.dispatchWorkgroups(x, y);
     pass.end();
   }
-  return { commands, begin, end, uniforms, flush, retire, dispatch, submitted(fn) { after.push(fn); }, get pass() { return render; } };
+  return { commands, begin, end, uniforms, flush, retire, dispatch,
+    beforeSubmit(fn) { before.push(fn); }, submitted(fn) { after.push(fn); },
+    get pass() { return render; } };
 }
 
 // Static meshes stay resident. Immediate draws share disjoint slices of a
@@ -98,20 +101,28 @@ export function geometry(device, stream, mem) {
     stream.retire(table.get(id)?.object);
     table.delete(id);
   }
+  // The walk can issue a hundred small immediate draws. Stage their data
+  // together and upload once per stream, preserving the original order.
   function arena(size, usage) {
-    let object = buffer(size, usage), offset = 0;
+    let object = buffer(size, usage), staging = new Uint8Array(size), offset = 0;
+    function upload() {
+      if (offset) device.queue.writeBuffer(object, 0, staging, 0, offset);
+      offset = 0;
+    }
+    stream.beforeSubmit(upload);
     function put(bytes) {
       if (offset + bytes.length > object.size) {
+        upload();
         stream.retire(object);
         object = buffer(Math.max(object.size * 2, bytes.length), usage);
-        offset = 0;
+        staging = new Uint8Array(object.size);
       }
       const start = offset;
-      write(object, start, bytes);
+      staging.set(bytes, start);
       offset += Math.ceil(bytes.length / 4) * 4;
       return { object, offset: start };
     }
-    return { put, reset() { offset = 0; } };
+    return { put };
   }
   const vStream = arena(4 << 20, B.VERTEX), iStream = arena(1 << 20, B.INDEX);
   const env = {
@@ -146,5 +157,5 @@ export function geometry(device, stream, mem) {
     },
     rf_indices_destroy(id) { destroy(indices, id); },
   };
-  return { env, vertices, indices, vStream, iStream, reset() { vStream.reset(); iStream.reset(); } };
+  return { env, vertices, indices, vStream, iStream };
 }

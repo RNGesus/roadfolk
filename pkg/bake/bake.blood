@@ -151,7 +151,8 @@ priv fn shoot(ctx: platform.Context, rig: Rig, job: BakeJob, mesh: Mesh) -> (Fra
     render(ctx, job.room.parts, rig.parts, camera.matrix, mesh, sw.to_u32(), sh.to_u32(), 0.0)?
     if ctx.webgpu {
         let weather = !job.model.silhouette_shadow
-        let picture = ctx.finish_pose(job.room.lit, job.room.parts, camera.w.to_u32(), camera.h.to_u32(), camera.depth, job.model.fine, weather)?
+        let picture = ctx.finish_pose(job.room.lit, job.room.parts, camera.w.to_u32(), camera.h.to_u32(),
+            platform.PoseOptions { extent: camera.depth, fine: job.model.fine, weather })?
         return (Frame { rgba: [], surface_rgba: if weather { .Some([]) } else { .None } }, picture)
     }
     let image: Vec<u8> = []

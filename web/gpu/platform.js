@@ -5,6 +5,7 @@ import { commandStream, geometry } from "./commands.js";
 import { images } from "./images.js";
 import { pictures } from "./pictures.js";
 import { programs } from "./programs.js";
+import { rendererVersion } from "./version.js";
 
 async function sources() {
   const names = ["materials", "lighting", "map", "passes", "post", "mips", "walk"];
@@ -80,6 +81,7 @@ export async function prepare(canvas, mem, stop) {
       ...env.api,
       rf_wgpu_active: () => 1,
       rf_init_window(p, n, w, h) {
+        if (failure) throw failure;
         if (context || closed) throw Error("Invalid WebGPU window state");
         resize(w, h, false);
         context = canvas.getContext("webgpu");
@@ -107,9 +109,9 @@ export async function prepare(canvas, mem, stop) {
       rf_close: close,
     };
     return { env: api, device, backend: "webgpu", event: input.event, resize,
-      suspend: ["rf_wgpu_photo", "rf_wgpu_mask"],
+      suspend: ["rf_wgpu_photo", "rf_wgpu_gather"],
       bakeDriver: info.vendor && info.architecture ? details : null,
-      version: [source, pictures.toString(), programs.toString(), drawing.toString()],
+      version: [rendererVersion, source],
       get error() { return failure?.message; } };
   } catch (error) {
     close();
@@ -221,7 +223,6 @@ function drawing(device, format, mem, modules, pipelines, currentTexture) {
     rf_stats_draw_calls: () => BigInt(draws), rf_stats_triangles: () => BigInt(triangles),
     rf_swap_buffers() {
       stream.flush();
-      geo.reset();
       return 1;
     },
   };

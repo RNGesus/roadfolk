@@ -94,7 +94,7 @@ varying highp vec2 uv;
 uniform sampler2D Tile;
 void main() { gl_FragColor = texture2D(Tile, uv); }"
 
-priv fn new_rig(ctx: platform.Context, fragment: str, program: str = "paint") -> Rig needs { platform.Gpu } fails { platform.Error } {
+priv fn new_rig(ctx: platform.Context, fragment: str, lit_program: str = "paint") -> Rig needs { platform.Gpu } fails { platform.Error } {
     let info = ctx.gpu_info()
     let width = (AO_COLS * AO_TILE).to_u32()
     let height = (AO_DIRS / AO_COLS * AO_TILE).to_u32()
@@ -105,7 +105,7 @@ priv fn new_rig(ctx: platform.Context, fragment: str, program: str = "paint") ->
     errdefer { ctx.destroy_shader(depth) }
     let parts = ctx.create_shader(PARTS_VERTEX, PARTS_FRAGMENT, "parts")?
     errdefer { ctx.destroy_shader(parts) }
-    let lit = ctx.create_shader(LIT_VERTEX, fragment, program)?
+    let lit = ctx.create_shader(LIT_VERTEX, fragment, lit_program)?
     errdefer { ctx.destroy_shader(lit) }
     let copy = ctx.create_shader(COPY_VERTEX, COPY_FRAGMENT, "tile")?
     errdefer { ctx.destroy_shader(copy) }
