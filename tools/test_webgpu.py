@@ -1,0 +1,54 @@
+"""Tests for the release comparison that need neither a GPU nor a browser."""
+
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+HERE = Path(__file__).with_name("webgpu")
+trials = runpy.run_path(str(HERE / "run.py"))["trials"]
+samples = runpy.run_path(str(HERE / "report.py"))["samples"]
+
+
+class BrowserTrials(unittest.TestCase):
+    def test_equal_orders_and_isolated_cache_pairs(self):
+        plan = list(trials("all", 4, ["map", "walk"]))
+        first = []
+        for n in range(5):
+            pages = [p for i, p in plan if i == n]
+            self.assertEqual(len(pages), 14)
+            self.assertEqual([p["mode"] for p in pages[:2]], ["catalogue"] * 2)
+            for i in range(2, 14, 3):
+                clear, cold, warm = pages[i:i + 3]
+                self.assertEqual(clear, {"mode": "clear"})
+                self.assertEqual(cold["cache"], "cold")
+                self.assertEqual(warm, dict(cold, cache="warm"))
+            if n:
+                first.append([pages[i]["backend"] for i in (0, 3, 9)])
+        for first_in_scene in zip(*first):
+            self.assertEqual(first_in_scene.count("webgpu"), 2)
+        self.assertTrue(all("diagnose" not in p for _, p in plan))
+
+    def test_incomplete_or_mixed_runs_cannot_be_reported(self):
+        pages = [dict(p, run=i, scene="map", cache="off", diagnostic=False, driver=p["backend"], browser="chrome",
+                      contexts=[p["backend"]], devices=int(p["backend"] == "webgpu"),
+                      inputs="game", wasm="module") for i, p in trials("first", 2, None)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "times.jsonl"
+
+            def read(rows):
+                path.write_text("\n".join(map(json.dumps, rows)))
+                return samples([path])
+
+            self.assertEqual(len(read(pages)), 1)
+            with self.assertRaises(ValueError):
+                read(pages[:-1])
+            for edit in (dict(inputs="new"), dict(wasm="changed"), dict(diagnostic=True),
+                         dict(driver="new"), dict(devices=2), dict(contexts=["webgpu", "webgl2"])):
+                with self.subTest(edit=edit), self.assertRaises(ValueError):
+                    read([*pages[:-1], dict(pages[-1], **edit)])
+
+
+if __name__ == "__main__":
+    unittest.main()
