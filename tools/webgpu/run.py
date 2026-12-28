@@ -8,6 +8,7 @@ navigations, including setup, validation and browser shutdown.
 """
 
 import argparse
+import base64
 import fcntl
 import functools
 import hashlib
@@ -43,14 +44,23 @@ def trials(suite, runs, scenes):
             yield 1, dict(mode="play", scene="map", backend="webgpu", cache=cache, verify=action, gaps=60)
         return
     if suite == "interrupt":
-        for mode in ("interrupt", "loss-picking"):
+        for mode in ("interrupt", "loss-picking", "loss-photo", "loss-bake"):
             yield 1, dict(mode=mode, backend="webgpu")
         return
     if suite == "smoke":
         for mode, backend in (("unsupported", "webgpu"), ("fallback", "auto"), ("loss", "webgpu")):
             yield 1, dict(mode=mode, backend=backend)
-        for backend in BACKENDS:
-            yield 1, dict(mode="input", backend=backend, switch=1, diagnose=1)
+        yield 1, dict(mode="clear")
+        for backend, cache in (("webgl2", "cold"), ("webgpu", "figures"), ("webgpu", "warm"), ("webgl2", "warm")):
+            trial = dict(mode="input", backend=backend, cache=cache, diagnose=1)
+            if cache != "warm":
+                trial["switch"] = 1
+            yield 1, trial
+        return
+    if suite == "motion":
+        for scene in scenes or ("map", "traverse"):
+            for backend in BACKENDS:
+                yield 1, dict(mode="motion", scene=scene, backend=backend)
         return
     if suite == "captures":
         for scene in scenes or ("map", "far", "close", "ruin", "palette", "stock", "menu", "noon", "night",
@@ -62,6 +72,9 @@ def trials(suite, runs, scenes):
     extra = {"diagnose": 1} if diagnose else {}
     for run in ([1] if diagnose else range(runs + 1)):
         order = BACKENDS if run % 2 == 0 else BACKENDS[::-1]
+        if suite == "first":
+            for backend in order:
+                yield run, dict(mode="first", backend=backend)
         if suite in ("catalogue", "diagnostics", "all"):
             for backend in order:
                 yield run, dict(mode="catalogue", backend=backend, **extra)
@@ -77,7 +90,13 @@ def fingerprint():
     manifest = json.loads((WEB / "build.json").read_text())
     if not manifest.get("ok") or manifest.get("building"):
         raise ValueError("Build with python3 -I tools/web-dev.py --once first")
-    return dict(build=manifest["id"], wasm=hashlib.sha256((WEB / "native.wasm").read_bytes()).hexdigest())
+    digest = hashlib.sha256()
+    for path in sorted(WEB.rglob("*")):
+        if path.is_file() and path.name not in ("build.json", "native.wasm.gz"):
+            digest.update(path.relative_to(WEB).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return dict(build=manifest["id"], inputs=digest.hexdigest(),
+                wasm=hashlib.sha256((WEB / "native.wasm").read_bytes()).hexdigest())
 
 
 def bench(origin, args):
@@ -95,7 +114,18 @@ def bench(origin, args):
     try:
         browser("--args", FLAGS, "--idle-timeout", "6m", "open", "about:blank")
         browser("set", "viewport", "1280", "720")
+        if args.save:
+            # This is the disposable runner origin. A capture has read-only
+            # access to the slot through the normal page interface.
+            browser("open", origin + "/web/build.json")
+            data = base64.b64encode(args.save.read_bytes()).decode()
+            browser("eval", "window.slot = ''")
+            for offset in range(0, len(data), 65536):
+                browser("eval", f"void (window.slot += '{data[offset:offset+65536]}')")
+            browser("eval", "localStorage.setItem('roadfolk/autosave.sav', window.slot)")
         for run, trial in trials(args.suite, args.runs, args.scenes):
+            if args.save:
+                trial["saved"] = 1
             query = urlencode(trial)
             print(f"{session}  {run}  {query}", file=sys.stderr, flush=True)
             browser("open", f"{origin}/renderer-check/?{query}")
@@ -122,6 +152,9 @@ def bench(origin, args):
             if backend in BACKENDS and "driver" in result:
                 if identity.setdefault(backend, result["driver"]) != result["driver"]:
                     raise RuntimeError("Renderer identity changed within the series")
+                expect = args.expect_webgpu if backend == "webgpu" else args.expect_gl
+                if expect and expect.lower() not in json.dumps(result["driver"]).lower():
+                    raise RuntimeError(f"Unverified hardware: {result['driver']}")
             if trial["mode"] == "capture":
                 path = args.output / f"{trial['scene']}-{backend}.png"
                 browser("screenshot", str(path.resolve()))
@@ -129,6 +162,17 @@ def bench(origin, args):
                 with Image.open(path) as im:
                     if im.size != (1280, 720) or max(ImageStat.Stat(im.convert("RGB")).stddev) < 1:
                         raise ValueError(f"Bad presentation: {path}")
+            if trial["mode"] == "motion":
+                folder = args.output / trial["scene"] / backend
+                folder.mkdir(parents=True, exist_ok=True)
+                for i in range(result["film"]):
+                    image = browser("eval", f"window.film[{i}]")["result"]
+                    (folder / f"{i:02}.png").write_bytes(base64.b64decode(image, validate=True))
+                from PIL import Image, ImageChops
+                with Image.open(folder / "00.png") as first, Image.open(folder / "59.png") as last:
+                    if first.size != (1280, 720) or not ImageChops.difference(
+                            first.convert("RGB"), last.convert("RGB")).getbbox():
+                        raise ValueError(f"No movement in {folder}")
             print(json.dumps({**build, "run": run, **result}), flush=True)
             browser("open", "about:blank")
     finally:
@@ -137,13 +181,20 @@ def bench(origin, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["all", "catalogue", "play", "diagnostics", "captures", "smoke", "verify", "interrupt"])
+    parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "motion", "smoke", "verify", "interrupt"])
     parser.add_argument("--runs", type=int, default=4, help="timed rounds after round zero")
     parser.add_argument("--scenes", nargs="+", help="override play or capture scenes")
+    parser.add_argument("--save", type=Path, help="use a saved world for map or walking captures")
+    parser.add_argument("--expect-gl", help="required hardware substring in the unmasked GL renderer")
+    parser.add_argument("--expect-webgpu", help="required hardware substring in WebGPU adapter information")
     parser.add_argument("--output", type=Path, default=ROOT / "target/webgpu")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
+    if args.save:
+        if args.suite not in ("captures", "motion"):
+            parser.error("--save is only valid for captures or motion")
+        args.scenes = args.scenes or ["map", "walk"]
     args.output.mkdir(parents=True, exist_ok=True)
     # Serve only the packaged game and the harness, under a disposable loopback origin.
     with open("/tmp/roadfolk-browser-perf.lock", "a") as lock, tempfile.TemporaryDirectory() as tmp:

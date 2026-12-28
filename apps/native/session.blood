@@ -65,17 +65,16 @@ pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.sys.Fs, 
 pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, BadScene } {
     s.events.clear()
     s.stage.ctx.poll_events(mut s.events)
-    if s.stage.ctx.webgpu {
-        // A page may close during the asynchronous mask transfer. The
-        // quit/autosave handler needs no pixels and must run synchronously.
-        if s.events.any({ e => e is .CloseRequested }) {
-            provide { Clipboard.Window(s.stage.ctx) } { s.app.handle(.CloseRequested) }
-            return false
-        }
+    // A close can arrive during an asynchronous mask transfer. Deliver
+    // earlier events in order with the last complete prints and masks,
+    // then save without waiting for any new pixels or drawing again.
+    let closing = s.stage.ctx.webgpu && s.events.any({ e => e is .CloseRequested })
+    if s.stage.ctx.webgpu && !closing {
         observe_stonework(mut s.app.game.stonework, mut s.stage.presenter.frame.stonework,
             s.stage.studio, s.stage.presenter.frame.view)
     }
     provide { Clipboard.Window(s.stage.ctx) } { for e in s.events { s.app.handle(e) } }
+    if closing { return false }
     let now = Clock.now_ns()
     let dt = s.fixed_dt ?? (now - s.last).to_f64() / 1_000_000_000.0
     s.last = now

@@ -8,7 +8,8 @@ const mode = query.get("mode") ?? "play";
 const scene = query.get("scene") ?? "map";
 const cache = query.get("cache") ?? "off";
 const batch = mode === "catalogue";
-const capture = mode === "capture";
+const motion = mode === "motion";
+const capture = mode === "capture" || motion;
 const smoke = mode === "input";
 const interrupt = mode === "interrupt" || mode === "loss-picking";
 const autosave = "roadfolk/autosave.sav";
@@ -16,6 +17,7 @@ let priorSave, held = false;
 const fault = ["loss", "unsupported", "fallback"].includes(mode);
 const verify = query.get("verify");
 const diagnostic = query.has("diagnose") || !!verify;
+if (motion) globalThis.film = [];
 const canvas = document.querySelector("canvas");
 const status = document.querySelector("#status");
 const output = document.querySelector("#result");
@@ -89,28 +91,68 @@ function trackStorage(bakes) {
   }
 }
 
-const play = { map: "", far: "&zoom=0.5", walk: "&walk", forest: "&walk&look-at=forest",
+// A readonly transaction queued behind the writes verifies the slots
+// actually committed. It runs only after collecting the last frame gap.
+async function storedSlots() {
+  const keys = await new Promise((resolve, reject) => {
+    const open = indexedDB.open("roadfolk-bakes");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      if (!db.objectStoreNames.contains("sprites")) {
+        db.close();
+        reject(Error("Missing sprite store"));
+        return;
+      }
+      const get = db.transaction("sprites").objectStore("sprites").getAllKeys();
+      get.onsuccess = () => resolve(get.result);
+      get.onerror = () => reject(get.error);
+      db.close();
+    };
+  });
+  const result = { webgl2: 0, figures: 0, webgpu: 0 };
+  for (const id of keys) result[id < 96 ? "webgl2" : id < 736 ? "figures" : "webgpu"]++;
+  require(result[backend] && result.figures, "Missing committed cache records");
+  return result;
+}
+
+const play = { map: "", far: "&zoom=0.5", walk: "&walk", forest: "&walk&look-at=forest", traverse: "&walk",
   palette: "&palette", stock: "&stock", menu: "&menu=main", ruin: "&look-at=56,44&dig-stage=3,4&zoom=3",
   tower: "&walk&look-at=56,44&dig-stage=3,4&look-up=17", side: "&walk&circle=60,4&look-up=12",
   night: "&warmup=14400", noon: "&warmup=9600", close: "&zoom=3.5",
   lineup: "&lineup&kinds=Headquarters,Well,Mill&zoom=2", mill: "&lineup&kinds=Mill&zoom=3",
   parts: "&lineup&kinds=Headquarters&debug-parts&zoom=4", animals: "&lineup&animals" };
 require(Object.hasOwn(play, scene), "Unknown scene");
-const world = interrupt ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" : "?demo&seed=7&warmup=12000&zoom=2.8" + play[scene];
-const search = world + "&backend=" + backend + (smoke ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+const loss = mode.startsWith("loss"), saved = query.has("saved");
+const world = interrupt || loss ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" :
+  (saved ? "?continue" : "?demo&seed=7&warmup=12000&zoom=2.8") + play[scene];
+const search = world + "&backend=" + backend + (smoke || loss || saved ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
-const isWalk = ["walk", "forest", "tower", "side"].includes(scene);
+const isWalk = ["walk", "forest", "tower", "side", "traverse"].includes(scene);
+// The static scenes measure animation with a stationary camera. The
+// extra traversal uses the normal key events on a fixed frame schedule.
+function travel(index) {
+  const keys = ["KeyW", "ArrowRight", "KeyD", "ArrowLeft", "KeyW"];
+  if (index % 45) return;
+  const i = index / 45;
+  for (const [type, code] of [["keyup", keys[i - 1]], ["keydown", keys[i]]]) {
+    if (code) window.dispatchEvent(new KeyboardEvent(type, { code, key: code, cancelable: true }));
+  }
+}
 let last, settled, frame = 0, ptr, inspect, atlas, readAtlas;
 async function catalogue(e, id) {
+  const setup = now();
   const planned = e.roadfolk_catalogue(id, 1);
   require(planned === 95, "Unexpected catalogue size " + planned);
   await drain();
+  report.prepare = now() - setup;
   inspect?.reset();
   const start = now();
   report.models = e.roadfolk_catalogue(id, 0);
   report.submit = now() - start;
   await drain();
   report.complete = now() - start;
+  report.fromNavigation = now();
   require(report.models === planned, "Incomplete catalogue");
   await done();
   return false;
@@ -118,7 +160,19 @@ async function catalogue(e, id) {
 
 async function done() {
   if (!batch) await drain();
-  if (inspect) report.details = structuredClone(await inspect.finish());
+  if (mode === "first") report.firstFence = now();
+  if (inspect) {
+    report.details = structuredClone(inspect.finish());
+    report.resources = {};
+    for (const r of performance.getEntriesByType("resource")) {
+      const ext = new URL(r.name).pathname.split(".").at(-1);
+      const stats = report.resources[ext] ??= { files: 0, transferred: 0, decoded: 0 };
+      stats.files++;
+      stats.transferred += r.transferSize;
+      stats.decoded += r.decodedBodySize;
+    }
+  }
+  if (cache !== "off") report.committed = await storedSlots();
   if (readAtlas) {
     report.atlas = await readAtlas();
     if (batch) require(report.atlas.poses === 151, "Missing poses");
@@ -133,6 +187,7 @@ async function done() {
   require(report.devices === (backend === "webgpu" ? 1 : 0), "Unexpected GPU device count");
   if (cache === "cold") require(!report.hits.models && !report.hits.figures, "Cold cache contained hits");
   if (cache === "warm") require(report.hits.models && report.hits.figures, "Missing warm cache hits");
+  if (cache === "figures") require(!report.hits.models && report.hits.figures, "Wrong cross-backend hits");
   if (last) {
     report.loading = summarize(loading);
     report.steady = summarize(steady);
@@ -148,7 +203,14 @@ function sample(e, id) {
   if (failed) return false;
   if (frame === 1) {
     report.first = t;
+    if (inspect) drain().then(() => { report.firstFence = now(); }, fail);
     next().then(() => { report.nextRefresh = now(); });
+  }
+  if (mode === "first") {
+    // Stop before frame two can delay the completion callback. This is
+    // separate from the uninterrupted loading and pacing measurements.
+    done().catch(fail);
+    return false;
   }
   if (interrupt) {
     if (frame === 1) {
@@ -166,7 +228,20 @@ function sample(e, id) {
     return false;
   }
   if (capture) {
-    if (frame !== Number(query.get("frame") ?? 10)) return;
+    if (saved && frame === 1) {
+      const state = window.roadfolk.state();
+      require(state && state.mode === (isWalk ? "walk" : "map") && state.panel === "none", "Save did not load");
+      report.restored = { tick: state.tick, buildings: state.buildings.length,
+        mills: state.buildings.filter(b => b.kind === "Mill" && b.progress === undefined).length };
+    }
+    if (motion) {
+      // Only for the offline film. Capture before the browser discards
+      // the canvas, every third fixed 60 Hz simulation frame.
+      if (scene === "traverse") travel(frame - 1);
+      if (frame % 3 === 1) film.push(canvas.toDataURL("image/png").split(",")[1]);
+      if (film.length < 60) return;
+      report.film = film.length;
+    } else if (frame !== Number(query.get("frame") ?? 10)) return;
     done().catch(fail);
     return false;
   }
@@ -177,8 +252,10 @@ function sample(e, id) {
     if (last) loading.push(t - last);
     if (counters.wanted && counters.wanted === counters.models && counters.jobs === counters.figures &&
         (!isWalk || counters.foot)) {
-      require(counters.models === 93 && !!counters.foot === isWalk, "Unexpected workload " + JSON.stringify(counters));
+      require(counters.models === 93 && counters.figures === 536 && !!counters.foot === isWalk,
+        "Unexpected workload " + JSON.stringify(counters));
       report.ready = t;
+      if (inspect) drain().then(() => { report.readyFence = now(); }, fail);
       report.pendingAtReady = counters.pending;
       report.frames = frame;
       inspect?.ready();
@@ -189,6 +266,7 @@ function sample(e, id) {
     }
   } else if (settled) {
     steady.push(t - last);
+    if (scene === "traverse") travel(steady.length);
     if (steady.length === Number(query.get("gaps") ?? 300)) {
       require(!counters.pending, "Undrained persistence");
       done().catch(fail);
@@ -197,6 +275,7 @@ function sample(e, id) {
   } else if (t - report.ready >= 3000) {
     settled = true;
     inspect?.steady();
+    if (scene === "traverse") travel(0);
   }
   if (report.ready && !counters.pending && !report.snapshotsDrained) report.snapshotsDrained = t;
   last = t;
@@ -222,10 +301,23 @@ async function run() {
   await launch(canvas, status, search, {
     setup(options) {
       platform = options.platform;
+      if (backend === "webgpu") report.driver = identity(platform, backend);
       trackStorage(options.bakes);
       inspect?.setup(options);
+      if (mode === "loss-photo" || mode === "loss-bake") {
+        const name = mode === "loss-photo" ? "rf_wgpu_crop" : "rf_wgpu_pose";
+        const original = options.env[name];
+        options.env[name] = (...args) => {
+          const value = original(...args);
+          if (!report.lostDuring) {
+            report.lostDuring = name;
+            queueMicrotask(() => platform.device.destroy());
+          }
+          return value;
+        };
+      }
+      if (interrupt || loss) priorSave = localStorage.getItem(autosave);
       if (interrupt) {
-        priorSave = localStorage.getItem(autosave);
         // Hold the first picking map promise open, leaving the mill and
         // all earlier GPU work alone. Use a disposable origin only.
         const gather = options.env.rf_wgpu_gather;
@@ -235,6 +327,10 @@ async function run() {
             if (held) return map.apply(this, params);
             held = true;
             setTimeout(() => {
+              // Input after the last rendered frame still belongs in the
+              // autosave. One press doubles the initial game speed.
+              for (const type of ["keydown", "keyup"])
+                window.dispatchEvent(new KeyboardEvent(type, { code: "Equal", key: "=" }));
               if (mode === "interrupt") window.dispatchEvent(new PageTransitionEvent("pagehide"));
               else platform.device.destroy();
             }, 0);
@@ -260,10 +356,27 @@ async function run() {
       if (mode === "interrupt" && !error) {
         const save = localStorage.getItem(autosave);
         if (!held || !save || save === priorSave) return fail(Error("Page closed without an autosave during a mask read"));
+        if (!atob(save).includes("\nspeed=2\n")) return fail(Error("Lost the last key before closing"));
         report.saved = atob(save).length;
         finish("completed", report);
-      } else if (["unsupported", "loss", "loss-picking"].includes(mode) && error &&
-          (mode !== "unsupported" ? /device lost/.test(error.message) : /hardware adapter|unavailable/.test(error.message))) {
+      } else if ((mode === "unsupported" || loss) && error) {
+        if (!loss) require(/hardware adapter|unavailable/.test(error.message), "Unexpected rejection");
+        else if (!/device lost/i.test(error.message)) {
+          // Chromium can reject the outstanding map before resolving device.lost.
+          require(mode === "loss-photo" && /metadata transfer failed/i.test(error.message) &&
+            error.cause?.name === "AbortError", "Unexpected device error: " + error);
+        }
+        if (mode === "loss-picking") require(held, "Missed mask read");
+        if (mode === "loss-photo" || mode === "loss-bake") require(report.lostDuring, "Missed fault injection");
+        if (loss) {
+          const save = localStorage.getItem(autosave);
+          if (mode === "loss-photo") require(save === priorSave, "Incomplete session overwrote a save");
+          else {
+            require(save && save !== priorSave, "Missing autosave on " + mode);
+            if (held) require(atob(save).includes("\nspeed=2\n"), "Lost the last key before device loss");
+            report.saved = atob(save).length;
+          }
+        }
         require(status.querySelector('a[href*="backend=webgl2"]'), "Missing fallback link");
         require(!window.roadfolk && !report.contexts.includes("webgl2"), "Unsafe recovery");
         report.failure = error.message;

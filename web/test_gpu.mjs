@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { memoryAccess } from "./platform.js";
 import { options, renderer } from "./host.js";
 import { snapshots } from "./gpu/persistence.js";
+import { pictures } from "./gpu/pictures.js";
 import { nextLevel } from "./gpu/images.js";
 
 assert.equal(options("").backend, "webgl2");
@@ -96,6 +97,48 @@ take(first, 200, 96);
 for (const [i, value] of [1, 11, 2, 12].entries()) assert(mem.bytes(200 + i * 24, 24).every(b => b === value));
 take(reused, 1000, 48);
 assert.equal(mem.bytes(1000, 48)[47], 15);
+// A batch of duplicate roof instances and distinct animation poses uses
+// one metadata transfer. Neither the ID list nor an output view can be
+// borrowed from Wasm after the import returns.
+globalThis.GPUTextureUsage = { STORAGE_BINDING: 1, TEXTURE_BINDING: 2, COPY_SRC: 4 };
+device.limits = { minStorageBufferOffsetAlignment: 256 };
+device.createTexture = () => ({ createView: () => ({}), destroy() {} });
+const targets = new Map([[1, { image: { view: {} } }]]);
+const jobs = [];
+let waiting;
+const gpu = pictures(device, {
+  uniforms() {}, retire() {}, flush() {},
+  dispatch(kernel, bindings) {
+    if (kernel !== "mask") return;
+    const { buffer, offset, size } = bindings[7];
+    jobs.push(offset);
+    buffer.data.fill(jobs.length, offset, offset + size);
+  },
+  commands() { return this; },
+  copyBufferToBuffer(from, offset, to) { to.data.set(from.data); },
+}, mem, null, targets, { mask: "mask" }, p => { waiting = p; });
+const pose = () => gpu.rf_wgpu_pose(1, 1, 9, 8, 1, 0, 0);
+const firstRoof = pose(), secondRoof = pose();
+mem.ints.set([firstRoof, secondRoof, firstRoof]);
+gpu.rf_wgpu_gather(0, 3);
+assert.deepEqual(jobs, [0, 256]);
+assert.throws(() => gpu.rf_wgpu_mask(firstRoof, 1000, 2), /silhouette/);
+memory.grow(1);
+mem.ints.fill(0, 0, 3);
+const pending = buffers.at(-1);
+pending.mapping.resolve();
+await waiting;
+assert.ok(pending.destroyed);
+gpu.rf_wgpu_mask(firstRoof, 131072, 2);
+gpu.rf_wgpu_mask(secondRoof, 131088, 2);
+assert.deepEqual(mem.bytes(131072, 32), new Uint8Array(32).fill(1, 0, 16).fill(2, 16));
+mem.ints.set([firstRoof, secondRoof]);
+gpu.rf_wgpu_gather(0, 2);
+await waiting;
+assert.equal(buffers.at(-1), pending);
+gpu.rf_wgpu_release(firstRoof);
+assert.throws(() => gpu.rf_wgpu_mask(firstRoof, 0, 2), /silhouette/);
+delete globalThis.GPUTextureUsage;
 delete globalThis.GPUBufferUsage;
 delete globalThis.GPUMapMode;
-console.log("PASS strict selection, dirty mip footprints and optional WebGPU persistence");
+console.log("PASS strict selection, dirty mip footprints, deferred picking and optional WebGPU persistence");
