@@ -122,7 +122,8 @@ priv fn MeshStore.pack(mut s: MeshStore, i: u64, mesh: walk.Mesh, mut into: Parc
             for tri in 0..mesh.indices.len() / 3 {
                 let j = tri * 3
                 let grain = mesh.vertices[mesh.indices[j]].nw.round()
-                if (grain == live3d.Grain.MatteLeaf.code() || grain == live3d.WALK_LEAF) != leaf { continue }
+                let foliage = grain == live3d.WALK_LEAF || grain == live3d.Grain.MatteLeaf.code() || grain == live3d.Grain.FoliageCore.code()
+                if foliage != leaf { continue }
                 for k in j..j+3 { into.indices.push(base + mesh.indices[k]) }
             }
             if leaf { leaves = (into.indices.len() - start).to_u32() }

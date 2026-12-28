@@ -1516,6 +1516,7 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
         g.vertices[vi] = v
     }
     let bush_rng = Rng.new(0x4a7c)
+    let foliage_cores: Vec<(u64, u64)> = []
     // Each bush one full, tall, rounded mound, the main masses framing the pillars' feet with
     // open sand between them: a tall lobe in the middle and three lower ones of different sizes
     // run in close round it, so they swell out of one dome, each of its own size of leaf cube;
@@ -1543,7 +1544,10 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
                 let part = g.vertices[at].a
                 let end = at + 1
                 while end < g.vertices.len() && g.vertices[end].a == part { end += 1 }
-                if at > from {
+                if at == from {
+                    // The first part is the solid green heart. It has no leaf-box UVs.
+                    foliage_cores.push((at, end))
+                } else {
                     let mid = sum3(mapped(g.vertices[at..end], { v => position(v) })).div(math.Vec3.splat((end - at).to_f32()))
                     let q = math.Quat.from_rotation_z(heap.range(-0.45, 0.45) * free).mul(math.Quat.from_rotation_x(heap.range(-0.24, 0.24) * free)).mul(math.Quat.from_rotation_y(heap.range(-0.24, 0.24) * free))
                     let k: f32 = 1.0 + heap.range(-0.2, 0.2) * free
@@ -1676,6 +1680,7 @@ priv fn harbour_light(painted: bool, ground: (math.Vec2) -> f32, lake: (math.Vec
     let (radius, strength) = if burning { (5.83f32, 1.82f32) } else { (5.65f32, 2.25f32) }
     RuinModel {
         geo: g,
+        foliage_cores,
         floating: [Floating { geo: crystal, pivot: crystal_at, bob: (0.5, 4.6), turn: 0.35, phase: 0.0 }],
         accent: math.Vec3.ZERO,
         halos: [Halo { at: crystal_at, r: radius, strength, tune: "harbour-light.crystal" }],

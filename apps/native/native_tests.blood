@@ -2074,6 +2074,17 @@ priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, ci
                     assert shadow.mesh == .Some(d.mesh_id) && shadow.direction == frame.viewpoint.sun
                     let .Some(part) = gpu.slices[d.mesh_id] else { fail std.NotFound {} }
                     assert part.leaves > 0 && part.leaves < part.count && part.leaves % 3 == 0
+                    if kind == .HarbourLight {
+                        let cores = 0u32
+                        let cubes = 0u32
+                        for index in mesh.indices {
+                            let grain = mesh.vertices[index].nw.round()
+                            if grain == live3d.Grain.FoliageCore.code() { cores += 1 }
+                            if grain == live3d.WALK_LEAF { cubes += 1 }
+                        }
+                        assert cores > 0 && cubes > 0
+                        assert part.leaves == cores + cubes
+                    }
                 }
                 assert gpu.slices[d.mesh_id].is_some()
                 if !d.ink_hull {

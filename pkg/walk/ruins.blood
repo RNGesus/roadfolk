@@ -155,6 +155,10 @@ priv fn start_landmark(key: LandmarkKey, map: Option<view sim.Map>, frame: math.
             { p => if surface(land, frame.transform_point3(p.extend(0.0)).truncate()) is .Some((_, h)) { h - z } else { 0.0 } },
             { p => water(land, frame.transform_point3(p.extend(0.0)).truncate()).map({ move h => h - z }) }, key.stage)
     } else { live3d.ruin_model(key.kind, key.variant, key.stage) }
+    // Only the walk's shadow pass needs to distinguish these from plain stone.
+    for (first, end) in std.mem.take(mut m.foliage_cores) {
+        for i in first..end { m.geo.vertices[i].nw = live3d.Grain.FoliageCore.code() }
+    }
     if key.parts {
         colour_parts(mut m.geo)
         for f in mut m.floating { colour_parts(mut f.geo) }
