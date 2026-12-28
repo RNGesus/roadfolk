@@ -1,17 +1,163 @@
 # WebGPU in the Roadfolk browser game
 
+**Keep WebGL 2 as the default.** The opt-in WebGPU path can run the
+game end to end on this machine. It passed the full bake target and
+sped up map loading. First-frame completion and walking startup fell
+short of the migration target. Worst-case loading gaps also need work.
+
+| Migration gate | Result on one Radeon Renoir |
+| --- | --- |
+| At least 30% shorter full bake | **Passed.** GPU completion fell from 4.99 s to 3.11 s (37.7%). |
+| At least 20% faster startup | **Mixed, insufficient for migration.** The first map frame completed 7.9% sooner. All map art at 2.8× was ready 23.6% sooner cold and 33.2% sooner warm. Walking art improved by 10.8–14.7%. |
+| No meaningful steady or visible regression | **Promising on this setup.** Typical pacing stayed near 60 Hz. Cold walking p99 and the largest cold map loading gaps were worse. Independent review found no ordinary-play visual blocker, with small local differences. |
+| Separate WebGL 2 fallback | **Passed.** Tested disabled WebGPU, forced loss, recovery into a saved game, and a failed autosave. Strict mode never acquired GL. |
+
+The [verification record](verification.md) includes the [visual comparison](verification.md#visual-checks),
+[transfer counts](verification.md#the-gpu-path-and-the-cache), [walking profile](verification.md#walking-profile)
+and [frame pacing by scene](verification.md#loading-and-pacing-by-scene).
+The [page measurements](timings.csv) keep every original round, including
+the warm-up and a period of background CPU load. [Targeted results](targeted.csv)
+are separate.
+
+## Try it
+
 The default is WebGL 2. To select WebGPU, build with
 `python3 -I tools/web-dev.py --host 127.0.0.1` and open
 `/?backend=webgpu&demo&seed=7&warmup=12000&zoom=2.8` on the printed origin.
 Press **F** to walk or add `&walk`. Use `?backend=webgl2` for the control.
 Only `?backend=auto` can select WebGL 2 on a failed capability check.
-A lost device offers a WebGL 2 restart on a new page.
+On device loss the page offers to continue a successful autosave on
+WebGL 2. If the save failed, the link opens the menu.
 
 The same Blood simulation, saves, assets and release Wasm drive both
 renderers. One WebGPU device bakes, files and samples the colour and
 surface atlases, draws the map or walk, composites the UI and presents
 to one WebGPU canvas. See the [rendering and transfer design](design.md)
 for colour, alpha, depth, cache, failure handling and the Bloodshot shader review.
+
+## Catalogue and first frame
+
+These are medians of four runs per backend, after a discarded warm-up.
+Both use the same release Wasm, Chromium 159, Radeon Renoir, 1280×720 and
+device scale 1. Negative changes mean the measured time was shorter on
+WebGPU. This is a local HTTP test. Only the IndexedDB sprite store is
+cold on a cold page.
+
+| Full catalogue | WebGL 2 | WebGPU | Change |
+| --- | ---: | ---: | ---: |
+| Preparation after opening | 232.2 ms | 229.6 ms | −1.1% |
+| Bake to final submission | 4.98 s | 3.00 s | −39.7% |
+| Bake to GPU completion | 4.99 s | 3.11 s | −37.7% |
+| Navigation to GPU completion | 5.60 s | 3.61 s | −35.6% |
+
+| First map frame, separate launch | WebGL 2 | WebGPU | Change |
+| --- | ---: | ---: | ---: |
+| Game open | 396.5 ms | 291.9 ms | −26.4% |
+| Frame returned | 583.5 ms | 485.1 ms | −16.9% |
+| Next browser refresh callback | 600.5 ms | 491.6 ms | −18.1% |
+| GPU completion | 595.2 ms | 547.9 ms | −7.9% |
+
+The catalogue measures the complete 95-model offline workload after
+planning and allocation. It has no IndexedDB traffic. First-frame
+completion is a separate launch which waits for the GPU before a
+second frame can queue more work. The next refresh callback can run
+before the completion notification. Neither is a physical display
+timestamp.
+
+## Live startup
+
+The First columns measure navigation to the first frame return while
+play continues. Ready measures submission of all
+required art. A walking launch draws a loading frame before its first
+walk. The first actual HQ view took 10.40 s on GL and 10.21 s on WebGPU
+cold, and 10.34 s and 10.32 s warm. Switching graphics APIs did little
+for the wait to enter first person.
+
+| View | Cache | First GL, ms | First GPU, ms | Change | Ready GL, s | Ready GPU, s | Change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Map 2.8× | cold | 613.8 | 473.1 | −22.9% | 17.91 | 13.68 | −23.6% |
+| Map 0.5× | cold | 608.2 | 469.2 | −22.9% | 17.32 | 13.94 | −19.5% |
+| Walk at HQ | cold | 574.8 | 451.9 | −21.4% | 28.20 | 24.05 | −14.7% |
+| Forest | cold | 571.0 | 446.9 | −21.7% | 26.39 | 22.86 | −13.4% |
+| Moving walk | cold | 594.0 | 451.1 | −24.1% | 28.15 | 24.03 | −14.6% |
+| Map 2.8× | warm | 591.5 | 483.4 | −18.3% | 3.98 | 2.66 | −33.2% |
+| Map 0.5× | warm | 580.9 | 485.0 | −16.5% | 3.86 | 2.86 | −25.9% |
+| Walk at HQ | warm | 552.6 | 461.7 | −16.5% | 13.65 | 12.17 | −10.8% |
+| Forest | warm | 555.8 | 458.7 | −17.5% | 12.59 | 11.20 | −11.1% |
+| Moving walk | warm | 553.0 | 464.8 | −16.0% | 13.77 | 12.14 | −11.9% |
+
+No cold page hit a sprite record. Warm WebGL pages hit 54–56 models and
+530–536 figures. Warm WebGPU pages hit 52–56 models and 519–534 figures.
+All 63 cacheable model slots were present after each measured play run.
+No model snapshot was pending at ready in these samples. Database
+transactions can finish later.
+
+## Frame pacing and loading gaps
+
+The steady samples cover 24,000 frame gaps. Median gaps were about
+16.7 ms on both paths. WebGPU p95 ranged from 17.1 to 17.4 ms across
+the ten view and cache combinations, against 17.4 to 17.9 ms for GL.
+The cold moving walk's p99 rose from 19.2 to 22.9 ms, with one gap
+over 25 ms per 300 on both paths. Cold HQ p99 also rose, from 18.2 to
+20.4 ms. Results are refresh-limited. They do not establish spare GPU
+capacity or rule out stutter.
+
+Loading is less even. The median of each cold 2.8× map page's worst gap
+rose from 194 ms to 292 ms, and the 0.5× map showed a similar increase.
+Warm 0.5× map p95 rose from 93 ms to 123 ms. Entering the HQ walk
+still produced an approximately 0.85 s gap on both paths. The
+[page-level results](timings.csv) include slower individual runs,
+including a 78.5 ms steady GL gap and a 71.7 ms steady WebGPU gap in
+the moving walk. The frame-return intervals do not identify which CPU
+or GPU operation caused a stall.
+
+## CPU contention and matched recheck
+
+During round four, other CPU-heavy work overlapped the catalogue and
+the start of the 2.8× map test. GL catalogue completion rose from
+4.93–5.04 s in the first three rounds to 10.03 s. WebGPU rose from
+3.04–3.14 s to 5.19 s. The cold GL map took 27.67 s. The shared lock
+serialized Roadfolk's browser benchmarks. It could not reserve the CPU.
+All affected pages remain in the four-run results above.
+
+The [matched recheck](targeted.csv) repeated the catalogue and the 2.8×
+map only. It used the same release, hardware, cache resets and workload,
+with one warm-up and both backend orders. Medians of the two measurements
+are shown separately. No slow sample was replaced.
+
+| Targeted check | WebGL 2 | WebGPU | Change |
+| --- | ---: | ---: | ---: |
+| Full catalogue to GPU completion | 5.01 s | 3.17 s | −36.7% |
+| Map ready, cold | 17.71 s | 13.84 s | −21.9% |
+| Map ready, warm | 4.08 s | 2.53 s | −38.1% |
+| Worst map loading gap, cold | 194.85 ms | 280.70 ms | +44.1% |
+| Worst map loading gap, warm | 219.95 ms | 174.80 ms | −20.5% |
+
+The highest Linux CPU pressure averaged over a measured page interval
+in this check was 0.35%. This host-wide observation includes navigation
+and teardown. It does not measure renderer cost. The [first-frame
+retest](first-rerun.csv) had also completed before the broader repeat
+was stopped. It recorded 593.4 ms versus 538.7 ms to GPU completion,
+a 9.2% reduction. Two completed catalogue warm-ups from that stopped
+series are preserved with the raw evidence and excluded from the medians.
+
+## Before any rollout
+
+- [#195](https://github.com/RNGesus/roadfolk/issues/195) tracks first-frame
+  GPU completion and the cold map loading stalls.
+- [#196](https://github.com/RNGesus/roadfolk/issues/196) covers the time
+  to enter first person and long walking frames. The profile supports
+  batching stream uploads. It gives little evidence for reordering
+  solid meshes or replacing Blood's visibility logic.
+- [#197](https://github.com/RNGesus/roadfolk/issues/197) covers additional
+  browsers, hardware, device scales, memory pressure and the compatibility
+  choice for the three sky cells.
+- [#198](https://github.com/RNGesus/roadfolk/issues/198) covers ground
+  shading, silhouette thresholds and the remaining local differences.
+  [Castle sills](https://github.com/RNGesus/roadfolk/pull/190),
+  [WebGL scheduling](https://github.com/RNGesus/roadfolk/issues/191)
+  and [overlapping faces](https://github.com/RNGesus/roadfolk/issues/192)
+  remain separate.
 
 ## Scope and evidence
 
@@ -25,20 +171,13 @@ for colour, alpha, depth, cache, failure handling and the Bloodshot shader revie
   checks use fixed-step frames. A separate scripted repair replaces a
   landmark while the game is running.
 - The input check uses the page's actual keyboard and pointer listeners.
-  It pauses the game, inspects a legal placement, checks roof picking
-  above the HQ's ground tile, resizes the canvas, walks, returns and
-  checks the paused save byte for byte.
+  It pauses, checks roof picking above the HQ's ground tile, resizes
+  the canvas, walks, returns and checks the paused save byte for byte.
+  It then places a Well and verifies the change in the next save.
 - Failure checks cover no adapter, loss after setup, loss during baking,
   interruption of the initial crop, and loss or page close during a
   mask read. A pending speed change must appear in the autosave. A
-  failed initial crop must leave an earlier save untouched.
-
-## Evaluation in progress
-
-The implementation is available for review. The paired hardware series
-and the final visual review are still running. The migration decision
-depends on the full catalogue, startup, steady pacing, visible differences
-and fallback. Keep WebGL 2 as the default during evaluation.
+  failed initial crop or full storage must leave an earlier save untouched.
 
 ## Reproduce
 
@@ -65,7 +204,11 @@ run_roadfolk_comparison interrupt >target/comparison/interrupt.jsonl
 run_roadfolk_comparison verify >target/comparison/verify.jsonl
 run_roadfolk_comparison captures --output target/comparison/images >target/comparison/images.jsonl
 python3 -I tools/webgpu/pixels.py target/comparison/images
-run_roadfolk_comparison motion --scenes map traverse repair --output target/comparison/film >target/comparison/film.jsonl
+run_roadfolk_comparison staged --output target/comparison/staged >target/comparison/staged.jsonl
+python3 -I tools/webgpu/pixels.py target/comparison/staged
+run_roadfolk_comparison captures --scenes nightwalk noonwalk --output target/comparison/lighting >target/comparison/lighting.jsonl
+python3 -I tools/webgpu/pixels.py target/comparison/lighting
+run_roadfolk_comparison motion --scenes map traverse repair zoom --output target/comparison/film >target/comparison/film.jsonl
 python3 -I tools/webgpu/pixels.py target/comparison/film
 run_roadfolk_comparison captures --save fixtures/saves/dig-economy-0c73355.sav \
   --scenes map --output target/comparison/save >target/comparison/save.jsonl
@@ -75,6 +218,10 @@ run_roadfolk_comparison diagnostics --scenes "${scenes[@]}" >target/comparison/d
 run_roadfolk_comparison first --runs 4 >target/comparison/first.jsonl
 run_roadfolk_comparison all --runs 4 --scenes "${scenes[@]}" >target/comparison/all.jsonl
 python3 -I tools/webgpu/report.py target/comparison/{first,all}.jsonl --csv target/comparison/timings.csv
+
+# Isolate the workloads that coincided with background CPU activity.
+run_roadfolk_comparison all --runs 2 --scenes map >target/comparison/targeted.jsonl
+python3 -I tools/webgpu/report.py target/comparison/targeted.jsonl --csv target/comparison/targeted.csv
 ```
 
 [The runner](../../tools/webgpu/run.py) holds
@@ -92,8 +239,9 @@ Normal players use their browser's own support.
   unidentified/software adapter, changed device, unexpected context,
   extra GPU device, silent fallback or wrong work count invalidates the run.
 - Round zero warms the browser, compiler and driver caches. It stays in
-  the page data and is excluded from all medians. Four measured rounds
-  alternate the leading backend for each scene. The runner deletes only
+  the page data and is excluded from all medians. The four main rounds
+  alternate the leading backend for each scene. The targeted check uses
+  both orders once each. The runner deletes only
   the test origin's sprite database before each cold/warm pair. Both
   paths use the same release inputs. The server serves raw Wasm over
   local HTTP. These numbers cannot predict network download time.
@@ -118,9 +266,18 @@ Normal players use their browser's own support.
   and count payloads. Storage counts are checked with a readonly transaction
   after the last sample. The reporting script rejects diagnostics, mixed
   builds and incomplete pairs.
-- Captures take fixed-step game frames and use browser screenshots to check
-  presentation. The motion check takes one PNG every third simulation frame
+- The staged capture pauses before the first live frame. It checks the
+  simulation tick, mode and completion before taking a screenshot with
+  the usual bake budget, cache and wall clock. It excludes the first
+  three seconds after art is ready. Only the final paused frame reads a
+  fixed time of 60.125 seconds since open. Earlier loading, the 20 ms
+  bake budget and the storage races run on the real clock. This matches
+  flags, lighting and timed messages across pages. No clock override
+  is used in the timing runs.
+- Fixed-step captures use browser screenshots to check presentation.
+  The motion check takes one PNG every third simulation frame
   before the browser recycles the canvas. Compare the lossless sources
   before cropping and encoding the MP4s. The movement keys are held for
   fixed frame counts. Elapsed-time play can end at slightly different
-  camera positions. Only the fixed-step images are matched pixel by pixel.
+  camera positions. Pixel comparisons use the fixed-step frames and the
+  separately aligned staged captures.

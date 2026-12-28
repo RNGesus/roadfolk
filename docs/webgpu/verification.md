@@ -287,3 +287,78 @@ and simplicity after the fixes. A follow-up test reproduced its
 additional observation that queued input could be lost at close. The
 final code preserves the last key and generates the cache fingerprint
 as part of every web build.
+
+## Loading and pacing by scene
+
+All gaps are in milliseconds. Each statistic is the median of four page
+statistics, including the per-page maximum. The ready range gives the
+minimum and maximum of the four navigation-to-ready times. A page can
+present a walk while map sprites continue to bake.
+
+### Loading
+
+| View | Cache | Renderer | Ready frame | p95 gap | Max gap | Ready range |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Map 2.8× | cold | WebGL 2 | 591 | 48.2 | 193.8 | 17.57–27.67 s |
+| Map 2.8× | cold | WebGPU | 480 | 48.5 | 291.8 | 13.61–14.16 s |
+| Map 0.5× | cold | WebGL 2 | 569 | 50.8 | 196.2 | 17.27–17.77 s |
+| Map 0.5× | cold | WebGPU | 477 | 50.3 | 290.5 | 13.88–14.06 s |
+| Walk at HQ | cold | WebGL 2 | 1117 | 43.0 | 877.9 | 28.11–28.49 s |
+| Walk at HQ | cold | WebGPU | 1010.5 | 39.4 | 842.6 | 23.94–24.32 s |
+| Forest | cold | WebGL 2 | 1107 | 41.4 | 195.4 | 26.30–33.00 s |
+| Forest | cold | WebGPU | 1006 | 37.8 | 248.1 | 22.74–23.01 s |
+| Moving walk | cold | WebGL 2 | 1118 | 43.0 | 874.7 | 28.00–28.87 s |
+| Moving walk | cold | WebGPU | 1009 | 39.4 | 848.9 | 23.95–24.26 s |
+| Map 2.8× | warm | WebGL 2 | 92 | 92.1 | 197.1 | 3.90–4.82 s |
+| Map 2.8× | warm | WebGPU | 47.5 | 104.8 | 162.6 | 2.43–2.69 s |
+| Map 0.5× | warm | WebGL 2 | 86 | 92.7 | 189.4 | 3.71–4.25 s |
+| Map 0.5× | warm | WebGPU | 47.5 | 123.4 | 164.2 | 2.82–2.97 s |
+| Walk at HQ | warm | WebGL 2 | 615 | 34.7 | 864.6 | 13.61–13.76 s |
+| Walk at HQ | warm | WebGPU | 571.5 | 36.5 | 855.0 | 12.08–12.23 s |
+| Forest | warm | WebGL 2 | 611 | 31.0 | 191.0 | 12.32–12.76 s |
+| Forest | warm | WebGPU | 567 | 32.2 | 164.4 | 11.09–11.24 s |
+| Moving walk | warm | WebGL 2 | 620.5 | 34.8 | 898.8 | 13.56–16.02 s |
+| Moving walk | warm | WebGPU | 572 | 34.8 | 850.9 | 12.08–12.20 s |
+
+### Walking
+
+Time from navigation to the first returned frame in first-person mode.
+The HQ and moving walk have the same camera until steady sampling starts.
+
+| First walking frame | Cache | WebGL 2 | WebGPU | Change |
+| --- | --- | ---: | ---: | ---: |
+| Walk at HQ | cold | 10.40 s | 10.21 s | −1.8% |
+| Forest | cold | 9.60 s | 9.43 s | −1.7% |
+| Moving walk | cold | 10.42 s | 10.21 s | −2.0% |
+| Walk at HQ | warm | 10.34 s | 10.32 s | −0.2% |
+| Forest | warm | 9.67 s | 9.50 s | −1.7% |
+| Moving walk | warm | 10.45 s | 10.28 s | −1.6% |
+
+### Steady play
+
+Each page contributes 300 consecutive gaps after a three-second settling
+period. FPS uses the elapsed time for those gaps. The count over 25 ms
+can be fractional because it is the median of four counts.
+
+| View | Cache | Renderer | Median | p95 | p99 | Max | Over 25 ms | FPS |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Map 2.8× | cold | WebGL 2 | 16.7 | 17.7 | 18.4 | 19.5 | 0 | 60.0 |
+| Map 2.8× | cold | WebGPU | 16.7 | 17.4 | 17.9 | 18.1 | 0 | 60.0 |
+| Map 0.5× | cold | WebGL 2 | 16.7 | 17.6 | 18.0 | 18.3 | 0 | 60.0 |
+| Map 0.5× | cold | WebGPU | 16.7 | 17.3 | 17.8 | 18.0 | 0 | 60.0 |
+| Walk at HQ | cold | WebGL 2 | 16.7 | 17.6 | 18.2 | 24.0 | 0 | 60.0 |
+| Walk at HQ | cold | WebGPU | 16.7 | 17.2 | 20.4 | 23.4 | 0 | 60.0 |
+| Forest | cold | WebGL 2 | 16.7 | 17.4 | 22.2 | 23.1 | 0 | 60.0 |
+| Forest | cold | WebGPU | 16.7 | 17.1 | 17.4 | 22.5 | 0 | 60.0 |
+| Moving walk | cold | WebGL 2 | 16.7 | 17.8 | 19.2 | 36.4 | 1 | 60.0 |
+| Moving walk | cold | WebGPU | 16.7 | 17.4 | 22.9 | 35.5 | 1 | 60.0 |
+| Map 2.8× | warm | WebGL 2 | 16.7 | 17.6 | 18.1 | 18.4 | 0 | 60.0 |
+| Map 2.8× | warm | WebGPU | 16.7 | 17.3 | 17.8 | 18.1 | 0 | 60.0 |
+| Map 0.5× | warm | WebGL 2 | 16.7 | 17.6 | 18.4 | 18.9 | 0 | 60.0 |
+| Map 0.5× | warm | WebGPU | 16.7 | 17.2 | 17.7 | 17.9 | 0 | 60.0 |
+| Walk at HQ | warm | WebGL 2 | 16.6 | 17.8 | 23.5 | 61.1 | 1 | 59.8 |
+| Walk at HQ | warm | WebGPU | 16.7 | 17.2 | 18.4 | 59.5 | 2 | 59.8 |
+| Forest | warm | WebGL 2 | 16.7 | 17.4 | 18.5 | 23.4 | 0 | 60.0 |
+| Forest | warm | WebGPU | 16.7 | 17.2 | 17.6 | 22.9 | 0 | 60.0 |
+| Moving walk | warm | WebGL 2 | 16.7 | 17.9 | 23.8 | 61.0 | 2.5 | 59.8 |
+| Moving walk | warm | WebGPU | 16.7 | 17.4 | 23.1 | 59.9 | 3 | 59.7 |

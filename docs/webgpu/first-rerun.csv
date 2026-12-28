@@ -1,0 +1,11 @@
+run,mode,scene,cache,backend,open,first,nextRefresh,firstFence,walk,ready,frames,pendingAtReady,snapshotsDrained,prepare,submit,complete,fromNavigation,hits_models,stored_models,hits_figures,stored_figures,loading_n,loading_p50,loading_p95,loading_p99,loading_max,loading_over25,loading_over33,loading_fps,steady_n,steady_p50,steady_p95,steady_p99,steady_max,steady_over25,steady_over33,steady_fps
+0,first,map,off,webgl2,816.3,1004.2,1020.6,1015,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+0,first,map,off,webgpu,326.1,520.7,526.6,605.5,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+1,first,map,off,webgpu,286,485.4,491.4,544.5,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+1,first,map,off,webgl2,391.1,582.7,602.5,597,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+2,first,map,off,webgl2,391.9,577.4,595.1,589.8,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+2,first,map,off,webgpu,285.6,478.2,484.1,538.8,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+3,first,map,off,webgpu,287.3,479.3,485.4,538.6,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+3,first,map,off,webgl2,382.9,569.1,585.1,579.5,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+4,first,map,off,webgl2,416.1,613.8,626.5,620.4,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
+4,first,map,off,webgpu,280.3,474.8,480.4,535.3,,,,,,,,,,0,,0,,,,,,,,,,,,,,,,,
