@@ -76,6 +76,9 @@ pub fn ModelBank.new(mut ctx: platform.Context) -> ModelBank needs { platform.Gp
 }
 
 pub fn ModelBank.destroy(move bank: ModelBank, mut ctx: platform.Context) needs { platform.Gpu } {
+    for key in bank.order {
+        if bank.sprites.get_view(key) is .Some(sprite) { for id in sprite.pictures { platform.release_picture(id) } }
+    }
     bank.baker.destroy(mut ctx)
 }
 
@@ -152,7 +155,7 @@ pub fn ModelBank.complete_ruin(bank: ModelBank, key: RuinKey) -> bool {
 
 /// Once the queue has drained, keep only the current world's landmarks.
 /// Removing an entry during a bake would move the active job in `order`.
-pub fn ModelBank.retire_ruins(mut bank: ModelBank, world: sim.World) -> Vec<RuinKey> {
+pub fn ModelBank.retire_ruins(mut bank: ModelBank, world: sim.World) -> Vec<RuinKey> needs { platform.Gpu } {
     if bank.sprites.len() != bank.order.len() { return [] }
     // A live walk can delay the request until the player returns to the
     // map. Keep exactly the last complete appearance of each landmark.
@@ -161,8 +164,12 @@ pub fn ModelBank.retire_ruins(mut bank: ModelBank, world: sim.World) -> Vec<Ruin
     if retired.is_empty() { return retired }
     for key in retired {
         if bank.effects.remove(key) is .Some(fx) {
-            let _ = bank.sprites.remove(.Ruin { key, piece: .None })
-            for i in 0..fx.pieces.len() { let _ = bank.sprites.remove(.Ruin { key, piece: .Some(i) }) }
+            for i in 0..=fx.pieces.len() {
+                let piece: Option<u64> = if i == 0 { .None } else { .Some(i - 1) }
+                if bank.sprites.remove(.Ruin { key, piece }) is .Some(sprite) {
+                    for id in sprite.pictures { platform.release_picture(id) }
+                }
+            }
         }
     }
     bank.order.retain { id => !(id is .Ruin { key, .. } && retired.contains(key)) }

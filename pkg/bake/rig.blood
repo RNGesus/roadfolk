@@ -52,6 +52,12 @@ priv fn target(ctx: platform.Context, w: u32, h: u32, samples: u32) -> platform.
 }
 
 priv fn reserve(ctx: platform.Context, mut rig: Rig, w: u32, h: u32) -> Room needs { platform.Gpu } fails { platform.Error } {
+    // A cached predecessor must not change the viewport's floating point
+    // interpolation by leaving a different-sized backing attachment.
+    if ctx.webgpu {
+        if rig.room is .Some(room) && room.width == w && room.height == h { return room }
+        return resize_targets(ctx, mut rig, w, h)?
+    }
     let width = w
     let height = h
     if rig.room is .Some(old) {
@@ -88,20 +94,20 @@ varying highp vec2 uv;
 uniform sampler2D Tile;
 void main() { gl_FragColor = texture2D(Tile, uv); }"
 
-priv fn new_rig(ctx: platform.Context, fragment: str) -> Rig needs { platform.Gpu } fails { platform.Error } {
+priv fn new_rig(ctx: platform.Context, fragment: str, program: str = "paint") -> Rig needs { platform.Gpu } fails { platform.Error } {
     let info = ctx.gpu_info()
     let width = (AO_COLS * AO_TILE).to_u32()
     let height = (AO_DIRS / AO_COLS * AO_TILE).to_u32()
     if info.max_samples < 4 || info.max_texture_size < width.to_i32() {
         fail platform.Error { kind: .Context, message: "Baking requires 4x MSAA and a ${width}x${height} AO atlas" }
     }
-    let depth = ctx.create_shader(DEPTH_VERTEX, DEPTH_FRAGMENT)?
+    let depth = ctx.create_shader(DEPTH_VERTEX, DEPTH_FRAGMENT, "depth")?
     errdefer { ctx.destroy_shader(depth) }
-    let parts = ctx.create_shader(PARTS_VERTEX, PARTS_FRAGMENT)?
+    let parts = ctx.create_shader(PARTS_VERTEX, PARTS_FRAGMENT, "parts")?
     errdefer { ctx.destroy_shader(parts) }
-    let lit = ctx.create_shader(LIT_VERTEX, fragment)?
+    let lit = ctx.create_shader(LIT_VERTEX, fragment, program)?
     errdefer { ctx.destroy_shader(lit) }
-    let copy = ctx.create_shader(COPY_VERTEX, COPY_FRAGMENT)?
+    let copy = ctx.create_shader(COPY_VERTEX, COPY_FRAGMENT, "tile")?
     errdefer { ctx.destroy_shader(copy) }
     let shadow = target(ctx, SHADOW_SIZE, SHADOW_SIZE, 4)?
     errdefer { ctx.destroy_render_target(shadow) }
@@ -184,12 +190,18 @@ priv fn depth_atlas(ctx: platform.Context, rig: Rig, points: [math.Vec3], mesh: 
         let matrix = fit(points, rig.sky[i], 1.0).0
         render(ctx, rig.scratch, rig.depth, matrix, mesh, tile, tile, 1.0)?
         ctx.resolve_msaa(rig.scratch, rig.scratch, tile, tile)?
-        ctx.bind_render_target(rig.atlas)?
-        ctx.set_viewport((i % AO_COLS * AO_TILE).to_i32(), (i / AO_COLS * AO_TILE).to_i32(), tile, tile)
-        ctx.set_depth_state(false, false)
-        ctx.use_shader(rig.copy)
-        ctx.bind_texture(0, ctx.target_texture(rig.scratch))
-        ctx.draw_mesh_immediate(TILE_QUAD, [0, 1, 2, 0, 2, 3])?
+        let x = (i % AO_COLS * AO_TILE).to_u32()
+        let y = (i / AO_COLS * AO_TILE).to_u32()
+        if ctx.webgpu {
+            ctx.copy_tile(rig.scratch, rig.atlas, x, y)
+        } else {
+            ctx.bind_render_target(rig.atlas)?
+            ctx.set_viewport(x.to_i32(), y.to_i32(), tile, tile)
+            ctx.set_depth_state(false, false)
+            ctx.use_shader(rig.copy)
+            ctx.bind_texture(0, ctx.target_texture(rig.scratch))
+            ctx.draw_mesh_immediate(TILE_QUAD, [0, 1, 2, 0, 2, 3])?
+        }
         for v in columns(matrix) { ao.push(v) }
     }
     if ao.len() == AO_DIRS * 16 {

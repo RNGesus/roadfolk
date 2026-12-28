@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live browser build of Roadfolk.
 
-Builds nativeweb for WebGL 2 and watches the Blood workspace, browser host and assets.
+Builds nativeweb for WebGL 2 and optional WebGPU and watches the Blood workspace, browser host and assets.
 Open pages reload after a successful build. A failed build keeps the last good module.
 Run with --once to publish a static site in target/web or --host 127.0.0.1 for local use.
 Pass game options in the query, e.g. ?demo&seed=7&zoom=2.8.
@@ -83,6 +83,7 @@ class Builds:
         for src in (ROOT / "web").iterdir():
             if src.suffix in (".html", ".js"):
                 shutil.copyfile(src, OUT / src.name)
+        shutil.copytree(ROOT / "web" / "gpu", OUT / "gpu", dirs_exist_ok=True)
         shutil.copytree(ROOT / "assets", OUT / "assets", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("gen", "tune.txt.tmp"))
         shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")

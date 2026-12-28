@@ -1,4 +1,5 @@
-import { createPlatform, memoryAccess } from "./rf_webgl2.js";
+import { createPlatform } from "./rf_webgl2.js";
+import { memoryAccess } from "./platform.js";
 import { browserBridge } from "./bridge.js";
 import { listen } from "./input.js";
 import { bakeCache } from "./bakes.js";
@@ -45,9 +46,11 @@ export function options(search) {
   const params = new URLSearchParams(search);
   const variant = params.get("variant") ?? "native";
   if (variant !== "native") throw new Error("Unknown Roadfolk variant " + variant);
+  const backend = params.get("backend") ?? "webgl2";
+  if (!["webgl2", "webgpu", "auto"].includes(backend)) throw new Error("Unknown renderer " + backend);
   const argv = [];
   for (const [k, v] of params) {
-    if (k === "variant" || k === "agent") continue;
+    if (k === "variant" || k === "agent" || k === "backend") continue;
     if (k.includes("\0") || v.includes("\0")) throw new Error("NUL in game argument");
     if (k === "walk" && (v === "0" || v === "false")) continue;
     argv.push("--" + k);
@@ -55,7 +58,7 @@ export function options(search) {
     if (k === "tune") continue;
     if (v && !(k === "walk" && (v === "1" || v === "true"))) argv.push(v);
   }
-  return { variant, agent: params.has("agent"), tune: params.has("tune"), argv: encoder.encode(argv.join("\0")) };
+  return { variant, backend, agent: params.has("agent"), tune: params.has("tune"), argv: encoder.encode(argv.join("\0")) };
 }
 
 // Only the explicit platform and page implementations are linkable. In particular,
@@ -88,6 +91,10 @@ function withBytes(e, data, use) {
   new Uint8Array(e.memory.buffer, p, data.length).set(data);
   // A thrown trap discards the entire instance. Never re-enter it to free scratch.
   const result = use(p, data.length);
+  if (result instanceof Promise) return result.then(value => {
+    e.blood_free(p, data.length);
+    return value;
+  });
   e.blood_free(p, data.length);
   return result;
 }
@@ -140,11 +147,14 @@ export function open(e, files, argv, width, height, dpi, platform) {
       throw new Error("Blood rejected " + name);
     }
   }
-  if (!withBytes(e, argv, (p, n) => e.roadfolk_open(id, width, height, dpi, p, n))) {
+  function opened(ok) {
+    if (ok) return id;
     e.roadfolk_close(id);
     throw new Error(platform.error || "roadfolk_open failed");
   }
-  return id;
+  const start = platform.suspend ? WebAssembly.promising(e.roadfolk_open) : e.roadfolk_open;
+  const result = withBytes(e, argv, (p, n) => start(id, width, height, dpi, p, n));
+  return platform.suspend ? result.then(opened) : opened(result);
 }
 
 async function fetchBytes(path, options) {
@@ -153,8 +163,39 @@ async function fetchBytes(path, options) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-export async function launch(canvas, status, search) {
-  const { agent, argv, tune } = options(search);
+// A strict request never acquires a GL context, including on failure. In
+// auto mode only, a failed capability check can select GL before any canvas
+// has been claimed. Device loss needs a fresh page and a fresh Wasm instance.
+export async function renderer(backend, canvas, mem, stop) {
+  if (backend !== "webgl2") {
+    try {
+      const { prepare } = await import("./gpu/platform.js");
+      return await prepare(canvas, mem, stop);
+    } catch (error) {
+      if (backend !== "auto") throw error;
+      console.warn("WebGPU unavailable. Using WebGL 2.", error);
+      if (canvas.dataset) canvas.dataset.fallback = error.message;
+    }
+  }
+  return createPlatform(canvas, mem);
+}
+
+function showError(status, error, backend, search) {
+  status.textContent = error.message;
+  status.hidden = false;
+  if (backend !== "webgl2" && status.ownerDocument) {
+    const link = status.ownerDocument.createElement("a");
+    const params = new URLSearchParams(search);
+    params.set("backend", "webgl2");
+    link.href = "?" + params;
+    link.textContent = "Restart with WebGL 2";
+    status.append(" ", link);
+  }
+  console.error(error);
+}
+
+export async function launch(canvas, status, search, observe) {
+  const { agent, argv, tune, backend } = options(search);
   const load = async name => [name, await fetchBytes(new URL(name, assetRoot))];
   // The sheet says so itself if it has to do without a painting.
   const tryLoad = name => load(name).catch(error => { console.warn(error.message); return [name, []]; });
@@ -165,16 +206,16 @@ export async function launch(canvas, status, search) {
     Promise.all(paintings(search).map(tryLoad)),
   ]);
   const files = [...needed, ...extra.filter(([, data]) => data.length)];
-  let e, id, raf, stopped = false;
+  let e, id, raf, platform, pendingTune, busy = false, stopped = false;
   const controller = new AbortController();
   const { signal } = controller;
   const mem = memoryAccess(() => e.memory);
-  const platform = createPlatform(canvas, mem);
+
   // Don't mix hot-edited tuning, review sheets or debug colours with play.
   const params = new URLSearchParams(search);
   const staged = !tune && !["lineup", "debug-parts", "screenshot", "bench-frames"].some(k => params.has(k));
   const bakes = staged ? bakeCache(signal) : null;
-  const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal, bakes) };
+
   function stop(error) {
     if (stopped) return;
     stopped = true;
@@ -182,19 +223,22 @@ export async function launch(canvas, status, search) {
     controller.abort();
     try {
       // A trap makes further entry into this Wasm instance unsafe.
-      if (id && !error) e.roadfolk_close(id);
+      if (id && !error && !busy) e.roadfolk_close(id);
     } catch (cause) {
       error = cause;
     } finally {
-      platform.env.rf_close();
+      platform?.env.rf_close();
     }
     if (error && typeof e?.__blood_last_trap_ptr === "function" && e.memory instanceof WebAssembly.Memory) {
       const { kind, expr, fn } = trapRecord(e);
       if (kind) error = new Error("Blood trap " + kind + " in " + fn + " at expression " + expr, { cause: error });
     }
-    status.textContent = error ? error.message : "Roadfolk closed";
-    status.hidden = false;
-    if (error) console.error(error);
+    if (error) showError(status, error, platform?.backend ?? backend, search);
+    else {
+      status.textContent = "Roadfolk closed";
+      status.hidden = false;
+    }
+    observe?.stop?.(error);
   }
   function size() {
     const dpi = window.devicePixelRatio || 1;
@@ -202,14 +246,23 @@ export async function launch(canvas, status, search) {
       Math.max(1, Math.round(canvas.clientHeight * dpi)), dpi];
   }
   try {
+    platform = await renderer(backend, canvas, mem, stop);
+    if (stopped) return platform.env.rf_close();
+    if (canvas.dataset) canvas.dataset.backend = platform.backend;
+    const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal, bakes) };
     const imports = validateImports(module, env);
+    observe?.setup?.({ platform, env, bakes, wasm, files });
+    for (const name of platform.suspend ?? []) env[name] = new WebAssembly.Suspending(env[name]);
     e = (await WebAssembly.instantiate(module, { env })).exports;
     // Polling frontends already receive the same input via platform.Context.
     const poll = imports.some(i => i.name === "rf_poll_events");
     if (!poll && e.roadfolk_event?.length !== 5) throw new Error("Expected roadfolk_event(id, kind, code, x, y) or rf_poll_events");
     if (!poll && e.roadfolk_resize?.length !== 4) throw new Error("Expected roadfolk_resize(id, width, height, dpi)");
     let [width, height, dpi] = size();
-    id = open(e, files, argv, width, height, dpi, platform);
+    const tick = platform.suspend ? WebAssembly.promising(e.roadfolk_frame) : e.roadfolk_frame;
+    id = await open(e, files, argv, width, height, dpi, platform);
+    if (stopped) return;
+    observe?.open?.(e, id);
     function input(kind, code = 0, x = 0, y = 0) {
       if (poll) platform.event(kind, code, x, y);
       else {
@@ -217,8 +270,8 @@ export async function launch(canvas, status, search) {
         catch (error) { stop(error); }
       }
     }
-    function frame() {
-      if (stopped) return;
+    async function frame() {
+      if (stopped || busy) return;
       try {
         const [w, h, scale] = size();
         if (w !== width || h !== height || scale !== dpi) {
@@ -228,29 +281,37 @@ export async function launch(canvas, status, search) {
           platform.resize(w, h, poll);
           if (!poll) e.roadfolk_resize(id, w, h, scale);
         }
-        const result = e.roadfolk_frame(id, env.rf_now_ns());
+        if (pendingTune) {
+          send(e, id, TUNE, pendingTune);
+          pendingTune = null;
+        }
+        busy = true;
+        const value = tick(id, env.rf_now_ns());
+        const result = platform.suspend ? await value : value;
+        busy = false;
+        if (stopped) return;
         if (result < 0) throw new Error(platform.error || "roadfolk_frame failed");
         if (!result) return stop();
         if (wasm) {
           const bytes = wasm;
           wasm = null;
           if (bakes) setTimeout(() => bakes.start(bytes, files, platform.bakeDriver,
-            [globalThis.navigator?.userAgent, createPlatform.toString()]), 0);
+            [globalThis.navigator?.userAgent, platform.backend, platform.version ?? createPlatform.toString()]), 0);
         }
-        raf = requestAnimationFrame(frame);
+        if (observe?.frame?.(e, id) !== false) raf = requestAnimationFrame(frame);
       } catch (error) { stop(error); }
     }
     listen(canvas, input, signal);
     window.addEventListener("pagehide", event => {
       if (event.persisted) return;
       input(10);
-      if (poll) {
+      if (poll && !busy) {
         cancelAnimationFrame(raf);
         frame();
       }
       stop();
     }, { signal });
-    canvas.addEventListener("webglcontextlost", () => stop(new Error("WebGL context lost. Reload to restart.")), { signal });
+    if (platform.backend === "webgl2") canvas.addEventListener("webglcontextlost", () => stop(new Error("WebGL context lost. Reload to restart.")), { signal });
     status.hidden = true;
     canvas.focus();
     raf = requestAnimationFrame(frame);
@@ -258,7 +319,7 @@ export async function launch(canvas, status, search) {
       // web/tune.html rewrites the file as its sliders move. The game looks at its copy twice a second.
       const url = new URL(TUNE, assetRoot);
       watch(() => fetchBytes(url, { cache: "no-store" }), files.find(([name]) => name === TUNE)[1], data => {
-        try { send(e, id, TUNE, data); } catch (error) { stop(error); }
+        pendingTune = data;
       }, signal);
     }
   } catch (error) { stop(error); }

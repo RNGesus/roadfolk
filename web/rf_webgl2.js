@@ -1,37 +1,5 @@
-// Blood 0.0.25 wasm32. Slice lengths are size_t (i32), explicit u64s are BigInt.
-// Keep views private. A Blood allocation can detach every view between two imports.
-const decoder = new TextDecoder();
-const encoder = new TextEncoder();
-export function memoryAccess(getMemory) {
-  let buffer, bytes, ints, floats, view;
-  function refresh() {
-    const next = getMemory().buffer;
-    if (buffer === next) return;
-    buffer = next;
-    bytes = new Uint8Array(buffer);
-    ints = new Int32Array(buffer);
-    floats = new Float32Array(buffer);
-    view = new DataView(buffer);
-  }
-  function slice(p, n) {
-    refresh();
-    p >>>= 0;
-    if (n < 0 || p + n > bytes.length) throw new RangeError("Blood slice outside linear memory");
-    return bytes.subarray(p, p + n);
-  }
-  return {
-    bytes: slice,
-    text: (p, n) => decoder.decode(slice(p, n)),
-    write(p, n, s) {
-      const data = encoder.encode(s).subarray(0, n);
-      slice(p, data.length).set(data);
-      return BigInt(data.length);
-    },
-    get ints() { refresh(); return ints; },
-    get floats() { refresh(); return floats; },
-    get view() { refresh(); return view; },
-  };
-}
+import { inputQueue } from "./platform.js";
+export { memoryAccess } from "./platform.js";
 
 const CONTEXT = 2, SOFTWARE = 3, SHADER = 4, ARGUMENT = 5, GL = 6;
 const attributeNames = ["position", "texcoord", "color0", "normal", "extra"];
@@ -42,7 +10,8 @@ export function createPlatform(canvas, mem) {
   let next = 1, errorKind = 0, errorText = "";
   const shaders = new Map(), uniforms = new Map(), textures = new Map();
   const vertices = new Map(), indices = new Map(), targets = new Map();
-  const layouts = [], events = [];
+  const layouts = [];
+  const { event, poll, clear: clearEvents } = inputQueue(mem);
 
   function add(table, value) {
     table.set(next, value);
@@ -149,7 +118,8 @@ export function createPlatform(canvas, mem) {
     gl.deleteBuffer(vertexRing.object);
     gl.deleteBuffer(indexRing.object);
     for (const table of [shaders, uniforms, vertices, indices, textures, targets]) table.clear();
-    layouts.length = events.length = 0;
+    layouts.length = 0;
+    clearEvents();
     gl = bound = info = null;
     white = draws = triangles = 0;
   }
@@ -161,23 +131,6 @@ export function createPlatform(canvas, mem) {
     if (bound === screen) gl.viewport(0, 0, w, h);
     if (queue) event(8, 0, w, h);
   }
-  function event(kind, code = 0, x = 0, y = 0) {
-    events.push([kind, code, x, y]);
-  }
-  function poll(p, cap) {
-    const view = mem.view;
-    const batch = events.splice(0, cap);
-    p >>>= 0;
-    for (const [kind, code, x, y] of batch) {
-      view.setUint32(p, kind, true);
-      view.setUint32(p + 4, code, true);
-      view.setFloat32(p + 8, x, true);
-      view.setFloat32(p + 12, y, true);
-      p += 16;
-    }
-    return BigInt(batch.length);
-  }
-
   function compile(kind, source) {
     const shader = gl.createShader(kind);
     if (!shader) return fail(GL, "cannot allocate shader");
@@ -547,7 +500,13 @@ export function createPlatform(canvas, mem) {
     if (lift) gl.depthMask(false);
   }
 
+  function unavailable() { throw new Error("Resident baking requires WebGPU"); }
   const env = {
+    rf_wgpu_active: () => 0,
+    rf_wgpu_refresh: unavailable, rf_wgpu_empty: unavailable, rf_wgpu_tile: unavailable, rf_wgpu_pose: unavailable,
+    rf_wgpu_file: unavailable, rf_wgpu_photo: unavailable, rf_wgpu_mask: unavailable,
+    rf_wgpu_release: unavailable,
+
     rf_error_kind: () => errorKind,
     rf_error_text: (p, n) => mem.write(p, n, errorText),
     rf_check() {
@@ -692,7 +651,7 @@ export function createPlatform(canvas, mem) {
     rf_stats_draw_calls: () => BigInt(draws),
     rf_stats_triangles: () => BigInt(triangles),
   };
-  return { env, event, resize, get error() { return errorText; },
+  return { backend: "webgl2", env, event, resize, get error() { return errorText; },
     get bakeDriver() { return info?.identified ? info : null; },
   };
 }

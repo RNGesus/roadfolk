@@ -85,7 +85,7 @@ pub fn MillRenderer.new(mut ctx: platform.Context, linen_png: [u8]) -> MillRende
     }
     let linen = ctx.create_texture(cloth_image.w, cloth_image.h, cloth_image.pixels, platform.TextureOptions { mipmaps: true })?
     errdefer { ctx.destroy_texture(linen) }
-    let rig = new_rig(ctx, mill_fragment())?
+    let rig = new_rig(ctx, mill_fragment(), "mill")?
     errdefer { release_rig(ctx, rig) }
     let model = live3d.mill()
     orient_tower(mut model.geo)

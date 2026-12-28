@@ -27,6 +27,7 @@ priv const LINEN_FILE: str = "buildings/mill3d/linen.png"
 
 /// A picture that no model of the bank has, kept to be filed again.
 priv struct Loose {
+    picture: u32 = 0
     w: u32
     h: u32
     rgba: Vec<u8>
@@ -92,7 +93,7 @@ pub struct Studio {
 }
 
 priv fn empty_sheet(ctx: platform.Context, w: u32, h: u32, options: platform.TextureOptions) -> platform.Texture needs { platform.Gpu } fails { platform.Error } {
-    ctx.create_texture(w, h, Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8), options)?
+    ctx.empty_texture(w, h, options)?
 }
 
 priv const SMOOTH: platform.TextureOptions = platform.TextureOptions { mipmaps: true }
@@ -234,8 +235,12 @@ priv fn ModelSheet.room(mut m: ModelSheet, w: u32, h: u32) -> Option<Slot> {
 }
 
 /// Puts a picture on the models' sheet, and its surface map in the same place on the other.
-pub fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32, rgba: [u8], surface: Option<Vec<u8>>) -> Option<(f32, f32, f32, f32)> needs { platform.Gpu } fails { platform.Error } {
+pub fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32, rgba: [u8], surface: Option<Vec<u8>>, picture: u32 = 0) -> Option<(f32, f32, f32, f32)> needs { platform.Gpu } fails { platform.Error } {
     let .Some(slot) = m.room(w, h) else { return .None }
+    if picture != 0 {
+        ctx.file_picture(picture, m.models, m.surfaces, slot.x, slot.y, GUTTER)
+        return .Some(m.shelves.uv(slot))
+    }
     let (x, y) = (slot.x - GUTTER, slot.y - GUTTER)
     let (wide, high) = (w + 2 * GUTTER, h + 2 * GUTTER)
     pad(w, h, rgba, mut m.scratch)
@@ -251,10 +256,10 @@ pub fn ModelSheet.file(mut m: ModelSheet, ctx: platform.Context, w: u32, h: u32,
 pub fn ModelSheet.file_model(mut m: ModelSheet, ctx: platform.Context, mut art: Art, key: bake.ModelKey, s: bake.BakedSprite) -> bool needs { platform.Gpu } fails { platform.Error } {
     let size = math.Vec2 { x: s.width.to_f32(), y: s.height.to_f32() }
     let at = math.Vec2 { x: s.anchor_x, y: s.anchor_y }
-    let .Some(uv) = m.file(ctx, s.width, s.height, s.rgba, s.surface_rgba)? else { return false }
+    let .Some(uv) = m.file(ctx, s.width, s.height, s.rgba, s.surface_rgba, s.pictures.get(0) ?? 0)? else { return false }
     let frames: Vec<Image> = []
     for f in s.frames {
-        let .Some(part) = m.file(ctx, s.width, s.height, f.rgba, f.surface_rgba)? else { return false }
+        let .Some(part) = m.file(ctx, s.width, s.height, f.rgba, f.surface_rgba, s.pictures.get(frames.len() + 1) ?? 0)? else { return false }
         frames.push(Image { sheet: .Models, uv: part, size, at })
     }
     let cast: Option<Cast> = .None
@@ -277,7 +282,7 @@ priv fn Studio.file_loose(mut st: Studio, ctx: platform.Context, mut art: Art) -
     let vapour = std.mem.replace(mut st.vapour, Loose { w: 0, h: 0, rgba: [] })
     let mill = std.mem.replace(mut st.still_mill, Loose { w: 0, h: 0, rgba: [] })
     let dot = st.sheet.file(ctx, vapour.w, vapour.h, vapour.rgba, .None)?
-    let still = st.sheet.file(ctx, mill.w, mill.h, mill.rgba, .None)?
+    let still = st.sheet.file(ctx, mill.w, mill.h, mill.rgba, .None, mill.picture)?
     st.vapour = vapour
     st.still_mill = mill
     let .Some(dot_uv) = dot else { return false }
@@ -289,8 +294,11 @@ priv fn Studio.file_loose(mut st: Studio, ctx: platform.Context, mut art: Art) -
 
 /// Brings the smaller versions of the sheets up to date.
 pub fn Studio.refresh(mut st: Studio, ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {
-    // Any write makes them anew; the first pixel is always in a gutter with nothing in it.
-    for t in [st.sheet.models, st.sheet.surfaces, st.figures] { ctx.update_texture(t, SHEET_W - 1, 0, 1, 1, [0, 0, 0, 0], true)? }
+    for t in [st.sheet.models, st.sheet.surfaces, st.figures] {
+        // On GL, writing an empty gutter pixel triggers a full refresh.
+        if ctx.webgpu { ctx.refresh_mips(t) }
+        else { ctx.update_texture(t, SHEET_W - 1, 0, 1, 1, [0, 0, 0, 0], true)? }
+    }
 }
 
 /// Files the models of `w` that are there, on larger sheets if these are full.
@@ -353,6 +361,7 @@ pub fn Studio.is_working(st: Studio, art: Art) -> bool {
 
 priv fn Studio.step_models(mut st: Studio, mut ctx: platform.Context, steps: u32) -> bool needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
     if std.os.target() == .Wasm {
+        if ctx.webgpu { return st.bank.step(mut ctx, steps)? }
         let .Some(web) = web_cache("bakes/models", 0x10000) else { return st.bank.step(mut ctx, steps)? }
         return st.bank.step_with_sprites(mut ctx, steps,
             { key => web_model(web, key) },
@@ -484,6 +493,15 @@ pub fn Studio.mills(st: Studio, ctx: platform.Context) -> platform.Texture needs
 /// Also its node and its size, in units of `bake.BAKE`.
 priv fn photograph_mill(mut ctx: platform.Context, mut mill: bake.MillRenderer) -> (Loose, (math.Vec2, math.Vec2)) needs { platform.Gpu } fails { platform.Error } {
     let f = mill.render(mut ctx, math.Vec2.ZERO, STILL_ZOOM, STILL_SAILS, sunlight.Light.at(0))?
+    if ctx.webgpu {
+        let bounds: [u32; 4] = [0; 4]
+        let picture = ctx.photograph(f.target, mut bounds)?
+        let scale = f.side.to_f32() / f.placement.size.x
+        let node = f.placement.pos.neg().scale(scale).sub(math.Vec2.new(bounds[0].to_f32(), bounds[1].to_f32()))
+        let k = bake.BAKE / (scale * STILL_ZOOM)
+        let (w, h) = (bounds[2], bounds[3])
+        return (Loose { w, h, rgba: [], picture }, (node.scale(k), math.Vec2.new(w.to_f32(), h.to_f32()).scale(k)))
+    }
     let raw: Vec<u8> = []
     ctx.read_target_rgba_raw(f.target, 0, 0, f.side.to_i32(), f.side.to_i32(), mut raw)?
     let side = f.side.to_u64()
