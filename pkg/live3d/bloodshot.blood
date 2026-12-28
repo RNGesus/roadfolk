@@ -1,0 +1,29 @@
+namespace live3d
+
+// A quarter turn about X takes Bloodshot's +Y up to +Z and preserves CCW winding.
+priv fn model_space(v: bloodshot.V3) -> math.Vec3 { math.Vec3.new(v.x, -v.z, v.y) }
+
+/// Append a Bloodshot mesh as one ink part in model units. Split the source into
+/// one mesh per material. Use one_part to group several meshes under the same ID.
+pub fn Geo.bloodshot_mesh(mut g: Geo, mat: Mat, shade: f32, origin: math.Vec3, mesh: bloodshot.Mesh3D) {
+    if mesh.indices.is_empty() { return }
+    let count = mesh.positions.len()
+    let base = g.vertices.len()
+    assert count == mesh.normals.len() && count == mesh.uvs.len()
+    assert base + count <= std.u32.MAX.to_u64() && mesh.indices.len() % 3 == 0
+    g.next_part()
+    let paint = vertex_paint(g, mat, shade)
+    g.vertices.reserve(count)
+    g.indices.reserve(mesh.indices.len())
+    for i in 0..count {
+        let p = origin.add(model_space(mesh.positions[i]))
+        let normal = model_space(mesh.normals[i])
+        let uv = math.Vec2.new(mesh.uvs[i].u, mesh.uvs[i].v)
+        assert p.is_finite() && normal.is_finite() && uv.is_finite()
+        lit_point(mut g, paint, p, normal, uv)
+    }
+    for index in mesh.indices {
+        assert index.to_u64() < count
+        g.indices.push(base.to_u32() + index)
+    }
+}

@@ -1,0 +1,93 @@
+namespace walk
+
+// The oak has a plain dark-green core beneath its leaf boxes. Both filter
+// direct light. Only bark, roots, trunks and branches are opaque.
+priv fn tree_wood(v: scene.SceneLitVertex) -> bool { v.nw == live3d.Grain.Wood.code() }
+
+// Trees keep their random yaw. Turn the world sun into each tree's frame
+// once per draw. The footprint is sampled in a frame aligned with the sun.
+@derive(Copy)
+priv struct TreeLight {
+    along: math.Vec2
+    turn: math.Vec2
+    slope: f32
+    bearing: f32
+    blend: f32
+}
+
+priv fn tree_light(light: sunlight.Light, yaw: f32) -> TreeLight {
+    let sun = light.world_sun(MODEL_YAW)
+    let along = live3d.unit2(sun.truncate())
+    let turn = axis(-yaw)
+    let local = rotate(turn, along)
+    let bearing = local.y.atan2(local.x).rem_euclid(std.f32.TAU) / std.f32.TAU
+    let slope = sun.truncate().length() / sun.z
+    let blend = (slope - sunlight.HIGH_SLOPE) / (sunlight.LOW_SLOPE - sunlight.HIGH_SLOPE)
+    TreeLight { along, turn, slope, bearing, blend: blend.clamp(0.0, 1.0) }
+}
+
+priv fn tree_condition(l: TreeLight) -> math.Vec4 {
+    let powers = [1.0f32, 3.0, 9.0, 27.0, 81.0, 243.0]
+    let phase = l.bearing * 6.0
+    let i = phase.floor().to_u64()
+    math.Vec4 { x: powers[i % 6], y: powers[(i + 1) % 6], z: phase - phase.floor(), w: l.blend }
+}
+
+// Contact coordinates stay anchored to the roots. In the cast coordinates
+// a unit of height moves the shadow one unit along -X at both elevations.
+priv fn tree_receiver(l: TreeLight, half: f32, origin: math.Vec3, p: math.Vec3, lift: f32) -> scene.SceneLitVertex {
+    let d = p.sub(origin)
+    let k = 0.5 / half
+    let contact = rotate(l.turn, d.truncate()).scale(k)
+    let x = d.truncate().dot(l.along) / l.slope - d.z
+    let y = d.truncate().dot(perp(l.along))
+    scene.SceneLitVertex {
+        x: p.x, y: p.y, z: p.z + lift, u: contact.x + 0.5, v: contact.y + 0.5
+        nx: x * k + 0.5, ny: y * k + 0.5, nz: 2.0 + l.bearing * 8.0, nw: l.blend
+    }
+}
+
+priv fn tree_study(l: TreeLight, half: f32, origin: math.Vec3) -> Mesh {
+    let mesh = Mesh {}
+    let quad = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+    for i in 0..4 {
+        let p = origin.add(CORNERS[i].scale(half * 1.5).extend(0.0))
+        quad[i] = tree_receiver(l, half, origin, p, 0.01)
+    }
+    mesh.quad(quad)
+    mesh
+}
+
+// Four half-planes for contact and four for the cast, including the
+// filtering margins from ShadeBake.tree. Reject triangles only when all
+// three corners miss the same side of each footprint.
+priv fn tree_clip(v: scene.SceneLitVertex) -> u32 {
+    let mask: u32 = 0
+    if v.u < 0.3 { mask |= 1 }
+    if v.u > 0.7 { mask |= 2 }
+    if v.v < 0.3 { mask |= 4 }
+    if v.v > 0.7 { mask |= 8 }
+    if v.nx < 0.0 { mask |= 16 }
+    if v.nx > 0.7 { mask |= 32 }
+    if v.ny < 0.3 { mask |= 64 }
+    if v.ny > 0.7 { mask |= 128 }
+    mask
+}
+
+priv fn tree_shadow(mut f: WalkFrame, map: sim.Map, id: u64, n: u32, at: math.Vec3, half: f32, yaw: f32) {
+    let l = tree_light(f.viewpoint.light, yaw)
+    let patch = Mesh {}
+    nearby_faces(map, n, half, { tri =>
+        let a = tree_receiver(l, half, at, tri[0], 0.13)
+        let b = tree_receiver(l, half, at, tri[1], 0.13)
+        let c = tree_receiver(l, half, at, tri[2], 0.13)
+        let outside = tree_clip(a) & tree_clip(b) & tree_clip(c)
+        if outside & 15 == 0 || outside & 240 == 0 {
+            patch.push(a)
+            patch.push(b)
+            patch.push(c)
+        }
+    })
+    let mesh_id = f.store(move patch)
+    f.draws.push(InstanceParams { pass: .Scenery, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false, node: .Some(n) })
+}

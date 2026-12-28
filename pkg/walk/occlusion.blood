@@ -102,26 +102,32 @@ priv struct Grid {
     reach: f32
     size: [i32; 3]
     solid: Vec<u64>
+    wood: Vec<u64> = []
 }
 
-priv fn Grid.new(geo: live3d.Geo) -> Grid {
+priv fn Grid.new(geo: live3d.Geo, granite: bool = false) -> Grid {
     let (low, hi) = geo.bounds()
     let extent = span(hi.sub(low))
     if !(extent > 0.0001) {
         return Grid { lo: low, cell: 1.0, reach: 0.0, size: [0; 3], solid: [] }
     }
     let cells = (extent / 0.35).ceil().clamp(64.0, 192.0)
-    let cell = extent / cells
-    let lo = low.sub(math.Vec3.splat(cell * 2.0))
+    let cell = if granite { 0.125 } else { extent / cells }
+    let anchor = if granite {
+        math.Vec3.new(low.x.floor(), low.y.floor(), low.z.floor())
+    } else { low }
+    let lo = anchor.sub(math.Vec3.splat(cell * 2.0))
     let d = hi.sub(lo)
     let size = [(d.x / cell).ceil().to_i32() + 3, (d.y / cell).ceil().to_i32() + 3, (d.z / cell).ceil().to_i32() + 3]
     let bits = (size[0] * size[1] * size[2]).to_u64()
-    Grid { lo, cell, reach: 28.0 * (cells / 64.0), size, solid: Vec.filled((bits + 63) / 64, 0) }
+    // A stone ray can reach across the heap even after the summit is cut.
+    let reach = if granite { 5.0 / cell } else { 28.0 * (cells / 64.0) }
+    Grid { lo, cell, reach, size, solid: Vec.filled((bits + 63) / 64, 0) }
 }
 
 priv fn len3(v: math.Vec3) -> f32 { v.dot(v).sqrt() }
 
-priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
+priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3, woody: bool = false) {
     let ab = b.sub(a)
     let ac = c.sub(a)
     let longest = len3(ab).max(len3(ac)).max(len3(c.sub(b)))
@@ -136,6 +142,7 @@ priv fn Grid.fill(mut grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
             if x < size[0] && y < size[1] && z < size[2] {
                 let k = ((z * size[1] + y) * size[0] + x).to_u64()
                 grid.solid[k >> 6] |= 1u64 << (k & 63)
+                if woody { grid.wood[k >> 6] |= 1u64 << (k & 63) }
             }
         }
     }
@@ -161,6 +168,10 @@ priv fn ray_axis(q: f32, d: f32) -> RayAxis {
 /// loop needs no dynamic array indexing. Ties still go to Z, then Y, then X.
 /// Reach and hit distance are in cells. A clear ray returns std.f32.MAX.
 priv fn first_solid(grid: Grid, p: math.Vec3, dir: math.Vec3, reach: f32) -> f32 {
+    trace_cells(grid, grid.solid, p, dir, reach)
+}
+
+priv fn trace_cells(grid: Grid, bits: [u64], p: math.Vec3, dir: math.Vec3, reach: f32) -> f32 {
     let rel = p.sub(grid.lo)
     let x = ray_axis(rel.x / grid.cell, dir.x)
     let y = ray_axis(rel.y / grid.cell, dir.y)
@@ -170,7 +181,7 @@ priv fn first_solid(grid: Grid, p: math.Vec3, dir: math.Vec3, reach: f32) -> f32
     loop {
         if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return std.f32.MAX }
         let k = ((z.at * size[1] + y.at) * size[0] + x.at).to_u64()
-        if ((grid.solid[k >> 6] >> (k & 63)) & 1) != 0 { return distance }
+        if ((bits[k >> 6] >> (k & 63)) & 1) != 0 { return distance }
         if x.next < y.next && x.next < z.next {
             if x.next > reach { return std.f32.MAX }
             distance = x.next
@@ -220,6 +231,7 @@ pub struct Trace {
     lit: u64 = 0
     courses: u64 = 0
     bevels: u64 = 0
+    granite: GraniteLight = GraniteLight {}
     walls: Walls = Walls {}
     pub done: bool = false
 }
@@ -251,20 +263,11 @@ priv fn Trace.group(mut t: Trace, v: scene.SceneLitVertex) {
     t.ids.push(id)
 }
 
-priv fn Trace.light(mut t: Trace, i: u64) {
-    let id = t.ids[i]
-    if t.corners[id].visibility.is_none() {
-        let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
-        let clearance = dir.x.abs() + dir.y.abs() + dir.z.abs() + 0.25
-        let origin = t.corners[id].position.add(dir.scale(t.grid.cell * clearance))
-        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), t.grid.mask(origin, t.suns)))
-    }
-    let (sky, sun) = t.corners[id].visibility ?? (0, 0)
-    let n = unit_or(live3d.normal(t.mesh.vertices[i]), math.Vec3.Z)
+priv fn sky_fraction(dirs: [math.Vec3], sky: u32, n: math.Vec3) -> f32 {
     let seen: f32 = 0.0
     let total: f32 = 0.0
-    for j in 0..t.sky.len() {
-        let weight = n.dot(t.sky[j])
+    for j in 0..dirs.len() {
+        let weight = n.dot(dirs[j])
         if weight > 0.0 {
             total += weight
             if (sky & (1u32 << j.to_u32())) != 0 { seen += weight }
@@ -272,10 +275,61 @@ priv fn Trace.light(mut t: Trace, i: u64) {
     }
     let under = (-n.z).max(0.0)
     let bounce = 0.75 * under * under
-    let fraction: f32 = if total + bounce > 0.0 { (seen + bounce) / (total + bounce) } else { 1.0 }
-    if t.architecture {
+    if total + bounce > 0.0 { (seen + bounce) / (total + bounce) } else { 1.0 }
+}
+
+priv fn ray_offset(dir: math.Vec3, cell: f32) -> math.Vec3 {
+    let clearance = dir.x.abs() + dir.y.abs() + dir.z.abs() + 0.25
+    dir.scale(cell * clearance)
+}
+
+// Two elevations and six bearings. A base-three digit per ray distinguishes
+// wood, foliage and open sky. Twelve digits and four material bits fit exactly
+// in a float, leaving the face UVs (including the leaf turn) untouched.
+priv fn tree_trace(geo: live3d.Geo) -> Trace {
+    let suns: Vec<math.Vec3> = []
+    for slope in [sunlight.HIGH_SLOPE, sunlight.LOW_SLOPE] {
+        for i in 0..6 { suns.push(axis(i.to_f32() * (std.f32.TAU / 6.0)).scale(slope).extend(1.0)) }
+    }
+    let t = Trace.new(geo, suns)
+    t.grid.wood = Vec.filled(t.grid.solid.len(), 0)
+    t
+}
+
+priv fn tree_sun(grid: Grid, origin: math.Vec3, dirs: [math.Vec3]) -> u32 {
+    let code: u32 = 0
+    for i in 0..dirs.len() {
+        let d = dirs[dirs.len() - 1 - i]
+        code *= 3
+        if grid.open(origin, d) { code += 2 }
+        else if trace_cells(grid, grid.wood, origin, d, grid.reach) == std.f32.MAX { code += 1 }
+    }
+    code
+}
+
+priv fn Trace.light(mut t: Trace, i: u64) {
+    let id = t.ids[i]
+    if i < t.granite.sums.len() && t.granite.sums[id].count > 0.0 {
+        t.granite.sums[id].write(mut t.mesh.vertices[i])
+        return
+    }
+    if t.corners[id].visibility.is_none() {
+        let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
+        let origin = t.corners[id].position.add(ray_offset(dir, t.grid.cell))
+        let sun = if t.grid.wood.is_empty() { t.grid.mask(origin, t.suns) } else { tree_sun(t.grid, origin, t.suns) }
+        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), sun))
+    }
+    let (sky, sun) = t.corners[id].visibility ?? (0, 0)
+    let n = unit_or(live3d.normal(t.mesh.vertices[i]), math.Vec3.Z)
+    let fraction = sky_fraction(t.sky, sky, n)
+    if !t.grid.wood.is_empty() {
+        t.mesh.vertices[i].nw += (sun * 16).to_f32()
+        t.mesh.vertices[i].a = (fraction * 255.0).round().to_u8()
+    } else if t.architecture || t.granite.enabled {
+        // Plain corner masks preserve the UVs of chips and foliage.
         t.mesh.vertices[i].nw += (sun * 32).to_f32()
-        t.mesh.vertices[i].a = 100 + (fraction * 155.0).to_u8()
+        t.mesh.vertices[i].a = if t.architecture { 100 + (fraction * 155.0).to_u8() }
+            else { (fraction * 255.0).round().to_u8() }
     } else {
         t.mesh.vertices[i].a = (fraction * 255.0).round().to_u8()
         let facing: u32 = 0
@@ -287,6 +341,115 @@ priv fn Trace.light(mut t: Trace, i: u64) {
             }
         }
         if facing > 0 { t.mesh.vertices[i].nw -= SHADE * (1.0 - lit.to_f32() / facing.to_f32()) }
+    }
+}
+
+// Only stone heaps use this pass. Accumulate before writing vertex colours
+// so split vertices that share a position and rough normal agree. The
+// crags come first, so their grouped corner IDs also fit within core.
+priv struct GraniteLight {
+    next: u64 = 0
+    enabled: bool = false
+    sums: Vec<FacetLight> = []
+}
+
+priv struct FacetLight {
+    sky: f32 = 0.0
+    sun: [f32; 17] = [0.0; 17]
+    count: f32 = 0.0
+}
+
+priv fn FacetLight.write(sum: FacetLight, mut v: scene.SceneLitVertex) {
+    let levels = [0u32; 17]
+    for j in 0..sunlight.SAMPLES {
+        levels[j] = ((sum.sun[j] / sum.count).clamp(0.0, 1.0) * 7.0).round().to_u32()
+    }
+    v.a = ((sum.sky / sum.count).clamp(0.0, 1.0) * 255.0).round().to_u8()
+    write_planes(mut v, sun_planes(levels, 7))
+}
+
+priv fn stone_trace(geo: live3d.Geo, core: u64) -> Trace {
+    // All four cuts share a lattice in model space. Otherwise a change to
+    // the highest point moves the occluders all the way down to the foot.
+    let grid = Grid.new(geo, true)
+    let mesh = Mesh { vertices: geo.vertices.clone(), indices: geo.indices.clone() }
+    let trace = trace_mesh(move grid, move mesh, sunlight.directions(), false)
+    trace.granite.enabled = true
+    trace.granite.sums = Vec.filled(core, FacetLight {})
+    trace
+}
+
+// Trace three points near the corners, three near the edge midpoints and
+// one at the centre. All seven lie inside the face, away from sharp joins.
+priv fn facet_light(grid: Grid, sky: [math.Vec3], suns: [math.Vec3], p: [math.Vec3; 3], n: math.Vec3) -> [FacetLight; 3] {
+    let centre = p[0].add(p[1]).add(p[2]).scale(1.0 / 3.0)
+    let origin = centre.add(ray_offset(n, grid.cell))
+    let open = [0u32; 7]
+    let seen = [0.0f32; 7]
+    for j in 0..7 {
+        let radius: f32 = if j < 3 { 0.7 } else if j < 6 { -0.35 } else { 0.0 }
+        let at = origin.add(p[j % 3].sub(centre).scale(radius))
+        seen[j] = sky_fraction(sky, grid.mask(at, sky), n)
+        open[j] = grid.mask(at, suns)
+    }
+    let out = [FacetLight {}, FacetLight {}, FacetLight {}]
+    let ambient = fit_light(seen)
+    for i in 0..3 { out[i].sky = ambient[i] }
+    for hour in 0..sunlight.SAMPLES {
+        let samples = [0.0f32; 7]
+        let lit: u64 = 0
+        for j in 0..7 {
+            if (open[j] & (1u32 << hour.to_u32())) != 0 {
+                samples[j] = 1.0
+                lit += 1
+            }
+        }
+        // One blocked sample cannot support a gradient over a whole face.
+        let direct = if lit >= 6 || n.dot(suns[hour]) <= 0.0 { [1.0f32; 3] } else { fit_light(samples) }
+        for i in 0..3 { out[i].sun[hour] = direct[i] }
+    }
+    out
+}
+
+// Fit a linear gradient about the mean. Leave the least-squares slope
+// damped by 0.7² + 0.35² to suppress isolated hits.
+priv fn fit_light(samples: [f32; 7]) -> [f32; 3] {
+    let total: f32 = 0.0
+    for v in samples { total += v }
+    let m = [0.0f32; 3]
+    for i in 0..3 { m[i] = samples[i] * 0.7 - samples[i + 3] * 0.35 }
+    let offset = (m[0] + m[1] + m[2]) / 3.0
+    for v in mut m { v = total / 7.0 + (v - offset) }
+    m
+}
+
+priv fn GraniteLight.step(mut g: GraniteLight, grid: Grid, mesh: Mesh, groups: [u64], sky: [math.Vec3], suns: [math.Vec3], budget: u64) {
+    let count = mesh.indices.len() / 3
+    let left = budget
+    while g.next < count && left > 0 {
+        let k = 3 * g.next
+        g.next += 1
+        left -= 1
+        let ids = [mesh.indices[k], mesh.indices[k + 1], mesh.indices[k + 2]]
+        if ids[0].to_u64() >= g.sums.len() {
+            g.next = count
+            return
+        }
+        let a = mesh.vertices[ids[0]]
+        let p = [live3d.position(a), live3d.position(mesh.vertices[ids[1]]), live3d.position(mesh.vertices[ids[2]])]
+        let u = p[1].sub(p[0])
+        let v = p[2].sub(p[0])
+        // Keep ordinary corner lighting for small chips.
+        if u.length_sq().max(v.length_sq()).max(p[2].sub(p[1]).length_sq()) < 0.7 * 0.7 { continue }
+        let n = unit_or(u.cross(v), live3d.normal(a))
+        let values = facet_light(grid, sky, suns, p, n)
+        for i in 0..3 {
+            let id = groups[ids[i]]
+            g.sums[id].count += 1.0
+            g.sums[id].sky += values[i].sky
+            for j in 0..sunlight.SAMPLES { g.sums[id].sun[j] += values[i].sun[j] }
+        }
+        left -= std.num.min(left, 6)
     }
 }
 
@@ -311,7 +474,8 @@ priv fn Trace.advance_trace(mut t: Trace, geo: live3d.Geo, budget: u64, rays: u6
             let a = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3]])
             let b = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3 + 1]])
             let c = live3d.position(t.mesh.vertices[t.mesh.indices[i * 3 + 2]])
-            t.grid.fill(a, b, c)
+            let wood = !t.grid.wood.is_empty() && tree_wood(t.mesh.vertices[t.mesh.indices[i * 3]])
+            t.grid.fill(a, b, c, wood)
         }
         t.triangles = end
         return false
@@ -322,6 +486,10 @@ priv fn Trace.advance_trace(mut t: Trace, geo: live3d.Geo, budget: u64, rays: u6
             let v = t.mesh.vertices[i]
             t.group(v)
         }
+        return false
+    }
+    if !t.granite.sums.is_empty() && t.granite.next < triangles {
+        t.granite.step(t.grid, t.mesh, t.ids, t.sky, t.suns, rays)
         return false
     }
     let end = std.num.min(t.lit + std.num.min(rays, count), count)
@@ -443,8 +611,11 @@ pub fn sun_planes(sun: [u32; 17], weight: u32) -> [u32; 3] requires weight > 0 {
 }
 
 priv fn Blend.write(blend: Blend, mut v: scene.SceneLitVertex) {
-    let planes = sun_planes(blend.sun, blend.weight)
     v.a = ((blend.sky + blend.weight / 2) / blend.weight).to_u8()
+    write_planes(mut v, sun_planes(blend.sun, blend.weight))
+}
+
+priv fn write_planes(mut v: scene.SceneLitVertex, planes: [u32; 3]) {
     v.nw = (SOFT | (planes[0] << 5) | (v.nw.to_u32() & 31)).to_f32()
     v.u = planes[1].to_f32()
     v.v = planes[2].to_f32()

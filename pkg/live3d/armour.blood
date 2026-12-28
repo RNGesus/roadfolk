@@ -1,0 +1,169 @@
+namespace live3d
+
+priv fn plate_harness(mut g: Geo, at: math.Vec3) {
+    cuirass(mut g, at)
+    for side in [-1.0f32, 1.0] {
+        plate_leg(mut g, at.add(math.Vec3.Y.scale(side * 0.36)), side)
+        plate_arm(mut g, at.add(math.Vec3.Y.scale(side * 0.94)), side)
+    }
+    armet(mut g, at)
+}
+
+// Sections go anticlockwise from the keel. The front and back can move independently,
+// so a plate can swell over the ribs or extend over a toe without swelling in depth
+// elsewhere. The tip drops to a point and the shoulder lames cant outwards.
+priv fn hoop(z: f32, front: f32, back: f32, width: f32, drop: f32 = 0.0, cant: f32 = 0.0, ridge: f32 = 0.0) -> [math.Vec3; 8] {
+    let mid = (front + back) * 0.5
+    let a = mid + (front - mid) * 0.66
+    let b = mid + (back - mid) * 0.76
+    [
+        math.Vec3.new(front + ridge, 0.0, z - drop),
+        math.Vec3.new(a, width * 0.76, z + cant * 0.76 - drop * 0.2),
+        math.Vec3.new(mid, width, z + cant),
+        math.Vec3.new(b, width * 0.71, z + cant * 0.71),
+        math.Vec3.new(back, 0.0, z),
+        math.Vec3.new(b, -width * 0.71, z - cant * 0.71),
+        math.Vec3.new(mid, -width, z - cant),
+        math.Vec3.new(a, -width * 0.76, z - cant * 0.76 - drop * 0.2),
+    ]
+}
+
+priv fn shell_plate(mut g: Geo, at: math.Vec3, mat: Mat, shade: f32, rows: [[math.Vec3; 8]], sculpt: bool = false) {
+    let plate = Loft.new(8)
+    for i in 0..rows.len() {
+        plate.ring({ j =>
+            let p = rows[i][j]
+            (p, math.Vec2.new(p.y, p.z))
+        })
+        if sculpt && i > 0 { plate.ridge(0, 1.0) }
+        if i == 0 || i + 1 == rows.len() {
+            if sculpt { plate.rim(1.0) }
+            plate.cap(if i == 0 { .Start } else { .End })
+        }
+    }
+    let mesh = if sculpt { plate.mesh(38.0, 1) } else { plate.mesh(54.0) }
+    g.bloodshot_mesh(mat, shade, at, mesh)
+}
+
+priv fn cuirass(mut g: Geo, at: math.Vec3) {
+    // A peaked keel runs down the breastplate into the point of the plackart.
+    shell_plate(mut g, at, .Steel, 1.04, [
+        hoop(2.94, 0.45, -0.32, 0.48),
+        hoop(3.43, 0.57, -0.40, 0.63, 0.0, 0.0, 0.09),
+        hoop(3.90, 0.69, -0.54, 0.86, 0.0, 0.0, 0.19),
+        hoop(4.23, 0.55, -0.51, 0.82, 0.0, 0.0, 0.11),
+        hoop(4.40, 0.34, -0.33, 0.49, 0.10),
+    ], true)
+    shell_plate(mut g, at, .Steel, 0.87, [
+        hoop(2.96, 0.53, -0.40, 0.54), hoop(3.22, 0.55, -0.43, 0.63, 0.0, 0.0, 0.11),
+        hoop(3.35, 0.61, -0.45, 0.68, -0.38, 0.0, 0.24),
+    ])
+    shell_plate(mut g, at, .Steel, 1.17, [
+        hoop(3.31, 0.62, -0.46, 0.69, -0.38, 0.0, 0.24),
+        hoop(3.36, 0.62, -0.46, 0.69, -0.38, 0.0, 0.24),
+    ])
+    shell_plate(mut g, at, .Iron, 0.85, [hoop(2.78, 0.55, -0.42, 0.61), hoop(3.04, 0.54, -0.41, 0.58)])
+    block(mut g, .Ochre, 1.0, at.add(math.Vec3.new(0.48, -0.16, 2.82)), at.add(math.Vec3.new(0.59, 0.16, 3.01)), 0.025)
+    shell_plate(mut g, at, .Steel, 0.88, [hoop(2.61, 0.70, -0.55, 0.80, 0.11), hoop(2.88, 0.53, -0.41, 0.62, 0.08)])
+    // A flared gorget framing the dark mail at the throat.
+    lathe(mut g, .Iron, 0.84, at, math.Vec3.Z, [(0.36, 4.26), (0.34, 4.70)], 10)
+    shell_plate(mut g, at, .Steel, 0.82, [hoop(4.30, 0.77, -0.54, 0.72, 0.18), hoop(4.49, 0.40, -0.37, 0.43, 0.07)])
+    shell_plate(mut g, at, .Ochre, 1.08, [hoop(4.45, 0.47, -0.40, 0.48, 0.09), hoop(4.51, 0.43, -0.38, 0.45, 0.08)])
+}
+
+priv fn plate_leg(mut g: Geo, at: math.Vec3, side: f32) {
+    shell_plate(mut g, at, .Iron, 0.9, [hoop(0.30, 0.64, -0.27, 0.27), hoop(0.43, 0.65, -0.27, 0.27)])
+    shell_plate(mut g, at, .Steel, 0.84, [
+        hoop(0.42, 0.67, -0.26, 0.28), hoop(0.55, 0.61, -0.25, 0.26),
+        hoop(0.72, 0.19, -0.20, 0.21),
+    ])
+    shell_plate(mut g, at, .Steel, 0.99, [
+        hoop(0.64, 0.33, -0.25, 0.24, 0.05), hoop(0.83, 0.23, -0.22, 0.20),
+        hoop(1.23, 0.28, -0.31, 0.27), hoop(1.46, 0.29, -0.24, 0.24, -0.03),
+    ])
+    lathe(mut g, .Iron, 0.85, at, math.Vec3.Z, [(0.22, 1.39), (0.24, 1.89)], 8)
+    shell_plate(mut g, at, .Steel, 0.84, [hoop(1.82, 0.28, -0.25, 0.27), hoop(2.50, 0.35, -0.37, 0.34)])
+    shell_plate(mut g, at, .Steel, 1.08, [
+        hoop(1.53, 0.32, -0.11, 0.22, 0.14), hoop(1.64, 0.46, -0.21, 0.33),
+        hoop(1.76, 0.32, -0.18, 0.24, -0.12),
+    ])
+    // Paired tassets, the outside corners cut higher for the hands.
+    shell_plate(mut g, at, .Steel, 0.82, [hoop(2.13, 0.55, -0.44, 0.35, 0.09, side * 0.06), hoop(2.49, 0.47, -0.37, 0.34)])
+    shell_plate(mut g, at, .Steel, 0.95, [hoop(2.41, 0.59, -0.46, 0.36, 0.10, side * 0.06), hoop(2.68, 0.36, -0.29, 0.26)])
+}
+
+priv fn plate_arm(mut g: Geo, at: math.Vec3, side: f32) {
+    let shoulder = at.sub(math.Vec3.Y.scale(side * 0.065))
+    let tilt = -side * 0.15
+    shell_plate(mut g, at, .Iron, 0.86, [hoop(2.80, 0.30, -0.12, 0.18), hoop(3.94, 0.21, -0.24, 0.24)])
+    shell_plate(mut g, at, .Steel, 0.78, [hoop(3.21, 0.29, -0.16, 0.21), hoop(3.78, 0.25, -0.25, 0.25)])
+    shell_plate(mut g, at, .Steel, 0.70, [hoop(3.65, 0.42, -0.42, 0.36, 0.11, tilt), hoop(4.04, 0.33, -0.33, 0.31, 0.0, tilt)])
+    shell_plate(mut g, shoulder, .Ochre, 1.10, [hoop(3.94, 0.53, -0.53, 0.49, 0.15, tilt), hoop(4.01, 0.51, -0.51, 0.48, 0.15, tilt)], true)
+    shell_plate(mut g, shoulder, .Steel, 1.06, [
+        hoop(4.00, 0.54, -0.54, 0.50, 0.15, tilt),
+        hoop(4.25, 0.48, -0.48, 0.47, 0.10, tilt),
+        hoop(4.48, 0.09, -0.09, 0.10, 0.0, tilt * 0.18),
+    ], true)
+    shell_plate(mut g, at, .Steel, 1.0, [hoop(2.91, 0.31, -0.13, 0.20), hoop(3.04, 0.38, -0.21, 0.29), hoop(3.16, 0.30, -0.12, 0.20)])
+    shell_plate(mut g, at, .Steel, 0.94, [hoop(2.26, 0.42, 0.06, 0.16), hoop(2.66, 0.40, -0.07, 0.23), hoop(2.92, 0.36, -0.13, 0.22)])
+    shell_plate(mut g, at, .Iron, 1.12, [hoop(1.80, 0.48, 0.16, 0.12), hoop(1.97, 0.50, 0.07, 0.18), hoop(2.29, 0.43, 0.05, 0.17)])
+    let thumb = at.add(math.Vec3.new(0.48, -side * 0.10, 1.89))
+    lathe(mut g, .Iron, 1.35, thumb, math.Vec3.Z, [(0.00, -0.05), (0.085, 0.02), (0.07, 0.13), (0.0, 0.18)], 6)
+    shell_plate(mut g, at, .Steel, 0.83, [hoop(2.04, 0.56, 0.02, 0.21, 0.04), hoop(2.19, 0.47, 0.05, 0.19), hoop(2.39, 0.51, -0.05, 0.25)])
+}
+
+priv fn armet(mut g: Geo, at: math.Vec3) {
+    // The brow and visor project over a continuous shadowed eye opening.
+    shell_plate(mut g, at, .Iron, 0.48, [hoop(4.55, 0.31, -0.37, 0.34), hoop(5.03, 0.52, -0.44, 0.46), hoop(5.26, 0.45, -0.44, 0.44)])
+    shell_plate(mut g, at, .Steel, 1.03, [
+        hoop(5.18, 0.65, -0.50, 0.52, 0.08), hoop(5.38, 0.48, -0.51, 0.51, 0.03),
+        hoop(5.58, 0.29, -0.32, 0.34), hoop(5.62, 0.11, -0.17, 0.16),
+    ], true)
+    let low = hoop(4.75, 0.51, -0.44, 0.46, 0.10)
+    let high = hoop(5.04, 0.67, -0.46, 0.49, 0.08)
+    shell_plate(mut g, at, .Steel, 0.93, [hoop(4.56, 0.37, -0.35, 0.36, 0.02), low, high])
+    for side in [-1.0f32, 1.0] {
+        let axis = math.Vec3.Y.scale(side)
+        let pivot = at.add(math.Vec3.Z.scale(5.09)).add(axis.scale(0.43))
+        lathe(mut g, .Ochre, 1.12, pivot, axis, [(0.12, 0.0), (0.105, 0.08), (0.0, 0.11)], 8)
+        // The breaths follow the two flat cheeks of the visor.
+        let j: u64 = if side > 0.0 { 1 } else { 7 }
+        let n = unit3(math.Vec3.new(1.0, side * 0.50, -0.50))
+        let offset = at.add(n.scale(0.014))
+        for t in [0.20f32, 0.47, 0.74] {
+            let a = low[0].add(low[j].sub(low[0]).scale(t))
+            let b = high[0].add(high[j].sub(high[0]).scale(t))
+            let w = low[j].sub(low[0]).scale(0.065 * side)
+            let bottom = offset.add(a).add(b.sub(a).scale(0.17))
+            let top = offset.add(a).add(b.sub(a).scale(0.82))
+            g.face(.Iron, 0.34, n, [bottom.sub(w), bottom.add(w), top.add(w), top.sub(w)], [math.Vec2.ZERO; 4])
+        }
+    }
+    lathe(mut g, .Ochre, 1.05, at, math.Vec3.Z, [(0.18, 5.57), (0.12, 5.76)], 8)
+    plume(mut g, at)
+}
+
+// Four corners across the sweep, turning from vertical at the socket to nearly
+// vertical again at the curled tip. One subdivision softens the folded vane.
+priv fn plume(mut g: Geo, at: math.Vec3) {
+    let vane = Loft.new(4)
+    let path: [(f32, f32, f32, f32, f32); 7] = [
+        (0.00, 5.69, 0.10, 0.00, 0.10),
+        (0.01, 5.95, 0.22, 0.09, 0.21),
+        (-0.31, 6.09, 0.03, 0.24, 0.25),
+        (-0.65, 5.98, -0.16, 0.18, 0.22),
+        (-0.79, 5.71, -0.15, 0.06, 0.17),
+        (-0.84, 5.48, -0.09, 0.03, 0.11),
+        (-1.02, 5.35, -0.01, 0.02, 0.02),
+    ]
+    let corners = [(1.0f32, 1.0f32), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+    for (x, z, dx, dz, w) in path {
+        vane.ring({ j =>
+            let (u, v) = corners[j]
+            (math.Vec3.new(x + u * dx, w * v, z + u * dz), math.Vec2.new(u, v))
+        })
+    }
+    vane.cap(.End)
+    vane.cap(.Start)
+    g.bloodshot_mesh(.Red, 1.06, at, vane.mesh(80.0, 1))
+}

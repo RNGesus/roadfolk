@@ -54,6 +54,8 @@ pub struct Slice {
     /// In indices.
     pub first: u32
     pub count: u32
+    /// The last indices of a ruin body are its translucent leaves.
+    priv leaves: u32 = 0
 }
 
 @derive(Copy)
@@ -101,17 +103,35 @@ priv struct Parcel {
 }
 
 /// Notes where mesh `i` will be, and packs it.
-priv fn MeshStore.pack(mut s: MeshStore, i: u64, mesh: walk.Mesh, mut into: Parcel) {
+priv fn MeshStore.pack(mut s: MeshStore, i: u64, mesh: walk.Mesh, mut into: Parcel, ruin: bool = false) {
     if s.slices.len() <= i {
         s.slices.reserve(i + 1 - s.slices.len())
         while s.slices.len() <= i { s.slices.push(.None) }
     }
-    s.slices[i] = .Some(Slice { chunk: s.chunks.len(), first: into.indices.len().to_u32(), count: mesh.indices.len().to_u32() })
+    let first = into.indices.len().to_u32()
     let base = into.vertices.len().to_u32()
     into.vertices.reserve(mesh.vertices.len())
     into.indices.reserve(mesh.indices.len())
     for v in mesh.vertices { into.vertices.push(lit(v)) }
-    for k in mesh.indices { into.indices.push(base + k) }
+    let leaves = 0u32
+    if ruin {
+        // Both groups draw opaque in the colour pass. Keep one vertex
+        // and index upload and reuse the two ranges for shadow casting.
+        for leaf in [false, true] {
+            let start = into.indices.len()
+            for tri in 0..mesh.indices.len() / 3 {
+                let j = tri * 3
+                let grain = mesh.vertices[mesh.indices[j]].nw.round()
+                let foliage = grain == live3d.WALK_LEAF || grain == live3d.Grain.MatteLeaf.code() || grain == live3d.Grain.FoliageCore.code()
+                if foliage != leaf { continue }
+                for k in j..j+3 { into.indices.push(base + mesh.indices[k]) }
+            }
+            if leaf { leaves = (into.indices.len() - start).to_u32() }
+        }
+    } else {
+        for k in mesh.indices { into.indices.push(base + k) }
+    }
+    s.slices[i] = .Some(Slice { chunk: s.chunks.len(), first, count: mesh.indices.len().to_u32(), leaves })
 }
 
 priv fn MeshStore.send(mut s: MeshStore, ctx: platform.Context, parcel: Parcel) needs { platform.Gpu } fails { platform.Error } {
@@ -120,6 +140,8 @@ priv fn MeshStore.send(mut s: MeshStore, ctx: platform.Context, parcel: Parcel) 
 }
 
 pub struct Trail {
+    priv ruin: Option<RuinShadow> = .None
+    priv ruin_origin: platform.Uniform
     priv sky: TrailPass
     priv ground: TrailPass
     priv shade: TrailPass
@@ -149,9 +171,12 @@ priv fn upload(ctx: platform.Context, im: assets.DecodedImage, options: platform
 }
 
 pub fn Trail.open(ctx: platform.Context, root: str, linen_png: [u8]) -> Trail needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
+    let ground = trail_pass(ctx, walk.scene_vertex(), walk.scene_fragment())?
+    ctx.set_uniform_i32(ctx.get_uniform_location(ground.shader, "RuinDepth"), 1)
     let t = Trail {
+        ruin_origin: ctx.get_uniform_location(ground.shader, "Ruin")
         sky: trail_pass(ctx, walk.SKY_VERTEX, walk.SKY_FRAGMENT)?
-        ground: trail_pass(ctx, walk.scene_vertex(), walk.scene_fragment())?
+        ground
         shade: trail_pass(ctx, walk.SHADE_VERTEX, walk.shade_fragment())?
         contact: trail_pass(ctx, walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)?
         dots: trail_pass(ctx, scene.SPRITE_VERT, scene.SPRITE_FRAG)?
@@ -169,6 +194,11 @@ pub fn Trail.open(ctx: platform.Context, root: str, linen_png: [u8]) -> Trail ne
 
 /// Forgets what belonged to the last scene. Call it before the first frame of another.
 pub fn Trail.forget(mut t: Trail, ctx: platform.Context) needs { platform.Gpu } {
+    if std.mem.take(mut t.ruin) is .Some(s) {
+        ctx.destroy_render_target(s.target)
+        ctx.destroy_shader(s.shader)
+        ctx.destroy_shader(s.depth.shader)
+    }
     t.models.clear(ctx)
     t.retired = 0
     t.layout.clear(ctx)
@@ -221,7 +251,7 @@ pub fn Trail.ready(mut t: Trail, ctx: platform.Context, s: walk.WalkScene, f: wa
         let parcel = Parcel {}
         for d in f.draws {
             if d.pass == .Ruins && d.node == .Some(node) && d.mesh_id < walk.LAYOUT_BASE && t.models.get(d.mesh_id).is_none() {
-                t.models.pack(d.mesh_id, s.mesh(f, d.mesh_id), mut parcel)
+                t.models.pack(d.mesh_id, s.mesh(f, d.mesh_id), mut parcel, s.models.ruin_body(d.mesh_id))
             }
         }
         t.models.send(ctx, parcel)?
@@ -294,6 +324,14 @@ priv fn Trail.set_scene(t: Trail, ctx: platform.Context, f: walk.WalkFrame) need
     ctx.set_uniform_vec3(t.ground.sun, view.sun.x, view.sun.y, view.sun.z)
     ctx.set_uniform_vec3(t.ground.eye, view.eye.x, view.eye.y, view.eye.z)
     ctx.set_uniform_f32(t.ground.haze, view.haze)
+    if t.ruin is .Some(s) && f.draws.any({ d => d.lighting == .Ruin && s.mesh == .Some(d.mesh_id) }) {
+        ctx.bind_texture(1, ctx.target_texture(s.target))
+        let fade = ((205.0 - s.origin.distance(view.eye)) / 50.0).clamp(0.0, 1.0)
+        ctx.set_uniform_vec4(t.ruin_origin, s.origin.x, s.origin.y, s.origin.z, fade)
+    } else {
+        ctx.bind_texture(1, ctx.white_texture())
+        ctx.set_uniform_vec4(t.ruin_origin, 0.0, 0.0, 0.0, 0.0)
+    }
 }
 
 priv fn Trail.slice(t: Trail, id: u64) -> Option<(view MeshStore, Slice)> {
@@ -304,6 +342,7 @@ priv fn Trail.slice(t: Trail, id: u64) -> Option<(view MeshStore, Slice)> {
 
 /// Draws the scene as the player sees it into the bound target.
 pub fn Trail.draw(t: Trail, ctx: platform.Context, w: walk.WalkFrame, f: Frame) needs { platform.Gpu } fails { platform.Error } {
+    ruin_depth(t, ctx, w)?
     t.set_scene(ctx, w)
     let look: Option<Look3d> = .None
     let tone = Tone {}

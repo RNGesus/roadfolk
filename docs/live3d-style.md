@@ -220,9 +220,10 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `nature::walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion
-  and sun shadow are traced once per model on the CPU into the vertices (stones from the sun as
-  on the map, so heaps stand turned as there; trees from the sun all round, since they turn any
-  way). The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
+  and sun visibility are traced once per model on the CPU. Stone heaps follow the map's
+  orientation. Each tree turns independently, so the walk samples the sun around the crown at
+  two elevations and blends the nearest directions as the day passes. The ground projection
+  uses the same rotation, growth scale and root as the tree. The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
   with its near side culled. Leaf cubes take the same leaf light as on the map (below). The whole walk takes the map's
   colour grade (`shaders::COMPOSITE_FRAGMENT`) per pixel. Check with `--walk-lineup DIR --nature`
   (`trees.png`, `nature.png`, and `fields.png` for the fields and a road flag with the sun
@@ -232,8 +233,10 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   (the map's leaf light alone left sides dark and undersides bright from the eye). Thin
   things (`nature::WALK_THIN`: grain, the sailcloth, flag cloth) are lit on whichever side the
   eye sees, and where the sun is on their far side it shines through them, deep in their own
-  colour, most when the eye looks towards the sun. All of it is in the walk's shader only;
-  the map's look stays as it is.
+  colour, most when the eye looks towards the sun. In the walk, the green parts of each tree
+  filter sunlight, including the dark interior of the oak crown. They pass 25% of direct light.
+  The branches and trunk block it. Keep the leaf surfaces opaque and let their fill and ground
+  shadows show the difference. At night the cast fades out and a little green fill remains.
 - **The mill draws live in both views.** Both cameras draw the kit tower and turn the rotor
   on its bearing at `mill::HUB`. The two views sample the tower's sky and sun exposure when
   they prepare the mesh. The mill skips the map sprite bake so the sails can turn continuously.

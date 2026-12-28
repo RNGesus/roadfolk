@@ -1,0 +1,90 @@
+namespace native
+
+/// The walk can see the same landmark for many frames while paused.
+/// Reuse its depth map until the sun or the restoration mesh changes.
+@derive(Copy)
+priv struct RuinShadow {
+    depth: TrailPass
+    target: platform.RenderTarget
+    shader: platform.Shader
+    model: platform.Uniform
+    sun: platform.Uniform
+    mesh: Option<u64> = .None
+    direction: math.Vec3 = math.Vec3.ZERO
+    origin: math.Vec3 = math.Vec3.ZERO
+}
+
+priv fn ruin_shadow(ctx: platform.Context) -> RuinShadow needs { platform.Gpu } fails { platform.Error } {
+    let shader = ctx.create_shader(walk.ruin_vertex(), walk.RUIN_FRAGMENT)?
+    errdefer ctx.destroy_shader(shader)
+    let depth = trail_pass(ctx, walk.scene_vertex(), r"#version 100
+precision highp float;
+void main() { gl_FragColor = vec4(0.0); }")?
+    errdefer ctx.destroy_shader(depth.shader)
+    RuinShadow {
+        depth
+        target: ctx.create_render_target(walk.RUIN_SIDE, walk.RUIN_SIDE, platform.TargetOptions { depth: true, linear: false })?
+        shader
+        model: ctx.get_uniform_location(shader, "Model")
+        sun: ctx.get_uniform_location(shader, "Sun")
+    }
+}
+
+priv fn ready_ruin(mut t: Trail, ctx: platform.Context, w: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
+    for d in w.draws {
+        if d.lighting != .Ruin { continue }
+        let .Some(part) = t.models.slices[d.mesh_id] else { continue }
+        if t.ruin.is_none() { t.ruin = .Some(ruin_shadow(ctx)?) }
+        let sun = w.viewpoint.sun
+        let .Some(s) = t.ruin else { return }
+        if s.mesh == .Some(d.mesh_id) && s.direction == sun { return }
+        let c = t.models.chunks[part.chunk]
+        ctx.bind_texture(1, ctx.white_texture())
+        ctx.bind_render_target(s.target)?
+        ctx.clear_scissor()
+        ctx.set_depth_state(true, true)
+        ctx.set_cull_mode(.None)
+        ctx.set_blend_mode(.None)
+        ctx.clear(1.0, 1.0, 1.0, 1.0)
+        ctx.use_shader(s.shader)
+        ctx.set_uniform_mat4(s.model, d.model)
+        ctx.set_uniform_vec3(s.sun, sun.x, sun.y, sun.z)
+        defer ctx.set_color_mask(platform.ColorMask {})
+        ctx.set_color_mask(platform.ColorMask { b: false, a: false })
+        let solid = part.count - part.leaves
+        ctx.draw_indexed(c.vertices, c.indices, part.first, solid)?
+        if part.leaves > 0 {
+            ctx.clear_depth(1.0)
+            ctx.set_color_mask(platform.ColorMask { r: false, g: false })
+            ctx.draw_indexed(c.vertices, c.indices, part.first + solid, part.leaves)?
+        }
+        ctx.bind_render_target(platform.SCREEN)?
+        s.mesh = .Some(d.mesh_id)
+        s.direction = sun
+        s.origin = math.Vec3.new(d.model[12], d.model[13], d.model[14])
+        t.ruin = .Some(s)
+        return
+    }
+}
+
+/// At walking distance the approach and several layers of stone can
+/// cover the same pixel. Fill depth first so only the visible surface
+/// pays for filtered sunlight. Farther away the extra draw costs more.
+priv fn ruin_depth(t: Trail, ctx: platform.Context, w: walk.WalkFrame) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(s) = t.ruin else { return }
+    if s.origin.distance(w.viewpoint.eye) > 100.0 { return }
+    for d in w.draws {
+        if d.lighting != .Ruin || s.mesh != .Some(d.mesh_id) { continue }
+        let .Some(part) = t.models.slices[d.mesh_id] else { return }
+        let c = t.models.chunks[part.chunk]
+        ctx.use_shader(s.depth.shader)
+        ctx.set_uniform_mat4(s.depth.projection, w.viewpoint.projection)
+        ctx.set_uniform_mat4(s.depth.model, d.model)
+        ctx.set_depth_state(true, true)
+        ctx.set_cull_mode(.None)
+        ctx.set_color_mask(platform.ColorMask.NONE)
+        defer ctx.set_color_mask(platform.ColorMask {})
+        ctx.draw_indexed(c.vertices, c.indices, part.first, part.count)?
+        return
+    }
+}

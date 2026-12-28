@@ -10,11 +10,51 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 - The live mill draws `mill().geo` as a fixed tower. Draw `rotor()` and `sailcloth()` separately with the same `rotor_transform(angle)` in radians. It rotates about +X and translates to `HUB`. Wood has painted RGB and zero normals. Cloth carries two-sided normals with `WALK_THIN` and UVs for `assets/buildings/mill3d/linen.png`. Texture loading stays in the renderer. `FRONT_TREAD` anchors the path and `WALL_ENVELOPE` describes the two storeys.
 - A `Model` owns `geo`, `poses`, `emitters`, `lamp`, `pens`, `spin`, `fine` and `silhouette_shadow`. `footprint` and `anchor` make the Rust site size and model origin explicit. `footprint_half` gives model units, `top` gives projected pixels. Pose selection uses `bakery_phase(flour)` and `well_phase(remaining)`.
 - `Geo.vertices` contains `scene.SceneLitVertex` in Z-up model space. `Geo.indices` is a triangle list of `u32`. On model vertices, `a` is `(part % 255) + 1` and `nw` is `mat.grain().code()`. Preserve both through batching. The shader reserves codes 9 through 11. `light_courses`, `light_bevels`, `light_faces` and `light_blocks` contain vertex offsets into this mesh.
+- [Bloodshot geometry](../bloodshot/README.md) feeds indexed Y-up meshes into `Geo.bloodshot_mesh`. Each call adds one material and one ink part in model coordinates.
 - Pass `mut g` and `mut rng` to drawing functions. `g.one_part` groups primitives for ink. `g.roof_top` excludes ornaments from `roof_max_z`. The `Spin.vertices` pair is half-open. `Geo.turned` copies the mesh for a spin frame. `Geo.transform` applies a Z rotation then a translation. `Geo.merge` appends geometry and rebases lighting and indices.
 - Rust `kit::stone` is `stone`. Rust `stonework::stone` is `dressed_stone`. The wall tuple is `(Frame, f32, Vec<Hole>)`. `outcrop` takes beds with three coordinate pairs and a vector of dressings. Frame, Gable, Boulder and Arch operations use method syntax.
 - `pennant_map` and `pennant_walk` return direct-draw geometry with opacity in `a`. Pass game time in seconds. Both views use code 10 on the cloth. The map draws the cloth first and the walk draws the post first.
 
 [collections.blood](collections.blood) holds private collection helpers. [live3d_tests.blood](live3d_tests.blood) contains the Rust reference values and geometry checks. [package.blood](package.blood) declares the dependencies.
+
+## Sculpted forms
+
+Use the [loft kit](kit_loft.blood) for connected cross-sections, including
+asymmetric profiles, tapering limbs and creased shells. Author points in
+Roadfolk's Z-up model space. The kit handles Bloodshot's axis convention,
+shared indices and winding. A finished mesh goes through the usual
+`Geo.bloodshot_mesh` material, grain, ink and roof-height handling.
+
+```blood
+let shell = Loft.new(8)
+let profile = bevel(math.Vec2.new(1.0, 0.8), 0.25)
+for z in [0.0f32, 2.0] {
+    shell.ring({ j => (profile[j].scale(1.0 - z * 0.2).extend(z), profile[j]) })
+    shell.rim(1.0)
+}
+shell.ridge(0, 0.5)
+shell.cap(.Start)
+shell.cap(.End)
+g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
+```
+
+- `Loft.new(sides)` needs at least three sides. Each `ring` callback returns
+  a point and a UV for each corner, counterclockwise as seen from the tip.
+  Keep the starting corner aligned between rings. For wood, run U along the grain.
+- `rim(weight)` sharpens the latest perimeter. `ridge(corner, weight)` sharpens
+  the edge from the previous ring to that corner. Each subdivision consumes
+  one unit of weight. Cap convex, even-sided ends when visible.
+- `mesh(smooth_degrees, subdivisions = 0)` splits normals across sharper angles.
+  Start with zero passes for facets or one for rounded forms. Each extra
+  pass quadruples the quad count. Check silhouettes and contact after smoothing.
+- `Loft.branch(sides, across, stations)` sweeps parallel rings through
+  `(centre, radius)` pairs. Use a transverse unit vector perpendicular to the
+  overall direction. See [boughs and flared trunks](tree_wood.blood) and
+  [armour plates and plume](armour.blood). For larger twists use
+  [transported sweeps](sweep.blood).
+- For booleans and signed distance fields see the [Bloodshot guide](../bloodshot/README.md).
+  Keep game-specific modelling helpers in `live3d` so updates to the vendored
+  algorithms stay independent of the art.
 
 ## Nature, animals and yards
 
@@ -45,6 +85,7 @@ All files use `namespace live3d`. The package has no host or GPU capabilities. R
 ```blood
 pub enum Emit
 pub struct Geo
+pub fn Geo.bloodshot_mesh(mut g: Geo, mat: Mat, shade: f32, origin: math.Vec3, mesh: bloodshot.Mesh3D)
 pub fn Geo.bounds(g: Geo) -> (math.Vec3, math.Vec3)
 pub fn Geo.face(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, points: [math.Vec3], uv: [math.Vec2])
 pub fn Geo.finer<T>(mut g: Geo, pivot: math.Vec3, scale: f32, draw: (mut Geo) -> T) -> T
@@ -294,6 +335,7 @@ pub fn leaf_box(mut g: Geo, o: math.Vec3, axes: [math.Vec3; 3], rgb: math.Vec3, 
 pub fn cube_crown(look: Look, mut g: Geo, mut rng: Rng, centre: math.Vec3, rx: f32, rz: f32, s: f32, palette: (math.Vec3, math.Vec3))
 pub struct Lump
 pub fn stone_heap(shape: u64, size: u64) -> Model
+pub fn stone_geometry(shape: u64, size: u64) -> (Geo, u64)
 pub fn crag(mut g: Geo, mut rng: Rng, l: Lump, top: f32, mat: Mat, tone: f32)
 pub const FIELD_HALF: f32
 pub fn soil() -> Model

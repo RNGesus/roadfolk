@@ -103,6 +103,8 @@ pub enum Grain {
     MatteLeaf
     Interior
     Loam
+    /// Smooth green fill under leaf cubes. Plain colour shading, filtered sunlight.
+    FoliageCore
 }
 
 pub fn Grain.code(value: Grain) -> f32 {
@@ -130,6 +132,7 @@ pub fn Grain.code(value: Grain) -> f32 {
         .MatteLeaf => 23.0
         .Interior => 24.0
         .Loam => 25.0
+        .FoliageCore => 26.0
     }
 }
 

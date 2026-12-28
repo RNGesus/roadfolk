@@ -1,0 +1,46 @@
+namespace bloodshot
+
+test "Bloodshot subdivision splits quads, decays creases and preserves the cage" {
+    let cage = QuadMesh.box(v3(2.0, 2.0, 2.0))
+    let smooth = cage.subdivide(1)
+    assert smooth.positions.len() == 26 && smooth.quads.len() == 24
+    cage.crease(0, 1, 2.0)
+    cage.crease(1, 0, 0.5)
+    let cut = cage.subdivide(1)
+    assert cut.creases.len() == 2 && cut.creases[0].2 == 1.0
+    let edge = cut.creases[0].1.to_u64()
+    assert cut.positions[edge].distance_sq(v3(0.0, -1.0, -1.0)) == 0.0
+    assert smooth.positions[edge].distance_sq(cut.positions[edge]) > 0.0
+    let twice = cut.subdivide(1)
+    assert twice.creases.is_empty() && twice.quads.len() == 96
+    assert cage.positions.len() == 8 && cage.quads.len() == 6
+    let hard = cage.to_mesh(60.0)
+    let soft = cage.to_mesh(180.0)
+    assert hard.positions.len() == 24 && soft.positions.len() == 8
+    assert hard.indices.len() == 36 && soft.indices.len() == 36
+    for i in 0..hard.positions.len() {
+        assert hard.positions[i].dot(hard.normals[i]) == 1.0
+    }
+}
+
+test "Bloodshot drilled solid has a through hole and obeys the triangle budget" {
+    let ops: [SdfOp3D; 3] = [
+        .Box { center: v3(0.0, 0.0, 0.0), half: v3(0.85, 0.72, 0.45), radius: 0.13 },
+        .Cylinder { a: v3(0.0, 0.0, -0.8), b: v3(0.0, 0.0, 0.8), radius: 0.31 },
+        .Subtract,
+    ]
+    assert sdf_eval(ops, v3(0.0, 0.0, 0.0))? > 0.0
+    assert sdf_eval(ops, v3(0.6, 0.0, 0.0))? < 0.0
+    let grid = SdfGrid3D {
+        min: v3(-1.0, -1.0, -1.0), max: v3(1.0, 1.0, 1.0),
+        nx: 12, ny: 12, nz: 12, max_tris: 4600,
+    }
+    let mesh = sdf_mesh(ops, grid)?
+    assert mesh.indices.len() == 4600 * 3 && mesh_has_valid_layout(mesh)
+    for p in mesh.positions { assert p.x * p.x + p.y * p.y > 0.25 * 0.25 }
+    let limited = try {
+        let _ = sdf_mesh(ops, SdfGrid3D { max_tris: 4599, ..grid })?
+        false
+    } catch { Error { message } => message.contains("max_tris") }
+    assert limited
+}

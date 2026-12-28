@@ -370,6 +370,12 @@ and the ice-blue repeat with `--walk --look-at 55,5 --look-up 28`. For the landw
 `--walk --look-at 26,11 --circle -5,2.6 --look-up 6`. Turn to `--circle -35,3.2 --look-up 12` at
 the same node to check light inside the cleft. The close view is also in the tuning page.
 
+The [daylight comparison](concepts/ruins/harbour-light-sunlight.mp4) shows the original
+harbour on the left and moving sunlight on the right. Follow the crescent across the grass,
+then look at the [mooring posts and quay](concepts/ruins/harbour-sun-quay.jpg) as the
+sun drops. The crystal stays luminous. The bushes transmit a quarter of direct sunlight.
+The [walking view](concepts/ruins/harbour-sun-walk.jpg) uses `--circle -45,4.6 --look-up 23`.
+
 In the [next pass](concepts/ruins/harbour-light-lineup.png), the curved crown blocks share smooth
 normals along each arc and skip per-facet noise so the ring stays free of horizontal striping while
 keeping the straight planar ellipse over the piers ([sides](concepts/ruins/harbour-light-sides.png)).
@@ -551,6 +557,24 @@ and small pits. Three dark splits taper into the seal, each with a lighter edge.
 [walk view](concepts/ruins/woodland-shrine-pass-walk.png) for the main splits and the
 [close view](concepts/ruins/woodland-shrine-pass-close.png) for the branches. Watch the
 [cloud in motion](concepts/ruins/woodland-shrine-pass-rim.mp4) where it passes behind the ridge.
+
+The [Bloodshot shoulder](../pkg/live3d/shrine_carving.blood) uses two fitted stones to form a
+recessed break below the chipped crown. Check the right edge of the opening from an angle
+to see the two lips catch the sun at different heights. The forked root wraps over the
+terrace below and disappears when the path is cleared. The break stays visible after repair.
+
+### Woodland sunlight
+
+The [six-second daylight comparison](concepts/ruins/woodland-shrine-sunlight.mp4) holds the
+camera still and advances the sun from dawn to dusk. The original walk is on the left.
+Watch the ivy on the left pillar and the shadow moving over the approach on the right.
+The new walk keeps the game’s stone grain, ink and leaf colours. Stone blocks direct sun,
+while an ivy-only shadow lets a quarter through. The cast fades away by five tile steps
+from the shrine origin. See the [walk rendering notes](../pkg/walk/API.md#lighting-and-drawing).
+
+The [earlier studio study](concepts/ruins/woodland-shrine-renderers.mp4) compares the original
+walk against a separate Bloodshot render. The [film and exporter](../tools/films/shrine/README.md)
+can be rerun against a future studio version without adding its renderer to the game.
 
 ## Meadow: the stone ring
 

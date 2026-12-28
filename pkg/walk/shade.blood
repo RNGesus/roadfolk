@@ -15,7 +15,7 @@ pub const SHADE_UNIFORMS: [(str, u32); 1] = [("Day", 4)]
 pub const SKY_UNIFORMS: [(str, u32); 2] = [("Day", 4), ("Horizon", 1)]
 
 @derive(Copy, Eq, std.arena.Ordinal)
-pub enum Lighting { Open, Scenery, Building }
+pub enum Lighting { Open, Scenery, Building, Granite, Tree, Ruin }
 
 pub struct Instance {
     pub model: [f32; 16] = scene.IDENTITY
@@ -78,7 +78,9 @@ void main() {
     gl_FragColor = vec4(mix(haze, sky, clamp((Horizon - y) / 0.6, 0.0, 1.0)), 1.0);
 }"
 
+// Both the depth and colour passes must project to exactly the same depth.
 priv const SCENE_VERTEX_HEADER: str = r"#version 100
+invariant gl_Position;
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
@@ -103,6 +105,17 @@ varying highp float distanceToEye;
 "
 
 priv const SCENE_VERTEX_MAIN: str = r"
+uniform vec4 Condition;
+// Six ternary digits per elevation. The two divisors select the bearings
+// bracketing the local sun. A foliage-only ray transmits a quarter of the light.
+float treeLight(float code, float place) {
+    // Centre both quotients between integer boundaries so reciprocal
+    // rounding on mobile GPUs cannot flip a digit at an exact multiple.
+    vec2 q = floor((code + 0.5) / (place * vec2(1.0, 729.0)));
+    vec2 state = q - 3.0 * floor((q + 0.5) / 3.0);
+    vec2 light = mix(treeTransmission * step(vec2(0.5), state), vec2(1.0), step(vec2(1.5), state));
+    return mix(light.x, light.y, Condition.w);
+}
 void main() {
     uv = texcoord;
     vec4 p = Model * vec4(position,1.0);
@@ -120,9 +133,13 @@ void main() {
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
-    if (Occluded > 1.5) {
+    if (Occluded > 3.5 && Occluded < 4.5) {
+        float code = floor(normal.w / 16.0);
+        float sun = mix(treeLight(code, Condition.x), treeLight(code, Condition.y), Condition.z);
+        nrm.w = mod(normal.w, 16.0) - 0.45 * (1.0 - sun);
+    } else if (Occluded > 1.5 && Occluded < 3.5) {
         float openSun = open_sun(normal.w, Day.x, uv);
-        nrm.w = mod(normal.w, 32.0) - 0.45 * 0.82 * (1.0 - openSun);
+        nrm.w = mod(normal.w, 32.0) - 0.45 * (Occluded > 2.5 ? 1.0 : 0.82) * (1.0 - openSun);
     }
     // A leaf box (`nature::leaf_box`): where on its face, and the ways that runs.
     tanU = vec3(0.0);
@@ -142,6 +159,7 @@ pub fn scene_vertex() -> str {
     let source = SCENE_VERTEX_HEADER.clone()
     source.push(bake.LEAF_FRAME)
     source.push(bake.OPEN_SUN)
+    source.push("const float treeTransmission = ${sunlight.LEAF_TRANSMISSION};\n")
     source.push(SCENE_VERTEX_MAIN)
     source
 }
@@ -197,6 +215,9 @@ void main() {
         // one face (a road's shoulder fading into the grass) blends between the two.
         float lit = clamp(length(nrm.xyz), 0.0, 1.0);
         if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
+        if (Ruin.w > 0.0 && kind > -1.5) {
+            c *= 1.0 - 0.36 * Day.y * Ruin.w * (1.0 - ruinLight(vec3(0.,0.,1.)));
+        }
         if (kind < -1.5) {
             // A footing's dry stone: courses with staggered joints, each stone its own shade.
             float row = floor(world.z / 0.9);
@@ -211,6 +232,12 @@ void main() {
         int k = int(kind + 0.5);
         // Traced sun shadow, kept under the grain (`occlusion::SHADE`): 1 in the sun.
         float shadow = clamp(1.0 + (kind - float(k)) / 0.45, 0.0, 1.0);
+        if (Occluded > 4.5) {
+            shadow = mix(shadow, ruinLight(n), Ruin.w);
+        } else if (Ruin.w > 0.0 && Occluded > 0.5 && Occluded < 1.5) {
+            // A nearby portal plinth retains its own baked self-shadow.
+            shadow *= mix(1.0, ruinLight(n), Ruin.w);
+        }
         shadow *= Day.y;
         float g = 1.0;
         float ink = 0.0;
@@ -220,7 +247,7 @@ void main() {
             g = (0.92 + 0.10 * noise(pos * 2.2) + 0.05 * noise(pos * 7.0)) * grime(pos);
             // The painted stones are pale: from the eye a crag shows its sides, not the tops
             // that light it up on the map.
-            if (Occluded > 0.5 && Occluded < 1.5) g *= 1.12;
+            if (Occluded > 0.5 && (Occluded < 1.5 || Occluded > 2.5)) g *= 1.12;
         } else if (k == 3 || k == 4) {
             g = finish(k, pos);
         } else if (k == 25) {
@@ -238,7 +265,7 @@ void main() {
         }
         c *= g;
         // The pattern stays fixed in model space as the building weathers.
-        if (Occluded > 1.5 && Condition.x > 0.0 && k >= 1 && k <= 4) {
+        if (Occluded > 1.5 && Occluded < 2.5 && Condition.x > 0.0 && k >= 1 && k <= 4) {
             vec3 q = pos + vec3(Condition.y, -Condition.y, 0.0);
             float damp = 1.0 - smoothstep(0.0, 3.2, pos.z);
             float patch = noise(q * 0.76) * 0.68 + noise(q * 3.7) * 0.32;
@@ -276,6 +303,7 @@ void main() {
             float lit = max(dot(n, Sun), 0.0) * shadow;
             float away = max(-dot(n, Sun), 0.0) * (0.6 + 0.4 * pow(max(dot(look, Sun), 0.0), 3.0));
             float glow = side * (0.35 * (1.0 - lit) + 0.4 * away);
+            if (Occluded > 3.5 && Occluded < 4.5) glow *= mix(0.3, 1.0, Day.y);
             c = c * (1.0 - 0.5 * max(-n.z, 0.0)) + leaf * deep * vec3(0.50, 0.60, 0.28) * glow;
         } else if (k == 19) {
             c = ring_meadow(albedo, uv, shadow, seen);
@@ -343,7 +371,7 @@ void main() {
     // saturation and contrast. The haze stays as the sky is drawn.
     // Keep detail on pale masonry and roof bevels before the warm grade.
     // Leave fire, windows and lamps free to glow above the surface highlights.
-    bool surface = Occluded > 1.5 && abs(kind - 6.0) > 0.5 && (kind < 23.5 || kind > 24.5);
+    bool surface = Occluded > 1.5 && Occluded < 2.5 && abs(kind - 6.0) > 0.5 && (kind < 23.5 || kind > 24.5);
     if (surface) {
         vec3 high = max(c - 0.68, vec3(0.0));
         c = min(c, vec3(0.68)) + high / (1.0 + 2.8 * high);
@@ -368,6 +396,7 @@ pub fn scene_fragment() -> str {
     source.push(bake.LEAF_LIGHT)
     source.push(bake.HIGHLAND_LIGHT)
     source.push(bake.RING_LIGHT)
+    ruin_receiver(mut source)
     source.push(SCENE_FRAGMENT_MAIN)
     source
 }
@@ -406,11 +435,13 @@ attribute vec4 normal;
 uniform mat4 Projection, Model;
 varying highp vec2 uv;
 varying highp vec3 projectionUV;
+varying highp float treeSlope;
 varying lowp float fade;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     uv = texcoord;
     projectionUV = normal.xyz;
+    treeSlope = normal.w;
     fade = 1.0 - smoothstep(65.0, 155.0, gl_Position.w);
 }"
 
@@ -421,12 +452,27 @@ precision highp float;
 priv const SHADE_FRAGMENT_MAIN: str = r"
 varying highp vec2 uv;
 varying highp vec3 projectionUV;
+varying highp float treeSlope;
 varying lowp float fade;
 void main() {
     vec2 d = abs(uv - 0.5);
-    if (max(d.x, d.y) < projectionUV.z) discard;
+    bool tree = projectionUV.z > 1.5;
+    if (tree && max(d.x, d.y) > 0.2 &&
+        (projectionUV.x > 0.7 || projectionUV.x < 0.0 || abs(projectionUV.y - 0.5) > 0.2)) discard;
+    if (!tree && max(d.x, d.y) < projectionUV.z) discard;
     float contact = layer(uv, 17.0);
-    float sun = castShade(projectionUV.xy);
+    float sun;
+    if (tree) {
+        float bearing = max(0.0, projectionUV.z - 2.0);
+        float a = mod(floor(bearing), 8.0);
+        float b = mod(a + 1.0, 8.0);
+        vec2 p = projectionUV.xy;
+        float high = mix(layer(p, a), layer(p, b), fract(bearing));
+        float low = mix(layer(p, a + 8.0), layer(p, b + 8.0), fract(bearing));
+        sun = mix(high, low, treeSlope) * Day.y;
+    } else {
+        sun = castShade(projectionUV.xy);
+    }
     float shade = 0.50 * contact + 0.34 * sun;
     // Wear the grass down around walls and props. Fade into the original
     // terrain rather than cutting a regular polygon out of the meadow.
@@ -461,17 +507,22 @@ priv fn receiver(light: sunlight.Light, half: f32, origin: math.Vec3, turn: math
     }
 }
 
+priv fn shadow_quad(mut mesh: Mesh, light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32, radius: f32, lift: f32, extent: f32) {
+    let turn = axis(-yaw)
+    let quad = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+    for i in 0..4 {
+        let p = origin.add(rotate(axis(yaw), CORNERS[i].scale(radius)).extend(lift))
+        quad[i] = receiver(light, half, origin, turn, p, extent)
+    }
+    mesh.quad(quad)
+}
+
 pub fn shade_mesh(light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32, yard: f32, map: sim.Map, node: Option<u32>) -> Mesh {
     let mesh = Mesh {}
     let extent = yard / (2.0 * half)
     let lift: f32 = if node.is_some() { 0.13 } else { 0.0 }
     let turn = axis(-yaw)
-    let quad = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
-    for i in 0..4 {
-        let p = origin.add(rotate(axis(yaw), CORNERS[i].scale(yard)).extend(lift))
-        quad[i] = receiver(light, half, origin, turn, p, -extent)
-    }
-    mesh.quad(quad)
+    if yard > 0.0 { shadow_quad(mut mesh, light, half, origin, yaw, yard, lift, -extent) }
     if node is .Some(n) {
         nearby_faces(map, n, half, { tri =>
             for p in tri { mesh.push(receiver(light, half, origin, turn, p.add(math.Vec3.Z.scale(lift)), extent)) }

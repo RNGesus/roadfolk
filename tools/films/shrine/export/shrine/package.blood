@@ -1,0 +1,6 @@
+Package {
+    name: "shrine"
+    src: "."
+    deps: [Dep { name: "live3d" }, Dep { name: "sim" }, Dep { name: "math", source: .Blood }, Dep { name: "walk" }, Dep { name: "scene" }]
+    caps: [.Stdio, .Fs]
+}

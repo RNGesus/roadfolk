@@ -166,38 +166,7 @@ priv fn young_oak(look: Look) -> Model {
 priv fn broadleaf(look: Look, o: OakShape) -> Model {
     let rng = Rng.new(o.seed)
     let g = Geo.new()
-    let r = o.girth
-    let top: f32 = o.centre - o.rz * 0.3
-    // The trunk: thick and short, flaring into its roots, as oak.png's.
-    let trunk: [(f32, f32); 5] = [(r * 1.75, 0.0), (r * 1.3, 0.35), (r * 1.08, 0.9), (r, 1.8), (r * 0.92, top)]
-    lathe(mut g, Mat.Trunk, 1.0, math.Vec3.ZERO, math.Vec3.Z, trunk, 10)
-    if o.roots {
-        let a0 = rng.range(0.0, std.f32.TAU)
-        for i in 0..5 {
-            let a: f32 = a0 + i.to_f32() / 5.0 * std.f32.TAU + rng.range(-0.3, 0.3)
-            let d = math.Vec3.new(a.cos(), a.sin(), 0.0)
-            let from = d.scale(r).scale(0.55).add(math.Vec3.Z.scale((r * 1.3)))
-            let to = d.scale(r).scale(rng.range(1.9, 2.2)).add(math.Vec3.Z.scale(0.1))
-            let len = to.sub(from).length()
-            lathe(
-                mut g,
-                Mat.Trunk,
-                0.96 * jitter(mut rng, 0.05),
-                from,
-                to.sub(from),
-                [(r * 0.62, 0.0), (r * 0.5, len * 0.45), (r * 0.3, len * 0.85), (r * 0.12, len)],
-                7,
-            )
-        }
-    }
-    // Two boughs forking into the crown, where its underside shows them.
-    let fork = math.Vec3.Z.scale((o.centre - o.rz * 0.75))
-    for k in [-1.0f32, 1.0] {
-        let a: f32 = rng.range(0.0, 0.5) + if k > 0.0 { 0.3 } else { 1.9 }
-        let to = math.Vec3.Z.scale(o.centre).add(math.Vec3.new(a.cos(), a.sin(), 0.0).scale(o.rx).scale(0.45))
-        let len = to.sub(fork).length()
-        lathe(mut g, Mat.Trunk, 0.92, fork.sub(math.Vec3.Z.scale(r)), to.sub(fork).add(math.Vec3.Z.scale(r)), [(r * 0.6, 0.0), (r * 0.32, len)], 6)
-    }
+    oak_wood(mut g, mut rng, o)
     cube_crown(look, mut g, mut rng, math.Vec3.Z.scale(o.centre), o.rx, o.rz, o.cube, (OAK_UNDER, OAK_TOP))
     Model { geo: g }
 }
@@ -455,16 +424,7 @@ priv fn conifer(mut g: Geo, mut rng: Rng, plan: FirPlan, girth: f32, b: f32) {
     let h = plan.top.1
     // The trunk shows under the lowest tier, as pine.png's: thick, straight, a little flared.
     let z0 = plan.tiers[0].z
-    let trunk: [(f32, f32); 5] = [(girth * 1.35, 0.0), (girth * 1.1, 0.35), (girth, 1.0), (girth * 0.95, z0 + b), (girth * 0.6, h * 0.6)]
-    lathe(mut g, Mat.Trunk, 1.0, math.Vec3.ZERO, math.Vec3.Z, trunk, 8)
-    for i in 0..4 {
-        let a: f32 = 0.3 + i.to_f32() / 4.0 * std.f32.TAU
-        let d = math.Vec3.new(a.cos(), a.sin(), 0.0)
-        let from = d.scale(girth).scale(0.5).add(math.Vec3.Z.scale((girth * 0.8)))
-        let to = d.scale(girth).scale(1.45).add(math.Vec3.Z.scale(0.08))
-        let len = to.sub(from).length()
-        lathe(mut g, Mat.Trunk, 0.92, from, to.sub(from), [(girth * 0.5, 0.0), (girth * 0.35, len * 0.6), (girth * 0.1, len)], 6)
-    }
+    fir_wood(mut g, plan.tiers[0], girth, b)
     paint(mut g, 0, math.Vec3.new(200.0, 122.0, 67.0))
     // Up the tree the blocks go from the shaded blue-green to the sunlit yellow-green, and out
     // a lobe from its root to its lit end.
@@ -633,12 +593,12 @@ priv fn heap_cut(size: u64) -> f32 {
 /// flat where the masons stopped, the cut face pale and fresh, the chips gathering round the
 /// foot.
 pub fn stone_heap(shape: u64, size: u64) -> Model {
-    Model { geo: heap(shape, size).0 }
+    Model { geo: stone_geometry(shape, size).0 }
 }
 
-/// The geometry of [`stone_heap`], and how many of its vertices are rock (laid first, so a
-/// test can check quarrying leaves the rock below the cut where it was).
-priv fn heap(shape: u64, size: u64) -> (Geo, u64) {
+/// The geometry of [`stone_heap`], and the vertex count of the crags laid first.
+/// The soil, scree and foliage that follow use ordinary corner lighting in the walk.
+pub fn stone_geometry(shape: u64, size: u64) -> (Geo, u64) {
     let cut = heap_cut(size)
     let g = Geo.new()
     let entries = heap_rock(shape)
