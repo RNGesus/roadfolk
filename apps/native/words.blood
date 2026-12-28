@@ -1,5 +1,4 @@
-/// What the inspector, the help line, the bars and the Works Office say, as `crates/game/src/hud.rs`
-/// words it.
+/// Text for the inspector, help line, status bars and Works Office.
 namespace native
 
 priv fn seconds(ticks: u64) -> u64 { std.num.max(ticks / sim.TICKS_PER_SECOND.to_u64(), 1) }

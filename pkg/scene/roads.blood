@@ -1,8 +1,7 @@
-/// Roads drawn as packed earth, from `crates/game/src/roads.rs`: a soft verge where the grass is
-/// worn, a darker crumbling edge, the dirt itself with a little give in its width, two wheel ruts with
-/// a lighter worn strip between them, pebbles, and grass tufts along the edges. Busy roads (those that
-/// got a donkey) are wider and gravelled; the footpaths from buildings to their flags are narrow and
-/// rutless.
+/// Packed-earth roads have a worn verge, a crumbling edge and two wheel ruts with a lighter
+/// strip between them. The width varies slightly, with pebbles and grass tufts along the edges.
+/// Roads with a donkey are wider and gravelled. Footpaths from buildings to their flags are
+/// narrow and have no ruts.
 ///
 /// Corners are rounded slightly, so the road still passes close to every node the carriers walk
 /// through. Everything is seeded by the road's end nodes, so the details stay put when it is rebuilt.

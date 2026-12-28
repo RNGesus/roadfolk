@@ -1,4 +1,4 @@
-/// The command line, as `crates/game/src/args.rs` reads it.
+/// Command-line options, defaults and validation for Roadfolk.
 namespace contracts
 
 pub const HELP: str = """

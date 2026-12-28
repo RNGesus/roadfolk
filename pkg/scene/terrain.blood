@@ -1,5 +1,5 @@
-/// The ground as one smooth mesh, from `terrain_chunks` in `crates/game/src/gfx.rs`. What grows where
-/// is up to `TERRAIN_FRAG`; the mesh only carries slopes and materials.
+/// The ground forms one smooth mesh carrying slopes and materials.
+/// `TERRAIN_FRAG` decides what grows where.
 namespace scene
 
 pub struct TerrainMesh {

@@ -1,5 +1,5 @@
-/// One clock and sun path for the map, the walk and the building portraits, from
-/// `crates/game/src/sunlight.rs`. `shade.blood` has the shadows buildings cast on the ground.
+/// One clock and sun path for the map, the walk and the building portraits.
+/// `shade.blood` handles shadows cast by buildings on the ground.
 namespace sunlight
 
 /// Ticks from one noon to the next. Tick 0 is noon.

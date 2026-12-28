@@ -1,5 +1,4 @@
-/// GLSL sources, those of `crates/game/src/shaders.rs` character for character (a test compares them),
-/// plus macroquad's default sprite shader. They are GLSL ES 1.00, which `platform` compiles as is.
+/// GLSL ES 1.00 sources for terrain, sprites, shadows, bloom and compositing.
 ///
 /// Uniforms, besides `Projection` and `Model` (`View.world_matrix`, `View.screen_matrix`, `IDENTITY`):
 ///
@@ -12,9 +11,9 @@
 /// | `BLOOM_BLUR_FRAG` | `Texture`, `Dir` = `(1.5 / width, 0)`, then `(0, 1.5 / height)` |
 /// | `COMPOSITE_FRAG` | `Texture` the scene, `Bloom`, `Aspect` = `(width / height, 1)`, `Day` = `Light.phase` |
 ///
-/// A frame, as in `crates/game/src/gfx.rs`: into the scene target (cleared to `BACKGROUND`) go the
-/// terrain, without blending, and the roads. Into a target of half that size, cleared to transparent,
-/// goes `Mesh.push_shadow` of every sprite with `SPRITE_FRAG`. That layer is drawn over the scene
+/// Each frame starts by clearing the scene target to `BACKGROUND`, drawing the terrain without
+/// blending and adding the roads. A transparent half-size target receives each sprite's
+/// `Mesh.push_shadow` geometry with `SPRITE_FRAG`. That layer is drawn over the scene
 /// with `SHADOW_FRAG`, then come the sprites. The scene goes through `BLOOM_EXTRACT_FRAG` into a
 /// quarter-size target, which `BLOOM_BLUR_FRAG` blurs across and down, twice. `COMPOSITE_FRAG` draws
 /// scene and bloom to the screen without blending, and the HUD goes on top.

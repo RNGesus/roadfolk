@@ -1,5 +1,4 @@
-/// The three pixel-art atlases: settlers, animals and wares. Their cells are those of
-/// `crates/game/src/pixfolk.rs`, `pixfolk/wares.rs` and `walk/models/sprites.rs`.
+/// Cell layouts for the settler, animal and ware pixel-art atlases.
 ///
 /// Facings are quarter turns as seen on screen: 0 lower right, 1 lower left, 2 upper left, 3 upper
 /// right. Frames 0 to 3 are the walk cycle, then `STAND`, and `GRAZE` for deer. `scene` hands out the
