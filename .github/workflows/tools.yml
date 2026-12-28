@@ -1,13 +1,10 @@
 name: Tools
 on:
   pull_request:
-    paths-ignore: &docs
+    paths-ignore:
       - '**/*.md'
       - 'docs/**/*.png'
       - 'docs/**/*.mp4'
-  push:
-    branches: [main]
-    paths-ignore: *docs
   workflow_call:
 
 permissions:

@@ -71,7 +71,7 @@ jobs:
       - run: blood lint
 
   build:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     name: ${{ matrix.check }}
     # Ubuntu 26.04 packages LLVM 22, the version the project is tested with. 24.04 doesn't.
     runs-on: ubuntu-26.04
@@ -198,7 +198,7 @@ jobs:
           echo "Simulation seeds $START:64"
           blood test pkg/sim --release --seeds "$START:64"
 
-  # Pushes and PRs start the tools workflow independently. A manual run still covers both.
+  # Pull requests run Tools separately. Include it here for manual runs.
   tools:
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/tools.yml
