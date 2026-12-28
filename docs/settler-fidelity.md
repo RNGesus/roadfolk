@@ -87,8 +87,8 @@ Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall
 - The sprite distance index skips faraway solids that cannot affect a short ray.
   Scenes with cuts keep the full search radius. A pose reuses its sample buffers
   and only the nearest sample of the winning material needs a part lookup.
-- **Startup queue priority (`pkg/pixfolk/queue.blood`):** `PixBakeQueue` queues capped carrier slots and counter poses first, followed by the bare-headed carrier, worker outfits, field actions and map animals.
-- **Progressive baking (`apps/native/studio.blood`):** `Studio.open` bakes all `sim.WARES` procedurally up front; `Studio.work` advances `PixBakeQueue` in `FIGURE_BATCH = 12` batches within the 20 ms (`BAKE_BUDGET = 0.02`) per-frame budget, checking the deadline between batches. One batch can still take a frame over budget.
+- **Startup job order (`pkg/pixfolk/queue.blood`):** `pixfolk.jobs()` orders capped carrier slots and counter poses first, followed by the bare-headed carrier, worker outfits, field actions, map animals and wares.
+- **Progressive baking (`apps/native/studio.blood`):** `Studio.open` bakes all `sim.WARES` procedurally up front and keeps the remaining `pixfolk.jobs()` list; `Studio.work` runs one figure batch of `min(FIGURE_BATCH, Tasks.width())` (`FIGURE_BATCH = 12`) first, then model steps until the 20 ms (`BAKE_BUDGET = 0.02`) deadline, then additional figure batches while time remains. One batch can still take a frame over budget.
 - The map uses each outfit once its walking and carrying frames are complete.
 - Native `pixel_sheet` measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
