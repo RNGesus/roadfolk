@@ -198,13 +198,6 @@ export async function launch(canvas, status, search, observe) {
   const load = async name => [name, await fetchBytes(new URL(name, assetRoot))];
   // The sheet says so itself if it has to do without a painting.
   const tryLoad = name => load(name).catch(error => { console.warn(error.message); return [name, []]; });
-  let wasm;
-  const [module, needed, extra] = await Promise.all([
-    fetchBytes(wasmURL).then(bytes => { wasm = bytes; return WebAssembly.compile(bytes); }),
-    Promise.all(assets.map(load)),
-    Promise.all(paintings(search).map(tryLoad)),
-  ]);
-  const files = [...needed, ...extra.filter(([, data]) => data.length)];
   let e, id, raf, platform, quitOnLoss, autosaved, stopped = false;
   const controller = new AbortController();
   const { signal } = controller;
@@ -257,9 +250,22 @@ export async function launch(canvas, status, search, observe) {
     return [Math.max(1, Math.round(canvas.clientWidth * dpi)),
       Math.max(1, Math.round(canvas.clientHeight * dpi)), dpi];
   }
-  try {
+  // Loading WGSL and preparing the device do not depend on the Wasm
+  // module. If an asset fails first, also close a late device.
+  async function prepareRenderer() {
     platform = await renderer(backend, canvas, mem, deviceFailed);
-    if (stopped) return platform.env.rf_close();
+    if (stopped) platform.env.rf_close();
+  }
+  try {
+    let wasm;
+    const [module, needed, extra] = await Promise.all([
+      fetchBytes(wasmURL).then(bytes => { wasm = bytes; return WebAssembly.compile(bytes); }),
+      Promise.all(assets.map(load)),
+      Promise.all(paintings(search).map(tryLoad)),
+      prepareRenderer(),
+    ]);
+    const files = [...needed, ...extra.filter(([, data]) => data.length)];
+    if (stopped) return;
     if (canvas.dataset) canvas.dataset.backend = platform.backend;
     const bridge = browserBridge(canvas, mem, agent, signal, bakes, ok => { autosaved = ok; });
     const env = { ...platform.env, ...bridge };
