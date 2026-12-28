@@ -27,7 +27,12 @@ Use a secure origin such as localhost or HTTPS for WebGPU.
 Inspect `document.querySelector("canvas").dataset.backend` for the renderer in use.
 Once the window opens, loss stops the session. A live WebGPU game handles pending input and
 the usual quit/autosave before shutdown when the failure arrives between Wasm calls.
-The save rules of menus, demos and captures still apply. A trapped instance is discarded.
+After a successful autosave, the link opens WebGL 2 with Continue, which
+selects the game's newest save. It drops the original seed, warmup and
+other scene arguments. If the autosave fails, the page warns the player
+and links to the WebGL 2 menu. An unavailable adapter or a capture with
+no save attempt offers to retry the same launch on WebGL 2.
+A trapped instance is discarded.
 There is no in-place device migration. See [measurements and limitations](../docs/webgpu/README.md).
 
 Keep `gpu/` and the generated `gpu-version.js` beside the published host and Wasm.

@@ -55,7 +55,7 @@ export async function prepare(canvas, mem, stop, versionURL) {
     if (context) stop(error);
     close();
   }
-  device.lost.then(e => failed(Error("WebGPU device lost. Reload to restart. " + e.message)));
+  device.lost.then(e => failed(Error("WebGPU device lost. " + e.message)));
   device.onuncapturederror = e => failed(Error("WebGPU: " + e.error.message));
   try {
     device.pushErrorScope("validation");

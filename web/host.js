@@ -173,15 +173,21 @@ export async function renderer(backend, canvas, mem, stop) {
   return createPlatform(canvas, mem);
 }
 
-function showError(status, error, backend, search) {
+function showError(status, error, backend, search, saved) {
   status.textContent = error.message;
   status.hidden = false;
   if (backend !== "webgl2" && status.ownerDocument) {
     const link = status.ownerDocument.createElement("a");
-    const params = new URLSearchParams(search);
+    // Replaying the original seed, demo or warmup after a successful
+    // quit would start over and could replace the recovered game.
+    const params = new URLSearchParams(saved === undefined ? search : "");
     params.set("backend", "webgl2");
+    if (saved !== undefined && new URLSearchParams(search).has("agent")) params.set("agent", "");
+    if (saved) params.set("continue", "");
+    if (saved === false) status.append(" Autosave failed.");
     link.href = "?" + params;
-    link.textContent = "Restart with WebGL 2";
+    link.textContent = saved ? "Continue with WebGL 2" :
+      saved === false ? "Open the WebGL 2 menu" : "Restart with WebGL 2";
     status.append(" ", link);
   }
   console.error(error);
@@ -199,7 +205,7 @@ export async function launch(canvas, status, search, observe) {
     Promise.all(paintings(search).map(tryLoad)),
   ]);
   const files = [...needed, ...extra.filter(([, data]) => data.length)];
-  let e, id, raf, platform, quitOnLoss, stopped = false;
+  let e, id, raf, platform, quitOnLoss, autosaved, stopped = false;
   const controller = new AbortController();
   const { signal } = controller;
   const mem = memoryAccess(() => e.memory);
@@ -209,7 +215,7 @@ export async function launch(canvas, status, search, observe) {
   const staged = !tune && !["lineup", "debug-parts", "screenshot", "bench-frames"].some(k => params.has(k));
   const bakes = staged ? bakeCache(signal) : null;
 
-  function stop(error) {
+  function stop(error, saved) {
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(raf);
@@ -226,7 +232,7 @@ export async function launch(canvas, status, search, observe) {
       const { kind, expr, fn } = trapRecord(e);
       if (kind) error = new Error("Blood trap " + kind + " in " + fn + " at expression " + expr, { cause: error });
     }
-    if (error) showError(status, error, platform?.backend ?? backend, search);
+    if (error) showError(status, error, platform?.backend ?? backend, search, saved);
     else {
       status.textContent = "Roadfolk closed";
       status.hidden = false;
@@ -238,9 +244,13 @@ export async function launch(canvas, status, search, observe) {
   // pixels. Never use this path for a synchronous exception or a trap.
   function deviceFailed(error) {
     if (stopped) return;
+    autosaved = undefined; // Only the synchronous quit below counts.
     try { quitOnLoss?.(); }
-    catch (cause) { console.error("Could not save before closing WebGPU", cause); }
-    stop(error);
+    catch (cause) {
+      autosaved = false;
+      console.error("Could not save before closing WebGPU", cause);
+    }
+    stop(error, autosaved);
   }
   function size() {
     const dpi = window.devicePixelRatio || 1;
@@ -251,7 +261,8 @@ export async function launch(canvas, status, search, observe) {
     platform = await renderer(backend, canvas, mem, deviceFailed);
     if (stopped) return platform.env.rf_close();
     if (canvas.dataset) canvas.dataset.backend = platform.backend;
-    const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal, bakes) };
+    const bridge = browserBridge(canvas, mem, agent, signal, bakes, ok => { autosaved = ok; });
+    const env = { ...platform.env, ...bridge };
     const imports = validateImports(module, env);
     observe?.setup?.({ platform, env, bakes, wasm, files, mem });
     e = (await WebAssembly.instantiate(module, { env })).exports;

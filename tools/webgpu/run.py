@@ -44,8 +44,8 @@ def trials(suite, runs, scenes):
             yield 1, dict(mode="play", scene="map", backend="webgpu", cache=cache, verify=action, gaps=60)
         return
     if suite == "interrupt":
-        for mode in ("interrupt", "loss-picking", "loss-photo", "loss-bake"):
-            yield 1, dict(mode=mode, backend="webgpu")
+        for mode in ("interrupt", "loss-picking", "recover", "loss-photo", "loss-bake", "loss-quota"):
+            yield 1, dict(mode=mode, backend="webgl2" if mode == "recover" else "webgpu")
         return
     if suite == "smoke":
         for mode, backend in (("unsupported", "webgpu"), ("fallback", "auto"), ("loss", "webgpu")):

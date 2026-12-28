@@ -14,7 +14,7 @@ const smoke = mode === "input";
 const interrupt = mode === "interrupt" || mode === "loss-picking";
 const autosave = "roadfolk/autosave.sav";
 let priorSave, held = false;
-const fault = ["loss", "unsupported", "fallback"].includes(mode);
+const fault = ["loss", "loss-quota", "unsupported", "fallback"].includes(mode);
 const verify = query.get("verify");
 const diagnostic = query.has("diagnose") || !!verify;
 if (motion) globalThis.film = [];
@@ -129,7 +129,8 @@ const loss = mode.startsWith("loss"), saved = query.has("saved");
 const repair = scene === "repair" && motion, zooming = scene === "zoom" && motion;
 const world = interrupt || loss ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" :
   (saved ? "?continue" : "?demo&seed=7&warmup=12000&zoom=2.8") + play[scene];
-const search = world + "&backend=" + backend + (smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+const search = mode === "recover" ? localStorage.getItem("recovery-test") :
+  world + "&backend=" + backend + (smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
 const isWalk = ["walk", "forest", "tower", "side", "traverse", "nightwalk", "noonwalk"].includes(scene);
 // The static scenes measure animation with a stationary camera. The
@@ -215,6 +216,13 @@ function sample(e, id) {
     done().catch(fail);
     return false;
   }
+  if (mode === "recover") {
+    const state = window.roadfolk.state();
+    require(state?.mode === "map" && state.seed === "7" && state.speed === 2, "Fallback replayed the launch instead of the save");
+    report.restored = { seed: state.seed, speed: state.speed, tick: state.tick };
+    done().catch(fail);
+    return false;
+  }
   if (interrupt) {
     if (frame === 1) {
       for (const type of ["keydown", "keyup"]) window.dispatchEvent(new KeyboardEvent(type, { code: "Digit3", key: "3" }));
@@ -222,7 +230,7 @@ function sample(e, id) {
     return;
   }
   if (fault) {
-    if (mode === "loss") {
+    if (loss) {
       platform.device.destroy();
     } else {
       require(mode === "fallback" && canvas.dataset.fallback && platform.backend === "webgl2", "No explicit fallback");
@@ -323,6 +331,13 @@ async function run() {
   if (mode === "unsupported" || mode === "fallback") {
     Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => null } });
   }
+  if (mode === "loss-quota") {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === autosave) throw new DOMException("Test full storage", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  }
   if (verify) atlas = (await import("./atlas.js")).inspectAtlas;
   if (diagnostic) inspect = (await import("./diagnostics.js")).diagnostics(report);
   const { launch } = await import("../../web/host.js");
@@ -403,14 +418,21 @@ async function run() {
         if (mode === "loss-photo" || mode === "loss-bake") require(report.lostDuring, "Missed fault injection");
         if (loss) {
           const save = localStorage.getItem(autosave);
-          if (mode === "loss-photo") require(save === priorSave, "Incomplete session overwrote a save");
+          if (mode === "loss-photo" || mode === "loss-quota") require(save === priorSave, "Failed session overwrote a save");
           else {
             require(save && save !== priorSave, "Missing autosave on " + mode);
             if (held) require(atob(save).includes("\nspeed=2\n"), "Lost the last key before device loss");
             report.saved = atob(save).length;
           }
         }
-        require(status.querySelector('a[href*="backend=webgl2"]'), "Missing fallback link");
+        const link = status.querySelector('a[href*="backend=webgl2"]');
+        require(link, "Missing fallback link");
+        report.restart = link.getAttribute("href");
+        const params = new URLSearchParams(report.restart);
+        if (report.saved) require(params.has("continue") && !params.has("seed"), "Recovery link discards the autosave");
+        if (mode === "loss-picking") localStorage.setItem("recovery-test", report.restart);
+        if (mode === "loss-quota") require(!params.has("continue") && !params.has("seed") &&
+          /autosave failed/i.test(status.textContent), "Storage failure needs a warning and a safe menu link");
         require(!window.roadfolk && !report.contexts.includes("webgl2"), "Unsafe recovery");
         report.failure = error.message;
         finish("completed", report);
