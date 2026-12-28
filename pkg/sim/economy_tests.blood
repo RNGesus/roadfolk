@@ -178,3 +178,70 @@ test "tofu: each demo shortcut fits one road segment and saves at least two step
     }
     assert w.to_bytes() == demo.to_bytes()
 }
+
+test "recruits: equal distances favour the first warehouse until its last tool is gone" {
+    let w = World.new(7)
+    w.apply(.PlaceBuilding { kind: .Woodcutter, node: w.map.node(30, 34) })?
+    let junction = w.flags[1].node
+    // Build the first road backwards to check the recruit's actual walking direction.
+    w.apply(.BuildRoad { from: junction, to: w.flags[w.hq_flag()].node })?
+    w.apply(.PlaceBuilding { kind: .Storehouse, node: w.map.node(27, 34) })?
+    w.apply(.BuildRoad { from: w.flags[2].node, to: junction })?
+    w.apply(.PlaceBuilding { kind: .Woodcutter, node: w.map.node(28, 30) })?
+    w.apply(.BuildRoad { from: junction, to: w.flags[3].node })?
+    for b in mut w.buildings { b.state = .Active }
+    w.buildings[2].staffed = true
+    w.buildings[w.hq].stock.put(.Tools, 1)
+    w.buildings[2].stock.put(.Tools, 1)
+    assert w.roads[0].steps() == w.roads[1].steps()
+
+    dispatch(mut w)
+    assert w.recruits.len() == 2 && w.stored().at(.Tools) == 0
+    let first = w.recruits[0]
+    assert first.building == 1 && first.walker.next == .Some(w.flags[w.hq_flag()].node)
+    let back = w.roads[0].path
+    assert first.walker.ahead() == [back[2], back[1], junction, w.buildings[1].node]
+    let second = w.recruits[1]
+    assert second.building == 3 && second.walker.next == .Some(w.flags[2].node)
+    let path = w.roads[1].path.slice(1, w.roads[1].path.len())
+    for n in w.roads[2].path[1..] { path.push(n) }
+    path.push(w.buildings[3].node)
+    assert second.walker.ahead() == path.view_of()
+}
+
+test "recruits: only spend a tool once the lone warehouse can reach the site" {
+    let w = World.new(7)
+    w.apply(.PlaceBuilding { kind: .Woodcutter, node: w.map.node(30, 34) })?
+    w.buildings[1].state = .Active
+    w.buildings[w.hq].stock.put(.Tools, 1)
+    dispatch(mut w)
+    assert w.recruits.is_empty() && w.stored().at(.Tools) == 1
+
+    w.apply(.BuildRoad { from: w.flags[w.hq_flag()].node, to: w.flags[1].node })?
+    w.buildings[w.hq].stock.put(.Tools, 0)
+    dispatch(mut w)
+    assert w.recruits.is_empty()
+    w.buildings[w.hq].stock.gain(.Tools)
+    dispatch(mut w)
+    assert w.recruits.len() == 1 && w.stored().at(.Tools) == 0
+}
+
+test "recruits: a nearer storehouse wins only if it can supply the tool" {
+    let w = World.new(7)
+    let .Some(store) = sim.scenario.auto_place(mut w, .Storehouse) else { fail NotFound {} }
+    w.buildings[store].state = .Active
+    w.buildings[store].staffed = true
+    let .Some(site) = sim.scenario.auto_place(mut w, .Woodcutter) else { fail NotFound {} }
+    w.buildings[site].state = .Active
+    let dist = w.road_steps(w.buildings[site].flag)
+    assert dist[w.buildings[store].flag] < dist[w.hq_flag()]
+    for source in [store, w.hq] {
+        let copy = w.clone()
+        if source == store { copy.buildings[store].stock.gain(.Tools) }
+        let stock = copy.buildings[source].stock.at(.Tools)
+        dispatch(mut copy)
+        assert copy.recruits.len() == 1 && copy.recruits[0].building == site
+        assert copy.recruits[0].walker.next == .Some(copy.flags[copy.buildings[source].flag].node)
+        assert copy.buildings[source].stock.at(.Tools) == stock - 1
+    }
+}

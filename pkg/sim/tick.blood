@@ -72,30 +72,33 @@ priv fn update_recruits(mut w: World) {
     }
 }
 
-/// An active warehouse, with a tool to spare if the recruit needs one.
-priv fn can_send_recruit(b: Building, tool: bool) -> bool { b.is_active() && b.kind.is_warehouse() && (!tool || b.stock.at(.Tools) > 0) }
+/// Compare walking distances only when two warehouses can supply the worker.
+/// For a sole candidate, road_route will check connectivity while planning the walk.
+priv fn recruit_source(w: World, warehouses: [u32], flag: u32, tool: bool) -> Option<u32> {
+    let source: Option<u32> = .None
+    let dist: Vec<u32> = []
+    for x in warehouses {
+        // An earlier recruit may have taken this warehouse's last tool.
+        if tool && w.buildings[x].stock.at(.Tools) == 0 { continue }
+        if source is .Some(best) {
+            if dist.is_empty() { dist = w.road_steps(flag) }
+            if dist[w.buildings[x].flag] >= dist[w.buildings[best].flag] { continue }
+        }
+        source = .Some(x)
+    }
+    if source is .Some(x) && !dist.is_empty() && dist[w.buildings[x].flag] == UNREACHABLE { return .None }
+    source
+}
 
 /// Send a worker to each finished building that waits for one: from the nearest warehouse (by steps
 /// along the roads) that is connected to it and, for a tool trade, has a tool, which they take
 /// along. Without such a warehouse the building waits.
-priv fn send_recruits(mut w: World) {
+priv fn send_recruits(mut w: World, warehouses: [u32]) {
     for b in 0..w.buildings.len() {
         if !w.needs_recruit(b.to_u32()) { continue }
         let tool = w.buildings[b].kind.needs_tool()
-        if !w.buildings.any({ x => can_send_recruit(x, tool) }) { continue }
         let flag = w.buildings[b].flag
-        let dist = w.road_steps(flag)
-        let source: Option<u64> = .None
-        let nearest = UNREACHABLE
-        for x in 0..w.buildings.len() {
-            if x == b || !can_send_recruit(w.buildings[x], tool) { continue }
-            let d = dist[w.buildings[x].flag]
-            if d < nearest {
-                source = .Some(x)
-                nearest = d
-            }
-        }
-        let .Some(from) = source else { continue }
+        let .Some(from) = recruit_source(w, warehouses, flag, tool) else { continue }
         let start = w.flags[w.buildings[from].flag].node
         let .Some(route) = w.road_route(start, flag) else { continue }
         if tool { w.buildings[from].stock.spend(.Tools) }
@@ -590,7 +593,7 @@ priv fn dispatch(mut w: World) {
             }
         }
     }
-    send_recruits(mut w)
+    send_recruits(mut w, warehouses)
     dispatch_donkeys(mut w, cache, warehouses)
 }
 
