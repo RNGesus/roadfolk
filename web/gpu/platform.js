@@ -5,7 +5,6 @@ import { commandStream, geometry } from "./commands.js";
 import { images } from "./images.js";
 import { pictures } from "./pictures.js";
 import { programs } from "./programs.js";
-import { rendererVersion } from "./version.js";
 
 async function sources() {
   const names = ["materials", "lighting", "map", "passes", "post", "mips", "walk"];
@@ -37,9 +36,9 @@ async function compile(device, source) {
   return { modules, pipelines };
 }
 
-export async function prepare(canvas, mem, stop) {
+export async function prepare(canvas, mem, stop, versionURL) {
   if (!globalThis.navigator?.gpu) throw Error("WebGPU is unavailable. Use a supported browser and secure origin.");
-  const [adapter, source] = await Promise.all([navigator.gpu.requestAdapter(), sources()]);
+  const [adapter, source, revision] = await Promise.all([navigator.gpu.requestAdapter(), sources(), import(versionURL)]);
   if (!adapter || adapter.info.isFallbackAdapter) throw Error("WebGPU needs a hardware adapter.");
   const device = await adapter.requestDevice();
   const info = adapter.info;
@@ -123,7 +122,7 @@ export async function prepare(canvas, mem, stop) {
     return { env: api, device, backend: "webgpu", event: input.event, resize,
       takePending,
       bakeDriver: info.vendor && info.architecture ? details : null,
-      version: [rendererVersion, source],
+      version: [revision.default, source],
       get error() { return failure?.message; } };
   } catch (error) {
     close();

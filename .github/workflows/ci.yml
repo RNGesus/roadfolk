@@ -131,6 +131,7 @@ jobs:
           for file in web/*.html web/*.js assets/icon.svg; do
             cmp "$file" "target/web/${file##*/}"
           done
+          test -s target/web/gpu-version.js
           diff -r web/gpu target/web/gpu
           diff -r assets target/web/assets
 

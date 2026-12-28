@@ -163,7 +163,7 @@ export async function renderer(backend, canvas, mem, stop) {
   if (backend !== "webgl2") {
     try {
       const { prepare } = await import("./gpu/platform.js");
-      return await prepare(canvas, mem, stop);
+      return await prepare(canvas, mem, stop, new URL("gpu-version.js", wasmURL));
     } catch (error) {
       if (backend !== "auto") throw error;
       console.warn("WebGPU unavailable. Using WebGL 2.", error);
