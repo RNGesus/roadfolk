@@ -48,3 +48,21 @@ priv fn fill_catalogue(mut st: Studio, mut ctx: platform.Context, mut art: Art, 
     st.refresh(ctx)?
     if prepare { st.bank.progress().1 } else { st.bank.progress().0 }
 }
+
+/// Diagnostic capture looks up the final slots by key, never by draw
+/// number. This also covers a repack and models restored from storage.
+pub fn Session.placements(s: Session) -> str {
+    let art: view Art = s.stage.presenter.art
+    let sheet: view Shelves = s.stage.studio.sheet.shelves
+    let out = "${sheet.width} ${sheet.height}\n"
+    for key in art.models.keys_view() {
+        let .Some(m) = art.model(key) else { continue }
+        for i in 0..=m.frames.len() {
+            let frame = if i == 0 { m.base } else { m.frames[i - 1] }
+            let x = (frame.uv.0 * sheet.width.to_f32()).round().to_u32()
+            let y = (frame.uv.1 * sheet.height.to_f32()).round().to_u32()
+            out.push("$x $y ${m.facts.width} ${m.facts.height} ${m.weathers} $i $key\n")
+        }
+    }
+    out
+}

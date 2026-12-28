@@ -35,6 +35,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def trials(suite, runs, scenes):
+    if suite == "verify":
+        yield 1, dict(mode="catalogue", backend="webgl2", verify="record")
+        yield 1, dict(mode="catalogue", backend="webgpu", verify="compare")
+        yield 1, dict(mode="clear")
+        for cache, action in [("cold", "record"), ("warm", "identical")]:
+            yield 1, dict(mode="play", scene="map", backend="webgpu", cache=cache, verify=action, gaps=60)
+        return
+    if suite == "interrupt":
+        for mode in ("interrupt", "loss-picking"):
+            yield 1, dict(mode=mode, backend="webgpu")
+        return
     if suite == "smoke":
         for mode, backend in (("unsupported", "webgpu"), ("fallback", "auto"), ("loss", "webgpu")):
             yield 1, dict(mode=mode, backend=backend)
@@ -87,7 +98,16 @@ def bench(origin, args):
             query = urlencode(trial)
             print(f"{session}  {run}  {query}", file=sys.stderr, flush=True)
             browser("open", f"{origin}/tools/webgpu/?{query}")
-            browser("wait", "--fn", '!!document.querySelector("#result")?.dataset.status', "--timeout", "220000")
+            # A fixed-time capture synchronously prepares the entire world.
+            # Chromium can time out a CDP evaluation during that single Wasm
+            # call. Retry only the wait on the same page, never a slow trial.
+            for attempt in range(2):
+                try:
+                    browser("wait", "--fn", '!!document.querySelector("#result")?.dataset.status', "--timeout", "220000")
+                    break
+                except RuntimeError as err:
+                    if attempt or "timed out: Runtime.evaluate" not in str(err):
+                        raise
             result = browser("eval", 'JSON.parse(document.querySelector("#result").textContent)')["result"]
             if result.get("error"):
                 raise RuntimeError(json.dumps(result))
@@ -116,8 +136,8 @@ def bench(origin, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["all", "catalogue", "play", "diagnostics", "captures", "smoke"])
-    parser.add_argument("--runs", type=int, default=3, help="timed rounds after round zero")
+    parser.add_argument("suite", choices=["all", "catalogue", "play", "diagnostics", "captures", "smoke", "verify", "interrupt"])
+    parser.add_argument("--runs", type=int, default=4, help="timed rounds after round zero")
     parser.add_argument("--scenes", nargs="+", help="override play or capture scenes")
     parser.add_argument("--output", type=Path, default=ROOT / "target/webgpu")
     args = parser.parse_args()

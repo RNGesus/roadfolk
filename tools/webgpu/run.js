@@ -11,8 +11,12 @@ const cache = query.get("cache") ?? "off";
 const batch = mode === "catalogue";
 const capture = mode === "capture";
 const smoke = mode === "input";
+const interrupt = mode === "interrupt" || mode === "loss-picking";
+const autosave = "roadfolk/autosave.sav";
+let priorSave, held = false;
 const fault = ["loss", "unsupported", "fallback"].includes(mode);
-const diagnostic = query.has("diagnose");
+const verify = query.get("verify");
+const diagnostic = query.has("diagnose") || !!verify;
 const canvas = document.querySelector("canvas");
 const status = document.querySelector("#status");
 const output = document.querySelector("#result");
@@ -34,7 +38,7 @@ function fail(error) {
 }
 window.addEventListener("unhandledrejection", e => fail(e.reason));
 window.addEventListener("error", e => fail(e.error ?? e.message));
-window.addEventListener("pagehide", () => { if (!output.dataset.status) fail(Error("Page closed")); });
+window.addEventListener("pagehide", () => { if (!output.dataset.status && !interrupt) fail(Error("Page closed")); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && !output.dataset.status) fail(Error("Hidden page")); });
 
 // Guard the whole page, including detached probes and OffscreenCanvas.
@@ -81,13 +85,16 @@ function trackStorage(bakes) {
 
 const play = { map: "", far: "&zoom=0.5", walk: "&walk", forest: "&walk&look-at=forest",
   palette: "&palette", stock: "&stock", menu: "&menu=main", ruin: "&look-at=56,44&dig-stage=3,4&zoom=3",
-  tower: "&walk&look-at=56,44&dig-stage=3,4", lineup: "&lineup&kinds=Headquarters,Well,Mill&zoom=4" };
+  tower: "&walk&look-at=56,44&dig-stage=3,4&look-up=17", side: "&walk&circle=60,4&look-up=12",
+  night: "&warmup=14400", noon: "&warmup=9600", close: "&zoom=3.5",
+  lineup: "&lineup&kinds=Headquarters,Well,Mill&zoom=2", mill: "&lineup&kinds=Mill&zoom=3",
+  parts: "&lineup&kinds=Headquarters&debug-parts&zoom=4", animals: "&lineup&animals" };
 require(Object.hasOwn(play, scene), "Unknown scene");
-const world = batch ? "?demo&seed=7&map-size=128" : "?demo&seed=7&warmup=12000&zoom=2.8" + play[scene];
+const world = interrupt ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" : "?demo&seed=7&warmup=12000&zoom=2.8" + play[scene];
 const search = world + "&backend=" + backend + (smoke ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
-const isWalk = ["walk", "forest", "tower"].includes(scene);
-let last, settled, frame = 0, ptr, inspect;
+const isWalk = ["walk", "forest", "tower", "side"].includes(scene);
+let last, settled, frame = 0, ptr, inspect, atlas, readAtlas;
 async function catalogue(e, id) {
   const planned = e.roadfolk_catalogue(id, 1);
   require(planned === 95, "Unexpected catalogue size " + planned);
@@ -105,7 +112,14 @@ async function catalogue(e, id) {
 
 async function done() {
   await drain();
-  if (inspect) report.details = await inspect.finish();
+  if (inspect) report.details = structuredClone(await inspect.finish());
+  if (readAtlas) {
+    report.atlas = await readAtlas();
+    if (batch) require(report.atlas.poses === 151, "Missing poses");
+    if (verify === "identical") {
+      require(!report.atlas.colour.changed && !report.atlas.surface.changed, "Cache changed sprite pixels");
+    }
+  }
   await next();
   if (failed) return;
   require(report.contexts.length === 1 && report.contexts[0] === backend, "Unexpected contexts");
@@ -127,6 +141,12 @@ function sample(e, id) {
   if (frame === 1) {
     report.first = t;
     next().then(() => { report.nextRefresh = now(); });
+  }
+  if (interrupt) {
+    if (frame === 1) {
+      for (const type of ["keydown", "keyup"]) window.dispatchEvent(new KeyboardEvent(type, { code: "Digit3", key: "3" }));
+    }
+    return;
   }
   if (fault) {
     if (mode === "loss") {
@@ -183,16 +203,39 @@ async function run() {
   if (mode === "unsupported" || mode === "fallback") {
     Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => null } });
   }
+  if (verify) atlas = (await import("./atlas.js")).inspectAtlas;
   if (diagnostic) inspect = (await import("./diagnostics.js")).diagnostics(report);
   await launch(canvas, status, search, {
     setup(options) {
       platform = options.platform;
       trackStorage(options.bakes);
       inspect?.setup(options);
+      if (interrupt) {
+        priorSave = localStorage.getItem(autosave);
+        // Hold the first picking map promise open, leaving the mill and
+        // all earlier GPU work alone. Use a disposable origin only.
+        const gather = options.env.rf_wgpu_gather;
+        options.env.rf_wgpu_gather = (...args) => {
+          const map = GPUBuffer.prototype.mapAsync;
+          GPUBuffer.prototype.mapAsync = function(...params) {
+            if (held) return map.apply(this, params);
+            held = true;
+            setTimeout(() => {
+              if (mode === "interrupt") window.dispatchEvent(new PageTransitionEvent("pagehide"));
+              else platform.device.destroy();
+            }, 0);
+            return new Promise(() => {});
+          };
+          try { return gather(...args); }
+          finally { GPUBuffer.prototype.mapAsync = map; }
+        };
+      }
+      if (atlas) atlas = atlas(options, () => gl);
     },
     open(e, id) {
       report.driver = identity(platform, mode === "fallback" ? "webgl2" : backend);
       report.open = now();
+      if (atlas) readAtlas = () => atlas(e, id, verify);
       require(canvas.width === 1280 && canvas.height === 720, "Different framebuffer");
       if (batch) return catalogue(e, id);
       ptr = e.blood_alloc(24, 16) >>> 0;
@@ -200,8 +243,13 @@ async function run() {
     },
     frame: sample,
     stop(error) {
-      if (["unsupported", "loss"].includes(mode) && error &&
-          (mode === "loss" ? /device lost/.test(error.message) : /hardware adapter|unavailable/.test(error.message))) {
+      if (mode === "interrupt" && !error) {
+        const save = localStorage.getItem(autosave);
+        if (!held || !save || save === priorSave) return fail(Error("Page closed without an autosave during a mask read"));
+        report.saved = atob(save).length;
+        finish("completed", report);
+      } else if (["unsupported", "loss", "loss-picking"].includes(mode) && error &&
+          (mode !== "unsupported" ? /device lost/.test(error.message) : /hardware adapter|unavailable/.test(error.message))) {
         require(status.querySelector('a[href*="backend=webgl2"]'), "Missing fallback link");
         require(!window.roadfolk && !report.contexts.includes("webgl2"), "Unsafe recovery");
         report.failure = error.message;
