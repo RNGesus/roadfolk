@@ -204,22 +204,34 @@ priv fn ModelBank.complete(mut bank: ModelBank, key: ModelKey, move sprite: Bake
     bank.ready.push(key)
 }
 
+priv enum Reuse { None, Buildings, BuildingsAndNature }
+
 /// A frontend may supply a finished building in place of its first GPU step.
 /// A hit consumes one step and joins the same completed prefix as a fresh bake.
 pub fn ModelBank.step_with_buildings(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32,
     load: ModelKey -> Option<BakedSprite>, keep: (ModelKey, BakedSprite) -> ()) -> bool needs { platform.Gpu } fails { platform.Error } {
-    bank.step_jobs(mut ctx, max_steps, true, load, keep)?
+    bank.step_jobs(mut ctx, max_steps, .Buildings, load, keep)?
 }
 
-priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32, reuse: bool,
+/// Browser caches can also supply silhouette-only nature sprites.
+pub fn ModelBank.step_with_sprites(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32,
+    load: ModelKey -> Option<BakedSprite>, keep: (ModelKey, BakedSprite) -> ()) -> bool needs { platform.Gpu } fails { platform.Error } {
+    bank.step_jobs(mut ctx, max_steps, .BuildingsAndNature, load, keep)?
+}
+
+priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32, reuse: Reuse,
     load: ModelKey -> Option<BakedSprite>, keep: (ModelKey, BakedSprite) -> ()) -> bool needs { platform.Gpu } fails { platform.Error } {
     for _ in 0..max_steps {
         let i = bank.sprites.len()
         if i == bank.order.len() { return false }
         let key = bank.order[i]
-        let building = reuse && (key is .Building(_) | .Castle)
+        let cacheable = match reuse {
+            .None => false
+            .Buildings => key is .Building(_) | .Castle
+            .BuildingsAndNature => key is .Building(_) | .Castle | .Nature(_)
+        }
         if !bank.baker.busy() {
-            if building && load(key) is .Some(sprite) {
+            if cacheable && load(key) is .Some(sprite) {
                 bank.complete(key, move sprite)
                 continue
             }
@@ -234,7 +246,7 @@ priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_
             bank.baker.start(mut ctx, move model)?
         }
         if bank.baker.step(mut ctx)? is .Some(sprite) {
-            if building {
+            if cacheable {
                 // A readback can succeed with a deferred draw error. Never
                 // publish those pixels for another run.
                 ctx.check()?
@@ -248,7 +260,7 @@ priv fn ModelBank.step_jobs(mut bank: ModelBank, mut ctx: platform.Context, max_
 
 /// Each budget unit advances one Baker step. True means work remains.
 pub fn ModelBank.step(mut bank: ModelBank, mut ctx: platform.Context, max_steps: u32) -> bool needs { platform.Gpu } fails { platform.Error } {
-    bank.step_jobs(mut ctx, max_steps, false, { _ => .None }, { _, _ => () })?
+    bank.step_jobs(mut ctx, max_steps, .None, { _ => .None }, { _, _ => () })?
 }
 
 pub fn ModelBank.finish_baking(mut bank: ModelBank, mut ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {

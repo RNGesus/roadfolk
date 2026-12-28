@@ -96,6 +96,7 @@ export function createPlatform(canvas, mem) {
       return fail(SOFTWARE, "software renderer refused: " + renderer);
     }
     info = {
+      identified: !!(debug && vendor && renderer),
       text: [vendor, renderer, gl.getParameter(gl.VERSION)],
       software: Number(software),
       samples: gl.getParameter(gl.MAX_SAMPLES),
@@ -691,5 +692,7 @@ export function createPlatform(canvas, mem) {
     rf_stats_draw_calls: () => BigInt(draws),
     rf_stats_triangles: () => BigInt(triangles),
   };
-  return { env, event, resize, get error() { return errorText; } };
+  return { env, event, resize, get error() { return errorText; },
+    get bakeDriver() { return info?.identified ? info : null; },
+  };
 }

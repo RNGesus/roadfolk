@@ -8,7 +8,7 @@ function base64(bytes) {
   return btoa(binary);
 }
 
-export function browserBridge(canvas, mem, agent, signal) {
+export function browserBridge(canvas, mem, agent, signal, bakes) {
   const win = canvas.ownerDocument.defaultView;
   const key = (p, n) => "roadfolk/" + mem.text(p, n);
   const pastes = [];
@@ -106,7 +106,20 @@ export function browserBridge(canvas, mem, agent, signal) {
       }
     }, { once: true });
   }
+  let bake;
   return {
+    rf_web_bake_enabled: (p, n) => Number(bakes?.enabled(mem.text(p, n)) ?? false),
+    rf_web_bake_read(p, n) {
+      bake = bakes?.read(mem.text(p, n));
+      return bake?.length ?? -1;
+    },
+    rf_web_bake_take(p, n) {
+      if (!bake || n !== bake.length) return 0;
+      mem.bytes(p, n).set(bake);
+      bake = null;
+      return 1;
+    },
+    rf_web_bake_write(k, kn, p, n) { bakes?.write(mem.text(k, kn), mem.bytes(p, n)); },
     rf_web_epoch_ms: () => BigInt(Date.now()),
     rf_web_storage_read(p, n) {
       found = null;

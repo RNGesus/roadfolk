@@ -58,6 +58,10 @@ operation returns 1 for a successful copy or 0 for missing data or insufficient 
   with `roadfolk/` in localStorage. Values are base64.
 - `rf_web_storage_write(key: [u8], data: [u8]) -> i32` and
   `rf_web_storage_remove(key: [u8]) -> i32` return 1 on success.
+- `rf_web_bake_enabled(path: [u8]) -> u32` tests the `bakes/models`, `bakes/figures`
+  or `bakes/writable` capability. `rf_web_bake_read(path: [u8]) -> i32` returns the
+  prefetched length or -1. `rf_web_bake_take(mut out: [u8]) -> u32` consumes it.
+  `rf_web_bake_write(path: [u8], data: [u8])` queues a best-effort write.
 - The clipboard of `platform.Context` (`rf_clipboard_set` and `rf_clipboard_get`) is the desktop's and
   does nothing here, as a page gets pasted text by an event.
   `rf_web_copy_text(text: [u8])`, `rf_web_paste_len() -> i32` (0 if empty),
@@ -69,6 +73,27 @@ operation returns 1 for a successful copy or 0 for missing data or insufficient 
   `rf_web_snapshot(json: [u8], @ptr positions: [f32], cols: u32, rows: u32, ox: f32, oy: f32, scale: f32)`
   takes UTF-8 JSON and an interleaved array of x,y positions in row-major order.
   The positions pointer has no length argument. Supply two floats per tile.
+
+## Baked sprites
+
+Only staged play uses the cache. After the first frame, the page hashes the actual
+Wasm (including geometry, shaders and bake settings), loaded assets including tune,
+WebGL implementation, browser and GPU information. Models need an identifiable
+renderer. Different builds share fixed slots but cannot read one another's entries.
+An index on version and slot avoids loading obsolete bytes. No WebGPU is needed.
+
+Read-ahead follows model and figure order independently. A missing, late or
+invalid entry costs a normal bake; the first jobs (often the HQ and a few walkers)
+may already be underway when storage opens. The page never waits or replaces an
+active job. Wasm verifies the slot checksum and decoded dimensions, layers and
+metadata before using the usual atlas upload and repack paths. Corrupt records
+are replaced on a successful bake. A failed write disables writes for that page.
+
+The ready window holds at most 32 MiB, plus one outstanding range per stream
+(up to four buildings, 32 nature entries or 128 figures). Pending writes are
+limited to 48 MiB. The fixed slots cap persisted payloads at 348 MiB even
+across builds (32 × 8 MiB, 64 × 512 KiB, 640 × 96 KiB). No map state, atlas
+coordinates, live mills or world-specific ruins are stored.
 
 ## Verification
 
