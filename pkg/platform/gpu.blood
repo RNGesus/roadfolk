@@ -103,6 +103,7 @@ pub extern service Gpu {
     priv fn wgpu_refresh(texture: u32) = "rf_wgpu_refresh"
     priv fn wgpu_tile(src: u32, dest: u32, x: u32, y: u32) = "rf_wgpu_tile"
     priv fn wgpu_pose(lit: u32, parts: u32, w: u32, h: u32, extent: f32, fine: u32, weather: u32) -> u32 = "rf_wgpu_pose"
+    priv fn wgpu_crop(src: u32) = "rf_wgpu_crop"
     priv fn wgpu_photo(src: u32, mut bounds: [u32]) -> u32 = "rf_wgpu_photo"
     priv fn wgpu_file(pose: u32, colour: u32, surface: u32, x: u32, y: u32, gutter: u32) = "rf_wgpu_file"
     priv fn wgpu_gather(ids: [u32]) = "rf_wgpu_gather"

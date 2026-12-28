@@ -3,7 +3,7 @@
 import { snapshots } from "./persistence.js";
 
 const gutter = 8;
-export function pictures(device, stream, mem, images, targets, pipelines) {
+export function pictures(device, stream, mem, images, targets, pipelines, defer) {
   const B = GPUBufferUsage, T = GPUTextureUsage;
   const poses = new Map();
   let next = 1, reduced;
@@ -61,8 +61,8 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
       output.destroy();
     }
   }
-  async function photo(src, p, n) {
-    if (n !== 4) throw Error("Invalid mill bounds");
+  let bounds;
+  async function crop(src) {
     const { image } = targets.get(src);
     const bytes = await metadata(16, buffer => {
       dispatch(pipelines.crop, { 1: image.view, 6: { buffer } }, image.w, image.h);
@@ -70,6 +70,13 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
     const [left, top, right, bottom] = new Uint32Array(bytes);
     const x = image.w - left, y = image.h - top, w = right - x, h = bottom - y;
     if (w <= 0 || h <= 0) throw Error("Empty still mill");
+    bounds = { src, x, y, w, h };
+  }
+  function photo(src, p, n) {
+    if (n !== 4 || src !== bounds?.src) throw Error("Missing mill bounds");
+    const { x, y, w, h } = bounds;
+    bounds = null;
+    const { image } = targets.get(src);
     const pose = picture(w, h, false);
     dispatch(pipelines.photograph, { 0: job(w, h, x, y), 1: image.view, 4: pose.colour.view }, pose.width, pose.height);
     mem.ints.set([x, y, w, h], p >>> 2);
@@ -122,6 +129,14 @@ export function pictures(device, stream, mem, images, targets, pipelines) {
     stream.retire(pose.colour.texture);
     stream.retire(pose.surface?.texture);
   }
-  return { ...snapshots(device, stream, mem, poses), rf_wgpu_pose: bake, rf_wgpu_photo: photo, rf_wgpu_file: file,
-    rf_wgpu_gather: gather, rf_wgpu_mask: mask, rf_wgpu_release: release };
+  return {
+    ...snapshots(device, stream, mem, poses),
+    rf_wgpu_pose: bake,
+    rf_wgpu_crop: src => defer(crop(src)),
+    rf_wgpu_photo: photo,
+    rf_wgpu_file: file,
+    rf_wgpu_gather: (p, n) => defer(gather(p, n)),
+    rf_wgpu_mask: mask,
+    rf_wgpu_release: release,
+  };
 }

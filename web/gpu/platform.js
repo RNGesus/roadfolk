@@ -39,7 +39,6 @@ async function compile(device, source) {
 
 export async function prepare(canvas, mem, stop) {
   if (!globalThis.navigator?.gpu) throw Error("WebGPU is unavailable. Use a supported browser and secure origin.");
-  if (!WebAssembly.Suspending || !WebAssembly.promising) throw Error("WebGPU picking needs WebAssembly JSPI.");
   const [adapter, source] = await Promise.all([navigator.gpu.requestAdapter(), sources()]);
   if (!adapter || adapter.info.isFallbackAdapter) throw Error("WebGPU needs a hardware adapter.");
   const device = await adapter.requestDevice();
@@ -65,7 +64,20 @@ export async function prepare(canvas, mem, stop) {
     const error = await device.popErrorScope();
     if (error || failure) throw failure ?? Error(error.message);
     const format = navigator.gpu.getPreferredCanvasFormat();
-    const env = drawing(device, format, mem, modules, pipelines, () => context.getCurrentTexture());
+    // Crop and picking results are needed by the next call, never by
+    // the current one. Only JS-owned data crosses these promises.
+    let pending;
+    function defer(promise) {
+      if (pending) throw Error("Overlapping WebGPU metadata reads");
+      pending = promise;
+      promise.catch(failed);
+    }
+    function takePending() {
+      const result = pending;
+      pending = null;
+      return result;
+    }
+    const env = drawing(device, format, mem, modules, pipelines, () => context.getCurrentTexture(), defer);
     const input = inputQueue(mem);
     const screen = env.targets.get(0);
     const details = [info.vendor, info.architecture, info.device, info.description, info.isFallbackAdapter];
@@ -109,7 +121,7 @@ export async function prepare(canvas, mem, stop) {
       rf_close: close,
     };
     return { env: api, device, backend: "webgpu", event: input.event, resize,
-      suspend: ["rf_wgpu_photo", "rf_wgpu_gather"],
+      takePending,
       bakeDriver: info.vendor && info.architecture ? details : null,
       version: [rendererVersion, source],
       get error() { return failure?.message; } };
@@ -119,7 +131,7 @@ export async function prepare(canvas, mem, stop) {
   }
 }
 
-function drawing(device, format, mem, modules, pipelines, currentTexture) {
+function drawing(device, format, mem, modules, pipelines, currentTexture, defer) {
   const T = GPUTextureUsage;
   const stream = commandStream(device);
   const geo = geometry(device, stream, mem);
@@ -191,7 +203,7 @@ function drawing(device, format, mem, modules, pipelines, currentTexture) {
   }
   const api = {
     ...textures.env, ...geo.env, ...shaders.env,
-    ...pictures(device, stream, mem, textures, targets, pipelines),
+    ...pictures(device, stream, mem, textures, targets, pipelines, defer),
     rf_target_create: create, rf_target_bind: bind, rf_target_destroy: destroy,
     rf_target_texture: id => targets.get(id)?.image?.id ?? 0,
     rf_target_samples: id => targets.get(id)?.samples ?? 0,

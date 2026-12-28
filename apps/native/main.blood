@@ -143,7 +143,11 @@ pub fn Stage.show(mut st: Stage, mut app: App) needs { platform.Gpu, std.sys.Fs,
         }
     }
     st.presenter.prepare(mut app)
-    observe_stonework(mut app.game.stonework, mut st.presenter.frame.stonework, st.studio, st.presenter.frame.view)
+    if st.ctx.webgpu {
+        request_masks(app.game.stonework, st.presenter.frame.stonework, st.studio)
+    } else {
+        observe_stonework(mut app.game.stonework, mut st.presenter.frame.stonework, st.studio, st.presenter.frame.view)
+    }
     st.studio.turn_mills(mut st.ctx, mut st.presenter.frame)?
     st.studio.ready_trail(st.ctx, app.game, st.presenter.frame)?
     provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }

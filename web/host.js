@@ -91,10 +91,6 @@ function withBytes(e, data, use) {
   new Uint8Array(e.memory.buffer, p, data.length).set(data);
   // A thrown trap discards the entire instance. Never re-enter it to free scratch.
   const result = use(p, data.length);
-  if (result instanceof Promise) return result.then(value => {
-    e.blood_free(p, data.length);
-    return value;
-  });
   e.blood_free(p, data.length);
   return result;
 }
@@ -147,14 +143,11 @@ export function open(e, files, argv, width, height, dpi, platform) {
       throw new Error("Blood rejected " + name);
     }
   }
-  function opened(ok) {
-    if (ok) return id;
+  if (!withBytes(e, argv, (p, n) => e.roadfolk_open(id, width, height, dpi, p, n))) {
     e.roadfolk_close(id);
     throw new Error(platform.error || "roadfolk_open failed");
   }
-  const start = platform.suspend ? WebAssembly.promising(e.roadfolk_open) : e.roadfolk_open;
-  const result = withBytes(e, argv, (p, n) => start(id, width, height, dpi, p, n));
-  return platform.suspend ? result.then(opened) : opened(result);
+  return id;
 }
 
 async function fetchBytes(path, options) {
@@ -206,7 +199,7 @@ export async function launch(canvas, status, search, observe) {
     Promise.all(paintings(search).map(tryLoad)),
   ]);
   const files = [...needed, ...extra.filter(([, data]) => data.length)];
-  let e, id, raf, platform, pendingTune, busy = false, stopped = false;
+  let e, id, raf, platform, stopped = false;
   const controller = new AbortController();
   const { signal } = controller;
   const mem = memoryAccess(() => e.memory);
@@ -223,7 +216,7 @@ export async function launch(canvas, status, search, observe) {
     controller.abort();
     try {
       // A trap makes further entry into this Wasm instance unsafe.
-      if (id && !error && !busy) e.roadfolk_close(id);
+      if (id && !error) e.roadfolk_close(id);
     } catch (cause) {
       error = cause;
     } finally {
@@ -252,16 +245,19 @@ export async function launch(canvas, status, search, observe) {
     const env = { ...platform.env, ...browserBridge(canvas, mem, agent, signal, bakes) };
     const imports = validateImports(module, env);
     observe?.setup?.({ platform, env, bakes, wasm, files, mem });
-    for (const name of platform.suspend ?? []) env[name] = new WebAssembly.Suspending(env[name]);
     e = (await WebAssembly.instantiate(module, { env })).exports;
     // Polling frontends already receive the same input via platform.Context.
     const poll = imports.some(i => i.name === "rf_poll_events");
     if (!poll && e.roadfolk_event?.length !== 5) throw new Error("Expected roadfolk_event(id, kind, code, x, y) or rf_poll_events");
     if (!poll && e.roadfolk_resize?.length !== 4) throw new Error("Expected roadfolk_resize(id, width, height, dpi)");
     let [width, height, dpi] = size();
-    const tick = platform.suspend ? WebAssembly.promising(e.roadfolk_frame) : e.roadfolk_frame;
-    id = await open(e, files, argv, width, height, dpi, platform);
-    if (stopped) return;
+    id = open(e, files, argv, width, height, dpi, platform);
+    const photo = platform.takePending?.();
+    if (photo) {
+      await photo;
+      if (stopped) return;
+      if (!e.roadfolk_ready(id)) throw Error(platform.error || "Could not finish WebGPU setup");
+    }
     if (observe?.open && await observe.open(e, id) === false) return;
     function input(kind, code = 0, x = 0, y = 0) {
       if (poll) platform.event(kind, code, x, y);
@@ -270,8 +266,11 @@ export async function launch(canvas, status, search, observe) {
         catch (error) { stop(error); }
       }
     }
-    async function frame() {
-      if (stopped || busy) return;
+    function schedule() {
+      if (!stopped) raf = requestAnimationFrame(frame);
+    }
+    function frame() {
+      if (stopped) return;
       try {
         const [w, h, scale] = size();
         if (w !== width || h !== height || scale !== dpi) {
@@ -281,15 +280,7 @@ export async function launch(canvas, status, search, observe) {
           platform.resize(w, h, poll);
           if (!poll) e.roadfolk_resize(id, w, h, scale);
         }
-        if (pendingTune) {
-          send(e, id, TUNE, pendingTune);
-          pendingTune = null;
-        }
-        busy = true;
-        const value = tick(id, env.rf_now_ns());
-        const result = platform.suspend ? await value : value;
-        busy = false;
-        if (stopped) return;
+        const result = e.roadfolk_frame(id, env.rf_now_ns());
         if (result < 0) throw new Error(platform.error || "roadfolk_frame failed");
         if (!result) return stop();
         if (wasm) {
@@ -298,14 +289,19 @@ export async function launch(canvas, status, search, observe) {
           if (bakes) setTimeout(() => bakes.start(bytes, files, platform.bakeDriver,
             [globalThis.navigator?.userAgent, platform.backend, platform.version ?? createPlatform.toString()], platform.backend), 0);
         }
-        if (observe?.frame?.(e, id) !== false) raf = requestAnimationFrame(frame);
+        // The entire game is back in its handle. A pagehide while the
+        // mask is in flight can still synchronously deliver Quit and save.
+        const masks = platform.takePending?.();
+        if (observe?.frame?.(e, id) === false) return;
+        if (masks) masks.then(schedule, stop);
+        else schedule();
       } catch (error) { stop(error); }
     }
     listen(canvas, input, signal);
     window.addEventListener("pagehide", event => {
       if (event.persisted) return;
       input(10);
-      if (poll && !busy) {
+      if (poll) {
         cancelAnimationFrame(raf);
         frame();
       }
@@ -319,7 +315,7 @@ export async function launch(canvas, status, search, observe) {
       // web/tune.html rewrites the file as its sliders move. The game looks at its copy twice a second.
       const url = new URL(TUNE, assetRoot);
       watch(() => fetchBytes(url, { cache: "no-store" }), files.find(([name]) => name === TUNE)[1], data => {
-        pendingTune = data;
+        try { send(e, id, TUNE, data); } catch (error) { stop(error); }
       }, signal);
     }
   } catch (error) { stop(error); }

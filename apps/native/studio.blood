@@ -65,7 +65,8 @@ pub struct Studio {
     priv parts: Map<bake.ModelKey, bake.BakedSprite> = Map.new()
     pub sheet: ModelSheet
     priv vapour: Loose
-    priv still_mill: Loose
+    priv photo: Option<bake.MillFrame>
+    priv still_mill: Loose = Loose { w: 0, h: 0, rgba: [] }
     /// The still mill's node and size in units of `bake.BAKE`, like the other models'.
     priv still_at: (math.Vec2, math.Vec2)
 
@@ -106,7 +107,8 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
     let linen_png = std.sys.Fs.read(std.path.join(root, LINEN_FILE))?
     let bank = bake.ModelBank.new(mut ctx)?
     let mill = bake.MillRenderer.new(mut ctx, linen_png)?
-    let (still_mill, still_at) = photograph_mill(mut ctx, mut mill)?
+    let photo = mill.render(mut ctx, math.Vec2.ZERO, STILL_ZOOM, STILL_SAILS, sunlight.Light.at(0))?
+    if ctx.webgpu { ctx.request_crop(photo.target) }
     let soft: Vec<u8> = []
     for a in live3d.vapour_alpha() { soft.push_bytes([255, 255, 255, a]) }
     let glyphs = assets.build_font_atlas()
@@ -126,8 +128,8 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
             shelves: Shelves { width: SHEET_W, height: rows }
         }
         vapour: Loose { w: 64, h: 64, rgba: soft }
-        still_mill
-        still_at
+        photo: .Some(photo)
+        still_at: (math.Vec2.ZERO, math.Vec2.ZERO)
         jobs
         cache: if std.os.target() == .Linux { open_bake_caches(ctx.gpu_info()) } else { BakeCaches {} }
         figure_shelves: Shelves { width: SHEET_W, height: FIGURE_ROWS }
@@ -141,9 +143,19 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         let ware = bake_figure(st.cache.figures, .Ware(w))
         art.wares.push(st.file_figure(ctx, ware.bodies[0])?)
     }
+    if !ctx.webgpu { finish_photo(mut st, ctx, mut art)? }
+    st
+}
+
+/// The WebGPU host calls this after the four crop coordinates arrive.
+/// No game frame or borrowed Wasm storage is suspended on a GPU read.
+priv fn finish_photo(mut st: Studio, ctx: platform.Context, mut art: Art) needs { platform.Gpu } fails { platform.Error } {
+    let .Some(photo) = std.mem.take(mut st.photo) else { return }
+    let (mill, at) = photograph_mill(ctx, photo)?
+    st.still_mill = mill
+    st.still_at = at
     let _ = st.file_loose(ctx, mut art)?
     st.refresh(ctx)?
-    st
 }
 
 // ----------------------------------------------------------------- figures
@@ -510,8 +522,7 @@ pub fn Studio.mills(st: Studio, ctx: platform.Context) -> platform.Texture needs
 
 /// A mill at rest at noon, cut to size and with straight alpha, for the palette and building sites.
 /// Also its node and its size, in units of `bake.BAKE`.
-priv fn photograph_mill(mut ctx: platform.Context, mut mill: bake.MillRenderer) -> (Loose, (math.Vec2, math.Vec2)) needs { platform.Gpu } fails { platform.Error } {
-    let f = mill.render(mut ctx, math.Vec2.ZERO, STILL_ZOOM, STILL_SAILS, sunlight.Light.at(0))?
+priv fn photograph_mill(ctx: platform.Context, f: bake.MillFrame) -> (Loose, (math.Vec2, math.Vec2)) needs { platform.Gpu } fails { platform.Error } {
     if ctx.webgpu {
         let bounds: [u32; 4] = [0; 4]
         let picture = ctx.photograph(f.target, mut bounds)?

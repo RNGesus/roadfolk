@@ -32,6 +32,12 @@ pub fn Context.finish_pose(_ctx: Context, lit: RenderTarget, parts: RenderTarget
     fail Error { kind: .Argument, message: "No resident baker" }
 }
 
+/// Compute the crop while the host initialises the rest of the session.
+/// The host waits for it between calls into Wasm.
+pub fn Context.request_crop(_ctx: Context, src: RenderTarget) needs { Gpu } {
+    if std.os.target() == .Wasm { Gpu.wgpu_crop(src.raw) }
+}
+
 pub fn Context.photograph(_ctx: Context, src: RenderTarget, mut bounds: [u32]) -> u32 needs { Gpu } fails { Error } {
     if std.os.target() == .Wasm { return expect_id(Gpu.wgpu_photo(src.raw, mut bounds))? }
     fail Error { kind: .Argument, message: "No resident photographs" }

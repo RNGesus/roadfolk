@@ -63,7 +63,7 @@ priv fn open_show(mut tab: Tab, width: u32, height: u32, dpi: f32, argv: [u8]) -
             // Capture frame one must already be on foot when requested.
             // Only interactive sessions build the walk across several frames.
             let session = native.Session.open(move args, !is_capture)?
-            if is_capture { session.finish_loading()? }
+            if is_capture && !session.waiting_for_photo() { session.finish_loading()? }
             .Some(.Game(session))
         } catch { platform.Error { .. } | assets.Error { .. } | std.sys.IoError { .. } | native.BadScene { .. } => .None }
     }
@@ -81,6 +81,33 @@ pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32 {
     let is_open = tab.show.is_some()
     std.hot.box_put(id, move tab)
     if is_open { 1 } else { 0 }
+}
+
+/// WebGPU only. The caller has finished the pending crop outside Wasm.
+/// No pointers from roadfolk_open survive across that wait.
+@export("roadfolk_ready")
+pub fn ready(id: u64) -> i32 {
+    let .Some(tab) = std.hot.try_box_take<Tab>(id) else { return 0 }
+    let result = 0i32
+    if std.mem.take(mut tab.show) is .Some(show) {
+        provide { page.Bridge, platform.Gpu, std.tasks.PoolTasks, page.PageFs(tab.files), TabClock(tab.start), TabSaves(tab.is_play) } {
+            match move show {
+                .Game(session) => {
+                    if (try session.finish_open()).is_ok() { result = 1 }
+                    tab.show = .Some(.Game(session))
+                }
+                .Review(review) => {
+                    result = try {
+                        review.finish_open()?
+                        1
+                    } catch { platform.Error { .. } | assets.Error { .. } => 0 }
+                    tab.show = .Some(.Review(review))
+                }
+            }
+        }
+    }
+    std.hot.box_put(id, move tab)
+    result
 }
 
 /// What `roadfolk_frame` returns: 1 to go on, 0 once the player has left the game, -1 for an error.

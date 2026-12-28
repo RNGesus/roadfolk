@@ -71,6 +71,20 @@ priv fn in_front(mut prints: Vec<StonePrint>, move building: StonePrint, all_roo
     if overlaps { prints.push(move building) }
 }
 
+/// Submit at most one read for all newly visible GPU pictures, including
+/// every animated pose. The browser resolves it before the next input.
+priv fn request_masks(stone: Stonework, prints: [StonePrint], studio: Studio) needs { platform.Gpu } {
+    let ids: Vec<u32> = []
+    for p in prints {
+        if stone.masks.contains(p.key) { continue }
+        if p.key == bake.ModelKey.Building(.Mill) { ids.push(studio.still_mill.picture) }
+        else if sprite(studio.bank, studio.parts, p.key) is .Some(s) {
+            for id in s.pictures { ids.push(id) }
+        }
+    }
+    platform.gather_masks(ids)
+}
+
 /// A drifting piece moves every frame. Its silhouette changes only when
 /// the baker replaces the model. The same picture can stand at two sites.
 priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, studio: Studio, camera: scene.View) needs { platform.Gpu } {
@@ -79,19 +93,6 @@ priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, stud
     let prints = stone.prints.view_of()
     for old in drawn {
         if !prints.any({ p => p.key == old.key }) { let _ = stone.masks.remove(old.key) }
-    }
-    if studio.still_mill.picture != 0 {
-        // One request for this frame, including every animated pose. The
-        // device de-duplicates pictures shared by several buildings.
-        let ids: Vec<u32> = []
-        for p in prints {
-            if stone.masks.contains(p.key) { continue }
-            if p.key == bake.ModelKey.Building(.Mill) { ids.push(studio.still_mill.picture) }
-            else if sprite(studio.bank, studio.parts, p.key) is .Some(s) {
-                for id in s.pictures { ids.push(id) }
-            }
-        }
-        platform.gather_masks(ids)
     }
     for p in prints {
         if stone.masks.contains(p.key) { continue }
