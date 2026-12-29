@@ -36,15 +36,21 @@ priv fn look(p: Particle, smoke: Smoke) -> Look {
     }
 }
 
-/// Emitter index, offset from its origin (world px, y down), and shape for the walk.
-pub fn Fx.particles(fx: Fx, b: u64) -> Vec<(u64, math.Vec2, Look)> {
-    let out: Vec<(u64, math.Vec2, Look)> = []
+/// Visits each live particle's emitter index, offset from its origin (world px, y down), and shape
+/// in birth order without allocating.
+pub fn Fx.each_particle(fx: Fx, b: u64, visit: (u64, math.Vec2, Look) -> ()) {
     if b < fx.buildings.len() {
         for p in fx.buildings[b].parts {
             let offset = p.pos.add(math.Vec2.new(p.curl, 0.0)).sub(p.origin)
-            out.push((p.emitter, offset, look(p, fx.smoke)))
+            visit(p.emitter, offset, look(p, fx.smoke))
         }
     }
+}
+
+/// Emitter index, offset from its origin (world px, y down), and shape for the walk.
+pub fn Fx.particles(fx: Fx, b: u64) -> Vec<(u64, math.Vec2, Look)> {
+    let out: Vec<(u64, math.Vec2, Look)> = []
+    fx.each_particle(b, { emitter, offset, shape => out.push((emitter, offset, shape)) })
     out
 }
 

@@ -67,8 +67,9 @@ in JavaScript, including opaque handles whose high bit is set.
 
 Asset names are UTF-8 paths in order, `assets/walk-settlers.png`, `assets/walk-animals.png`,
 `assets/wares.png`, `assets/tune.txt`. With `?lineup` the host also sends the paintings that the
-sheet shows, `assets/buildings/sprites/illustrated/*.png`: those of `kinds` (all buildings without it)
-or of `nature`, and none for `animals` or `kinds=DigSite`. One that can't be fetched is left out, and
+sheet shows, `assets/buildings/sprites/illustrated/*.png`: those of `kinds` (all building paintings
+except the mill when `kinds` is omitted, with shared paintings for trades that reuse one) or of
+`nature`, and none for `animals` or `kinds=DigSite`. One that can't be fetched is left out, and
 the sheet says so. The argv slice holds UTF-8 strings separated by
 NUL bytes with no trailing NUL or executable name. An empty slice means no arguments.
 The host strips `variant`, `backend` and `agent` and translates `walk=1` to the bare flag `--walk`.

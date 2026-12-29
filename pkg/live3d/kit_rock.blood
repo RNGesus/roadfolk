@@ -61,7 +61,7 @@ pub fn Boulder.top(rock: Boulder) -> math.Vec3 {
 /// Lays it in `mat` as broken rock, not a squared block: its corners cut back unevenly, each
 /// side broken into flat facets by a ring half way up, leaning in a little, the top tipped
 /// and rising to a blunt point, its edge worn back in a band between the sides' tone and the
-/// lighter top's, as the ruins' outcrops (`ruins::outcrop_rim`). One part.
+/// lighter top's, as the ruins' outcrops (`outcrop_rim` in `ruins_geometry.blood`). One part.
 pub fn Boulder.build(rock: Boulder, mut g: Geo, mut rng: Rng, mat: Mat) {
     rock.build_ledge(mut g, mut rng, mat, .None, .None)
 }

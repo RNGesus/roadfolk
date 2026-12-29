@@ -264,7 +264,7 @@ test "restoration: each saved tier keeps the same yard, delivery flag and comple
     let centres = [r.node for r in w.ruins.all()]
     let ruin = centres[0]
     assert !w.try_apply(.PlaceBuilding { kind: .DigSite, node: ruin })
-    assert w.restoration(ruin) == Restoration {}
+    assert w.restoration_site(ruin) == (Restoration {}, .None)
     w.apply(.DiscoverRuin(ruin))?
     w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
     let id = w.dig_site(ruin) ?? std.u32.MAX
@@ -317,7 +317,17 @@ test "restoration: real deliveries still reproduce all three pre-restoration sav
             for step in 1u8..=tier {
                 if step > 1 { w.apply(.PostDig(site))? }
                 if step == 3 { w.buildings[w.hq].stock.add(Stock.of([(.Bread, 3), (.Iron, 4), (.Coin, 2)])) }
-                while !w.buildings[site].is_active() && w.tick < old.tick { w.tick() }
+                while w.buildings[site].incoming.total() == 0 && w.tick < old.tick { w.tick() }
+                assert w.buildings[site].incoming.total() > 0
+                let resumed = World.from_bytes(w.to_bytes())?
+                assert resumed.restoration_site(ruin) == (Restoration { finished: step - 1, working: true }, .Some(3622))
+                assert resumed.reserved == w.reserved && resumed.buildings[site].incoming == w.buildings[site].incoming
+                while !w.buildings[site].is_active() && w.tick < old.tick {
+                    w.tick()
+                    resumed.tick()
+                }
+                assert resumed.to_bytes() == w.to_bytes() && resumed.checksum() == w.checksum()
+                assert resumed.restoration_site(ruin) == (Restoration { finished: step }, .Some(3622))
                 assert w.restoration(ruin) == Restoration { finished: step }
                 assert w.buildings[site].flag == flag && w.connected_to_hq(flag)
             }

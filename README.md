@@ -177,6 +177,8 @@ fields and flags. To step into the walk somewhere other than home, add `--look-a
 | `3` | Remove a building, road or flag. Click once to select, then click the same target to confirm. |
 | `B` | Build menu (hover a tile for cost, size and inputs/outputs) |
 | `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far, each ware's stock target (**-**/**+**, Shift for 10) and **Keep all** |
+| `O` | Toggle the Works Office board (once a Works Office is built) |
+| `H` | Pin headquarters (and center on it in map view) |
 | Left click | Use tool (after placing a building, you're dropped into road mode from its flag); inspect otherwise |
 | Right click | Cancel the active tool or road |
 | `Esc` | Close the build palette, cancel the tool/road, or open/close the game menu |
@@ -292,7 +294,7 @@ warehouse, works office, field worker, workshop, mine or restoration).
   view also jumps there. The figures come from `pkg/sim/metrics.blood`, an observer that never changes
   `World.checksum` or saves: a good waiting at a flag is busy after 10 s and stalled after 25 s.
   `--demo disconnected|long-road|bottleneck|shortage` builds each case on purpose
-  (`pkg/sim/metrics_tests.blood`).
+  (`pkg/sim/scenario.blood`).
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10,
   whatever the map size.
 

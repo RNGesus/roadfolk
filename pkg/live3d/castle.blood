@@ -335,7 +335,7 @@ priv fn arched_window(mut g: Geo, mut rng: Rng, f: Frame, opening: Hole, w: f32,
 }
 
 /// The gate: two leaves of oak planks under a round head, studded and strapped with iron, in a
-/// ring of dressed voussoirs. Leave [`kit::arched_hole`] open in the wall.
+/// ring of dressed voussoirs. Leave `arched_hole` open in the wall.
 priv fn gate(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let r: f32 = w * 0.5
     let uc: f32 = u0 + r

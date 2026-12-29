@@ -5,7 +5,6 @@ Package {
     caps: []
     deps: [
         Dep { name: "math", source: .Blood }
-        Dep { name: "sim" }
         Dep { name: "live3d" }
     ]
 }

@@ -38,13 +38,13 @@ same poses read at the two camera heights.
 
 ### 1. Resolution and texel snapping
 
-- Raised `DENSITY` from `1.4` to **`2.0`** and set `FOLK = 1.0`, so a walking figure stands **35–36 texels tall** (tested within `32..=38`).
-- Kept whole-device-pixel snapping in `pixel_texel` (`pkg/assets/atlas.blood`): at 1× display scale and zoom `2.0–2.8`, each texel is 1 device pixel (~36 px tall on screen, matching building door height); from zoom `3.0` upward, each texel snaps to 2 device pixels.
-- `head_top(trade)` lifts carried wares by an extra `+0.45` model units for `Trade::Farm` and `Trade::Woodcutter` so loads clear the taller straw hat crown and knit cap bobble.
+- Raised `DENSITY` from `1.4` to **`2.0`** and set the figure scale to `1.0`, so a walking figure stands **35–36 texels tall** (tested within `32..=38`).
+- Kept whole-device-pixel snapping in `pixel_texel` (`pkg/assets/atlas.blood`): at 1× display scale and zoom `2.0–2.8`, each texel is 1 device pixel (~36 px tall on screen, matching building door height); at zoom `3.0`, each texel snaps to 2 device pixels.
+- `head_top(trade)` lifts carried wares by an extra `+0.45` model units for `Trade.Farm` and `Trade.Woodcutter` so loads clear the taller straw hat crown and knit cap bobble.
 
 ### 2. 2D face pass and softened skin outline
 
-- `shade_grid()` runs a 2D texel-space face pass anchored at `(anchor.0, anchor.1 - HEAD_Z * hh)`, restricted to texels belonging to `grid.head_part` (`Mat::Skin`) so raised hands and tools in work poses are never overwritten.
+- `shade_grid()` runs a 2D texel-space face pass anchored at `(Grid.ax, Grid.ay - HEAD_Z * hh)`, restricted to texels whose part is `Grid.head` (`Option<u64>`) and whose material is `vox.Mat.Skin`, so raised hands and tools in work poses are never overwritten.
 - In front three-quarter views, the two 1 × 2 ink eyes sit on a continuous
   warm skin tone. Keep the two pixels between the eyes and the row immediately
   below them even. A lone dark pixel there makes the face look tired.
@@ -53,11 +53,11 @@ same poses read at the two camera heights.
   the cheek shadow, which gives the bare-headed carrier a warm brown
   (`#6c442c`). Check both the unobstructed face and the raised hand under a load.
 - **Rear three-quarter views (`facing 2 | 3`):** subtle temple/cheek shading on the visible crescent and crisp hairline/nape contrast.
-- **Softened skin outline:** outer silhouette pixels bordering only `Mat::Skin` use `skin_ink()` (warm dark brown derived from the settler's skin tone) instead of `INK`, so the silhouette encloses the face without competing with the far eye.
+- **Softened skin outline:** outer silhouette pixels bordering only `vox.Mat.Skin` use the `soft` skin-colour edge value in `shade_grid` (warm dark brown derived from the settler's skin tone) instead of `INK`, so the silhouette encloses the face without competing with the far eye.
 
 ### 3. Trade wardrobe and per-settler variants
 
-Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 1` uses `Outfit::CarrierBare` so roads are not rows of clones). Base tunics add a skirt hem below the belt, a pale linen collar, a leather belt with brass buckle, and either rolled sleeves showing bare forearms or cuffed sleeves.
+Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 1` uses `Outfit.CarrierBare` so roads are not rows of clones). Base tunics add a skirt hem below the belt, a pale linen collar, a leather belt with brass buckle, and either rolled sleeves showing bare forearms or cuffed sleeves.
 
 | Trade | Headgear | Over the shirt | Sleeves |
 | --- | --- | --- | --- |
@@ -70,27 +70,27 @@ Each settler selects an `Outfit` from its `Trade` (and for carriers, `id % 3 == 
 | **Fisher** | Broad oilskin sou'wester with rear rain flap | Pale canvas bib-and-waist apron | Cuffed |
 | **Quarry** | Tied forehead bandana with fluttering back tails | Heavy tan leather workman's apron | Rolled |
 
-Only `BuildingKind::Quarry` maps to `Trade::Quarry`; other non-field trades fall back to `Trade::Carrier` and use carrier outfits / bare-headed carrier counter staff.
+Only `BuildingKind.Quarry` maps to `Trade.Quarry`; other non-field trades fall back to `Trade.Carrier` and use carrier outfits / bare-headed carrier counter staff.
 
-- **Variants at zero extra ray-march cost:** `render_person_variants()` ray-marches each pose once into a `TexelGrid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and moustache) sharing one neutral-grey `Mat::Shirt` tint layer.
-- The map and walk share the outfit, variant, facing and walk phase. The map uses `Art::settler` and the walk looks up the corresponding atlas cells with `pixfolk::walk_cells`. For field work the map uses `PixelFolk::worker` and the walk uses `pixfolk::work_cells`.
+- **Variants at zero extra ray-march cost:** `render_person()` ray-marches each pose once into a `Grid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and moustache) sharing one neutral-grey `vox.Mat.Shirt` tint layer.
+- The map and walk share the outfit, variant, facing and walk phase. The map gets its figures from `Art.figure` with a `pixfolk.BakeJob` (walking or field-work); the walk looks up the corresponding atlas cells with `walk_cells` and `work_cells` (`pkg/pixfolk/atlas.blood`).
 
 ### 4. Hue-shifted shading, rim light and inner seams
 
-- **Four hue-shifted `BANDS`:** shadows shift cooler and more saturated toward `COOL_SHADOW`; highlights shift warmer toward `WARM_SUN`; midtone stays faithful to `live3d::Mat`, all 6-bit quantized (`quant6`). Neutral `Mat::Shirt` skips additive tint mixes so draw-time shirt tinting stays clean.
-- **Rim light:** upper-left (`SUN`) outer top/left edges that received direct sun (`t.sunlit`) get a 1-texel warm `rim_shade` (never darker than the band it replaces; omitted on `Mat::Skin`).
-- **Inner seams:** part-overlap lines use `inner_line_shade()` (`0.72×` the garment's own deep shadow band) rather than near-black `INK`.
+- **Four hue-shifted `BANDS`:** shadows shift cooler and more saturated toward `COOL`; highlights shift warmer toward `WARM`; midtone stays faithful to `vox.Mat`, all 6-bit quantized (`quant`). Neutral `vox.Mat.Shirt` skips additive tint mixes so draw-time shirt tinting stays clean.
+- **Rim light:** upper-left (`SUN`) outer top/left edges that received direct sun (`t.sunlit`) get a 1-texel warm `rim` (never darker than the band it replaces; omitted on `vox.Mat.Skin`).
+- **Inner seams:** part-overlap lines in `colour` use `scaled(shade(t.paint, 0, p), 0.72)` (`0.72×` the garment's own deep shadow band) rather than near-black `INK`.
 
 ### 5. Bake performance and pacing
 
-- `ray_march()` computes a padded conservative AABB of positive primitives so empty rays reject immediately.
+- `march_view()` computes a padded conservative AABB of positive primitives, and `march()` rejects empty rays against it immediately.
 - The sprite distance index skips faraway solids that cannot affect a short ray.
   Scenes with cuts keep the full search radius. A pose reuses its sample buffers
   and only the nearest sample of the winning material needs a part lookup.
 - **Startup job order (`pkg/pixfolk/queue.blood`):** `pixfolk.jobs()` orders capped carrier slots and counter poses first, followed by the bare-headed carrier, worker outfits, field actions, map animals and wares.
 - **Progressive baking (`apps/native/studio.blood`):** `Studio.open` bakes all `sim.WARES` procedurally up front and keeps the remaining `pixfolk.jobs()` list; `Studio.work` runs one figure batch of `min(FIGURE_BATCH, Tasks.width())` (`FIGURE_BATCH = 12`) first, then model steps until the 20 ms (`BAKE_BUDGET = 0.02`) deadline, then additional figure batches while time remains. One batch can still take a frame over budget.
-- The map uses each outfit once its walking and carrying frames are complete.
-- Native `pixel_sheet` measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
+- The map uses each pose as soon as its slot is ready. For a missing walker or worker pose, `Art.figure` looks for a capped carrier as a stand-in.
+- Native measurement for PR #12, excluding the new counter poses — **544 ray-marches in ~1.42 s** (40 startup carrier slots in ~110 ms, 504 background jobs in ~1.31 s).
 
 ## Eye-level walkers
 

@@ -317,11 +317,16 @@ pub fn Herds.views(h: Herds, b: u64) -> [View] {
     if b < h.herds.len() { h.herds[b].views.view_of() } else { h.empty }
 }
 
+/// Visits each animal's unsorted foot position, heading and size without allocating.
+pub fn Herds.each_footprint(h: Herds, b: u64, visit: (math.Vec2, math.Vec2, bool) -> ()) {
+    if b < h.herds.len() {
+        for a in h.herds[b].animals { visit(a.pos, a.heading, a.young) }
+    }
+}
+
 /// Contact shadows use the unsorted feet, direction and size.
 pub fn Herds.footprints(h: Herds, b: u64) -> Vec<(math.Vec2, math.Vec2, bool)> {
     let out: Vec<(math.Vec2, math.Vec2, bool)> = []
-    if b < h.herds.len() {
-        for a in h.herds[b].animals { out.push((a.pos, a.heading, a.young)) }
-    }
+    h.each_footprint(b, { pos, heading, young => out.push((pos, heading, young)) })
     out
 }

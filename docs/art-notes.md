@@ -1,11 +1,14 @@
 # Art notes: current style and review
 
 The map pairs **pixel settlers** with **modelled illustrations**; **first-person walk**
-shows the same settlement at ground level. The map bakes 3D models into sprites and uses the
-paintings in `assets/buildings/sprites/illustrated/` until the bake finishes. The overhead mill
-renders its tower and moving sails in 3D; the walk builds a full tower around the same rotor.
-The headquarters is the spired ashlar castle. A small render of the castle stands in as the
-map loads. The original painting remains in the comparison lineup.
+shows the same settlement at ground level. The map bakes 3D models into sprites in stages.
+Buildings show their plots until their sprites are ready. Construction then shows a faint
+preview of the finished model. Trees, rocks and figures appear as their sprites bake. The
+paintings in `assets/buildings/sprites/illustrated/` are comparison lineup references only. The
+overhead mill renders its tower and moving sails in 3D; the walk builds a full tower around the
+same rotor.
+The headquarters is the spired ashlar castle. In the comparison lineup it sits beside
+`castle.png`, a reduced castle render. The older concept painting is `headquarters.png`.
 The old voxel, smooth, fine and FLUX-painted styles and
 building themes can be found in [the project history](https://github.com/RNGesus/roadfolk/blob/5a9073f/docs/art-notes.md).
 
@@ -20,20 +23,22 @@ building themes can be found in [the project history](https://github.com/RNGesus
   Busy roads with a donkey are wider grey gravel. In the walk, sloped sites get stone footings
   down to the terrain; walls, roofs and signs need to read from every side.
   - **Grass at every foot.** As in the paintings, each baked model (except the mines, on bare mountain
-    rock, and the live-drawn mill) gets grass tufts and the odd flower along the outside of its walls and crags, and
-    now and then by a prop (`kit::foot_greenery`, planted into every pose). Doorways, floors,
+    rock, the dig sites and the live-drawn mill) gets grass tufts and the odd flower along the
+    outside of its walls and crags, and now and then by a prop (`live3d.foot_greenery` and
+    `plant_greenery`, planted into every pose). Doorways, floors,
     paths and the ground inside walls stay clear. Each blade is one flat kite: the walk traces
     light at every corner, and leafier tufts delayed the weathering pass by seconds. Blades are
     cut short at the footprint edge.
   - **Worn yards and road edges in the walk.** A flat building sits on a rounded apron of worn
-    earth that frays into the grass (`apron` in `pkg/walk`). Roads and flag circles get a
-    ragged shoulder that blends from earth into the local grass colour (`shoulder`,
-    `ring_shoulder`). Both take their grass from `ground::color_at` and fade the sun term out
-    at their edge so they don't leave a seam.
+    earth that frays into the grass (`foundation` and `apron_point` in `pkg/walk/scene_ground.blood`).
+    Roads get a ragged shoulder that blends from earth into the local grass colour, and flag
+    circles get a round patch with the same blend (`road_mesh`, `fray` and `ground_vertex` in
+    `pkg/walk`). Both take their grass from `walk.color_at` and fade the sun term out at their
+    edge so they don't leave a seam.
 - **Surfaces.** Moss and ochre roof tiles are mottled per tile (dark, sunny and patchy tiles,
   some bare), with a weaker tile-edge shine than clay. Stone and timber darken near the
   ground (`grime` in both the map and walk shaders). Mine and quarry crags are faceted rock
-  (`kit::Boulder`: cut corners, a ragged waist, tapered and tilted tops), not rounded
+  (`live3d.Boulder`: cut corners, a ragged waist, tapered and tilted tops), not rounded
   blocks.
 - **Building weak spots** (blind reviews, 2026-12-12), and what was done about them:
   - the coal mine's pale blocks with a dotted seam read as faces: its rock is now all coal-dark,
@@ -46,8 +51,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
     like flowers. Break the stone around [iron and gold](concepts/mine-and-quarry/mineral.png),
     letting a few facets catch the light. Rest the three long props on their
     [own rack](concepts/mine-and-quarry/timbers.png), clear of the rock on all four mines.
-  - moss on rocks read as round "broccoli balls": `kit::moss` lays low pads along a block's edge,
-    a few hanging over it. Bushes on open ground keep `kit::bush`;
+  - moss on rocks read as round "broccoli balls": `live3d.moss` lays low pads along a block's edge,
+    a few hanging over it. Bushes on open ground keep `live3d.bush`;
   - the walk lineup shows a donkey and foal in their pens. The fisher's boat is hauled up on two log rollers instead of trestles;
   - the woodcutter's slit was the log bay's board wall ending flush with the end walls' plaster.
     The storehouse's lone crate moved from in front of the steps to the stack's far end;
@@ -59,12 +64,11 @@ building themes can be found in [the project history](https://github.com/RNGesus
   for the pixel scale: big hands and boots, clear walking poses and silhouettes, and a few flat
   shades with ink. Tool hafts and fishing lines use a lower coverage threshold so they stay
   visible. Settlers and wares share a device-pixel scale. At low zoom they fall back
-  to filtered sprites. The game bakes capped carriers and the people behind counters at
-  startup. Both views use a stable worker ID to select the same face and outfit. As soon as
-  a trade has all its walking and carrying frames, it replaces the capped carrier stand-in.
-  The map bakes work poses and animals as you play. Drawings stand in for deer and pack
-  donkeys on the map until their sprites are ready. Young fields use a drawn patch until the
-  model bakes. Only ripe grain has a painting.
+  to filtered sprites. The game queues capped carriers and the people behind counters first and
+  bakes them across the opening frames. Both views use a stable worker ID to select the same face
+  and outfit. The map uses a capped carrier when available until the requested pose is ready.
+  Deer, pack donkeys and field crops appear as their sprites bake. Only ripe grain has a
+  reference painting (`wheat.png`).
 - **Animals and loads in the walk.** The [eye-level animals](concepts/animals/road-and-pens/README.md)
   turn in 15° steps. The offline painter keeps the muzzle, feet and eyes legible at that scale.
   Both views use the same twenty ware sprites from the first frame. The lowest visible pixel
@@ -84,7 +88,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
     - the stone ring's hedge still shows distinct blocks at eye level;
     - the capstone curls have less detail inside the cloud than the painted wisps;
     - the shrine’s rear wall has regular courses, and its [curl above the arch](ruins.md#applying-the-stone-ring-pass-to-the-shrine) is taller and softer than painted;
-    - the map sprites bake after the buildings, so a slow GPU shows the drawn stand-ins for a while (about two minutes in software GL).
+    - the map sprites bake after the buildings, so landmarks can take longer to appear on a slow GPU.
   - **Check them with:** `--walk-lineup DIR --ruins` (painting beside model, plus four sides and a plan from overhead), and
     `--walk --look-at X,Y` at a ruin's node (`--look-up DEGREES` tilts the first view, `--circle DEG[,STEPS]` walks it round the ruin, 180 from behind), and `--look-at X,Y --zoom 2 --screenshot FILE` for the map sprites.
 - **Feet in the walk.** Keep [contact shadows](concepts/settlers/ground-contact/README.md)
@@ -108,8 +112,8 @@ reviewer before you show anything, variant sheets to pick from (`tools/variants.
   For a native capture add `--screenshot /path/to/shot.png`. It draws off screen
   on the GPU, without a display, and waits for the art to bake.
 - **In the browser:** start `python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081` and open
-  `http://127.0.0.1:8081/?demo&seed=7&warmup=12000&zoom=2.8`. Allow time for the live art to
-  replace the stand-ins. For smoke, moving parts and pen activity, record a clip at 1× speed
+  `http://127.0.0.1:8081/?demo&seed=7&warmup=12000&zoom=2.8`. Allow time for the bake to finish.
+  For smoke, moving parts and pen activity, record a clip at 1× speed
   rather than judging a still.
 - **Beside the painting:** `--lineup --kinds Bakery,Well --zoom 6` (browser:
   `?lineup&kinds=Bakery,Well&zoom=6`). Use `--lineup --nature` for trees, stone heaps and fields.
@@ -127,6 +131,6 @@ reviewer before you show anything, variant sheets to pick from (`tools/variants.
 - When the demo hits stock targets, many buildings idle; a still chimney doesn't necessarily
   mean its emitter is broken. Use a scene with production running when checking effects.
 - On a software renderer the full bake can take tens of seconds. Don't judge the finished art
-  while paintings are still standing in.
+  while models and figures are still baking.
 - At a fractional browser device-pixel ratio, CSS scaling can make otherwise crisp pixel art
   uneven. Check a whole-number scale as well before changing the sprites.

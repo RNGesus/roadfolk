@@ -1,4 +1,4 @@
-/// Live tower lighting from mill3d/geometry.rs. Use the same sunlight and
+/// Live tower lighting for the mill geometry in `pkg/live3d/mill.blood`. Use the same sunlight and
 /// sky visibility functions as the map baker, with the rotor shadow evaluated
 /// analytically on the walls so the sky atlas stays fixed as the sails turn.
 namespace bake

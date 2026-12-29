@@ -3,7 +3,7 @@ namespace live3d
 // The donkey breeder keeps grey donkeys with pale bellies and muzzles, dark manes and long ears.
 // The animal atlas also retains the pig and piglet models. Only donkeys and foals appear in pens.
 //
-// Each is baked in the four facings the game picks from (see `figures::facing`) and the four
+// Each is baked in the four facings the game picks from (see `pixfolk.facing`) and the four
 // frames of its walk; `herds` moves them in units of the voxel animals they share sizes with
 // ([`HERD_UNIT`] model units each).
 /// Model units per unit of `herds` (the voxel animals' unit): one voxel unit is 4 baked pixels

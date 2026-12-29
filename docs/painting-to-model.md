@@ -1,9 +1,10 @@
 # From painting to model
 
-Each live 3D building takes its cues from a painting in
-`assets/buildings/sprites/illustrated/`. The painting stands in while the overhead sprite bakes
-and still serves as menu art. A painting bends the camera, scale and light so that what matters
-faces you. A model has real geometry, real occlusion and a footprint it must stay inside. The
+The comparison lineup pairs building models with their reference paintings from
+`assets/buildings/sprites/illustrated/`. In play, the map shows a plot until the building
+sprite is ready. Construction uses a faint preview of the model (`Art.portrait`).
+A painting bends the camera, scale and light so that what matters faces you.
+A model has real geometry, real occlusion and a footprint it must stay inside. The
 overhead view uses one fixed camera, but in the walk players see every side. This page records
 the rules that held up, the strategies that failed, and how to check a model. The stages, gates,
 independent review and tuning that every new model and effect goes through are in
@@ -57,7 +58,7 @@ How firmly each rule is established:
      That covering is what makes it read as inside.
    - The smelter's fire was moved forward to show more of it, and then read as spilling out
      of the furnace ("too far out").
-   - Light the inside with `Model::lamp` placed in the opening, not in front of it. A light in
+   - Light the inside with `Model.lamp` placed in the opening, not in front of it. A light in
      front washes out the steps below.
 4. **Fire is layered and moves.** (Strong for the layering.)
    - The layers are a red-orange `Flame` outside, an orange `Ember` body and a yellow `Blaze`
@@ -76,7 +77,7 @@ How firmly each rule is established:
    - Example: the smelter's coal shed.
 7. **Rock is big irregular blocks in courses.** (Strong.)
    - Small even cubes read as sugar cubes or crates (the quarry's first pass). Use
-     `kit::outcrop`, as the quarry and the mines do.
+     `outcrop`, as the quarry and the mines do.
 8. **Repeated details belong to each part.** (Pending.)
    - Log end rings laid on a world grid instead of centred on each log looked wrong.
    - When a detail is wrong, fix where it sits rather than deleting it. After the rings were
@@ -152,18 +153,19 @@ What held up:
 - **A back door goes where the work goes out:** the woodcutter's to its log pile, the
   storehouse's to the yard. Not every building needs one; the soybean farm (formerly the pig
   farm) has only windows.
-- **The same window band all round.** `kit::back_wall` sizes and spaces the windows from the
+- **The same window band all round.** `back_wall` sizes and spaces the windows from the
   band the front uses, so the back matches the front's rhythm.
 - **Keep the model shared when both views draw it live.** The mill uses the same kit-built
   tower, bearing, and rotor on the map and in the walk. Its painted illustration guided
-  the model and serves as a stand-in during construction.
+  the model. Construction uses a still render of the mill once available.
 - **Slopes get a footing, not stilts.** A building stands on the highest ground under its
   footprint, and the walk lays dry-stone courses from there down to the terrain. A plain flat
   skirt read as a concrete slab.
 
 Check for unintended changes with the [reference screenshot workflow](../README.md#testing):
-run `tools/shots.sh capture` before and after the edit, then `tools/shots.sh compare` to
-highlight the pixels that changed. For a close-up of one baked model, capture the same
+run `python3 -I tools/shots.py capture target/before` before the edit and repeat with
+`target/after` afterwards. Use `python3 -I tools/shots.py compare target/before target/after
+--out target/diffs` to highlight the pixels that changed. For a close-up of one baked model, capture the same
 `--lineup --kinds <Kind> --zoom 6 --screenshot PATH` on both revisions and run
 `python3 -I tools/pngdiff.py BASE NEW --out DIFF.png`. Check every side with native
 `--walk-lineup DIR [--kinds …]`: one PNG per kind, four views round it. The command creates
@@ -180,9 +182,9 @@ what catches each one:
 
 | Glitch | Example | Caught by |
 |---|---|---|
-| Wall dressing reaching into an opening | Corner stones (quoins) alternating long and short cut into the smelter's furnace mouth, so its sides looked ragged | Test `nothing_of_a_wall_reaches_into_its_openings` |
-| A beam or post across an opening | Sill beams and wall plates ran across doors and the armory's bay; a corner post stood inside the donkey breeder's door | The same test |
-| Parts outside the plot | A shrub past the fisher's footprint | Footprint test |
+| Wall dressing reaching into an opening | Corner stones (quoins) alternating long and short cut into the smelter's furnace mouth, so its sides looked ragged | The parts view and the eye |
+| A beam or post across an opening | Sill beams and wall plates ran across doors and the armory's bay; a corner post stood inside the donkey breeder's door | The parts view and the eye |
+| Parts outside the plot | A shrub past the fisher's footprint | Check the footprint in the lineup |
 | NaN vertices | The fisher's boat (`powf` on a negative sine) | Finite-vertex test |
 | Floating or buried parts, overlapping faces that flicker, slivers too thin to read | — | The parts view (below) and the eye |
 
@@ -197,12 +199,14 @@ When adding a platform, include it in `scaffold_layout` and check that `stone_hi
 recognises the material it rests on. Look from below and from the side in the walk
 as well. A bracket can reach the stone and still disappear in shadow from the road.
 
-**The openings test.** The kit records each opening and each piece of wall dressing it lays
-(quoins, sill beams, wall plates, posts) in `Geo::walls`, using `Geo::mark`. The test fails if a
-piece on the same wall overlaps an opening by more than 0.03. A new wall builder should mark
-what it lays the same way, so the test covers it too. The kit avoids this glitch itself:
-`kit::quoins` takes the wall's holes and stops each course of corner stones short of them, and
-`kit::half_timber` splits its sill beam and wall plate around them. Pass every hole to both.
+**Wall marks.** The kit records each opening and each piece of wall dressing it lays
+(quoins, sill beams, wall plates, posts) in `Geo.walls`, using `Geo.mark`. The openings
+(`hole = true`) tell `foot_greenery` (`pkg/live3d/kit_greenery.blood`) to keep grass off the
+ground in front of a doorway and a little inside it. `live3d_tests.blood` checks wall-mark
+counts on the bakery, well and wall kit. Check for overlaps in the parts view. A new wall
+builder should mark its openings the same way so greenery keeps clear of them. The kit avoids dressing across openings itself: `quoins` takes the walls with
+their holes and stops each course of corner stones short of them, and `half_timber` splits its
+sill beam and wall plate around them. Pass every hole to both.
 
 **The parts view.** Open the lineup with `&debug-parts` added, or run natively with
 `--debug-parts`:

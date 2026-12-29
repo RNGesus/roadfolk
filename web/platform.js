@@ -40,17 +40,21 @@ export function inputQueue(mem) {
     events.push([kind, code, x, y]);
   }
   function poll(p, cap) {
+    if (events.length === 0 || cap <= 0) return 0n;
     const view = mem.view;
-    const batch = events.splice(0, cap);
+    const count = Math.min(events.length, cap);
     p >>>= 0;
-    for (const [kind, code, x, y] of batch) {
+    for (let i = 0; i < count; i++) {
+      const [kind, code, x, y] = events[i];
       view.setUint32(p, kind, true);
       view.setUint32(p + 4, code, true);
       view.setFloat32(p + 8, x, true);
       view.setFloat32(p + 12, y, true);
       p += 16;
     }
-    return BigInt(batch.length);
+    if (count < events.length) events.copyWithin(0, count);
+    events.length -= count;
+    return BigInt(count);
   }
 
   return { event, poll, clear() { events.length = 0; } };

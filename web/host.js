@@ -96,14 +96,14 @@ function withBytes(e, data, use) {
 }
 
 // Copies one file into the game, before it opens or while it runs. False if it wants none by that name.
-export function send(e, id, name, data) {
+function send(e, id, name, data) {
   return withBytes(e, encoder.encode(name), (np, nn) =>
     withBytes(e, data, (p, n) => e.roadfolk_asset(id, np, nn, p, n))) !== 0;
 }
 
 // Reads a file again and again until the signal aborts, and hands on every version unlike the last.
 // While the server is gone or the file is empty the last one stays.
-export async function watch(read, last, changed, signal, pace = TUNE_PACE) {
+async function watch(read, last, changed, signal, pace = TUNE_PACE) {
   while (!signal.aborted) {
     let data;
     try { data = await read(); } catch { /* No server for now. */ }

@@ -1,4 +1,4 @@
-/// Shared CLI parsing, replay fixtures, and benchmark contract across all variants.
+/// Shared CLI parsing, replay fixtures, and benchmark contract.
 Package {
     name: "contracts"
     src: "."

@@ -194,7 +194,7 @@ priv const LEAF_TURNS: f32 = 256.0
 
 /// A leaf box from `o` along three square edges, its own part: its top `rgb`, its sides going
 /// to `side`, as the painted leaf cubes are lit yellow on top and greener down their sides. A
-/// plain box whose faces carry [`WALK_LEAF`], for the leaf light (`live3d::shaders::leaf_light`,
+/// plain box whose faces carry [`WALK_LEAF`], for the leaf light (`bake.LEAF_LIGHT`,
 /// in the bake and the walk alike), which rounds its edges and shades its faces from where on
 /// a face it is and which ways the face runs. Each face's `uv` holds both: `v` runs 0..1 up
 /// the face (or along its second edge, on a top), `u` runs 0..1 along the edge square to that,

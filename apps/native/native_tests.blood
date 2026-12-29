@@ -1052,11 +1052,13 @@ test "knobs: what is built in is what assets/tune.txt says, and nothing in it go
         let eye = math.Vec3.Y.scale(100.0)
         for kind in sim.RUIN_KINDS {
             let _ = live3d.ruin_model(kind, 0).dots_with(math.Mat4.IDENTITY, 1.0, eye, math.Vec3.Y, math.Vec3.X, true, { p, n =>
+                assert file.lookup("$p.$n") == .Some(live3d.ruin_knob(p, n))
                 let _ = asked.insert("$p.$n")
                 live3d.ruin_knob(p, n)
             })
         }
         let _ = live3d.PortalArt.Oval.glow_with(math.Mat4.IDENTITY, eye, math.Vec3.ZERO, { p, n =>
+            assert file.lookup("$p.$n") == .Some(live3d.ruin_knob(p, n))
             let _ = asked.insert("$p.$n")
             live3d.ruin_knob(p, n)
         })

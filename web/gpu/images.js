@@ -94,5 +94,5 @@ export function images(device, stream, mem, mip, invalidate) {
     rf_texture_destroy: remove,
     rf_texture_white: () => white.id,
   };
-  return { env, units, textures, create, remove, mark, white };
+  return { env, units, textures, create, remove, mark };
 }

@@ -9,7 +9,7 @@ priv const ASHLAR_PROUD: f32 = 0.09
 priv const ASHLAR_RETURN: f32 = 0.80
 priv const ASHLAR_CUT: Cut = Cut { joint: ASHLAR_JOINT, chamfer: ASHLAR_CHAMFER, pointing: 0.69, bed: .Some(CASTLE_STONE), rough: 0.0 }
 
-/// One of the castle's stones (see [`stonework::stone`]).
+/// One of the castle's stones (see `dressed_stone` in `stonework.blood`).
 priv fn ashlar_stone(mut g: Geo, mat: Mat, shade: f32, face: [math.Vec3; 4], inward: [math.Vec3; 4], edge: [bool; 4]) {
     let _ = dressed_stone(mut g, ASHLAR_CUT, mat, shade, face, inward, ASHLAR_DEPTH, edge)
 }

@@ -1,5 +1,5 @@
 /// Eye-level source sculpts, in herd units with the nose along +X.
-/// See walk/models/animals.rs. The offline painter's per-part labels are
+/// Wrapped for the walk view in `pkg/walk/animals.blood`. The offline painter's per-part labels are
 /// separate from the triangle geometry.
 namespace live3d
 

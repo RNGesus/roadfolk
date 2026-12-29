@@ -1,8 +1,9 @@
 # Live 3D buildings: the design system
 
-All 26 building kinds, including headquarters, the Works Office and the dig sites, have live 3D models.
-The overhead map bakes 25 of them (`pkg/live3d/`) into sprites in stages, with each
-painting standing in until its sprite is ready. The mill draws the kit-built tower and rotor in
+The overhead map bakes 25 of the 26 building kinds (`pkg/live3d/`) into sprites in stages.
+This includes the dig site's palette icon. The yard itself shows supplies during restoration.
+Other buildings show their plots until the sprite is ready. A construction site then shows
+a faint preview of the finished model. The mill draws the kit-built tower and rotor in
 `pkg/live3d/mill.blood` in both views. The map renders them in a depth-tested pass in
 `pkg/bake/mill3d.blood`.
 These are the shared rules that make the models read as one set.
@@ -13,8 +14,8 @@ These are the shared rules that make the models read as one set.
   `UNIT` = 2.45 world px per model unit.
 - **Sun**: `SUN` = (0.50, 0.15, 0.85), high and from the viewer's left. Both fronts the player
   sees are lit, the left one more. Self-shadows come from a 1536² shadow map (3×3 PCF). The
-  ground shadow is baked as 17 sun-direction projections plus a contact mask (`sunlight::Shade`),
-  drawn into the game's shadow layer through `Baked::shadow`; flat sprites shear their
+  ground shadow is baked as 17 sun-direction projections plus a contact mask (`sunlight.Shade`),
+  drawn into the game's shadow layer through `BakedSprite.shadow`; flat sprites shear their
   silhouettes by `light.shadow()` in the same pass.
 - **Sky occlusion**: 24 cosine-weighted sky directions (`AO_DIRS`), each a depth map, packed
   into one atlas (`AO_COLS` × 640 px tiles). The lit shader averages what each surface point
@@ -22,23 +23,23 @@ These are the shared rules that make the models read as one set.
   dark without any hand-painted shading.
 - **Light** (`pkg/bake/shaders.blood`): warm sun, a sky fill that is bluer on top and warmer below, scaled
   by the sky occlusion to a warm dark brown (not grey), contact darkening near the ground, and
-  a saturation push in the shade, because painted shadows keep their colour. `Grain::Glow`
+  a saturation push in the shade, because painted shadows keep their colour. `Grain.Glow`
   materials (`Ember`, `Flame`, `Blaze`, `HotBread`, `Lamp`) are self-lit. A fire is layered
   tongues: red-orange `Flame` outside, orange `Ember` inside, a yellow `Blaze` heart.
-- **Lamp** (`Model::lamp`, optional): one warm point light, unshadowed, that lights only the
+- **Lamp** (`Model.lamp`, optional): one warm point light, unshadowed, that lights only the
   faces turned towards it. It is for a lantern inside an open bay, which the high sun and the
   sky occlusion would otherwise leave dark. Keep it inside the walls: it shines through them.
-- **Ink**: every kit part gets its own id (`Geo::next_part`, kept in vertex alpha), rendered in
+- **Ink**: every kit part gets its own id (`Geo.next_part`, kept in vertex alpha), rendered in
   a parts pass. The CPU draws firm lines where a part stands in front of something further
   back, and light lines where two parts touch, as a painter outlines stones, tiles and planks.
-  Wrap a surface that should read as one piece in `Geo::one_part` (a plaster wall, a mortar
+  Wrap a surface that should read as one piece in `Geo.one_part` (a plaster wall, a mortar
   core, a dome), or it gets lines along its seams.
 - **Bake**: 5 texture px per world px, rendered at 2× with MSAA 4, inked, downsampled,
   sharpened (unsharp mask 0.45), with a 1px ink outline (`INK`), then mipmapped. A model costs
   nothing per frame beyond one sprite.
-- **WebGL pitfalls**: a render target with depth must be MSAA (`live3d::target`). Single-sample
-  depth targets stay blank on WebGL2. Matrix arrays reach the shader only as `vec4` columns,
-  because miniquad, which the Rust version used, uploaded one matrix per `glUniformMatrix4fv`.
+- **WebGL pitfalls**: the bake's depth-tested targets come from `target` in `pkg/bake/rig.blood`:
+  4× MSAA for the lit, shadow and scratch targets, and a single-sample target for the parts pass
+  so readback never blends neighbouring part IDs.
 
 ## 2. One palette (`Mat`)
 
@@ -87,11 +88,11 @@ Parts:
     stone (`Ashlar`) stays true.
   - Joints are fine lines. Pointing lies just behind the bevels: deeper, the joints go dark;
     nearer, it shows through a corner as a seam.
-  - An arch stays round, and stands well out of the wall (`Arch::proud`), so its edges catch the
+  - An arch stays round, and stands well out of the wall (`Arch.proud`), so its edges catch the
     light and it throws a shadow. Never square it off to fill the opening.
   - The walk blends the light of this stone, and of finely sampled plaster, over the joints
-    (`occlusion::light_walls`, `light_course`). New builders register their faces in
-    `Geo::light_faces`, `light_blocks` or `light_courses`.
+    (`light_course` and `Walls.step` in `pkg/walk/occlusion.blood`). New builders register their
+    faces in `Geo.light_faces`, `Geo.light_blocks` or `Geo.light_courses`.
 - Backs: `back_wall` lays out the windows (and an optional door) of a wall the map never
   sees, and `dress` frames them: a door with a sill stone, windows with or without shutters.
   Pass the same holes to the wall builder and to `dress`. `sign_back` gives a hanging sign's
@@ -100,7 +101,7 @@ Parts:
   ridge from below), `slope` (one tiled plane), `lean_to` (a porch or side roof off a wall,
   with its header beam; returns its eave height), `hip_roof` (four tiled slopes to a point;
   returns the apex, for a chimney), `pantile`, `chimney` (bonded courses of whole
-  blocks under a rim of blocks round a sooty hollow). A small roof takes `Gable::build_finer`:
+  blocks under a rim of blocks round a sooty hollow). A small roof takes `Gable.build_finer`:
   the same planes and reach in smaller tiles, so its short slopes show enough courses (0.72 on the
   smelter and tofu press, about the tile of the headquarters' turrets; 0.6 on the well).
 - Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
@@ -117,24 +118,24 @@ Parts:
   double-sided swallowtail. Use `stepped_gable` for a continuous stone gable.
   The castle has its own wall, arch, drum and battlement builders in
   [castle_ashlar.blood](../pkg/live3d/castle_ashlar.blood).
-- Thatch: a `Gable` or `slope` with `tile: Mat::Thatch` lays bundled straw courses with a thick
+- Thatch: a `Gable` or `slope` with `tile: Mat.Thatch` lays bundled straw courses with a thick
   eave and a rolled ridge held by hazel spars instead of tiles.
 - For a rock face, give `outcrop` the limits of each horizontal bed and one entry per
   stone along its longer axis. It staggers the joints and returns each `Boulder` with its
   entry. `build_ledge` sets the coal vein or iron and gold pockets into the side of the
   block, including its chamfers. Low moss can grow along the exposed top.
-- Animals: `animals.blood` bakes pigs and donkeys (and their young) in four facings and four
-  walk frames for overhead stand-ins. `pkg/pixfolk` supplies the final overhead sprites.
-  The walk and its farm lineup use [24-view sprites](concepts/animals/road-and-pens/README.md)
-  painted offline from the models in `pkg/live3d/sculpts.blood`. `pkg/herds` moves the animals
-  in their pens.
+- Animals: `animals.blood` builds the map herd models (pigs, piglets, donkeys and foals) in four
+  facings with a standing pose and two stride poses. `pkg/pixfolk` supplies the overhead figures
+  (settlers, deer, pack donkeys and pen animals). The walk and its farm lineup use
+  [24-view sprites](concepts/animals/road-and-pens/README.md) painted offline from the models in
+  `pkg/live3d/sculpts.blood`. `pkg/herds` moves the animals in their pens.
 - Primitives: `cuboid`, `block`, `lathe`, `lathe_arc`, `rod`, `disc`.
 
 A model is composed from these. A part that two buildings would want goes into the kit, not
 into the building.
 
 A shared part that gains detail must not move what a model lays after it. Draw the new detail
-from `kit::own_stream(at)` and take as many numbers from the model's `Rng` as the part did before.
+from `live3d.own_stream(at)` and take as many numbers from the model's `Rng` as the part did before.
 
 ## 4. Footprint and height
 
@@ -145,16 +146,15 @@ recorded mesh instead, so check a new or changed model against them in the lineu
 - Nothing below door height leaves the footprint diamond (`footprint_half`, ±0.3).
   Eaves may overhang by 0.9.
 - The building fills its footprint (it reaches at least half way to each front edge).
-- The **roof height** (walls and main roof mass, outside `Geo::roof_top`) stays under 2.1 × the
+- The **roof height** (walls and main roof mass, outside `Geo.roof_top`) stays under 2.1 × the
   half footprint; the headquarters may reach 3.2 ×, so it towers over the settlement as the
   castles of the early settlement games do, and the mill 3.7 × (it is a tower with sails).
-- **Roof-top features** wrapped in `Geo::roof_top` (cupolas, banner poles, chimneys, finials;
-  `kit::banner` and `kit::chimney` wrap themselves automatically) are exempt from the roof limit
+- **Roof-top features** wrapped in `Geo.roof_top` (cupolas, banner poles, chimneys, finials;
+  `live3d.banner` and `live3d.chimney` wrap themselves automatically) are exempt from the roof limit
   and checked only against a looser total-height ceiling (3.2 × the half footprint; 3.7 × for the
   mill) so they stay inside the baked sprite frame without squashing eaves.
 
-`emitters_sit_on_the_model` checks that smoke and glow points are on the mesh. Some models add
-their own checks, such as the bakery's `smoke_comes_from_the_chimney_top`.
+The building tests compare emitter kinds and positions, and `Model.lamp`, with recorded values.
 
 A slanted `strut` that starts at z = 0 dips below ground by half its width; start its foot a
 little up (the grindstone's trestles start at 0.18).
@@ -179,8 +179,8 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   loaf, not a ball).
 - **Readable at gameplay zoom first.** Check at zoom 2.8, not only up close. Fewer, bigger
   parts beat many small ones. A prop is sized against the carrier.
-- **Silhouette and main colours match the painting it replaces**, so mixed live and painted
-  settlements still look like one set.
+- **Silhouette and main colours match the painting it replaces**, so the model and its painting
+  read as one building in the comparison lineup.
 - **Chunky, not humpy.** Tiles are thick bevelled slabs with a barely arched top, not domes.
   One tile shape runs over the whole roof, verges included. Steps are big blocks that stand
   out from the wall, as in the paintings.
@@ -194,7 +194,7 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   open bays shallow (the toolmaker closes the back of its bay with a partition and keeps its
   deep building), hang what the bay shows low (its tool rack tops out at 4.4), keep it to
   the left of the back wall (the near side wall hides the right), and light it with a
-  `Model::lamp`.
+  `Model.lamp`.
 - **Model every side.** The map shows only the +x and +y walls, but the first-person walk
   goes all the way round. Every building has windows on its back walls and a back or side door
   where the work would want one (to the yard, the pens, the woodpile), signs and emblems on
@@ -213,32 +213,32 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   keeps its baked self-shading and uses the parts pass to tint faces by direction,
   material and age. Walk meshes store direct visibility for all 17 directions per vertex:
   yes or no, or in sevenths on fitted stone and plaster, which use no texture coordinates.
-- **Give a window a view inside.** Use `kit::room` for a recessed shelf and furnishings.
-  The walk draws one resident per occupied building at `Geo::station`, facing the opening.
+- **Give a window a view inside.** Use `live3d.room` for a recessed shelf and furnishings.
+  The walk draws one resident per occupied building at `Geo.station`, facing the opening.
   Override the default position after dressing the walls if the trade has a counter or
   workbench. Check the depth of the sill and the view past the mullion from both sides.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
-  same models (trees with one solid block per leaf block: `nature::walk_tree`), and it has no
+  same models (trees with one solid block per leaf block: `live3d.walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion
   and sun visibility are traced once per model on the CPU. Stone heaps follow the map's
   orientation. Each tree turns independently, so the walk samples the sun around the crown at
   two elevations and blends the nearest directions as the day passes. The ground projection
   uses the same rotation, growth scale and root as the tree. The ink round crags, chips and trunks is a shell pushed out about two pixels and drawn
   with its near side culled. Leaf cubes take the same leaf light as on the map (below). The whole walk takes the map's
-  colour grade (`shaders::COMPOSITE_FRAGMENT`) per pixel. Check with `--walk-lineup DIR --nature`
+  colour grade (`scene.COMPOSITE_FRAG`) per pixel. Check with `--walk-lineup DIR --nature`
   (`trees.png`, `nature.png`, and `fields.png` for the fields and a road flag with the sun
   behind the eye and in front of it).
 - **The walk lights what the map never shows from below or behind.** Leaf crowns: their
   undersides are halved and their sides glow green, as if the sun came through thin leaves
   (the map's leaf light alone left sides dark and undersides bright from the eye). Thin
-  things (`nature::WALK_THIN`: grain, the sailcloth, flag cloth) are lit on whichever side the
+  things (`live3d.WALK_THIN`: grain, the sailcloth, flag cloth) are lit on whichever side the
   eye sees, and where the sun is on their far side it shines through them, deep in their own
   colour, most when the eye looks towards the sun. In the walk, the green parts of each tree
   filter sunlight, including the dark interior of the oak crown. They pass 25% of direct light.
   The branches and trunk block it. Keep the leaf surfaces opaque and let their fill and ground
   shadows show the difference. At night the cast fades out and a little green fill remains.
 - **The mill draws live in both views.** Both cameras draw the kit tower and turn the rotor
-  on its bearing at `mill::HUB`. The two views sample the tower's sky and sun exposure when
+  on its bearing at `live3d.HUB`. The two views sample the tower's sky and sun exposure when
   they prepare the mesh. The mill skips the map sprite bake so the sails can turn continuously.
 - **Keep doors in view.** A porch post or prop in front of a door hides it from the camera.
   Check the door shows between the posts (the forester's porch sits off-centre of its door
@@ -247,14 +247,14 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   clumps of rounded leaf cubes, so the live trees are built from cube clumps too, sized and
   coloured like their painting: yellow-green on top, darker underneath, with a clean
   silhouette.
-- **Leaf cubes have their own light** (`shaders::leaf_light`, shared by the bake and the
+- **Leaf cubes have their own light** (`bake.LEAF_LIGHT`, shared by the bake and the
   walk): the painted cubes are lit hard and warm from the sun and filled green from the sky
   (and the grass below), not mostly by the sky as walls and roofs are, so their tops go a
   warm yellow, their shaded faces a fresh green and their crevices a dark green, never brown
   or grey. The shader rounds each cube's edges (the normal leans out over them), gives the
   sunny edges a soft warm rim, darkens a side face towards its foot and mottles it. Leaf cubes
   get no ink (the bake skips them and outlines a crown faintly): they part by light and shade.
-  Leaf cubes may be turned any way (`nature::leaf_box`): each face's uv packs where on the
+  Leaf cubes may be turned any way (`live3d.leaf_box`): each face's uv packs where on the
   face a point is with the turn of the face's axes, which `leaf_frame` unpacks. The cubes sit in a random arrangement, never a voxel grid; each
   species has three such crowns, picked per node. The
   buildings' saplings and planters use broad pointed leaves (`leaf`), as their paintings do;
@@ -265,11 +265,11 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
 
 ## 6. Animation: baked frames
 
-A model may turn one part: `Model::spin = Some(Spin { vertices, centre, axis, cycle })`, where
+A model may turn one part: `Model.spin = .Some(Spin { vertices, centre, axis, cycle })`, where
 `vertices` is the range a kit part returned (e.g. `saw_blade`). The bake renders
 `SPIN_FRAMES` (4) poses across one `cycle` of the turn. Sky occlusion and the shadow map come
 from the first pose only, and the lit, parts and ink passes are redone per pose, so the
-frames match exactly. The game picks the pose with `Baked::frame(angle)`.
+frames match exactly. The game picks the pose with `BakedSprite.frame_index(angle)`.
 
 - Make `cycle` the part's own symmetry (one tooth pitch for a blade, `TAU / teeth`), so four
   frames give a smooth endless turn. Everything in the turning range must repeat over that
@@ -277,13 +277,14 @@ frames match exactly. The game picks the pose with `Baked::frame(angle)`.
   would jump back at the end of each loop.
 - Turn it the way the work goes. The sawmill's teeth come down onto the log's end, and the
   hooked tooth faces lead.
-- A model with no spin may still animate: `Model::poses` hold whole alternative geometries
-  (same parts, other shapes) and become the frames, picked by `Baked::frame(angle)` with a
-  cycle of 1. The smelter's fire flickers this way through `smelter::FIRE_FRAMES` (4),
+- A model with no spin may still animate: `Model.poses` hold whole alternative geometries
+  (same parts, other shapes) and become the frames, picked by `BakedSprite.frame_index(angle)` with a
+  cycle of 1. The smelter's fire flickers this way through `live3d.FIRE_FRAMES` (4),
   driven in real time, always on (the furnace never goes
-  out). The mint's press strikes the same way (`mint::PRESS_FRAMES`, 6 poses of the arm and
+  out). The mint's press strikes the same way (`live3d.PRESS_FRAMES`, 6 poses of the arm and
   screw), but only while the mint works.
-- Both cameras use `Game::building_phase` for the working well and the bakery's flour rack.
+- Both cameras use the same phase for the working well and the bakery's flour rack (`Life.phase`
+  in `apps/native/life.blood`, `building_phase` in `pkg/walk/scene_draw.blood`).
   The well follows the water batch timer through five bucket heights and turns its crank
   as the rope pays out. The bakery shows one sack per unit of flour in stock, up to four.
   The lineups show the bucket at rest and the rack full. Keep a separate random stream
@@ -315,9 +316,9 @@ tofu press (arched workshop, vats and press), brewery (open arch with casks, a c
 (paddock with live donkeys), the four mines (`mine.blood`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
-gold coin sign), headquarters and the Works Office (`storehouse.png` stand-in painting). The shared
+gold coin sign), headquarters and the Works Office (`storehouse.png` reference painting). The shared
 windmill model lives in `pkg/live3d/mill.blood`. The gatherer, soybean farm and tofu press
-use the forester, farm and brewery paintings respectively until their art passes.
+share the forester, farm and brewery paintings respectively as lineup references.
 
 New settlements reserve the centre and all six neighbours for headquarters. Its flag
 stands two steps southeast. The castle renders at 1.8× scale, with finer tiles on
@@ -341,9 +342,9 @@ the pattern. Match the jambs to the chord between their ends. Use a narrow reces
 joint around each stone. A dark inner cylinder showing through missing blocks used
 to make the towers look like thin plates.
 
-During startup, `castle.png` is a reduced bake with transparent padding to place the
-castle on the same diamond as the live model. The illustrated `headquarters.png`
-stays in the comparison lineup as a record of the original concept.
+`castle.png` is a reduced bake with transparent padding that places the castle on the same
+diamond as the live model. `building_picture` selects it for the headquarters in the comparison
+lineup. The illustrated `headquarters.png` is the older concept painting and is no longer selected.
 
 `?lineup&kinds=…` passes its kind filter to `live3d.lineup` (`pkg/live3d/lineup.blood`, wired in
 `apps/native/lineup.blood`), baking only those kinds (and pen animals only with the donkey breeder)
@@ -361,7 +362,8 @@ and `--screenshot-frame` on both revisions, then run `python3 -I tools/pngdiff.p
 ## 8. Nature: trees, stone heaps and fields (`pkg/live3d/nature.blood`)
 
 The illustrated style also models the map's nature. The paintings `oak.png`, `pine.png`,
-`stones.png` and `wheat.png` stand in until each model is baked, and stay as the fallback.
+`stones.png` and `wheat.png` serve as comparison lineup references. Trees, stone heaps and
+crops appear on the map as their sprites become available.
 
 - **Oak**: a short, thick `Trunk` with a strong root flare (five thick roots) and two boughs,
   under a rounded crown of leaf cubes, as `oak.png`'s. `cube_crown` spreads clumps over an egg
@@ -371,7 +373,7 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   loose heap of cubes, never a grid. Colour runs from `OAK_UNDER` (dark olive) at the bottom to `OAK_TOP`
   (yellow-green) at the top, and each cube's top face is lighter than its sides. 3 variants,
   24–26 world px wide (the painting is 25).
-- **Fir**: laid out by hand from `pine.png`, tier by tier (`FIR_PLANS`: each tier's height,
+- **Fir**: laid out by hand from `pine.png`, tier by tier (`FirPlan` and `fir_plan`: each tier's height,
   reach, lobe count and turn, and per-lobe nudges to reach and hang that make the rim uneven
   but always the same way). Each tier is an umbrella of bars running out from the trunk, a
   cube wide, stepping down a cube at a time to the rim. The bars go in lobes of two, so
@@ -379,12 +381,12 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   the trunk fills the space between tiers. On top sits a cross of four cubes round a raised
   one, then a cube. Colours run blue-green (`FIR_UNDER`) to lit green (`FIR_TOP`). The first
   variant is the painting; the second is squatter; the third is taller with a fifth tier.
-  The young fir is the painting's top three tiers, small. `firs_taper_to_their_tips` and
-  `fir_foliage_is_continuous_in_height` guard the outline.
+  The young fir is the painting's top three tiers, small. The tests compare the trees with their
+  recorded reference meshes.
 - **Young trees**: one young oak and one young fir, at `YOUNG_SIZE` of the grown height. The game
   draws a tree younger than `YOUNG_UNTIL` with them, as tall on screen as its grown variant
   would be at that growth (`tree_model`, from each baked model's projected height
-  `Baked::top`), so the tree doesn't jump when it swaps to the grown model.
+  `BakedSprite.top`), so the tree doesn't jump when it swaps to the grown model.
 - **Stone heaps**: 6 shapes × 4 sizes of a grey `Granite` outcrop, modelled on how the early
   Settlers games stand quarry rock in the land, not on `stones.png` (whose block-split boulders
   look like loose stones you could pick up and carry). Each shape is its own kind of outcrop,
@@ -400,23 +402,23 @@ The illustrated style also models the map's nature. The paintings `oak.png`, `pi
   stopped, the cut face pale and fresh, the rock below the cut exactly as it stood, and more chips gather at the foot. The
   game draws every size at the same scale.
 - **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads, and one
-  plant model for each of the five `live3d::nature::FIELD_STAGES`. Rows of shoots grow
+  plant model for each of the five `live3d.FIELD_STAGES`. Rows of shoots grow
   into blades, then green stalks with upright ears. Those stages show the soil. Ripe grain is
   packed as full as `wheat.png`: 10×10 golden stalks with fat, nearly upright chevron ears over
   a sheaf-high mass of straw, and the rows along the sides in view carry a second, lower ear.
   So the ripe field is gold from top to foot, with no soil showing. Each ear is an antiprism of
-  flat faces, so it never reads as a rounded block. These models set `Model::fine`, which inks them lightly, or the outline
+  flat faces, so it never reads as a rounded block. These models set `Model.fine`, which inks them lightly, or the outline
   swallows thin stalks.
 
-Shadows: live nature casts its shadow from its sprite's silhouette (`Sprite::draw_shadow`),
-as the paintings do, not from the projected mesh. So a tree's shadow is the size and darkness
-of the painted tree's. Nature models set `Model::silhouette_shadow`, so the bake makes no
+Shadows: on the map, live nature casts its shadow from its sprite's silhouette (`Frame.shade`,
+drawn by `scene.Mesh.push_shadow`), not from the projected mesh. So a tree's shadow has the size
+and darkness of its sprite. Nature models set `Model.silhouette_shadow`, so the bake makes no
 ground shadow for them.
 
-Choosing a variant: `pick(node)` hashes the node so a tree or stone heap keeps its appearance.
-Nature bakes after the buildings, a step at a time like them (38 models, about 0.3–1 s of
-baking each on the browser's one thread). `Baker::resize` gives each group its own render
-room, so the small models don't pay for a building-sized target.
+Choosing a variant: the map and walk hash the node id (`id.wrapping_mul(2654435761) >> 7`), so a
+tree or stone heap keeps its appearance in both views.
+The 38 nature models follow the buildings and ruins in the bake queue. On the first
+uncached nature model, `Baker.resize` adjusts the render targets to fit the smaller model.
 
 Review: `?lineup&nature&zoom=6` (native: `--lineup --nature`) shows each painting beside its models: the trees and young trees, the heaps at
 every size, and the field stages on their soil. The controls are the same as for the building lineup.

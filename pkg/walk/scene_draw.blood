@@ -159,11 +159,8 @@ priv fn stone_kind(n: u32, amount: u8) -> Kind {
     .Stones { shape: (variant >> 3) % live3d.STONE_SHAPES, size: live3d.stone_size(amount) }
 }
 
-priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look], o: Obstacles, mut bank: Models, seconds: f32) {
-    let ink: Vec<InstanceParams> = []
-    let trees: Vec<(u64, u32, math.Vec3, f32, f32)> = []
-    let rocks: Vec<(u32, math.Vec3, ModelIds)> = []
-    let casters: Vec<(u64, u32, math.Vec3)> = []
+priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look], o: Obstacles, mut bank: Models, seconds: f32,
+                     mut scratch: FrameScratch) {
     for n in l.scenery {
         let p = point(map, n)
         let visible = f.visible(p)
@@ -189,10 +186,10 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
                 if ids.shade is .Some(id) {
                     let half = bank.shades[id].half * size
                     if at.sub(f.camera.eye).dot(f.camera.forward) < 155.0 + half * 1.5 {
-                        trees.push((id, n, at, half, yaw))
+                        scratch.trees.push((id, n, at, half, yaw))
                     }
                 }
-                if visible { draw_nature(mut f, mut ink, bank, ids, .Some(n), at, yaw, size, true) }
+                if visible { draw_nature(mut f, mut scratch.ink, bank, ids, .Some(n), at, yaw, size, true) }
             }
             .Rock(amount) => {
                 let kind = stone_kind(n, amount)
@@ -202,17 +199,17 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
                     // The receiver shader fades to zero at 155 units of view depth.
                     let reach = bank.shades[id].half * NATURE_SCALE * 1.414214
                     if root.sub(f.camera.eye).dot(f.camera.forward) < 155.0 + reach {
-                        casters.push((id, n, root))
+                        scratch.casters.push((id, n, root))
                     }
                 }
-                rocks.push((n, root, ids))
+                scratch.rocks.push((n, root, ids))
             }
             .Field(age) => {
                 let .Some((at, id)) = l.beds.lookup(n) else { continue }
                 f.draws.push(InstanceParams { pass: .Scenery, mesh_id: id, node: .Some(n) })
                 let stage = live3d.field_stage(age.to_f32() / sim.GRAIN_RIPE.to_f32())
-                scenery(mut f, mut ink, mut bank, .Some(n), .Soil, at, MODEL_YAW, NATURE_SCALE)
-                scenery(mut f, mut ink, mut bank, .Some(n), .Grain(stage), at, MODEL_YAW, NATURE_SCALE)
+                scenery(mut f, mut scratch.ink, mut bank, .Some(n), .Soil, at, MODEL_YAW, NATURE_SCALE)
+                scenery(mut f, mut scratch.ink, mut bank, .Some(n), .Grain(stage), at, MODEL_YAW, NATURE_SCALE)
             }
             .Flag(id) => {
                 let mesh_id = f.store(Mesh.from_geo(live3d.pennant_walk(p, id.to_f32(), seconds)))
@@ -223,18 +220,18 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
     }
     // Adjacent receivers with the same atlas form a single streamed draw.
     // Draw them before the rocks so contact shade cannot cover the soil fan.
-    trees.sort_by { a, b => Ord.cmp(a.0, b.0) }
-    for (id, n, at, half, yaw) in trees {
+    scratch.trees.sort_by { a, b => Ord.cmp(a.0, b.0) }
+    for (id, n, at, half, yaw) in scratch.trees {
         tree_shadow(mut f, map, id, n, at, half, yaw)
     }
-    casters.sort_by { a, b => Ord.cmp(a.0, b.0) }
-    for (id, n, root) in casters {
+    scratch.casters.sort_by { a, b => Ord.cmp(a.0, b.0) }
+    for (id, n, root) in scratch.casters {
         shadow(mut f, .Scenery, map, root, n, 0.0, bank, id, NATURE_SCALE)
     }
-    for (n, root, ids) in rocks {
-        draw_nature(mut f, mut ink, bank, ids, .Some(n), root, MODEL_YAW, NATURE_SCALE, false)
+    for (n, root, ids) in scratch.rocks {
+        draw_nature(mut f, mut scratch.ink, bank, ids, .Some(n), root, MODEL_YAW, NATURE_SCALE, false)
     }
-    for d in ink { f.draws.push(d.clone()) }
+    for d in scratch.ink { f.draws.push(d.clone()) }
 }
 
 priv fn actors(mut f: WalkFrame, s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose) {
@@ -271,6 +268,7 @@ pub fn WalkScene.frame_with(mut s: WalkScene, world: sim.World, pose: WalkPose, 
 priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput,
                           landmarks: (mut Models, mut WalkFrame, mut Vec<Dot>) -> (), knob: (str, str) -> f32) -> WalkFrame {
     s.sync(world)
+    let scratch = std.mem.take(mut s.scratch)
     let camera = pose.camera(world.map, input.size)
     let light = sunlight.Light.at(world.tick)
     let viewpoint = View { projection: camera.matrix(), sun: light.world_sun(MODEL_YAW), eye: camera.eye, light }
@@ -285,18 +283,23 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     for (a, b, id) in s.layout.roads {
         if f.visible(point(world.map, a)) || f.visible(point(world.map, b)) { f.draws.push(InstanceParams { pass: .Roads, mesh_id: id }) }
     }
-    let dots: Vec<Dot> = []
     for (at, id) in s.layout.tracks {
         if f.visible(at) { f.draws.push(InstanceParams { pass: .Roads, mesh_id: id }) }
     }
-    draw_sites(mut f, world, mut s, mut dots)
+    draw_sites(mut f, world, mut s, mut scratch.dots)
     draw_yards(mut f, world, s.layout, mut s.models)
-    draw_scenery(mut f, world.map, s.layout, s.palette, s.obstacles, mut s.models, input.seconds)
-    draw_ruins(mut f, world, mut s.models, input.seconds, mut dots, knob)
-    landmarks(mut s.models, mut f, mut dots)
-    draw_portals(mut f, world, mut s.models, mut dots, knob)
+    draw_scenery(mut f, world.map, s.layout, s.palette, s.obstacles, mut s.models, input.seconds, mut scratch)
+    draw_ruins(mut f, world, mut s.models, input.seconds, mut scratch.dots, knob)
+    landmarks(mut s.models, mut f, mut scratch.dots)
+    draw_portals(mut f, world, mut s.models, mut scratch.dots, knob)
     actors(mut f, s, world, input, pose)
     placement(mut f, world, input.preview, mut s.models)
-    draw_dots(mut f, mut dots)
+    draw_dots(mut f, mut scratch.dots)
+    scratch.ink.clear()
+    scratch.trees.clear()
+    scratch.rocks.clear()
+    scratch.casters.clear()
+    scratch.dots.clear()
+    s.scratch = move scratch
     f
 }

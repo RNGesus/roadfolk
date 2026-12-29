@@ -327,10 +327,10 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
         let origin = base(map, b)
         let turn = axis(MODEL_YAW)
         let floor = origin.z + 0.06
-        for (pos, heading, young) in herd.footprints(i) {
+        herd.each_footprint(i, { pos, heading, young =>
             let at = origin.truncate().add(rotate(turn, pos.scale(bake.HERD_UNIT)))
             out.contacts.pen(map, at, rotate(turn, heading), bake.HERD_UNIT * (if young { 0.6 } else { 1.0 }), floor)
-        }
+        })
         for a in herd.views(i) {
             let kind: pixfolk.AnimalKind = if a.young { .Foal } else { .Donkey }
             let at = origin.truncate().add(rotate(turn, a.pos.scale(bake.HERD_UNIT)))
