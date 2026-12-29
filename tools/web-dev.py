@@ -65,6 +65,18 @@ def snapshot():
     return seen
 
 
+def changed_paths(before, after):
+    """Watched files whose modification time changed, appeared or disappeared."""
+    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+
+
+def host_path(path):
+    """Whether a watched file is copied by publish_host_files()."""
+    web = ROOT / "web"
+    return ((path.parent == web and path.suffix in (".html", ".js"))
+            or path.is_relative_to(web / "gpu"))
+
+
 def write_gzip(source, destination):
     """Write a deterministic gzip sidecar (no filename or timestamp)."""
     with open(source, "rb") as src, open(destination, "wb") as dst:
@@ -88,13 +100,17 @@ class Builds:
         OUT.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
-    def publish_files():
+    def publish_host_files():
         for src in (ROOT / "web").iterdir():
             if src.suffix in (".html", ".js"):
                 shutil.copyfile(src, OUT / src.name)
         gpu = ROOT / "web" / "gpu"
         shutil.copytree(gpu, OUT / "gpu", dirs_exist_ok=True)
         (OUT / "gpu-version.js").write_text(gpu_version(gpu))
+
+    @staticmethod
+    def publish_files():
+        Builds.publish_host_files()
         shutil.copytree(ROOT / "assets", OUT / "assets", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("gen", "tune.txt.tmp"))
         shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
@@ -105,8 +121,34 @@ class Builds:
         tmp.write_text(json.dumps(self.state))
         tmp.replace(OUT / "build.json")
 
-    def build(self):
+    def build(self, changed=()):
+        host_only = (self.state["watch"] and self.state["ok"] and changed
+                     and all(host_path(p) for p in changed)
+                     and (OUT / "native.wasm").is_file() and (OUT / "native.wasm.gz").is_file())
         self.write_state(building=True)
+        try:
+            if host_only:
+                self.publish_host_files()
+            elif not self.build_wasm():
+                return False
+            # A renamed module must no longer be importable at its old URL.
+            for path in changed:
+                if host_path(path) and not path.exists() and path != ROOT / "web" / "gpu-version.js":
+                    (OUT / path.relative_to(ROOT / "web")).unlink(missing_ok=True)
+        except OSError as exc:
+            error = f"could not publish web build: {exc}"
+            log(f"build failed: {error}")
+            self.write_state(building=False, ok=False, error=error)
+            return False
+
+        previous = int(self.state["id"] or 0)
+        build_id = str(max(int(time.time() * 1000), previous + 1))
+        self.write_state(id=build_id, building=False, ok=True, error=None)
+        if host_only:
+            log("refreshed web host without rebuilding Wasm")
+        return True
+
+    def build_wasm(self):
         log("building…")
         t0 = time.time()
         # Build beside the published file. Only replace it when compression also succeeded.
@@ -131,21 +173,12 @@ class Builds:
             (OUT / "native.wasm.gz").unlink(missing_ok=True)
             wasm_tmp.replace(OUT / "native.wasm")
             gz_tmp.replace(OUT / "native.wasm.gz")
-        except OSError as exc:
-            for tmp in (wasm_tmp, gz_tmp):
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-            error = f"could not publish web build: {exc}"
-            log(f"build failed after {took:.1f}s: {error}")
-            self.write_state(building=False, ok=False, error=error)
-            return False
+        finally:
+            wasm_tmp.unlink(missing_ok=True)
+            gz_tmp.unlink(missing_ok=True)
         took = time.time() - t0
-        build_id = f"{int(time.time() * 1000)}"
         size = (OUT / "native.wasm").stat().st_size / 1e6
         log(f"built in {took:.1f}s ({size:.1f} MB); open pages reload")
-        self.write_state(id=build_id, building=False, ok=True, error=None)
         return True
 
 
@@ -406,6 +439,7 @@ def main():
 
     seen = snapshot()
     builds.build()
+    pending = set()
     try:
         while True:
             time.sleep(1.0)
@@ -414,8 +448,12 @@ def main():
                 continue
             # Let a burst of saves settle, then build what is there.
             time.sleep(0.3)
-            seen = snapshot()
-            builds.build()
+            now = snapshot()
+            # Keep removals until a successful publish, including across failures.
+            pending.update(changed_paths(seen, now))
+            seen = now
+            if pending and builds.build(pending):
+                pending.clear()
     except KeyboardInterrupt:
         print()
     finally:

@@ -269,6 +269,107 @@ class WasmBuildTest(unittest.TestCase):
                 self.assertFalse(list(out.glob("*.tmp")))
 
 
+class HostRefreshTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        tmp = Path(scratch.name)
+        self.repo = tmp / "repo"
+        self.out = tmp / "out"
+        (self.repo / "web" / "gpu").mkdir(parents=True)
+        (self.repo / "assets").mkdir()
+        (self.repo / "assets" / "icon.svg").write_text("<svg/>")
+        (self.repo / "web" / "index.html").write_text("old page")
+        (self.repo / "web" / "host.js").write_text("old host")
+        self.layout = self.repo / "web" / "gpu" / "layout.js"
+        self.layout.write_text("export const offset = 1;")
+        (self.repo / "web" / "gpu" / "LICENSE").write_text("notice")
+        self.out.mkdir()
+        (self.out / "native.wasm").write_bytes(b"old wasm")
+        (self.out / "native.wasm.gz").write_bytes(b"old gzip")
+        self.globals = Builds.build.__globals__
+        files = patch.dict(self.globals, OUT=self.out, ROOT=self.repo)
+        self.addCleanup(files.stop)
+        files.start()
+        compiler = patch("subprocess.run", side_effect=self.compile)
+        self.addCleanup(compiler.stop)
+        self.compiler = compiler.start()
+        self.builds = Builds(watch=True)
+        self.host = self.repo / "web" / "host.js"
+
+    def compile(self, cmd, **kwargs):
+        Path(cmd[-1]).write_bytes(b"built wasm")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def publish(self, *changed, compile=True):
+        self.compiler.reset_mock()
+        old_id = self.builds.state["id"]
+        self.assertTrue(self.builds.build(changed))
+        self.assertEqual(self.compiler.call_count, int(compile))
+        state = json.loads((self.out / "build.json").read_text())
+        self.assertNotEqual(old_id, state["id"])
+        self.assertTrue(state["ok"])
+        self.assertFalse(state["building"])
+        self.assertIsNone(state["error"])
+
+    def modules(self):
+        return [(self.out / name).read_bytes() for name in ("native.wasm", "native.wasm.gz")]
+
+    def test_watch_republishes_host_and_gpu_without_compiling_or_compressing(self):
+        self.publish()
+        version = self.out / "gpu-version.js"
+        before = version.read_text()
+        modules = self.modules()
+        page = self.repo / "web" / "index.html"
+        page.write_text("updated")
+        self.host.write_text("new host")
+        self.layout.write_text("export const offset = 2;")
+        shader = self.layout.with_name("extra.wgsl")
+        shader.write_text("shader")
+        with patch.dict(self.globals, write_gzip=lambda *_: self.fail("unexpected gzip")):
+            self.publish(page, self.host, self.layout, shader, compile=False)
+            for path in (page, self.host, self.layout, shader):
+                dest = self.out / path.relative_to(self.repo / "web")
+                self.assertEqual(dest.read_bytes(), path.read_bytes())
+            self.assertNotEqual(before, version.read_text())
+            shader.unlink()
+            self.publish(shader, compile=False)
+            self.assertFalse((self.out / "gpu/extra.wgsl").exists())
+        self.assertEqual(self.modules(), modules)
+
+    def test_startup_once_mixed_or_unknown_changes_and_missing_outputs_rebuild(self):
+        self.publish(self.host)  # Existing files alone cannot prime the watcher.
+        for path in ("assets/icon.svg", "pkg/sim/world.blood", "workspace.blood",
+                     "package.blood", "package.lock", "web/probe.blood", "web/sub/page.html"):
+            with self.subTest(path=path):
+                self.publish(self.host, self.repo / path)
+        for name in ("native.wasm", "native.wasm.gz"):
+            (self.out / name).unlink()
+            self.publish(self.host)
+            self.assertTrue((self.out / name).is_file())
+        self.builds = Builds(watch=False)
+        self.publish()
+        self.publish(self.host)
+
+    def test_errors_keep_last_good_module_and_require_a_full_rebuild(self):
+        self.publish()
+        modules = self.modules()
+        for failure in ("compile", "publish"):
+            good_id = self.builds.state["id"]
+            if failure == "compile":
+                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "broken")):
+                    self.assertFalse(self.builds.build({self.repo / "package.lock"}))
+            else:
+                with patch.object(Builds, "publish_host_files", side_effect=OSError("broken")):
+                    self.assertFalse(self.builds.build({self.host}))
+            self.assertEqual(self.modules(), modules)
+            self.assertEqual(self.builds.state["id"], good_id)
+            self.assertFalse(self.builds.state["ok"])
+            self.assertIn("broken", self.builds.state["error"])
+            self.publish(self.host)
+            self.publish(self.host, compile=False)
+
+
 class WatchedFilesTest(unittest.TestCase):
     def test_watched_includes_blood_workspace_web_and_assets_but_not_tune(self):
         root = web_dev["ROOT"]
@@ -298,6 +399,11 @@ class WatchedFilesTest(unittest.TestCase):
                 after = web_dev["snapshot"]()
                 self.assertEqual(after[art], newer)
                 self.assertNotEqual(after, before)
+
+    def test_changed_paths_reports_edits_additions_and_removals(self):
+        a, b, c = Path("a"), Path("b"), Path("c")
+        changed = web_dev["changed_paths"]({a: 1, b: 1}, {b: 2, c: 1})
+        self.assertEqual(changed, {a, b, c})
 
 
 if __name__ == "__main__":
