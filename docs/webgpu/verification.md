@@ -17,10 +17,10 @@ following checks are in [checks.jsonl](checks.jsonl).
 Rows labelled `packaged` came from one-off agent-browser checks of the
 static index page. They include the missing-image case and clicking the
 actual recovery link. The [repository runner](../../tools/webgpu/run.py)
-now repeats these checks with the [`packaged` suite](README.md#reproduce).
-It also verifies that a synchronous render trap offers the Load menu.
-The `interrupt` suite uses a separate harness page to hold a picking
-read open and verify the last queued input.
+now includes packaged-page checks in the [`interrupt` suite](README.md#reproduce).
+It hides the WebGPU API for the unavailable-browser cases and checks that
+a synchronous render trap offers the Load menu. The suite also uses a
+separate harness page to hold a picking read open and verify the last queued input.
 
 - Separate launches of the packaged index page confirmed that the
   default at the time used only GL. With hardware WebGPU, strict and auto each

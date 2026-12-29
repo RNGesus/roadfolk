@@ -50,6 +50,10 @@
       return device;
     };
   }
+  // Chromium flags can disable an adapter while leaving the API present.
+  // Simulate a browser with no WebGPU API before importing the real host.
+  if (scenario === "disabled" || scenario.startsWith("fallback"))
+    Object.defineProperty(navigator, "gpu", { value: undefined });
   if (scenario === "missing") {
     const fetch = window.fetch;
     window.fetch = (url, opts) => new URL(url, location).pathname.endsWith("/assets/wares.png")
@@ -65,7 +69,7 @@
 
   window.checkPackaged = async (mode, backend) => {
     const { identity } = await import("/renderer-check/measure.js");
-    if (mode === "disabled" || mode === "fallback") check(!navigator.gpu, "WebGPU is still enabled");
+    if (mode === "disabled" || mode.startsWith("fallback")) check(!navigator.gpu, "WebGPU is still enabled");
     const startup = mode === "missing" || mode === "disabled";
     if (startup) {
       await until(link);
@@ -82,7 +86,7 @@
       const state = window.roadfolk?.state();
       const canvas = document.querySelector("canvas");
       check(state && canvas.dataset.backend === backend, "Unexpected renderer or game start: " + status().textContent);
-      check(!!canvas.dataset.fallback === (mode === "fallback"), "Unexpected fallback");
+      check(!!canvas.dataset.fallback === mode.startsWith("fallback"), "Unexpected fallback");
       const { mode: view, panel, seed, speed, tick } = state;
       report.state = { view, panel, seed, speed, tick };
       if (mode === "quota-return" || mode === "trap-return") {

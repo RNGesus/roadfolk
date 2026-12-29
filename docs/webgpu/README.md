@@ -206,7 +206,6 @@ run_roadfolk_comparison() {
 }
 run_roadfolk_comparison smoke >target/comparison/smoke.jsonl
 run_roadfolk_comparison interrupt >target/comparison/interrupt.jsonl
-run_roadfolk_comparison packaged >target/comparison/packaged.jsonl
 run_roadfolk_comparison verify >target/comparison/verify.jsonl
 run_roadfolk_comparison captures --output target/comparison/images >target/comparison/images.jsonl
 python3 -I tools/webgpu/pixels.py target/comparison/images
@@ -244,13 +243,14 @@ Normal players use their browser's own support.
   canvases and OffscreenCanvas before the host loads. A hidden tab,
   unidentified/software adapter, changed device, unexpected context,
   extra GPU device, silent fallback or wrong work count invalidates the run.
-- The `packaged` suite opens the published index under `target/web/`.
+- The `interrupt` suite first opens the published index under `target/web/`.
   It uses an agent-browser init script to record canvas requests, hold a
   device until an essential image fails, simulate a full store and throw a
   synchronous render error. It clicks the actual recovery links and checks
-  the new page’s game state. A separate Chromium session disables WebGPU
-  for strict startup and automatic fallback. Like `interrupt`, this suite
-  needs hardware. The CI command `node web/test_abi.mjs` uses a polling
+  the new page’s game state. It hides the WebGPU API before launch to
+  test strict startup and automatic fallback. These rows have
+  `"suite": "packaged"` in the output. The browser checks need hardware.
+  The CI command `node web/test_abi.mjs` uses a polling
   Wasm probe and a mock device for the host’s failure paths.
 - Round zero warms the browser, compiler and driver caches. It stays in
   the page data and is excluded from all medians. The four main rounds
