@@ -22,7 +22,8 @@ class HandoffTest(unittest.TestCase):
         self.root, self.other = base / "first", base / "second"
         self.env = {"XDG_CACHE_HOME": str(base / "cache")}
         for name in ("package.blood", "workspace.blood", "package.lock", "tools/blood.py", "tools/handoff.py",
-                     "tools/worktree_cache.py", "pkg/x/main.blood", "apps/y/test.c", "fixtures/world", "assets/art"):
+                     "tools/worktree_cache.py", "pkg/x/main.blood", "apps/y/test.c", "fixtures/world", "assets/art",
+                     "docs/concepts/ruins/tower-front.png"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
@@ -43,14 +44,17 @@ class HandoffTest(unittest.TestCase):
         self.run_at(self.root)
         self.run_at(self.other)
         self.checks.assert_called_once()
-        for name in ("apps/y/test.c", "pkg/x/new_tests.blood", "assets/art", "fixtures/world", "package.lock"):
+        painting = "docs/concepts/ruins/tower-front.png"
+        for name in ("apps/y/test.c", "pkg/x/new_tests.blood", "assets/art", "fixtures/world", "package.lock", painting):
             (self.other / name).write_text("edited")
             self.run_at(self.other)
+        (self.other / painting).unlink()
+        self.run_at(self.other)
         self.host.return_value = "driver changed"
         self.run_at(self.other)
         self.env["BLOOD_CC"] = "new compiler"
         self.run_at(self.other)
-        self.assertEqual(self.checks.call_count, 8)
+        self.assertEqual(self.checks.call_count, 10)
 
     def test_failed_refresh_and_mid_run_change_cannot_pass(self):
         self.run_at(self.root)

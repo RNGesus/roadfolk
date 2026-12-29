@@ -64,6 +64,8 @@ def key(root, env):
             if any((folder / item).is_symlink() for item in subdirs + names):
                 raise OSError("cannot verify linked inputs")
             files.extend(folder / item for item in names if not item.endswith(".pyc"))
+    # The native ruin review test draws models beside these paintings.
+    files.extend((root / "docs/concepts/ruins").glob("*-front.png"))
     if (root / "blood-lint.json").exists():
         files.append(root / "blood-lint.json")
     for path in sorted(files):

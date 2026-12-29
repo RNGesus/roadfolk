@@ -1,7 +1,9 @@
 """Run with python3 -I tools/test_web_dev.py (no WASM build required)."""
 
+import contextlib
 import gzip
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import runpy
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -382,6 +385,40 @@ class HostRefreshTest(unittest.TestCase):
             self.assertIn("broken", self.builds.state["error"])
             self.publish(self.host)
             self.publish(self.host, check_release=False)
+
+    def test_watcher_removes_a_deleted_module_after_a_failed_build(self):
+        removed = self.repo / "web/removed.js"
+        removed.write_text("old module")
+        broken = self.repo / "pkg/broken.blood"
+        broken.parent.mkdir()
+        published = self.out / "removed.js"
+
+        def delete_and_break():
+            self.assertTrue(published.is_file())
+            removed.unlink()
+            broken.touch()
+            self.compiler.side_effect = RuntimeError("broken")
+
+        def recover():
+            self.assertFalse(json.loads((self.out / "build.json").read_text())["ok"])
+            self.assertTrue(published.is_file())
+            broken.unlink()
+            self.compiler.side_effect = None
+
+        def stop():
+            self.assertTrue(json.loads((self.out / "build.json").read_text())["ok"])
+            self.assertFalse(published.exists())
+            raise KeyboardInterrupt
+
+        polls = iter((delete_and_break, recover, stop))
+        clock = Mock(wraps=time)
+        # The watcher polls every second. The shorter sleep lets saves settle.
+        clock.sleep.side_effect = lambda seconds: next(polls)() if seconds == 1.0 else None
+        with (patch.dict(self.globals, WATCHED=[self.repo / "web", self.repo / "pkg"], time=clock,
+                         DevServer=Mock(), addresses=lambda *_: [("Local", "http://localhost/")]),
+              patch("sys.argv", ["web-dev.py"]), contextlib.redirect_stdout(io.StringIO())):
+            web_dev["main"]()
+        self.assertIsNone(next(polls, None))
 
 
 class WatchedFilesTest(unittest.TestCase):

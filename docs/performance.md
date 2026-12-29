@@ -13,13 +13,14 @@ An ordinary test command never consults a handoff result.
 
 A successful local run leaves a timestamp bound to a checksum in the repository's
 private `roadfolk/handoffs` cache. The key covers manifests, lockfile, app and package
-trees including tests, assets, fixtures, the launcher, toolchain, build and graphics
-settings, host boot, system package state and the surfaceless EGL driver. Only
-identical keys wait for one another. The launcher checks again after waiting or
-running. It prints the timestamp and key prefix on reuse. CI and machines without
-a verifiable host (including missing `eglinfo` or Debian package state) run the
-checks directly. Use `tools/blood.py handoff --fresh` to invalidate a previous
-pass and repeat the sequence. Blood's own per-test verdict cache stays enabled.
+trees including tests, assets, fixtures, the ruin paintings in `docs/concepts/ruins`
+that a native test reads, the launcher, toolchain, build and graphics settings, host
+boot, system package state and the surfaceless EGL driver. Only identical keys wait
+for one another. The launcher checks again after waiting or running. It prints the
+timestamp and key prefix on reuse. CI and machines without a verifiable host
+(including missing `eglinfo` or Debian package state) run the checks directly. Use
+`tools/blood.py handoff --fresh` to invalidate a previous pass and repeat the
+sequence. Blood's own per-test verdict cache stays enabled.
 
 ## Development workflow measurements
 
