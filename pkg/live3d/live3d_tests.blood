@@ -1367,3 +1367,14 @@ test "knobs: vapour, halos and portal light follow the lookup they are given" {
     assert light[128].color.w == 0.30 && rim[128].color.w == 0.30 && gem[128].color.w == 0.6
     assert (rim[5].color.w - 2.0 * light[5].color.w).abs() < 0.00001 && gem[5].color.w == light[5].color.w
 }
+
+test "unknown ruin knobs have no effect" {
+    assert ruin_knob("unknown", "alpha") == 0.0
+    assert ruin_knob("stone-ring", "alpha") == 0.0
+    assert ruin_knob("stone-ring", "vapour.missing") == 0.0
+    assert ruin_knob("stone-ring.vapour", "missing") == 0.0
+    assert ruin_knob("harbour-light", "vapour.crystal.glow") == 0.0
+    assert ruin_knob("shrine", "vein.glow") == 0.0
+    assert ruin_knob("watchtower", "vapour.glow") == 0.0
+    assert ruin_knob("portal", "missing") == 0.0
+}

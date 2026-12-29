@@ -145,6 +145,16 @@ pub struct WalkScene {
     priv residents: Map<u64, WareSprite> = Map.new()
     priv key: u64
     priv layout: Layout = Layout { key: 0 }
+    priv scratch: FrameScratch = FrameScratch {}
+}
+
+@derive(std.Default)
+priv struct FrameScratch {
+    priv ink: Vec<InstanceParams> = []
+    priv trees: Vec<(u64, u32, math.Vec3, f32, f32)> = []
+    priv rocks: Vec<(u32, math.Vec3, ModelIds)> = []
+    priv casters: Vec<(u64, u32, math.Vec3)> = []
+    priv dots: Vec<Dot> = []
 }
 
 @overflow(wrap)

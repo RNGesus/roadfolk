@@ -80,6 +80,12 @@ pub fn Mist.puffs(this: Mist, t: f32, every: u64, accent: math.Vec3) -> Vec<Puff
 }
 
 pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob: (str, str) -> f32) -> Vec<Puff> {
+    let samples: Vec<Puff> = []
+    this.each_puff(t, stride, accent, knob, { puff => samples.push(puff) })
+    samples
+}
+
+priv fn Mist.each_puff(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob: (str, str) -> f32, emit: (Puff) -> ()) {
     let tune = this.tune
     let rim = this.source == MistSource.Rim
     let cap = this.source == MistSource.Capstone
@@ -127,7 +133,6 @@ pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob:
     } else {
         accent
     }
-    let samples: Vec<Puff> = []
     for i in 0..n {
         let u = (t / life + i.to_f32() / n.to_f32()).fract()
         let up: f32 = rise * std.f32.pow(u, linger)
@@ -163,7 +168,7 @@ pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob:
             let light: f32 = if core { shade * (0.93 - 0.38 * q) } else { 1.0 }
             let c = accent.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u).scale(light)
             let opacity: f32 = alpha * fade * if core { 1.5 + 0.85 * q } else { 1.35 }
-            samples.push(Puff { at, across, toward, r, color: math.Vec4.new(c.x, c.y, c.z, std.f32.min(opacity, 1.0) / every.to_f32()) })
+            emit(Puff { at, across, toward, r, color: math.Vec4.new(c.x, c.y, c.z, std.f32.min(opacity, 1.0) / every.to_f32()) })
             continue
         }
         let strand = (i % strands).to_f32()
@@ -218,7 +223,7 @@ pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob:
         let col_tint = if cap { tint.lerp(VAPOUR.scale(0.52), 0.28) } else { tint }
         let c = col_tint.lerp(VAPOUR, pale.0 + (pale.1 - pale.0) * u).scale(light)
         let opacity: f32 = alpha * fade * (1.0 + 0.40 * fold) * if cap { 1.24 } else if core { 0.80 } else { 0.96 }
-        samples.push(Puff { at, across, toward, r, color: math.Vec4.new(c.x, c.y, c.z, opacity / every.to_f32()) })
+        emit(Puff { at, across, toward, r, color: math.Vec4.new(c.x, c.y, c.z, opacity / every.to_f32()) })
     }
     // The wrap: dots on a shell `surround` out from what it wraps (an ellipsoid round its
     // half-size), circling it slowly and drifting up into the column, each fading in and
@@ -268,9 +273,8 @@ pub fn Mist.puffs_with(this: Mist, t: f32, stride: u64, accent: math.Vec3, knob:
         // Round a rim, drawn towards the eye by more than its radius, so no dot dips behind
         // the stone and is cut off, whichever way it is seen from.
         let toward: f32 = if rim { 0.6 * r + shell.y * 0.4 * (z + 1.0) } else { 0.0 }
-        samples.push(Puff { at, across: 0.0, toward, r, color: math.Vec4.new(c.x, c.y, c.z, wrap_alpha * fade) })
+        emit(Puff { at, across: 0.0, toward, r, color: math.Vec4.new(c.x, c.y, c.z, wrap_alpha * fade) })
     }
-    samples
 }
 
 priv fn mist_puffs_h(i: u64, salt: u32) -> f32 { hash01(i.to_u32() * 0x2C1B + salt) }
@@ -278,87 +282,139 @@ priv fn mist_puffs_h(i: u64, salt: u32) -> f32 { hash01(i.to_u32() * 0x2C1B + sa
 /// Committed settings of the ruins and their portals, as assets/tune.txt has them. Hosts can supply
 /// live values to tuned_with, puffs_with, dots_with and glow_with instead.
 pub fn ruin_knob(prefix: str, name: str) -> f32 {
-    match "$prefix.$name" {
-        "stone-ring.vapour.alpha" => 0.1725
-        "stone-ring.vapour.count" => 115.0
-        "stone-ring.vapour.strands" => 2.0
-        "stone-ring.vapour.rise" => 23.6
-        "stone-ring.vapour.linger" => 1.18
-        "stone-ring.vapour.life" => 9.0
-        "stone-ring.vapour.gather" => 16.35
-        "stone-ring.vapour.wrap" => 240.0
-        "stone-ring.vapour.wrap-alpha" => 0.235
-        "stone-ring.vapour.wrap-size" => 1.875
-        "stone-ring.vapour.surround" => 2.0
-        "stone-ring.vapour.swirl" => 0.25
-        "stone-ring.vapour.size-low" => 3.2
-        "stone-ring.vapour.size-high" => 4.2
-        "stone-ring.vapour.sway" => 2.2
-        "stone-ring.vapour.spin" => 2.6
-        "stone-ring.vapour.lean" => 8.5
-        "stone-ring.vapour.curl" => 2.0
-        "stone-ring.vapour.pale-low" => 0.25
-        "stone-ring.vapour.pale-high" => 0.6
-        "stone-ring.vapour.shade" => 0.8
-        "harbour-light.crystal.glow" => 1.14
-        "harbour-light.crystal.reach" => 1.05
-        "harbour-light.vapour.flow" => 3.1
-        "harbour-light.vapour.alpha" => 0.105
-        "harbour-light.vapour.count" => 300.0
-        "harbour-light.vapour.strands" => 2.0
-        "harbour-light.vapour.rise" => 19.0
-        "harbour-light.vapour.linger" => 1.15
-        "harbour-light.vapour.life" => 9.0
-        "harbour-light.vapour.gather" => 3.7
-        "harbour-light.vapour.wrap" => 0.0
-        "harbour-light.vapour.wrap-alpha" => 0.34
-        "harbour-light.vapour.wrap-size" => 1.6
-        "harbour-light.vapour.surround" => 0.0
-        "harbour-light.vapour.swirl" => 0.25
-        "harbour-light.vapour.size-low" => 1.06
-        "harbour-light.vapour.size-high" => 2.08
-        "harbour-light.vapour.sway" => 1.4
-        "harbour-light.vapour.spin" => 1.52
-        "harbour-light.vapour.lean" => 7.4
-        "harbour-light.vapour.curl" => 3.4
-        "harbour-light.vapour.pale-low" => 0.10
-        "harbour-light.vapour.pale-high" => 0.54
-        "harbour-light.vapour.shade" => 0.89
-        "shrine.vapour.alpha" => 0.085
-        "shrine.vapour.count" => 400.0
-        "shrine.vapour.strands" => 1.0
-        "shrine.vapour.rise" => 35.0
-        "shrine.vapour.linger" => 1.3
-        "shrine.vapour.life" => 29.0
-        "shrine.vapour.gather" => 0.0
-        "shrine.vapour.draw" => 0.86
-        "shrine.vapour.eye" => 21.0
-        "shrine.vapour.eye-alpha" => 0.88
-        "shrine.vapour.wave" => 1.65
-        "shrine.vapour.wave-length" => 18.0
-        "shrine.vapour.clump" => 4.0
-        "shrine.vapour.billow" => 1.45
-        "shrine.vapour.puff-curl" => 0.26
-        "shrine.vapour.wrap" => 50.0
-        "shrine.vapour.wrap-alpha" => 0.055
-        "shrine.vapour.wrap-size" => 2.4
-        "shrine.vapour.surround" => 0.15
-        "shrine.vapour.swirl" => 0.18
-        "shrine.vapour.arc" => 127.0
-        "shrine.vapour.arc-turn" => 0.0
-        "shrine.vapour.size-low" => 2.1
-        "shrine.vapour.size-high" => 5.3
-        "shrine.vapour.sway" => 0.65
-        "shrine.vapour.spin" => 0.48
-        "shrine.vapour.lean" => 1.0
-        "shrine.vapour.curl" => 2.0
-        "shrine.vapour.pale-low" => 0.15
-        "shrine.vapour.pale-high" => 0.52
-        "shrine.vapour.shade" => 1.0
-        "watchtower.vein.glow" => 2.0
-        "watchtower.vein.reach" => 1.0
-        "portal.rim-glow" => 0.35
-        "portal.crystal-glow" => 0.30
+    match prefix {
+        "stone-ring.vapour" => stone_ring_vapour_knob(name)
+        "stone-ring" => if name.starts_with("vapour.") { stone_ring_vapour_knob(name[7..]) } else { 0.0 }
+        "harbour-light.crystal" => harbour_light_crystal_knob(name)
+        "harbour-light.vapour" => harbour_light_vapour_knob(name)
+        "harbour-light" => if name.starts_with("vapour.") {
+            harbour_light_vapour_knob(name[7..])
+        } else if name.starts_with("crystal.") {
+            harbour_light_crystal_knob(name[8..])
+        } else {
+            0.0
+        }
+        "shrine.vapour" => shrine_vapour_knob(name)
+        "shrine" => if name.starts_with("vapour.") { shrine_vapour_knob(name[7..]) } else { 0.0 }
+        "watchtower.vein" => watchtower_vein_knob(name)
+        "watchtower" => if name.starts_with("vein.") { watchtower_vein_knob(name[5..]) } else { 0.0 }
+        "portal" => portal_knob(name)
+        _ => 0.0
+    }
+}
+
+priv fn stone_ring_vapour_knob(name: str) -> f32 {
+    match name {
+        "alpha" => 0.1725
+        "count" => 115.0
+        "strands" => 2.0
+        "rise" => 23.6
+        "linger" => 1.18
+        "life" => 9.0
+        "gather" => 16.35
+        "wrap" => 240.0
+        "wrap-alpha" => 0.235
+        "wrap-size" => 1.875
+        "surround" => 2.0
+        "swirl" => 0.25
+        "size-low" => 3.2
+        "size-high" => 4.2
+        "sway" => 2.2
+        "spin" => 2.6
+        "lean" => 8.5
+        "curl" => 2.0
+        "pale-low" => 0.25
+        "pale-high" => 0.6
+        "shade" => 0.8
+        _ => 0.0
+    }
+}
+
+priv fn harbour_light_crystal_knob(name: str) -> f32 {
+    match name {
+        "glow" => 1.14
+        "reach" => 1.05
+        _ => 0.0
+    }
+}
+
+priv fn harbour_light_vapour_knob(name: str) -> f32 {
+    match name {
+        "flow" => 3.1
+        "alpha" => 0.105
+        "count" => 300.0
+        "strands" => 2.0
+        "rise" => 19.0
+        "linger" => 1.15
+        "life" => 9.0
+        "gather" => 3.7
+        "wrap" => 0.0
+        "wrap-alpha" => 0.34
+        "wrap-size" => 1.6
+        "surround" => 0.0
+        "swirl" => 0.25
+        "size-low" => 1.06
+        "size-high" => 2.08
+        "sway" => 1.4
+        "spin" => 1.52
+        "lean" => 7.4
+        "curl" => 3.4
+        "pale-low" => 0.10
+        "pale-high" => 0.54
+        "shade" => 0.89
+        _ => 0.0
+    }
+}
+
+priv fn shrine_vapour_knob(name: str) -> f32 {
+    match name {
+        "alpha" => 0.085
+        "count" => 400.0
+        "strands" => 1.0
+        "rise" => 35.0
+        "linger" => 1.3
+        "life" => 29.0
+        "gather" => 0.0
+        "draw" => 0.86
+        "eye" => 21.0
+        "eye-alpha" => 0.88
+        "wave" => 1.65
+        "wave-length" => 18.0
+        "clump" => 4.0
+        "billow" => 1.45
+        "puff-curl" => 0.26
+        "wrap" => 50.0
+        "wrap-alpha" => 0.055
+        "wrap-size" => 2.4
+        "surround" => 0.15
+        "swirl" => 0.18
+        "arc" => 127.0
+        "arc-turn" => 0.0
+        "size-low" => 2.1
+        "size-high" => 5.3
+        "sway" => 0.65
+        "spin" => 0.48
+        "lean" => 1.0
+        "curl" => 2.0
+        "pale-low" => 0.15
+        "pale-high" => 0.52
+        "shade" => 1.0
+        _ => 0.0
+    }
+}
+
+priv fn watchtower_vein_knob(name: str) -> f32 {
+    match name {
+        "glow" => 2.0
+        "reach" => 1.0
+        _ => 0.0
+    }
+}
+
+priv fn portal_knob(name: str) -> f32 {
+    match name {
+        "rim-glow" => 0.35
+        "crystal-glow" => 0.30
         _ => 0.0
     }
 }
@@ -439,7 +495,7 @@ pub fn MapEffects.dots_with(fx: MapEffects, seconds: f32, zoom: f32, knob: (str,
     }
     for mist in fx.mist {
         let lift: f32 = if mist.follow is .Some(i) { fx.lift(i, seconds, zoom) } else { 0.0 }
-        for puff in mist.puffs_with(seconds, 2, fx.accent, knob) {
+        mist.each_puff(seconds, 2, fx.accent, knob, { puff =>
             let at = landmark_screen(puff.at, zoom).add(math.Vec2.new(puff.across * k, lift))
             let above = std.f32.clamp((puff.at.z - mist.at.z) / mist.shell.z, 0.0, 1.0)
             let (size, opacity): (f32, f32) = match mist.source {
@@ -450,7 +506,7 @@ pub fn MapEffects.dots_with(fx: MapEffects, seconds: f32, zoom: f32, knob: (str,
             let color = puff.color
             color.w = std.f32.min(color.w * opacity, 1.0)
             front.push(MapDot { at, radius: puff.r * k * size, color, brush: .Vapour })
-        }
+        })
     }
     (behind, front)
 }
@@ -496,10 +552,10 @@ pub fn RuinModel.dots_with(m: RuinModel, frame: math.Mat4, seconds: f32, eye: ma
             let rise = bob_height(piece.bob, piece.phase, seconds)
             plane = frame.mul(math.Mat4.from_translation(math.Vec3.Z.scale(rise)))
         }
-        for puff in mist.puffs_with(seconds, 1, m.accent, knob) {
+        mist.each_puff(seconds, 1, m.accent, knob, { puff =>
             let at = plane.transform_point3(puff.at).add(right.scale(puff.across)).add(toward.scale(puff.toward))
             dots.push(GlowDot { depth: eye.sub(at).dot(toward), at, radius: puff.r, color: puff.color, brush: .Vapour })
-        }
+        })
     }
     dots
 }

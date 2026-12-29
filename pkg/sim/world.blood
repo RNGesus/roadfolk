@@ -261,9 +261,14 @@ pub struct Restoration {
 }
 
 pub fn World.restoration(w: World, ruin: u32) -> Restoration {
-    let .Some(site) = w.dig_site(ruin) else { return Restoration {} }
+    w.restoration_site(ruin).0
+}
+
+/// Restoration stage and supply tile from the same yard lookup.
+pub fn World.restoration_site(w: World, ruin: u32) -> (Restoration, Option<u32>) {
+    let .Some(site) = w.dig_site(ruin) else { return (Restoration {}, .None) }
     let b = w.buildings[site]
-    Restoration { finished: b.digs_done(), working: !b.is_active() }
+    (Restoration { finished: b.digs_done(), working: !b.is_active() }, .Some(b.node))
 }
 
 /// Restoration tiers finished at this yard (0 for other buildings).

@@ -242,8 +242,7 @@ priv fn Models.landmark(mut bank: Models, key: LandmarkKey, map: Option<view sim
 }
 
 priv fn landmark_key(world: sim.World, r: sim.Ruin) -> LandmarkKey {
-    let stage = world.restoration(r.node)
-    let site = world.dig_site(r.node).map({ move id => world.buildings[id].node })
+    let (stage, site) = world.restoration_site(r.node)
     LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), stage, site }
 }
 

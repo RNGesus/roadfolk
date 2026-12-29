@@ -37,8 +37,8 @@ priv fn building_dots(mut dots: Vec<Dot>, cam: Camera, particles: fx.Fx, i: u64,
         dots.push(Dot { distance: d, pos: p, radius: 3.0 * across * a.sqrt(), color: math.Vec4.new(1.0, 0.5, 0.12, 0.3 * a), brush: .Puff })
         dots.push(Dot { distance: d - 0.01, pos: p.add(toward.scale(0.02)), radius: 1.5 * across, color: math.Vec4.new(1.0, 0.8, 0.4, 0.6 * a), brush: .Puff })
     }
-    for (from, offset, look) in particles.particles(i) {
-        if from >= emitters.len() { continue }
+    particles.each_particle(i, { from, offset, look =>
+        if from >= emitters.len() { return }
         let p = base.add(turned(emitters[from].1)).add(math.Vec3.new(offset.x * across, 0.0, -offset.y * up))
         let d = p.sub(cam.eye).length()
         match look {
@@ -50,7 +50,7 @@ priv fn building_dots(mut dots: Vec<Dot>, cam: Camera, particles: fx.Fx, i: u64,
                 dots.push(Dot { distance: d - 0.01, pos, radius: r * 0.65, color: cap, brush: .Vapour })
             }
         }
-    }
+    })
 }
 
 priv fn draw_dots(mut f: WalkFrame, mut dots: Vec<Dot>) {
