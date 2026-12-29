@@ -1,13 +1,18 @@
 /// Compare matched WebGL 2 and WebGPU browser captures, ignoring alpha.
 namespace pngdiff.pixels
 
+@derive(cli.Value, std.Eq, Copy)
+priv enum Check { Still, Sampling, Motion }
+
 @derive(cli.Command)
 @cli.Command(name: "pixels", about: "Report RGB differences as JSON lines and save 8x differences for stills.")
 priv struct PixelArgs {
     @cli.Command(positional: true)
-    directory: str
+    path: str
     @cli.Command(help: "Compare lattice and noise probes for animals, walk and forest")
     ground: bool
+    @cli.Command(conflicts: "ground", help: "Validate a 1280x720 still, sample (print RGB SHA-256), or motion directory")
+    check: Option<Check>
 }
 
 @derive(std.Json)
@@ -118,6 +123,55 @@ priv fn load_capture(path: str) -> image.Image needs { std.sys.Fs } fails { pngd
     pngdiff.read_image(std.sys.Fs.read(path)?, path)?
 }
 
+priv fn browser_frame(path: str) -> image.Image needs { std.sys.Fs } fails { pngdiff.Problem, std.sys.IoError } {
+    let frame = load_capture(path)?
+    if frame.w != 1280 || frame.h != 720 {
+        fail pngdiff.Problem { why: "Bad presentation: $path (expected 1280x720, got ${frame.w}x${frame.h})" }
+    }
+    frame
+}
+
+/// Require a population standard deviation of at least one in any RGB channel.
+/// At 1280x720 the scaled variance fits in u64, including an all-white frame.
+priv fn has_contrast(pixels: [u8]) -> bool {
+    let n = pixels.len() / 4
+    for channel in 0..3u64 {
+        let sum: u64 = 0
+        let squares: u64 = 0
+        for i in 0..n {
+            let value = pixels[i * 4 + channel].to_u64()
+            sum += value
+            squares += value * value
+        }
+        if n * squares >= sum * sum + n * n { return true }
+    }
+    false
+}
+
+priv fn check_capture(path: str, mode: Check)
+    needs { std.sys.Fs, std.sys.Stdio } fails { pngdiff.Problem, std.sys.IoError } {
+    if mode == .Motion {
+        let first = browser_frame("$path/00.png")?
+        let last = browser_frame("$path/59.png")?
+        for i in 0..first.pixels.len() / 4 {
+            let p = i * 4
+            if !first.pixels[p..p + 3].eq(last.pixels[p..p + 3]) { return }
+        }
+        fail pngdiff.Problem { why: "No movement in $path" }
+    }
+    let frame = browser_frame(path)?
+    if !has_contrast(frame.pixels) { fail pngdiff.Problem { why: "Bad presentation: $path" } }
+    if mode == .Sampling {
+        // Pack RGB in place. Frame hashes exclude both alpha and PNG metadata.
+        let n = frame.pixels.len() / 4
+        for i in 0..n {
+            for c in 0..3u64 { frame.pixels[3 * i + c] = frame.pixels[4 * i + c] }
+        }
+        let hash = std.enc.hex_32(std.crypto.sha256(frame.pixels[..3 * n]))
+        std.sys.Stdio.write_out("$hash\n")?
+    }
+}
+
 priv fn ground_scene(dir: str, scene: str) -> GroundReport needs { std.sys.Fs } fails { pngdiff.Problem, std.sys.IoError } {
     let images: Vec<image.Image> = []
     for prefix in ["", "lattice-", "noise-"] {
@@ -179,12 +233,14 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
             let args = cli.parse<PixelArgs>(std.os.args())?
-            if args.ground {
+            if args.check is .Some(mode) {
+                check_capture(args.path, mode)?
+            } else if args.ground {
                 for scene in ["animals", "walk", "forest"] {
-                    let report = ground_scene(args.directory, scene)?
+                    let report = ground_scene(args.path, scene)?
                     std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
                 }
-            } else if !captures(args.directory)? {
+            } else if !captures(args.path)? {
                 std.sys.Stdio.eprintln("pixels: No captures found")
                 return 2
             }

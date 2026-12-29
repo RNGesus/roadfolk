@@ -195,7 +195,7 @@ series are preserved with the raw evidence and excluded from the medians.
 ## Reproduce
 
 Use the [pinned native prerequisites](../../README.md#testing), Blood 0.0.26,
-Python with Pillow, Node, agent-browser with Chromium, and a hardware
+Python 3 (standard library only), Node, agent-browser with Chromium, and a hardware
 WebGPU adapter. The example pins the two driver strings for the machine
 used here. Supply the identifiers of the same physical GPU on your own
 system. A matching vendor alone cannot distinguish adapters on every
@@ -212,7 +212,7 @@ ROADFOLK_WASM="$PWD/target/web/native.wasm" node web/test_abi.mjs
 
 mkdir -p target/comparison
 run_roadfolk_comparison() {
-  python3 -I tools/webgpu/run.py "$@" --expect-gl 'radeonsi renoir' --expect-webgpu gcn-5
+  PIXELS_BIN=target/release/pixels python3 -I tools/webgpu/run.py "$@" --expect-gl 'radeonsi renoir' --expect-webgpu gcn-5
 }
 run_roadfolk_comparison smoke >target/comparison/smoke.jsonl
 run_roadfolk_comparison interrupt >target/comparison/interrupt.jsonl
@@ -238,6 +238,12 @@ python3 -I tools/webgpu/report.py target/comparison/{first,all}.jsonl --csv targ
 run_roadfolk_comparison all --runs 2 --scenes map >target/comparison/targeted.jsonl
 python3 -I tools/webgpu/report.py target/comparison/targeted.jsonl --csv target/comparison/targeted.csv
 ```
+
+The `captures`, `staged`, `sampling` and `motion` suites build the Blood validator
+once before starting Chromium. Set `PIXELS_BIN` as above to reuse a current
+binary. It checks 1280×720 dimensions and rejects blank stills. Sampling
+hashes the decoded RGB bytes with SHA-256. Motion checks that the first and
+last frames differ in RGB.
 
 The [Blood comparator](../../apps/pngdiff/pixels.blood) reads the captured
 PNGs without a browser or GPU. It writes one JSON record per pair, sorted

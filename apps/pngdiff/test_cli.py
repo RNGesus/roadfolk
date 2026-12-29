@@ -1,8 +1,10 @@
 """Black-box checks for the native comparison CLI and screenshot directory runner."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import struct
 import subprocess
 import tempfile
@@ -23,6 +25,10 @@ def png(rows, channels, filters=None):
     raw = bytearray()
     for row, kind in zip(rows, filters if filters is not None else [0] * len(rows)):
         raw.append(kind)
+        if kind == 0:
+            raw.extend(row)
+            previous = row
+            continue
         for i, value in enumerate(row):
             left = row[i - channels] if i >= channels else 0
             up = previous[i]
@@ -166,6 +172,31 @@ class BrowserPixelsTest(unittest.TestCase):
         if code:
             return result.stderr
         return [json.loads(line) for line in result.stdout.splitlines()]
+
+    def test_runner_validates_stills_sampling_and_motion(self):
+        check = runpy.run_path(str(TOOLS / "webgpu/run.py"))["check_capture"]
+        first, last = self.root / "00.png", self.root / "59.png"
+        # A standard deviation of exactly one in blue qualifies. Alpha is ignored.
+        rgb = bytes([20, 30, 40, 20, 30, 42]) * 640
+        rgba = bytes([20, 30, 40, 0, 20, 30, 42, 255]) * 640
+        first.write_bytes(png([rgb] * 720, 3))
+        last.write_bytes(png([rgba] * 720, 4))
+        self.assertEqual(check(self.exe, "still", first), "")
+        for path in (first, last):
+            self.assertEqual(check(self.exe, "sampling", path), hashlib.sha256(rgb * 720).hexdigest())
+        with self.assertRaisesRegex(ValueError, "No movement"):
+            check(self.exe, "motion", self.root)
+        last.write_bytes(png([rgb] * 719 + [rgb[:-1] + b"\x29"], 3))
+        self.assertEqual(check(self.exe, "motion", self.root), "")
+        last.write_bytes(png([rgb] * 719, 3))
+        for mode, path in (("still", last), ("motion", self.root)):
+            with self.assertRaisesRegex(ValueError, "expected 1280x720"):
+                check(self.exe, mode, path)
+        flat = bytes([255, 255, 255, 0, 255, 255, 254, 255]) * 640
+        last.write_bytes(png([flat] * 720, 4))
+        for mode in ("still", "sampling"):
+            with self.assertRaisesRegex(ValueError, "Bad presentation"):
+                check(self.exe, mode, last)
 
     def test_still_and_motion_order_thresholds_and_alpha(self):
         # The first pixel differs only in alpha. The others straddle each cutoff.

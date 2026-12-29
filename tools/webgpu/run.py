@@ -14,6 +14,7 @@ import functools
 import hashlib
 import http.server
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -150,7 +151,28 @@ def packaged(origin, browser, args, build):
         browser("open", "about:blank")
 
 
-def bench(origin, args):
+def pixel_tool(suite):
+    if suite not in ("captures", "staged", "sampling", "motion"):
+        return None
+    if exe := os.environ.get("PIXELS_BIN"):
+        return exe
+    exe = ROOT / "target/release/pixels"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    build = subprocess.run([ROOT / "tools/blood.py", "build", "pngdiff.pixels.main", "--release", "-o", exe],
+                           cwd=ROOT, stdout=sys.stderr)
+    if build.returncode:
+        raise RuntimeError("Could not build the capture validator")
+    return exe
+
+
+def check_capture(exe, mode, path):
+    result = subprocess.run([exe, "--check", mode, "--", path], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"Capture check failed: {path}")
+    return result.stdout.strip()
+
+
+def bench(origin, args, pixels):
     session = "roadfolk-gpu-" + secrets.token_hex(6)
     identity, views = {}, {}
     build = fingerprint()
@@ -222,23 +244,19 @@ def bench(origin, args):
                     name += "-" + trial["cache"]
                 path = args.output / f"{name}-{backend}.png"
                 browser("screenshot", str(path.resolve()))
-                from PIL import Image, ImageStat
-                with Image.open(path) as im:
-                    if im.size != (1280, 720) or max(ImageStat.Stat(im.convert("RGB")).stddev) < 1:
-                        raise ValueError(f"Bad presentation: {path}")
-                    if trial["mode"] == "sampling":
-                        result["frameHash"] = hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
+                if trial["mode"] == "sampling":
+                    result["frameHash"] = check_capture(pixels, "sampling", path)
+                else:
+                    check_capture(pixels, "still", path)
             if trial["mode"] == "motion":
                 folder = args.output / trial["scene"] / backend
+                if result["film"] != 60:
+                    raise ValueError(f"Expected 60 motion frames in {folder}")
                 folder.mkdir(parents=True, exist_ok=True)
                 for i in range(result["film"]):
                     image = browser("eval", f"window.film[{i}]")["result"]
                     (folder / f"{i:02}.png").write_bytes(base64.b64decode(image, validate=True))
-                from PIL import Image, ImageChops
-                with Image.open(folder / "00.png") as first, Image.open(folder / "59.png") as last:
-                    if first.size != (1280, 720) or not ImageChops.difference(
-                            first.convert("RGB"), last.convert("RGB")).getbbox():
-                        raise ValueError(f"No movement in {folder}")
+                check_capture(pixels, "motion", folder)
             print(json.dumps({**build, "run": run, **result}), flush=True)
             if trial["mode"] == "sampling":
                 current = {key: result[key] for key in ("view", "atlas", "frameHash")}
@@ -271,6 +289,7 @@ def main():
             parser.error("--save is only valid for captures or motion")
         args.scenes = args.scenes or ["map", "walk"]
     args.output.mkdir(parents=True, exist_ok=True)
+    pixels = pixel_tool(args.suite)
     # Serve only the packaged game and the harness, under a disposable loopback origin.
     with open("/tmp/roadfolk-browser-perf.lock", "a") as lock, tempfile.TemporaryDirectory() as tmp:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -283,7 +302,7 @@ def main():
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                bench(f"http://127.0.0.1:{server.server_port}", args)
+                bench(f"http://127.0.0.1:{server.server_port}", args, pixels)
             finally:
                 server.shutdown()
                 thread.join()

@@ -1,10 +1,12 @@
 """Tests for the release comparison that need neither a GPU nor a browser."""
 
 import json
+import os
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).with_name("webgpu")
 runner = runpy.run_path(str(HERE / "run.py"))
@@ -13,6 +15,20 @@ samples = runpy.run_path(str(HERE / "report.py"))["samples"]
 
 
 class BrowserTrials(unittest.TestCase):
+    def test_only_suites_that_save_images_build_the_validator(self):
+        tool = runner["pixel_tool"]
+        with patch.dict(os.environ, PIXELS_BIN=""), patch("subprocess.run") as build:
+            for suite in ("all", "diagnostics", "first", "verify", "smoke", "interrupt"):
+                self.assertIsNone(tool(suite))
+            build.assert_not_called()
+            build.return_value.returncode = 0
+            with patch.object(Path, "mkdir"):
+                self.assertEqual(tool("captures"), runner["ROOT"] / "target/release/pixels")
+            os.environ["PIXELS_BIN"] = "/prebuilt/pixels"
+            for suite in ("captures", "staged", "sampling", "motion"):
+                self.assertEqual(tool(suite), "/prebuilt/pixels")
+            build.assert_called_once()
+
     def test_wait_retry_requires_the_original_tab(self):
         retry = runner["retry_wait"]
         self.assertTrue(retry("timed out: Runtime.evaluate"))

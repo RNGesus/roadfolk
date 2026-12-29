@@ -88,7 +88,7 @@ For stills, copy just the ordinary animals, walk and forest pairs to a separate
 directory. Run `target/release/pixels DIR` on each directory, adding `--ground`
 only for the probes. For the baseline, use `git show 03b0b885:tools/webgpu/pixels.py >target/pixels-old.py`
 and run `python3 -I target/pixels-old.py` with the same arguments. We used Blood
-0.0.26, Python 3.13.5 and Pillow 11.1.0.
+0.0.26 and Python 3.13.5. Only the historical baseline requires Pillow (11.1.0 in this run).
 
 ## Simulation
 
