@@ -105,6 +105,13 @@ for CPU cost. Leave the source, compiler and outputs unchanged between runs.
 The build ID updates on each publish. The two module files keep their timestamps
 on a cache hit.
 
+The [ABI test](../web/README.md#verification) also reuses its separate debug
+probe. Preparing and reading the probe took 1,290 ms elapsed and 4,720 ms of
+CPU time at `5e20fb91`, compared with 80 ms elapsed and 90 ms of CPU time on
+a cache hit. Both measurements include Node startup and use the median of
+three runs after one warm-up. The resulting Wasm bytes matched. These times
+exclude the assertions and game tests, which still run every time.
+
 ## Simulation
 
 ```sh

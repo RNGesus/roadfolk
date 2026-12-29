@@ -1,4 +1,4 @@
-"""Freshness checks for workspace release builds made through tools/blood.py."""
+"""Freshness checks for Blood builds, including isolated test workspaces."""
 
 import hashlib
 import json
@@ -53,10 +53,14 @@ def fingerprint(root, command, dirs, env):
             digest.update(f"{exe}:{exe.stat().st_ctime_ns}\0".encode())
     files = [root / name for name in ("package.blood", "workspace.blood", "package.lock",
                                       "tools/blood.py", "tools/release_cache.py")]
-    for directory in dirs:
+    for source in dirs:
+        if (root / source).is_file():
+            # An isolated build also tracks the generator and its standalone inputs.
+            files.append(root / source)
+            continue
         # Include package-local FFI sources and headers as well as Blood. Game
         # art and tuning files live outside the packages and load at runtime.
-        for path in sorted((root / directory).rglob("*")):
+        for path in sorted((root / source).rglob("*")):
             if path.name.endswith(("_tests.blood", "_spec.blood")) or path.name == "tests.blood":
                 continue
             if path.suffix in (".blood", ".c", ".h", ".cc", ".cpp", ".hpp", ".inc", ".S", ".s", ".a", ".o"):
@@ -76,12 +80,14 @@ def valid_output(path, command):
     return os.access(path, os.X_OK)
 
 
-def current(root, exe, stamp, command, env):
+def current(root, exe, stamp, command, env, sources):
     if not valid_output(exe, command) or not stamp.is_file():
         return False
     try:
         record = json.loads(stamp.read_bytes())
         dirs = record["packages"]
+        if sources is not None and dirs != sources:
+            return False
         if not isinstance(dirs, list) or not dirs or not all(map(package_path, dirs)):
             return False
         return (record["inputs"] == fingerprint(root, command, dirs, env)
@@ -92,20 +98,31 @@ def current(root, exe, stamp, command, env):
 
 def ensure(root, entry, name, env, *, reuse, flags=()):
     exe = root / "target/release" / name
-    stamp = exe.with_name(name + ".build.json")
     command = ["blood", "build", entry, *flags, "--release"]
-    if reuse and current(root, exe, stamp, command, env):
+    return cached_build(root, exe, command, env, reuse=reuse)
+
+
+def cached_build(root, exe, command, env, *, reuse, sources=None, prepare=None):
+    """For generated workspaces, fingerprint original sources and prepare a copy only on misses."""
+    stamp = exe.with_name(exe.name + ".build.json")
+    if reuse and current(root, exe, stamp, command, env, sources):
         return exe
 
     exe.parent.mkdir(parents=True, exist_ok=True)
-    dirs = package_dirs(root, entry) if reuse else []
+    entry = command[2]
+    dirs = (sources or package_dirs(root, entry)) if reuse else []
     if dirs:
         inputs = fingerprint(root, command, dirs, env)
     # Publishing the binary first is safe even if interrupted. An old record
     # cannot validate a different executable. No machine-wide build lock.
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
-        candidate = Path(tmp) / name
-        build = subprocess.run([*command, "-o", candidate], cwd=root, env=env, capture_output=True, text=True)
+        candidate = Path(tmp) / exe.name
+        cwd = root
+        if prepare:
+            cwd = Path(tmp) / "workspace"
+            cwd.mkdir()
+            prepare(root, cwd)
+        build = subprocess.run([*command, "-o", candidate], cwd=cwd, env=env, capture_output=True, text=True)
         if build.returncode or not valid_output(candidate, command):
             raise RuntimeError(f"Could not build {entry}\n{build.stderr or build.stdout or ''}".strip())
         if dirs:

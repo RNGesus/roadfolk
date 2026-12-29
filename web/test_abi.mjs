@@ -1,8 +1,7 @@
-// Run from any directory with Node 22.7+ and Blood 0.0.26.
+// Run from any directory with Node 22.7+, Python 3.10+ and Blood 0.0.26.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,39 +14,10 @@ import { testRecovery } from "./test_recovery.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = join(here, "..");
-function build() {
-  const cwd = mkdtempSync(join(tmpdir(), "roadfolk-web-"));
-  try {
-    for (const name of ["platform", "sim"]) {
-      cpSync(join(root, "pkg", name), join(cwd, name), { recursive: true });
-    }
-    cpSync(join(root, "package.lock"), join(cwd, "package.lock"));
-    writeFileSync(join(cwd, "workspace.blood"), `Workspace {
-      toolchain: "0.0.26"
-      members: ["platform", "sim", "probe"]
-    }`);
-    // layout_stride is private and currently has no public caller.
-    appendFileSync(join(cwd, "platform/gpu.blood"),
-      "\npub fn probe_stride(l: VertexLayout) -> u32 needs { Gpu } { Gpu.layout_stride(l.raw) }\n");
-    cpSync(join(here, "probe.blood"), join(cwd, "probe/probe.blood"));
-    writeFileSync(join(cwd, "probe/package.blood"), `Package {
-      name: "probe"
-      src: "."
-      deps: [Dep { name: "platform", allow_ffi: true }, Dep { name: "sim" }]
-      ffi: Ffi {
-        symbols: ["roadfolk_*", "probe_*"]
-        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
-      }
-    }`);
-    execFileSync("blood", ["build", "probe", "--target", "wasm32-unknown-unknown",
-      "--emit", "cdylib", "-o", "probe.wasm"], { cwd, stdio: "inherit" });
-    return readFileSync(join(cwd, "probe.wasm"));
-  } finally {
-    rmSync(cwd, { force: true, recursive: true });
-  }
-}
-
-const binary = build();
+const probe = execFileSync("python3", ["-I", join(here, "build_probe.py")], {
+  encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+}).trimEnd();
+const binary = readFileSync(probe);
 const module = new WebAssembly.Module(binary);
 const gl = mockGL(), win = new EventTarget(), canvas = new EventTarget();
 Object.assign(win, { innerWidth: 100, innerHeight: 100 });
