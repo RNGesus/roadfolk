@@ -52,6 +52,8 @@ Counts below are for base meshes after site dressing. The castle uses the enlarg
 
 The [Bloodshot armour](armour.blood) changes the Armory from the original Rust reference of 82,498 vertices and 120,096 indices to the counts below. The site bounds, lamp and smoke emitter are unchanged.
 
+The [Donkey Breeder](donkeys.blood) keeps one post at each paddock corner. Removing four duplicate posts from the Rust mesh subtracts 384 vertices and 528 indices. The pen bounds and gate are unchanged.
+
 | Model | Vertices | Indices | Extra poses |
 | --- | ---: | ---: | ---: |
 | Bakery | 75,639 | 110,349 | 5 |
@@ -68,7 +70,7 @@ The [Bloodshot armour](armour.blood) changes the Armory from the original Rust r
 | PigFarm | 42,126 | 60,588 | 0 |
 | Slaughterhouse | 90,653 | 133,029 | 0 |
 | Brewery | 89,550 | 130,368 | 0 |
-| DonkeyBreeder | 47,341 | 68,031 | 0 |
+| DonkeyBreeder | 46,957 | 67,503 | 0 |
 | CoalMine | 37,434 | 49,176 | 0 |
 | IronMine | 37,038 | 48,636 | 0 |
 | GoldMine | 36,642 | 48,240 | 0 |
