@@ -349,6 +349,6 @@ pub fn arched_opening(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f
         f.boxed(mut g, .DarkWood, 0.6, (a, b), (z0, top), (-deep, -WALL), 0.0)
     }
     f.boxed(mut g, .DarkWood, 0.55, (u0, u0 + w), (top - 0.1, top), (-deep, -WALL), 0.0)
-    f.boxed(mut g, .Plank, 0.7, (u0, u0 + w), (z0 - 0.1, z0), (-deep, 0.0), 0.0)
+    f.boxed(mut g, .Plank, 0.7, (u0, u0 + w), (z0 - 0.1, z0), (-deep, -WALL), 0.0)
     arch_ring(mut g, mut rng, f, u0, z0, w, h, mat, stone)
 }
