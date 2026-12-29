@@ -11,6 +11,9 @@ pub struct Frame {
 pub struct BakedSprite {
     pub width: u32
     pub height: u32
+    /// If resident, one GPU picture for the base followed by its poses.
+    /// CPU planes are empty, with Some still denoting a weathered surface.
+    pub pictures: Vec<u32> = []
     /// Straight alpha, top row first.
     pub rgba: Vec<u8>
     pub surface_rgba: Option<Vec<u8>>
@@ -67,6 +70,7 @@ priv struct BakeJob {
     priv debug_parts: bool
     priv sun_done: bool = false
     priv ao: Vec<f32> = []
+    priv pictures: Vec<u32> = []
     priv base: Option<Frame> = .None
     priv frames: Vec<Frame> = []
 }
@@ -114,7 +118,10 @@ pub fn Baker.resize(mut b: Baker, mut ctx: platform.Context, size: (u32, u32)) n
 
 /// Discard an unfinished job but keep the rig for another model.
 pub fn Baker.cancel(mut b: Baker, mut ctx: platform.Context) needs { platform.Gpu } {
-    if std.mem.take(mut b.job) is .Some(job) { release_mesh(ctx, job.mesh) }
+    if std.mem.take(mut b.job) is .Some(job) {
+        release_mesh(ctx, job.mesh)
+        for id in job.pictures { platform.release_picture(id) }
+    }
 }
 
 pub fn Baker.destroy(move b: Baker, mut ctx: platform.Context) needs { platform.Gpu } {
@@ -134,7 +141,7 @@ pub fn Baker.start(mut b: Baker, mut ctx: platform.Context, move model: live3d.M
     b.job = .Some(BakeJob { model, camera, room, points, mesh, debug_parts })
 }
 
-priv fn shoot(ctx: platform.Context, rig: Rig, job: BakeJob, mesh: Mesh) -> Frame needs { platform.Gpu } fails { platform.Error } {
+priv fn shoot(ctx: platform.Context, rig: Rig, job: BakeJob, mesh: Mesh) -> (Frame, u32) needs { platform.Gpu } fails { platform.Error } {
     let camera: view Camera = job.camera
     let sw = camera.w * SUPERSAMPLE
     let sh = camera.h * SUPERSAMPLE
@@ -142,6 +149,12 @@ priv fn shoot(ctx: platform.Context, rig: Rig, job: BakeJob, mesh: Mesh) -> Fram
     ctx.bind_texture(1, ctx.target_texture(rig.atlas))
     render(ctx, job.room.lit, rig.lit, camera.matrix, mesh, sw.to_u32(), sh.to_u32(), 0.0)?
     render(ctx, job.room.parts, rig.parts, camera.matrix, mesh, sw.to_u32(), sh.to_u32(), 0.0)?
+    if ctx.webgpu {
+        let weather = !job.model.silhouette_shadow
+        let picture = ctx.finish_pose(job.room.lit, job.room.parts, camera.w.to_u32(), camera.h.to_u32(),
+            platform.PoseOptions { extent: camera.depth, fine: job.model.fine, weather })?
+        return (Frame { rgba: [], surface_rgba: if weather { .Some([]) } else { .None } }, picture)
+    }
     let image: Vec<u8> = []
     let ids: Vec<u8> = []
     ctx.read_target_rgba_raw(job.room.lit, 0, 0, sw.to_i32(), sh.to_i32(), mut image)?
@@ -153,10 +166,10 @@ priv fn shoot(ctx: platform.Context, rig: Rig, job: BakeJob, mesh: Mesh) -> Fram
     let leaves = leaf_mask(ids, sw, sh)
     outline(mut rgba, camera.w, camera.h, if fine { 0.3 } else { 0.7 }, leaves)
     let surface_rgba: Option<Vec<u8>> = if job.model.silhouette_shadow { .None } else { .Some(surface_map(ids, sw, sh)) }
-    Frame { rgba, surface_rgba }
+    (Frame { rgba, surface_rgba }, 0)
 }
 
-priv fn shoot_pose(ctx: platform.Context, rig: Rig, job: BakeJob, index: u64) -> Frame needs { platform.Gpu } fails { platform.Error } {
+priv fn shoot_pose(ctx: platform.Context, rig: Rig, job: BakeJob, index: u64) -> (Frame, u32) needs { platform.Gpu } fails { platform.Error } {
     let mesh = if job.model.spin is .Some(spin) {
         let angle = spin.cycle * index.to_f32() / live3d.SPIN_FRAMES.to_f32()
         upload(ctx, job.model.geo.turned(spin, angle))?
@@ -190,6 +203,7 @@ priv fn assemble(move job: BakeJob, move base: Frame) -> BakedSprite {
     }
     let cycle = if job.model.spin is .Some(spin) { spin.cycle } else { 1.0 }
     BakedSprite {
+        pictures: job.pictures
         width: camera.w.to_u32(), height: camera.h.to_u32(), rgba: base.rgba, surface_rgba: base.surface_rgba,
         anchor_x: anchor.0, anchor_y: anchor.1, ground_map: .Some(ground), emitters, pens,
         top: live3d.top(job.model.geo), frames: job.frames, cycle, shadow
@@ -203,12 +217,14 @@ priv fn advance(ctx: platform.Context, rig: Rig, mut job: BakeJob) -> bool needs
     } else if job.ao.len() < AO_DIRS * 16 {
         depth_atlas(ctx, rig, job.points, job.mesh, mut job.ao)?
     } else if job.base.is_none() {
-        let frame = shoot(ctx, rig, job, job.mesh)?
+        let (frame, id) = shoot(ctx, rig, job, job.mesh)?
+        if id != 0 { job.pictures.push(id) }
         job.base = .Some(frame)
     } else {
         let n = if job.model.spin.is_some() { live3d.SPIN_FRAMES } else { job.model.poses.len() }
         if job.frames.len() == n { return true }
-        let pose = shoot_pose(ctx, rig, job, job.frames.len())?
+        let (pose, id) = shoot_pose(ctx, rig, job, job.frames.len())?
+        if id != 0 { job.pictures.push(id) }
         job.frames.push(pose)
     }
     false

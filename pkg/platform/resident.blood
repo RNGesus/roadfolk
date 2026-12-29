@@ -1,0 +1,81 @@
+/// Browser-only operations which keep the map baker's products on the drawing device.
+/// A nonzero picture owns the padded colour and optional surface until release_picture.
+/// A sheet owns its copy, so moving a sprite during a repack never requires a readback.
+namespace platform
+
+pub fn Context.empty_texture(ctx: Context, w: u32, h: u32, options: TextureOptions) -> Texture needs { Gpu } fails { Error } {
+    if std.os.target() == .Wasm && ctx.webgpu {
+        return Texture { raw: expect_id(Gpu.wgpu_empty(w, h, options.filter, flag(options.mipmaps), options.wrap))? }
+    }
+    ctx.create_texture(w, h, Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8), options)?
+}
+
+pub fn Context.refresh_mips(_ctx: Context, texture: Texture) needs { Gpu } {
+    if std.os.target() == .Wasm { Gpu.wgpu_refresh(texture.raw) }
+}
+
+pub fn Context.copy_tile(_ctx: Context, src: RenderTarget, dest: RenderTarget, x: u32, y: u32) needs { Gpu } {
+    if std.os.target() == .Wasm { Gpu.wgpu_tile(src.raw, dest.raw, x, y) }
+}
+
+@derive(Copy)
+pub struct PoseOptions {
+    pub extent: f32
+    pub fine: bool
+    pub weather: bool
+}
+
+pub fn Context.finish_pose(_ctx: Context, lit: RenderTarget, parts: RenderTarget, w: u32, h: u32, options: PoseOptions) -> u32 needs { Gpu } fails { Error } {
+    if std.os.target() == .Wasm {
+        return expect_id(Gpu.wgpu_pose(lit.raw, parts.raw, w, h, options.extent, flag(options.fine), flag(options.weather)))?
+    }
+    fail Error { kind: .Argument, message: "No resident baker" }
+}
+
+/// Compute the crop while the host initialises the rest of the session.
+/// The host waits for it between calls into Wasm.
+pub fn Context.request_crop(_ctx: Context, src: RenderTarget) needs { Gpu } {
+    if std.os.target() == .Wasm { Gpu.wgpu_crop(src.raw) }
+}
+
+pub fn Context.photograph(_ctx: Context, src: RenderTarget, mut bounds: [u32]) -> u32 needs { Gpu } fails { Error } {
+    if std.os.target() == .Wasm { return expect_id(Gpu.wgpu_photo(src.raw, mut bounds))? }
+    fail Error { kind: .Argument, message: "No resident photographs" }
+}
+
+pub fn Context.file_picture(_ctx: Context, id: u32, colour: Texture, surface: Texture, x: u32, y: u32, gutter: u32) needs { Gpu } {
+    if std.os.target() == .Wasm { Gpu.wgpu_file(id, colour.raw, surface.raw, x, y, gutter) }
+}
+
+/// Gather all new silhouettes in a single transfer before consuming them.
+pub fn gather_masks(ids: [u32]) needs { Gpu } {
+    if std.os.target() == .Wasm && !ids.is_empty() { Gpu.wgpu_gather(ids) }
+}
+
+pub fn picture_mask(id: u32, count: u64) -> Vec<u64> needs { Gpu } {
+    let bits = Vec.filled((count + 63) / 64, 0u64)
+    if std.os.target() == .Wasm { Gpu.wgpu_mask(id, mut bits) }
+    bits
+}
+
+pub fn release_picture(id: u32) needs { Gpu } {
+    if std.os.target() == .Wasm { Gpu.wgpu_release(id) }
+}
+
+/// Persistence is independent of drawing. Zero means retry when a staging
+/// slot frees up, u32.MAX means the record cannot fit and should be skipped.
+pub fn snapshot(pictures: [u32]) -> u32 needs { Gpu } {
+    if std.os.target() == .Wasm { return Gpu.wgpu_snapshot(pictures) }
+    0
+}
+
+/// None while in flight. A failed transfer yields an empty result.
+pub fn collect_snapshot(ticket: u32) -> Option<Vec<u8>> needs { Gpu } {
+    if std.os.target() != .Wasm { return .None }
+    let size = Gpu.wgpu_snapshot_size(ticket)
+    if size == 0 { return .None }
+    if size < 0 { return .Some([]) }
+    let pixels = Vec.filled(size.to_u64(), 0u8)
+    Gpu.wgpu_snapshot_take(ticket, mut pixels)
+    .Some(pixels)
+}

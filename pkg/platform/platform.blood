@@ -77,19 +77,20 @@ priv fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
 /// that thread. End it with `close`; dropping it leaves the context open until the process exits.
 pub struct Context {
     priv _pin: std.Pinned,
+    pub webgpu: bool,
 }
 
 /// Opens an off-screen context on the GPU, with no X11. Refuses CPU renderers unless
 /// `allow_software`.
 pub fn Context.headless(width: u32, height: u32, allow_software: bool = false) -> Context needs { Gpu } fails { Error } {
     expect(Gpu.init_headless(width, height, flag(allow_software)))?
-    Context { _pin: std.Pinned {} }
+    Context { _pin: std.Pinned {}, webgpu: std.os.target() == .Wasm && Gpu.wgpu_active() != 0 }
 }
 
 /// Opens a window on `$DISPLAY`. `samples` above 1 asks for a multisampled window.
 pub fn Context.window(title: str, width: u32, height: u32, samples: u32 = 1, allow_software: bool = false) -> Context needs { Gpu } fails { Error } {
     expect(Gpu.init_window(title, width, height, samples, flag(allow_software)))?
-    Context { _pin: std.Pinned {} }
+    Context { _pin: std.Pinned {}, webgpu: std.os.target() == .Wasm && Gpu.wgpu_active() != 0 }
 }
 
 /// Closes the window and frees every GPU object made in this context.
@@ -166,7 +167,9 @@ pub fn Context.clipboard_get(_ctx: Context) -> Option<str> needs { Gpu } {
 // Shaders and uniforms
 
 /// Compiles and links GLSL ES 1.00 or 3.x source; source with no `#version` line is 1.00.
-pub fn Context.create_shader(_ctx: Context, vertex: str, fragment: str) -> Shader needs { Gpu } fails { Error } {
+/// On WebGPU, select a native WGSL program by name. No GLSL parsing or translation.
+pub fn Context.create_shader(ctx: Context, vertex: str, fragment: str, program: str = "") -> Shader needs { Gpu } fails { Error } {
+    if ctx.webgpu { return Shader { raw: expect_id(Gpu.shader_create(program, ""))? } }
     Shader { raw: expect_id(Gpu.shader_create(vertex, fragment))? }
 }
 

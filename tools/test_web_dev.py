@@ -206,6 +206,11 @@ class WasmBuildTest(unittest.TestCase):
             repo = tmp / "repo"
             (repo / "web").mkdir(parents=True)
             (repo / "web" / "index.html").write_text("new page")
+            (repo / "web" / "gpu").mkdir()
+            (repo / "web" / "gpu" / "test.wgsl").write_text("shader")
+            layout = repo / "web" / "gpu" / "layout.js"
+            layout.write_text("export const offset = 1;")
+            (repo / "web" / "gpu" / "LICENSE").write_text("notice")
             (repo / "assets").mkdir()
             (repo / "assets" / "icon.svg").write_text("<svg/>")
             paintings = Path("assets/buildings/sprites/illustrated")
@@ -248,6 +253,13 @@ class WasmBuildTest(unittest.TestCase):
                 with patch("subprocess.run") as run:
                     run.side_effect = compile_wasm
                     self.assertTrue(builds.build())
+                self.assertEqual((out / "gpu" / "test.wgsl").read_text(), "shader")
+                self.assertEqual((out / "gpu" / "LICENSE").read_text(), "notice")
+                version = (out / "gpu-version.js").read_text()
+                self.assertRegex(version, r'^export default "[0-9a-f]{64}";')
+                layout.write_text("export const offset = 2;")
+                builds.publish_files()
+                self.assertNotEqual(version, (out / "gpu-version.js").read_text())
                 self.assertEqual((out / "native.wasm").read_bytes(), new_raw)
                 self.assertEqual(gzip.decompress((out / "native.wasm.gz").read_bytes()), new_raw)
                 self.assertEqual((out / "assets/icon.svg").read_text(), "<svg/>")

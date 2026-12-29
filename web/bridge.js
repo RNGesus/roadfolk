@@ -8,7 +8,7 @@ function base64(bytes) {
   return btoa(binary);
 }
 
-export function browserBridge(canvas, mem, agent, signal, bakes) {
+export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
   const win = canvas.ownerDocument.defaultView;
   const key = (p, n) => "roadfolk/" + mem.text(p, n);
   const pastes = [];
@@ -136,10 +136,14 @@ export function browserBridge(canvas, mem, agent, signal, bakes) {
       return 1;
     },
     rf_web_storage_write(k, kn, p, n) {
+      const path = key(k, kn);
+      let written = false;
       try {
-        win.localStorage.setItem(key(k, kn), base64(mem.bytes(p, n)));
-        return 1;
-      } catch { return 0; }
+        win.localStorage.setItem(path, base64(mem.bytes(p, n)));
+        written = true;
+      } catch { /* The game handles inaccessible or full storage. */ }
+      if (path === "roadfolk/autosave.sav") onAutosave?.(written);
+      return Number(written);
     },
     rf_web_storage_remove(p, n) {
       try { win.localStorage.removeItem(key(p, n)); return 1; }

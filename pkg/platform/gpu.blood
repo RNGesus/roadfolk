@@ -96,4 +96,20 @@ pub extern service Gpu {
     priv fn stats_reset() = "rf_stats_reset"
     priv fn stats_draw_calls() -> u64 = "rf_stats_draw_calls"
     priv fn stats_triangles() -> u64 = "rf_stats_triangles"
+
+    // Browser extension. Native callers are compiled without these imports.
+    priv fn wgpu_active() -> u32 = "rf_wgpu_active"
+    priv fn wgpu_empty(w: u32, h: u32, filter: Filter, mipmaps: u32, wrap: Wrap) -> u32 = "rf_wgpu_empty"
+    priv fn wgpu_refresh(texture: u32) = "rf_wgpu_refresh"
+    priv fn wgpu_tile(src: u32, dest: u32, x: u32, y: u32) = "rf_wgpu_tile"
+    priv fn wgpu_pose(lit: u32, parts: u32, w: u32, h: u32, extent: f32, fine: u32, weather: u32) -> u32 = "rf_wgpu_pose"
+    priv fn wgpu_crop(src: u32) = "rf_wgpu_crop"
+    priv fn wgpu_photo(src: u32, mut bounds: [u32]) -> u32 = "rf_wgpu_photo"
+    priv fn wgpu_file(pose: u32, colour: u32, surface: u32, x: u32, y: u32, gutter: u32) = "rf_wgpu_file"
+    priv fn wgpu_gather(ids: [u32]) = "rf_wgpu_gather"
+    priv fn wgpu_mask(pose: u32, mut bits: [u64]) = "rf_wgpu_mask"
+    priv fn wgpu_snapshot(pictures: [u32]) -> u32 = "rf_wgpu_snapshot"
+    priv fn wgpu_snapshot_size(ticket: u32) -> i32 = "rf_wgpu_snapshot_size"
+    priv fn wgpu_snapshot_take(ticket: u32, mut pixels: [u8]) = "rf_wgpu_snapshot_take"
+    priv fn wgpu_release(pose: u32) = "rf_wgpu_release"
 }

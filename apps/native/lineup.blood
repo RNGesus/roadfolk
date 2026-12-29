@@ -263,6 +263,13 @@ pub fn ReviewSession.open(move args: contracts.Args) -> ReviewSession needs { st
 /// `ReviewSession.open` with a context that is there already.
 priv fn open_review(move ctx: platform.Context, move args: contracts.Args, move knobs: Knobs) -> ReviewSession needs { std.sys.Fs, std.sys.Env, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error, std.sys.IoError } {
     let r = ReviewSession { stage: open_stage(move ctx, !args.animals)?, args, knobs }
+    if !r.stage.ctx.webgpu { r.finish_open()? }
+    r
+}
+
+pub fn ReviewSession.finish_open(mut r: ReviewSession) needs { std.sys.Fs, platform.Gpu, SaveStore, Clock } fails { platform.Error, assets.Error } {
+    if !r.sheets.is_empty() || !r.scenes.is_empty() { return }
+    finish_photo(mut r.stage.studio, r.stage.ctx, mut r.stage.presenter.art)?
     if r.args.animals {
         let (app, scene) = r.stage.open_scene(r.args)?
         r.tick = app.game.world.tick
@@ -273,7 +280,6 @@ priv fn open_review(move ctx: platform.Context, move args: contracts.Args, move 
     }
     r.start = Clock.now_ns()
     r.last = r.start
-    r
 }
 
 /// The time that a picture shows, which doesn't depend on how long making it takes.

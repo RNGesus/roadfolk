@@ -1,5 +1,5 @@
 // A disposable PageFs mount, never a save slot. Keys are fixed across builds:
-// 32 buildings, 64 nature models, 640 figures (see apps/native/web_cache.blood).
+// 32 buildings and 64 nature models per renderer, 640 shared figures (see apps/native/web_cache.blood).
 const FIGURES = 96, END = FIGURES + 640, MiB = 1024 * 1024;
 const limit = id => id < 32 ? 8 * MiB : id < FIGURES ? MiB / 2 : 96 * 1024;
 
@@ -11,26 +11,28 @@ function slot(path) {
   return n < END - FIGURES ? FIGURES + n : -1;
 }
 
-// The actual fetched module contains geometry, poses, palettes, shaders and
-// bake settings. Include the WebGL implementation and the files actually sent,
-// rather than fetching a manifest which might belong to a newer deployment.
-export async function bakeVersion(wasm, files, driver, renderer) {
+// Figure pixels come from Blood and the assets alone. Model pixels also
+// depend on the driver and the actual renderer/shader sources used on this
+// page. Keep one set of model slots per backend across build revisions.
+export async function bakeVersions(wasm, files, driver, renderer) {
   async function hash(bytes) {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
   }
   const inputs = await Promise.all([["native.wasm", wasm], ...files].map(async ([name, bytes]) => [name, await hash(bytes)]));
-  return hash(new TextEncoder().encode(JSON.stringify([1, inputs, driver, renderer])));
+  const version = data => hash(new TextEncoder().encode(JSON.stringify(data)));
+  const [models, figures] = await Promise.all([version([2, inputs, driver, renderer]), version([2, inputs])]);
+  return { models, figures };
 }
 
 export function bakeCache(signal) {
   const ready = new Map(), late = new Set();
-  let db, version, models, stopped = false, writable = true;
+  let db, models, stopped = false, writable = true;
   let reading = 0, writing = 0, batch;
   // Each stream advances independently. Leave at most one range request in
   // flight per stream. Don't resurrect entries the baker has already passed.
-  const art = { next: 0, used: -1, end: FIGURES };
-  const folk = { next: FIGURES, used: FIGURES - 1, end: END };
+  const art = { offset: 0, next: 0, used: -1, end: FIGURES };
+  const folk = { offset: 0, next: FIGURES, used: FIGURES - 1, end: END };
 
   function close() {
     stopped = true;
@@ -42,8 +44,10 @@ export function bakeCache(signal) {
   signal.addEventListener("abort", close, { once: true });
 
   function unpack(stream, record, start, end) {
-    const { id, data } = record ?? {};
-    if (!Number.isInteger(id) || id < start || id >= end || record.version !== version ||
+    const { id: key, data } = record ?? {};
+    if (!Number.isInteger(key)) return;
+    const id = key - stream.offset;
+    if (id < start || id >= end || record.version !== stream.version ||
         !(data instanceof Uint8Array) || data.byteOffset || data.byteLength !== data.buffer.byteLength ||
         data.length < 8 || data.length > limit(id)) return;
     if (id <= stream.used || reading + data.length > 32 * MiB) {
@@ -65,7 +69,7 @@ export function bakeCache(signal) {
     try {
       const store = db.transaction("sprites").objectStore("sprites");
       // Only current builds: don't deserialize a whole obsolete catalogue.
-      const range = IDBKeyRange.bound([version, start], [version, end], false, true);
+      const range = IDBKeyRange.bound([stream.version, start + stream.offset], [stream.version, end + stream.offset], false, true);
       const get = store.index("build").getAll(range, count);
       get.onsuccess = () => {
         if (stopped) return;
@@ -78,11 +82,14 @@ export function bakeCache(signal) {
   }
 
   // Called in a task after frame one. Never await storage on the game path.
-  async function start(wasm, files, driver, renderer) {
+  async function start(wasm, files, driver, renderer, backend = "webgl2") {
     try {
       if (stopped || !globalThis.indexedDB || !globalThis.crypto?.subtle) return;
       models = !!driver;
-      version = await bakeVersion(wasm, files, driver, renderer);
+      const versions = await bakeVersions(wasm, files, driver, renderer);
+      art.offset = backend === "webgpu" ? END : 0;
+      art.version = versions.models;
+      folk.version = versions.figures;
       if (stopped) return;
       const request = indexedDB.open("roadfolk-bakes", 1);
       request.onupgradeneeded = () => {
@@ -115,11 +122,15 @@ export function bakeCache(signal) {
     return bytes;
   }
 
+  // If a valid-looking record arrived after work began, it is too late
+  // to change the draw path. It can still save a persistence readback.
+  const present = id => late.has(id) || ready.has(id);
+
   function write(path, bytes) {
     const id = slot(path), n = bytes.length;
     // A bake may already be running when the record arrives. Never suppress
     // repairs of records actually returned to Blood and rejected by its codec.
-    if (late.has(id) || ready.has(id)) return;
+    if (present(id)) return;
     if (!db || !writable || id < 0 || (!models && id < FIGURES) || n < 8 || n > limit(id) || writing + n > 48 * MiB) return;
     try {
       // Copy just this slot, never the entire borrowed Wasm buffer. Share one
@@ -132,7 +143,8 @@ export function bakeCache(signal) {
         tx.onabort = () => { writing -= current.size; writable = false; };
         queueMicrotask(() => { batch = null; });
       }
-      batch.store.put({ id, version, data: bytes.slice() });
+      const stream = id < FIGURES ? art : folk;
+      batch.store.put({ id: id + stream.offset, version: stream.version, data: bytes.slice() });
       writing += n;
       batch.size += n;
     } catch { writable = false; }
@@ -140,7 +152,7 @@ export function bakeCache(signal) {
 
   function enabled(path) {
     return !!db && (path === "bakes/figures" || (models && path === "bakes/models") ||
-      (writable && path === "bakes/writable"));
+      (writable && path === "bakes/writable") || present(slot(path)));
   }
   return { start, enabled, read, write };
 }

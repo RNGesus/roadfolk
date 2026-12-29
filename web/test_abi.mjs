@@ -62,10 +62,11 @@ const api = platform.env;
 const imports = validateImports(module, api);
 assert.throws(() => validateImports(module, {}), /Unsupported.*env.rf_/);
 const source = name => readFileSync(join(root, "pkg/platform", name), "utf8");
-const symbols = new Set(source("gpu.blood").match(/rf_\w+/g));
+const allSymbols = new Set(source("gpu.blood").match(/rf_\w+/g));
+const symbols = new Set([...allSymbols].filter(n => !n.startsWith("rf_wgpu_")));
 assert.deepEqual(symbols, new Set(source("platform.c").match(/\brf_\w+(?=\()/g)));
-assert.deepEqual(new Set(imports.map(i => i.name)), symbols);
-assert.deepEqual(new Set(Object.keys(api)), symbols);
+assert.deepEqual(new Set(imports.map(i => i.name)), new Set([...symbols, "rf_wgpu_active"]));
+assert.deepEqual(new Set(Object.keys(api)), allSymbols);
 
 // Check actual Wasm -> JS argument and return types, including void and size_t.
 const returnTypes = new Map();
@@ -138,7 +139,7 @@ mem.bytes(p, 1)[0] = 1;
 assert.equal(e.probe_window(8), 1); // Window path.
 assert.equal(e.probe_window(20000), 0); // Error text and kind.
 assert.equal(api.rf_error_kind(), 5);
-assert.deepEqual(seen, symbols);
+assert.deepEqual(seen, new Set([...symbols, "rf_wgpu_active"]));
 console.log("PASS " + seen.size + " platform imports exercised with matching arity and JS types");
 console.log("PASS std.hot sim.World ticks 1,2,3,4 and __blood_last_trap_ptr().kind = 0");
 const calls = name => gl.calls.filter(c => c[0] === name);
@@ -208,7 +209,8 @@ win.localStorage = {
   setItem: (key, value) => slots.set(key, value),
   removeItem: key => slots.delete(key),
 };
-const web = browserBridge(canvas, mem, true, signal);
+const autosaves = [];
+const web = browserBridge(canvas, mem, true, signal, null, success => autosaves.push(success));
 const bridgeSource = readFileSync(join(root, "pkg/page/page.blood"), "utf8");
 assert.deepEqual(new Set(Object.keys(web)), new Set(bridgeSource.match(/rf_web_\w+/g)));
 const beforeEpoch = BigInt(Date.now());
@@ -226,6 +228,16 @@ assert.equal(web.rf_web_storage_take(p + 900, 3), 1);
 assert.deepEqual([...mem.bytes(p + 900, 3)], [0, 255, 42]);
 web.rf_web_storage_remove(p, key);
 assert.equal(web.rf_web_storage_read(p, key), -1);
+assert.deepEqual(autosaves, []);
+const auto = write("autosave.sav");
+assert.equal(web.rf_web_storage_write(p, auto, p + 800, 3), 1);
+const setItem = win.localStorage.setItem;
+win.localStorage.setItem = () => { throw new Error("Quota exceeded"); };
+assert.equal(web.rf_web_storage_write(p, auto, p + 800, 1), 0);
+win.localStorage.setItem = setItem;
+assert.deepEqual(autosaves, [true, false]);
+assert.equal(slots.get("roadfolk/autosave.sav"), "AP8q");
+web.rf_web_storage_remove(p, auto);
 send(win, "paste", { clipboardData: { getData: () => "é" } });
 assert.equal(web.rf_web_paste_len(), 2);
 assert.equal(web.rf_web_paste_take(p, 2), 1);
@@ -252,4 +264,5 @@ api.rf_close();
 e.blood_free(p, 1024);
 console.log("PASS argv, input queue, epoch milliseconds, save slots, paste and agent requests, focus and projection");
 await import("./test_bakes.mjs");
+await import("./test_gpu.mjs");
 await import("./test_game.mjs");

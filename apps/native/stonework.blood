@@ -27,7 +27,12 @@ priv fn opacity(rgba: [u8]) -> Vec<u64> {
     bits
 }
 
-priv fn silhouette(s: bake.BakedSprite) -> Silhouette {
+priv fn silhouette(s: bake.BakedSprite) -> Silhouette needs { platform.Gpu } {
+    if !s.pictures.is_empty() {
+        let (width, height) = (s.width.to_u64(), s.height.to_u64())
+        return Silhouette { width, height, bits: platform.picture_mask(s.pictures[0], width * height),
+            poses: [platform.picture_mask(id, width * height) for id in s.pictures[1..]] }
+    }
     Silhouette { width: s.width.to_u64(), height: s.height.to_u64(), bits: opacity(s.rgba),
         poses: [opacity(f.rgba) for f in s.frames] }
 }
@@ -66,9 +71,23 @@ priv fn in_front(mut prints: Vec<StonePrint>, move building: StonePrint, all_roo
     if overlaps { prints.push(move building) }
 }
 
+/// Submit at most one read for all newly visible GPU pictures, including
+/// every animated pose. The browser resolves it before the next input.
+priv fn request_masks(stone: Stonework, prints: [StonePrint], studio: Studio) needs { platform.Gpu } {
+    let ids: Vec<u32> = []
+    for p in prints {
+        if stone.masks.contains(p.key) { continue }
+        if p.key == bake.ModelKey.Building(.Mill) { ids.push(studio.still_mill.picture) }
+        else if sprite(studio.bank, studio.parts, p.key) is .Some(s) {
+            for id in s.pictures { ids.push(id) }
+        }
+    }
+    platform.gather_masks(ids)
+}
+
 /// A drifting piece moves every frame. Its silhouette changes only when
 /// the baker replaces the model. The same picture can stand at two sites.
-priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, studio: Studio, camera: scene.View) {
+priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, studio: Studio, camera: scene.View) needs { platform.Gpu } {
     stone.camera = .Some(camera)
     std.mem.swap(mut stone.prints, mut drawn)
     let prints = stone.prints.view_of()
@@ -81,7 +100,9 @@ priv fn observe_stonework(mut stone: Stonework, mut drawn: Vec<StonePrint>, stud
             // The moving sails live only on the GPU. Use the existing
             // palette view at the same scale for the mill behind them.
             let m = studio.still_mill
-            stone.masks.insert(p.key, Silhouette { width: m.w.to_u64(), height: m.h.to_u64(), bits: opacity(m.rgba) })
+            let (width, height) = (m.w.to_u64(), m.h.to_u64())
+            let bits = if m.picture != 0 { platform.picture_mask(m.picture, width * height) } else { opacity(m.rgba) }
+            stone.masks.insert(p.key, Silhouette { width, height, bits })
         } else if sprite(studio.bank, studio.parts, p.key) is .Some(s) {
             stone.masks.insert(p.key, silhouette(s))
         }

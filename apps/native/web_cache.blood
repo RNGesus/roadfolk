@@ -59,14 +59,59 @@ priv fn web_model(cache: BakeCache, key: bake.ModelKey) -> Option<bake.BakedSpri
     restore_building(move s)
 }
 
-priv fn keep_web_model(cache: BakeCache, key: bake.ModelKey, s: bake.BakedSprite) needs { std.sys.Fs } {
+/// Check again when a slot is available. The read-ahead window can
+/// catch up during a bake. Never copy pixels for an already present key.
+priv fn snapshot_if_missing(cache: BakeCache, key: bake.ModelKey, sprite: bake.BakedSprite, pending: u64) -> u32 needs { std.sys.Fs, platform.Gpu } {
+    let .Some(slot) = web_slot(key) else { return std.u32.MAX }
+    if std.sys.Fs.exists(cache_path(cache, slot)) ?? true { return std.u32.MAX }
+    if pending < 3 { platform.snapshot(sprite.pictures) } else { 0 }
+}
+
+/// Only persistence consumes these bytes. Never put them back into the bank.
+priv fn collect_snapshots(mut st: Studio) needs { platform.Gpu, std.sys.Fs } {
+    let queue = std.mem.take(mut st.snapshots)
+    let cache = web_cache("bakes/models", 0x10000)
+    let writable = cache.is_some() && (std.sys.Fs.exists("bakes/writable") ?? false)
+    for (ticket, key) in queue {
+        if ticket == 0 {
+            if writable && cache is .Some(web) && st.bank.get(key) is .Some(sprite) {
+                let retry = snapshot_if_missing(web, key, sprite, st.snapshots.len())
+                if retry != std.u32.MAX { st.snapshots.push((retry, key)) }
+            }
+            continue
+        }
+        let .Some(pixels) = platform.collect_snapshot(ticket) else {
+            st.snapshots.push((ticket, key))
+            continue
+        }
+        if !pixels.is_empty() && writable && cache is .Some(web) && st.bank.get(key) is .Some(sprite) {
+            keep_web_model(web, key, sprite, pixels)
+        }
+    }
+}
+
+priv fn from_snapshot(pixels: [u8], n: u64, index: u64) -> bake.Frame {
+    let i = index * 2 * n
+    bake.Frame { rgba: pixels[i..i+n].to_vec(), surface_rgba: .Some(pixels[i+n..i+2*n].to_vec()) }
+}
+
+priv fn keep_web_model(cache: BakeCache, key: bake.ModelKey, s: bake.BakedSprite, pixels: [u8] = []) needs { std.sys.Fs } {
     let .Some(slot) = web_slot(key) else { return }
+    let n = s.width.to_u64() * s.height.to_u64() * 4
     if key is .Nature(_) {
+        if !pixels.is_empty() && pixels.len() != n { return }
         let .Some(g) = s.ground_map else { return }
         if s.shadow.is_some() || s.surface_rgba.is_some() || !s.frames.is_empty() || !s.pens.is_empty() || !s.emitters.is_empty() || s.cycle != 1.0 { return }
         write_bake(cache, slot, MAX_MODEL_BYTES, StoredNature {
-            width: s.width, height: s.height, rgba: s.rgba.clone(), anchor: (s.anchor_x, s.anchor_y)
+            width: s.width, height: s.height, rgba: if pixels.is_empty() { s.rgba.clone() } else { pixels.to_vec() }, anchor: (s.anchor_x, s.anchor_y)
             ground: (g[0], g[1], g[2]), top: s.top
         })
-    } else if stored_building(s) is .Some(stored) { write_bake(cache, slot, MAX_MODEL_BYTES, stored) }
+    } else if stored_building(s) is .Some(stored) {
+        if !pixels.is_empty() {
+            if pixels.len() != (1 + stored.frames.len()) * 2 * n { return }
+            stored.base = from_snapshot(pixels, n, 0)
+            for i in 0..stored.frames.len() { stored.frames[i] = from_snapshot(pixels, n, i + 1) }
+        }
+        write_bake(cache, slot, MAX_MODEL_BYTES, stored)
+    }
 }

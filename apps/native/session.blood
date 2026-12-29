@@ -41,6 +41,17 @@ pub fn Session.open(move args: contracts.Args, is_patient: bool = false) -> Sess
     Session { stage, app, args, last: Clock.now_ns(), must_face }
 }
 
+/// A browser can finish setup between Wasm calls, after an asynchronous
+/// read of the still mill's bounds. The normal native path is synchronous.
+pub fn Session.waiting_for_photo(s: Session) -> bool { s.stage.studio.photo.is_some() }
+
+pub fn Session.finish_open(mut s: Session) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, Clock } fails { platform.Error } {
+    if !s.waiting_for_photo() { return }
+    finish_photo(mut s.stage.studio, s.stage.ctx, mut s.stage.presenter.art)?
+    if s.args.mode() is .Screenshot | .Bench { s.finish_loading()? }
+    s.last = Clock.now_ns()
+}
+
 /// Bakes every model at once, for pictures that must not depend on how fast that goes, and lets every
 /// frame from now on last a sixtieth of a second.
 pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
@@ -54,7 +65,16 @@ pub fn Session.finish_loading(mut s: Session) needs { platform.Gpu, std.sys.Fs, 
 pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, BadScene } {
     s.events.clear()
     s.stage.ctx.poll_events(mut s.events)
+    // A close can arrive during an asynchronous mask transfer. Deliver
+    // earlier events in order with the last complete prints and masks,
+    // then save without waiting for any new pixels or drawing again.
+    let closing = s.stage.ctx.webgpu && s.events.any({ e => e is .CloseRequested })
+    if s.stage.ctx.webgpu && !closing {
+        observe_stonework(mut s.app.game.stonework, mut s.stage.presenter.frame.stonework,
+            s.stage.studio, s.stage.presenter.frame.view)
+    }
     provide { Clipboard.Window(s.stage.ctx) } { for e in s.events { s.app.handle(e) } }
+    if closing { return false }
     let now = Clock.now_ns()
     let dt = s.fixed_dt ?? (now - s.last).to_f64() / 1_000_000_000.0
     s.last = now

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live browser build of Roadfolk.
 
-Builds nativeweb for WebGL 2 and watches the Blood workspace, browser host and assets.
+Builds nativeweb for WebGL 2 and optional WebGPU and watches the Blood workspace, browser host and assets.
 Open pages reload after a successful build. A failed build keeps the last good module.
 Run with --once to publish a static site in target/web or --host 127.0.0.1 for local use.
 Pass game options in the query, e.g. ?demo&seed=7&zoom=2.8.
@@ -15,6 +15,7 @@ sent from the page in target/tune-notes.md.
 import argparse
 import functools
 import gzip
+import hashlib
 import http.server
 import json
 import os
@@ -71,6 +72,14 @@ def write_gzip(source, destination):
             shutil.copyfileobj(src, gz)
 
 
+def gpu_version(directory):
+    """Fingerprint every JS module, including layouts outside exported functions."""
+    digest = hashlib.sha256()
+    for path in sorted(directory.glob("*.js")):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return f'export default "{digest.hexdigest()}";\n'
+
+
 class Builds:
     """Builds into OUT and keeps build.json up to date for the pages."""
 
@@ -83,6 +92,9 @@ class Builds:
         for src in (ROOT / "web").iterdir():
             if src.suffix in (".html", ".js"):
                 shutil.copyfile(src, OUT / src.name)
+        gpu = ROOT / "web" / "gpu"
+        shutil.copytree(gpu, OUT / "gpu", dirs_exist_ok=True)
+        (OUT / "gpu-version.js").write_text(gpu_version(gpu))
         shutil.copytree(ROOT / "assets", OUT / "assets", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("gen", "tune.txt.tmp"))
         shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")

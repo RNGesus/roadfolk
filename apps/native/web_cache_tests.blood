@@ -46,3 +46,26 @@ test "web cache: silhouette pixels and ground projection round-trip; reject dama
         }
     }
 }
+
+test "web cache: persist GPU pose planes without changing the resident bank" {
+    provide { std.sys.MemFs } {
+        let cache = BakeCache { folder: "/models", build: 123 }
+        std.sys.Fs.make_dir_all(cache.folder)?
+        let sprite = sample_building()
+        let key = bake.ModelKey.Castle
+        sprite.pictures = [11, 12]
+        sprite.rgba.clear()
+        sprite.surface_rgba = .Some([])
+        sprite.frames[0] = bake.Frame { rgba: [], surface_rgba: .Some([]) }
+        let bytes: Vec<u8> = []
+        for v in [35u8, 201, 17, 88] { bytes.push_bytes(Vec.filled(24, v)) }
+        keep_web_model(cache, key, sprite, bytes[0..95])
+        assert web_model(cache, key).is_none()
+        keep_web_model(cache, key, sprite, bytes)
+        let .Some(hit) = web_model(cache, key) else { fail std.NotFound {} }
+        assert hit.pictures.is_empty() && hit.rgba == Vec.filled(24, 35) && hit.surface_rgba == .Some(Vec.filled(24, 201))
+        assert hit.frames.len() == 1 && hit.frames[0].rgba == Vec.filled(24, 17)
+        assert hit.frames[0].surface_rgba == .Some(Vec.filled(24, 88))
+        assert sprite.rgba.is_empty() && sprite.frames[0].rgba.is_empty() && sprite.pictures == [11, 12]
+    }
+}
