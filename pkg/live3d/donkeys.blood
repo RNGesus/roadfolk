@@ -98,12 +98,14 @@ pub fn donkeys() -> Model {
     let h: f32 = 2.0
     // Wide enough for a grown donkey (about 2.0 across) to pass between the posts.
     let gate = DONKEYS_GATE
-    fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, -DONKEYS_EDGE, 0.0), h)
-    fence(mut g, mut rng, math.Vec3.new(DONKEYS_EDGE, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, DONKEYS_EDGE, 0.0), h)
+    // Keep the taller post at each corner. Both front runs keep their
+    // corners. The left and back runs each supply one at the back.
+    fence_ends(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, -DONKEYS_EDGE, 0.0), h, false, true)
+    fence_ends(mut g, mut rng, math.Vec3.new(DONKEYS_EDGE, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, DONKEYS_EDGE, 0.0), h, false, false)
     fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, DONKEYS_EDGE, 0.0), math.Vec3.new(gate.0, DONKEYS_EDGE, 0.0), h)
     fence(mut g, mut rng, math.Vec3.new(gate.1, DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_EDGE, DONKEYS_EDGE, 0.0), h)
     fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, DONKEYS_SPLIT, 0.0), math.Vec3.new(DONKEYS_EDGE, DONKEYS_SPLIT, 0.0), h)
-    fence(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_PX0, DONKEYS_EDGE, 0.0), h)
+    fence_ends(mut g, mut rng, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE, 0.0), math.Vec3.new(DONKEYS_PX0, DONKEYS_EDGE, 0.0), h, true, false)
     trough(mut g, mut rng, math.Vec3.new(DONKEYS_PX0 + 1.0, -4.2, 0.0), math.Vec3.Y, 3.6, 1.2, 0.9, Mat.Water)
     trough(mut g, mut rng, math.Vec3.new(DONKEYS_PX0 + 1.0, 3.0, 0.0), math.Vec3.Y, 3.2, 1.2, 1.0, Mat.Hay)
     Model { geo: g, pens: mapped(DONKEYS_PENS, { v => v }) }

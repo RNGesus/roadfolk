@@ -152,6 +152,12 @@ pub fn shrub(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32) {
 /// A post-and-rail fence from `a` to `b` (on the ground), `h` tall: square posts about every
 /// 2.2 units with flat tops, and two plank rails.
 pub fn fence(mut g: Geo, mut rng: Rng, a: math.Vec3, b: math.Vec3, h: f32) {
+    fence_ends(mut g, mut rng, a, b, h, true, true)
+}
+
+/// The next run can supply a corner post. Give the omitted post its
+/// usual random draws and ink ID so all later parts stay unchanged.
+priv fn fence_ends(mut g: Geo, mut rng: Rng, a: math.Vec3, b: math.Vec3, h: f32, keep_a: bool, keep_b: bool) {
     let d = b.sub(a)
     let len: f32 = d.length_sq().sqrt()
     let u = d.div(math.Vec3.splat(len))
@@ -161,10 +167,15 @@ pub fn fence(mut g: Geo, mut rng: Rng, a: math.Vec3, b: math.Vec3, h: f32) {
     for i in 0..=n {
         let p = a.add(d.scale((i.to_f32() / n.to_f32())))
         let ph: f32 = h + rng.range(-0.1, 0.12)
+        let shade = jitter(mut rng, 0.07)
+        if (i == 0 && !keep_a) || (i == n && !keep_b) {
+            g.next_part()
+            continue
+        }
         cuboid(
             mut g,
             .Oak,
-            jitter(mut rng, 0.07),
+            shade,
             p.sub((u.add(s)).scale(pw).scale(0.5)),
             u.scale(pw),
             s.scale(pw),

@@ -1,0 +1,31 @@
+namespace live3d
+
+test "one paddock post at each outer corner and both sides of the gate" {
+    let m = donkeys()
+    // Look down on the flat tops inside the rails. Two posts can have
+    // almost the same height and still paint a seam on the front face.
+    for (x, y) in [
+        (DONKEYS_PX0, -DONKEYS_EDGE), (DONKEYS_EDGE, -DONKEYS_EDGE),
+        (DONKEYS_PX0, DONKEYS_EDGE), (DONKEYS_EDGE, DONKEYS_EDGE),
+        (DONKEYS_GATE.0, DONKEYS_EDGE), (DONKEYS_GATE.1, DONKEYS_EDGE)
+    ] {
+        let posts: Set<u8> = Set.new()
+        for v in m.geo.vertices {
+            if v.nz > 0.999 && v.z > 1.8 && (v.x - x).abs() < 0.18 && (v.y - y).abs() < 0.18 {
+                let _ = posts.insert(v.a)
+            }
+        }
+        assert posts.len() == 1
+    }
+}
+
+test "sharing corner posts keeps the following random draws and ink IDs" {
+    let full = Geo.new()
+    let shared = Geo.new()
+    let a = Rng.new(17)
+    let b = Rng.new(17)
+    let end = math.Vec3.Y.scale(7.4)
+    fence(mut full, mut a, math.Vec3.ZERO, end, 2.0)
+    fence_ends(mut shared, mut b, math.Vec3.ZERO, end, 2.0, false, false)
+    assert shared.part == full.part && a.f() == b.f()
+}
