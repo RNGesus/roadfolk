@@ -87,7 +87,7 @@ test "random game: seed 4, a rich shortage town" {
 
 test "random game: seed 5, the demo economy" {
     let end = random_game(5, .Economy, false)
-    assert end.1 == "01d0fabb7b9713d9 e0bb581468b15b45"
+    assert end.1 == "7e782f8385c3a51b 7be471fd0be18685"
 }
 
 test "random game: seed 8, a rich bottleneck town" {

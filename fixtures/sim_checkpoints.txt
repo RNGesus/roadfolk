@@ -5,27 +5,27 @@ SCENARIO name=economy seed=7 size=64 map_hash=a7443b6589fe7cd3 built=17 flags=22
   tick=4 checksum=3b43bc93fb264fa9 flags=22 roads=23 bld=18 car=23 wrk=0 rec=0 gds=8 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=28122 save_hash=7347b8f67ea35993
   tick=100 checksum=9a52cd70e50a6058 flags=22 roads=23 bld=18 car=23 wrk=0 rec=0 gds=10 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=28156 save_hash=41868c90a2e9862b
   tick=1200 checksum=ace2264fd0a9e7ce flags=22 roads=23 bld=18 car=23 wrk=6 rec=1 gds=20 ani=17 log=15 plk=2 stn=6 brd=0 tls=0 save_len=28081 save_hash=b6561026dda05787
-  tick=12000 checksum=66826f364f93d43d flags=22 roads=23 bld=18 car=23 wrk=7 rec=0 gds=8 ani=20 log=92 plk=91 stn=72 brd=32 tls=16 save_len=27929 save_hash=cce56310bacbf644
-  tick=12033 checksum=846c8cc49a186a7b flags=22 roads=23 bld=18 car=23 wrk=7 rec=0 gds=7 ani=20 log=93 plk=91 stn=72 brd=32 tls=16 save_len=27911 save_hash=ceed42c600bf8cfc
-  tick=72000 checksum=f9e80f890bdb3f51 flags=22 roads=23 bld=18 car=23 wrk=7 rec=0 gds=2 ani=20 log=514 plk=513 stn=79 brd=38 tls=16 save_len=27835 save_hash=e0f99ef033748de4
+  tick=12000 checksum=d2d583cd4ea86fc1 flags=22 roads=23 bld=18 car=23 wrk=7 rec=0 gds=6 ani=20 log=92 plk=91 stn=72 brd=32 tls=16 save_len=27921 save_hash=a8c202a9eb5b5358
+  tick=12033 checksum=edcaae8dee041236 flags=22 roads=23 bld=18 car=23 wrk=7 rec=0 gds=7 ani=20 log=93 plk=91 stn=72 brd=32 tls=16 save_len=27917 save_hash=a7493df60b1fbbf3
+  tick=72000 checksum=21178d7dd043a14b flags=22 roads=23 bld=18 car=23 wrk=7 rec=0 gds=1 ani=20 log=514 plk=512 stn=79 brd=40 tls=16 save_len=27823 save_hash=a6d31ae9a490b0fa
 SCENARIO name=economy seed=7 size=96 map_hash=dc735e5a4726a0bc built=17 flags=25 roads=28 buildings=18 ruins=5
   tick=0 checksum=f296f8c21f580e36 flags=25 roads=28 bld=18 car=28 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=60958 save_hash=528a7c29d54f2221
   tick=1 checksum=12955e9cfc25e552 flags=25 roads=28 bld=18 car=28 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=60965 save_hash=cfcd6e6b96770c09
   tick=4 checksum=697b814474c89ff9 flags=25 roads=28 bld=18 car=28 wrk=0 rec=0 gds=8 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=61024 save_hash=693dd9139a47b64b
   tick=100 checksum=c9f1ae0b7b74882a flags=25 roads=28 bld=18 car=28 wrk=0 rec=0 gds=10 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=61065 save_hash=3a0c80651018ae4f
   tick=1200 checksum=c723176034c12350 flags=25 roads=28 bld=18 car=28 wrk=7 rec=2 gds=24 ani=17 log=14 plk=6 stn=6 brd=0 tls=0 save_len=61024 save_hash=94ce250b96497046
-  tick=12000 checksum=5bea13f936821985 flags=25 roads=28 bld=18 car=28 wrk=7 rec=0 gds=18 ani=20 log=129 plk=73 stn=74 brd=32 tls=18 save_len=60825 save_hash=a89de8f97b428a84
-  tick=12033 checksum=3343cdf928254d8a flags=25 roads=28 bld=18 car=28 wrk=7 rec=0 gds=19 ani=20 log=129 plk=74 stn=74 brd=32 tls=18 save_len=60834 save_hash=1192d970f71ecc79
-  tick=72000 checksum=e7f02582d2c2ed04 flags=25 roads=28 bld=18 car=28 wrk=7 rec=0 gds=2 ani=20 log=538 plk=536 stn=74 brd=40 tls=18 save_len=60678 save_hash=a9319edbe45bbf9a
+  tick=12000 checksum=514507f55d9de393 flags=25 roads=28 bld=18 car=28 wrk=7 rec=0 gds=16 ani=20 log=129 plk=76 stn=74 brd=32 tls=18 save_len=60808 save_hash=4ae5301d45502a69
+  tick=12033 checksum=c50d522ee8830565 flags=25 roads=28 bld=18 car=28 wrk=7 rec=0 gds=17 ani=20 log=129 plk=77 stn=74 brd=32 tls=18 save_len=60825 save_hash=f32e1bf739b3508d
+  tick=72000 checksum=52ae37c00c99cebf flags=25 roads=28 bld=18 car=28 wrk=7 rec=0 gds=1 ani=20 log=538 plk=536 stn=74 brd=40 tls=18 save_len=60673 save_hash=3acdec67336a93a8
 SCENARIO name=economy seed=7 size=128 map_hash=6196187a8b3f4b7b built=17 flags=26 roads=28 buildings=18 ruins=5
   tick=0 checksum=e012534a3484a6b5 flags=26 roads=28 bld=18 car=28 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106546 save_hash=55ad081c29fbb1d2
   tick=1 checksum=41c4136d6188a225 flags=26 roads=28 bld=18 car=28 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106555 save_hash=602e4106c29bb097
   tick=4 checksum=bbaaeaac53810d23 flags=26 roads=28 bld=18 car=28 wrk=0 rec=0 gds=8 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106614 save_hash=fb6d10542ceebce2
   tick=100 checksum=8ff29429bf62b394 flags=26 roads=28 bld=18 car=28 wrk=0 rec=0 gds=15 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=106711 save_hash=5f630348eead7ca5
   tick=1200 checksum=3410212eb5deda4e flags=26 roads=28 bld=18 car=28 wrk=7 rec=0 gds=14 ani=17 log=16 plk=6 stn=8 brd=0 tls=0 save_len=106441 save_hash=82efcf4c01fe2818
-  tick=12000 checksum=0fe8cf6a8737eb24 flags=26 roads=28 bld=18 car=28 wrk=7 rec=0 gds=8 ani=20 log=128 plk=127 stn=65 brd=34 tls=14 save_len=106292 save_hash=fdb700280b262f90
-  tick=12033 checksum=bc135b2ed53795ad flags=26 roads=28 bld=18 car=28 wrk=7 rec=0 gds=9 ani=20 log=129 plk=127 stn=65 brd=34 tls=14 save_len=106312 save_hash=32cdd42693e30042
-  tick=72000 checksum=8002cc56bd7ad908 flags=26 roads=28 bld=18 car=28 wrk=7 rec=0 gds=1 ani=20 log=477 plk=475 stn=65 brd=39 tls=14 save_len=106226 save_hash=efde20186732d52b
+  tick=12000 checksum=346aed79cd3ff896 flags=26 roads=28 bld=18 car=28 wrk=7 rec=0 gds=6 ani=20 log=128 plk=127 stn=65 brd=34 tls=14 save_len=106271 save_hash=924040d9470f1eac
+  tick=12033 checksum=c0762bb22076957d flags=26 roads=28 bld=18 car=28 wrk=7 rec=0 gds=6 ani=20 log=129 plk=127 stn=65 brd=34 tls=14 save_len=106300 save_hash=97fde53a914e70c6
+  tick=72000 checksum=61688d82a2775227 flags=26 roads=28 bld=18 car=28 wrk=7 rec=0 gds=2 ani=20 log=477 plk=474 stn=65 brd=40 tls=14 save_len=106257 save_hash=b3ba6da4745ad39d
 SCENARIO name=disconnected seed=7 size=64 map_hash=a7443b6589fe7cd3 built=7 flags=10 roads=8 buildings=8 ruins=5
   tick=0 checksum=940cea49f7e8e7f0 flags=10 roads=8 bld=8 car=8 wrk=0 rec=0 gds=0 ani=15 log=0 plk=0 stn=0 brd=0 tls=0 save_len=26876 save_hash=da8b0dcd433208cd
   tick=1200 checksum=e39787b9576f9ea1 flags=10 roads=8 bld=8 car=8 wrk=2 rec=0 gds=3 ani=17 log=7 plk=6 stn=6 brd=0 tls=0 save_len=26830 save_hash=5c755d765ca4dd9a

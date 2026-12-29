@@ -38,3 +38,101 @@ test "pods: ties in distance go to the lower node" {
     let b = ground_key(m, m.node(26, 31), near)
     assert a.0 == b.0 && a.0 == 2646 && a < b
 }
+
+/// No warmup. Compare the same roads with and without intermediate stock limits.
+/// Every flag is connected to HQ. Count idle bakery ticks with the missing
+/// input stored, unpromised or already on its way. Time loads from assignment.
+priv fn traffic(seed: u64, demo: bool, stress: bool) fails { sim.Refused } {
+    let w = sim.World.new(seed)
+    w.apply(.KeepAll { ware: .Bread, on: true })?
+    if stress {
+        let extra: [sim.Ware; 3] = [.Grain, .Flour, .Water]
+        for ware in extra { w.apply(.KeepAll { ware, on: true })? }
+    }
+    if demo {
+        assert sim.scenario.build_bottleneck_demo(mut w).len() == 14
+    } else {
+        let pods = seed_7_pods()
+        assert build_plan(mut w, pods)? == pods
+    }
+    let since: Vec<u64> = []
+    let last: Vec<u32> = []
+    let done = Vec.filled(w.buildings.len(), 0u64)
+    let waits = Vec.filled(w.buildings.len(), 0u64)
+    let longest: u64 = 0
+    let storage: u64 = 0
+    let delay: u64 = 0
+    let count: u64 = 0
+    let full: u64 = 0
+    let blocked: u64 = 0
+    let streak: u64 = 0
+    let best: u64 = 0
+    for _ in 0..20000u64 {
+        let ids = w.goods.ids.clone()
+        w.tick()
+        for id in ids {
+            if w.goods.has(id) { continue }
+            let b = last[id]
+            done[b] += 1
+            if b != w.hq {
+                count += 1
+                delay += w.tick - since[id]
+            }
+        }
+        while since.len() < w.next_good.to_u64() {
+            since.push(0)
+            last.push(w.hq)
+        }
+        let available = w.buildings[w.hq].stock
+        for i in 0..w.goods.len() {
+            let id = w.goods.ids[i]
+            let g = w.goods.vals[i]
+            if g.dest.is_none() || g.dest == .Some(w.hq) { available.gain(g.ware) }
+            let .Some(b) = g.dest else { continue }
+            if since[id] == 0 || last[id] != b {
+                since[id] = w.tick
+                last[id] = b
+            }
+            let age = w.tick + 1 - since[id]
+            if b == w.hq { storage = std.num.max(storage, age) }
+            else { longest = std.num.max(longest, age) }
+        }
+        for f in w.flags {
+            if f.goods.len() == sim.FLAG_CAPACITY { full += 1 }
+            blocked += f.waiting.len()
+        }
+        let running = true
+        for i in 0..w.buildings.len() {
+            let b = w.buildings[i]
+            if b.kind != .Bakery || bakery_running(b) { continue }
+            running = false
+            if b.staffed && b.output.len() < sim.OUTPUT_CAP &&
+                ((b.stock.at(.Flour) == 0 && available.at(.Flour) + b.incoming.at(.Flour) > 0) ||
+                 (b.stock.at(.Water) == 0 && available.at(.Water) + b.incoming.at(.Water) > 0)) { waits[i] += 1 }
+        }
+        streak = if running { streak + 1 } else { 0 }
+        best = std.num.max(best, streak)
+    }
+    if !demo {
+        assert best >= 6000 && w.produced.at(.Bread) >= 344
+        assert done[1] >= 340 && done[4] >= 340 && waits[1] + waits[4] < 500
+    } else if stress {
+        // Seed 7 FIFO: 14 bread, 219 requests, 4209 ticks worst promise.
+        // Seed 12 FIFO: 8151 idle ticks with supply, 3956 worst storage wait.
+        assert full < 140000 && blocked < 107000
+        if seed == 7 {
+            assert w.produced.at(.Bread) >= 15 && count >= 220 && longest < 3500
+            assert delay < 600 * count && done[w.hq] >= 300 && storage < 8200
+        } else {
+            assert waits[12] < 8151 && storage < 3956 && w.produced.at(.Bread) >= 48
+        }
+    }
+}
+
+test "pods: intermediate storage traffic" {
+    for stress in [false, true] { traffic(7, false, stress)? }
+}
+
+test "bottleneck: promised deliveries and storage both make progress" {
+    for seed in [7u64, 12] { traffic(seed, true, true)? }
+}

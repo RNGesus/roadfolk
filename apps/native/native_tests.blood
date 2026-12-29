@@ -191,7 +191,7 @@ priv fn spot(g: Game, far: u32, ok: u32 -> bool) -> u32 {
 test "report: an hour of the economy matches the simulation checkpoint" {
     let out = ""
     contracts.write_report(args_of("--headless --seed 7 --map-size 64 --minutes 60"), { => 0 }, { s => out.push(s) })
-    assert out.trim().ends_with("checksum f9e80f890bdb3f51")
+    assert out.trim().ends_with("checksum 21178d7dd043a14b")
 }
 
 test "time: frames of a sixtieth add up to twenty ticks a second" {
@@ -1462,7 +1462,7 @@ test "pictures: models and figures only, from a folder without a single painting
         // The reference tick needs 100 updates, but only the last needs drawing.
         for _ in 0..99 { app.update(CAPTURE_STEP, false) }
         st.play(mut app, CAPTURE_STEP, .Offline)?
-        assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "bc135b2ed53795ad"
+        assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "c0762bb22076957d"
         let plain = picture_of_next(mut st, mut app)?
         let map = shades(plain, 1600, 44, 970)
         assert map.green > 300_000 && map.blue > 30_000 && map.orange > 30_000 && map.black < 100
