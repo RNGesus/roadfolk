@@ -25,7 +25,7 @@ const output = document.querySelector("#result");
 const report = { backend, mode, scene, cache, diagnostic, browser: navigator.userAgent, devices: 0,
   contexts: [], hits: { models: 0, figures: 0 }, writes: { models: 0, figures: 0 } };
 const now = () => performance.now();
-let gl, platform, counters, failed;
+let gl, platform, counters, failed, faces;
 const next = () => new Promise(resolve => requestAnimationFrame(resolve));
 function require(condition, message) { if (!condition) throw Error(message); }
 function finish(state, data) {
@@ -160,6 +160,7 @@ async function catalogue(e, id) {
   report.complete = now() - start;
   report.fromNavigation = now();
   require(report.models === planned, "Incomplete catalogue");
+  if (faces) report.seams = await faces(e, id);
   await done();
   return false;
 }
@@ -361,6 +362,7 @@ async function run() {
   if (verify) atlas = (await import("./atlas.js")).inspectAtlas;
   if (diagnostic) inspect = (await import("./diagnostics.js")).diagnostics(report);
   const { launch } = await import("../../web/host.js");
+  const seams = batch && verify && query.has("seams") && await import("./seams.js");
   await launch(canvas, status, search, {
     setup(options) {
       platform = options.platform;
@@ -413,6 +415,7 @@ async function run() {
         };
       }
       if (atlas) atlas = atlas(options, () => gl);
+      if (seams) faces = seams.audit(options, () => report.prepare !== undefined);
     },
     open(e, id) {
       report.driver = identity(platform, mode === "fallback" ? "webgl2" : backend);

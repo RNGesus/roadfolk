@@ -3,7 +3,7 @@
 const gutter = 8;
 function check(condition, message) { if (!condition) throw Error(message); }
 
-function placements(e, id) {
+export function placements(e, id) {
   const capacity = 128 * 1024;
   const p = e.blood_alloc(capacity, 16) >>> 0;
   const n = e.roadfolk_placements(id, p, capacity);
