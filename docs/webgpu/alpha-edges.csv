@@ -1,0 +1,80 @@
+model,pose,width,height,x,y,webgl2_alpha,webgpu_alpha
+ModelKey.Animal { index: 11 },0,90,112,38,92,143,127
+ModelKey.Animal { index: 15 },2,69,82,40,52,143,127
+ModelKey.Animal { index: 4 },0,62,59,24,32,127,143
+ModelKey.Arch,0,269,277,183,39,127,143
+ModelKey.Arch,0,269,277,239,169,127,143
+ModelKey.Building { kind: BuildingKind.Armory },0,272,286,176,37,127,143
+ModelKey.Building { kind: BuildingKind.Bakery },0,268,273,142,216,127,143
+ModelKey.Building { kind: BuildingKind.Bakery },1,268,273,142,216,127,143
+ModelKey.Building { kind: BuildingKind.Bakery },2,268,273,142,216,127,143
+ModelKey.Building { kind: BuildingKind.Bakery },3,268,273,142,216,127,143
+ModelKey.Building { kind: BuildingKind.Bakery },4,268,273,142,216,127,143
+ModelKey.Building { kind: BuildingKind.Bakery },5,268,273,142,216,127,143
+ModelKey.Building { kind: BuildingKind.DonkeyBreeder },0,282,268,183,45,143,127
+ModelKey.Building { kind: BuildingKind.DonkeyBreeder },0,282,268,232,210,127,143
+ModelKey.Building { kind: BuildingKind.Farm },0,389,296,200,30,127,143
+ModelKey.Building { kind: BuildingKind.Farm },0,389,296,203,213,143,127
+ModelKey.Building { kind: BuildingKind.GoldMine },0,288,297,244,146,127,143
+ModelKey.Building { kind: BuildingKind.GraniteMine },0,291,249,213,44,127,143
+ModelKey.Building { kind: BuildingKind.IronSmelter },0,294,261,33,175,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },0,294,261,232,197,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },1,294,261,33,175,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },1,294,261,232,197,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },2,294,261,33,175,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },2,294,261,232,197,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },3,294,261,33,175,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },3,294,261,232,197,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },4,294,261,33,175,143,127
+ModelKey.Building { kind: BuildingKind.IronSmelter },4,294,261,232,197,143,127
+ModelKey.Building { kind: BuildingKind.Mint },0,273,292,124,40,143,127
+ModelKey.Building { kind: BuildingKind.Mint },0,273,292,36,169,127,143
+ModelKey.Building { kind: BuildingKind.Mint },0,273,292,209,229,143,127
+ModelKey.Building { kind: BuildingKind.Mint },1,273,292,124,40,143,127
+ModelKey.Building { kind: BuildingKind.Mint },1,273,292,36,169,127,143
+ModelKey.Building { kind: BuildingKind.Mint },1,273,292,209,229,143,127
+ModelKey.Building { kind: BuildingKind.Mint },2,273,292,124,40,143,127
+ModelKey.Building { kind: BuildingKind.Mint },2,273,292,36,169,127,143
+ModelKey.Building { kind: BuildingKind.Mint },2,273,292,209,229,143,127
+ModelKey.Building { kind: BuildingKind.Mint },3,273,292,124,40,143,127
+ModelKey.Building { kind: BuildingKind.Mint },3,273,292,36,169,127,143
+ModelKey.Building { kind: BuildingKind.Mint },3,273,292,209,229,143,127
+ModelKey.Building { kind: BuildingKind.Mint },4,273,292,124,40,143,127
+ModelKey.Building { kind: BuildingKind.Mint },4,273,292,36,169,127,143
+ModelKey.Building { kind: BuildingKind.Mint },4,273,292,209,229,143,127
+ModelKey.Building { kind: BuildingKind.Mint },5,273,292,124,40,143,127
+ModelKey.Building { kind: BuildingKind.Mint },5,273,292,36,169,127,143
+ModelKey.Building { kind: BuildingKind.Mint },5,273,292,209,229,143,127
+ModelKey.Building { kind: BuildingKind.Mint },6,273,292,124,40,143,127
+ModelKey.Building { kind: BuildingKind.Mint },6,273,292,36,169,127,143
+ModelKey.Building { kind: BuildingKind.Mint },6,273,292,209,229,143,127
+ModelKey.Building { kind: BuildingKind.SoybeanFarm },0,287,258,233,168,143,127
+ModelKey.Building { kind: BuildingKind.SoybeanFarm },0,287,258,18,178,127,159
+ModelKey.Building { kind: BuildingKind.SoybeanFarm },0,287,258,18,179,127,159
+ModelKey.Building { kind: BuildingKind.SoybeanFarm },0,287,258,219,179,143,127
+ModelKey.Building { kind: BuildingKind.Storehouse },0,275,254,244,172,143,127
+ModelKey.Building { kind: BuildingKind.Well },0,209,224,97,188,127,143
+ModelKey.Building { kind: BuildingKind.Well },1,209,224,97,188,127,143
+ModelKey.Building { kind: BuildingKind.Well },2,209,224,97,188,127,143
+ModelKey.Building { kind: BuildingKind.Well },3,209,224,97,188,127,143
+ModelKey.Building { kind: BuildingKind.Well },4,209,224,97,188,127,143
+ModelKey.Building { kind: BuildingKind.Well },5,209,224,97,188,127,143
+ModelKey.Building { kind: BuildingKind.WildSoybeanGatherer },0,250,240,226,146,159,127
+ModelKey.Castle,0,570,836,229,774,127,143
+ModelKey.Castle,0,570,836,404,780,127,143
+ModelKey.Nature { index: 15 },0,158,182,22,130,143,127
+ModelKey.Nature { index: 22 },0,153,146,25,100,143,127
+ModelKey.Nature { index: 26 },0,158,150,43,75,127,143
+ModelKey.Nature { index: 29 },0,156,126,111,102,127,143
+ModelKey.Nature { index: 33 },0,136,91,45,37,143,127
+ModelKey.Nature { index: 34 },0,141,96,46,59,127,143
+ModelKey.Nature { index: 35 },0,151,110,95,62,143,127
+ModelKey.Nature { index: 35 },0,151,110,110,69,127,143
+ModelKey.Nature { index: 36 },0,140,130,107,84,143,127
+ModelKey.Nature { index: 36 },0,140,130,74,86,143,127
+ModelKey.Nature { index: 36 },0,140,130,62,100,127,143
+ModelKey.Nature { index: 37 },0,152,140,112,103,143,127
+ModelKey.Nature { index: 7 },0,85,114,42,94,143,127
+ModelKey.Oval,0,131,150,86,122,143,127
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.HarbourLight, variant: 0, turn: 3, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",0,522,583,189,564,127,143
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.Shrine, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",0,556,558,187,136,143,127

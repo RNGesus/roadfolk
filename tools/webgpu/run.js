@@ -126,6 +126,19 @@ const play = { map: "", far: "&zoom=0.5", walk: "&walk", forest: "&walk&look-at=
   nightwalk: "&walk&warmup=14400", noonwalk: "&walk&warmup=9600", zoom: "",
   lineup: "&lineup&kinds=Headquarters,Well,Mill&zoom=2", mill: "&lineup&kinds=Mill&zoom=3",
   parts: "&lineup&kinds=Headquarters&debug-parts&zoom=4", animals: "&lineup&animals" };
+const ground = mode === "capture" && /^(lattice|noise)-(animals|walk|forest)$/.exec(scene);
+let checkGround;
+if (ground) {
+  report.diagnostic = true;
+  play[scene] = play[ground[2]];
+  checkGround = (await import("./ground.js")).probeGround(backend, ground[1]);
+}
+let edgeChecks;
+if (scene === "picks" && mode === "capture" && !query.has("saved")) {
+  play.picks = "&agent";
+  report.diagnostic = true;
+  ({ edgeChecks } = await import("./smoke.js"));
+}
 require(Object.hasOwn(play, scene), "Unknown scene");
 const loss = mode.startsWith("loss"), saved = query.has("saved");
 const repair = scene === "repair" && motion, zooming = scene === "zoom" && motion;
@@ -200,6 +213,7 @@ async function done() {
     report.steady = summarize(steady);
     report.counters = counters;
   }
+  checkGround?.();
   require(!document.hidden && !canvas.dataset.fallback, "Hidden or fallback");
   finish("completed", report);
 }
@@ -242,6 +256,10 @@ function sample(e, id) {
     return false;
   }
   if (capture) {
+    if (edgeChecks) {
+      if (frame === 1) edgeChecks(canvas, report).then(done).catch(fail);
+      return;
+    }
     if (saved && frame === 1) {
       const state = window.roadfolk.state();
       require(state && state.mode === (isWalk ? "walk" : "map") && state.panel === "none", "Save did not load");
