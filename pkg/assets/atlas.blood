@@ -117,6 +117,7 @@ pub enum Pose {
     Reap
     Sow
     Shoot
+    Gather
 }
 
 /// The pose for a task. `ripe` tells a farmer reaping from one sowing.
@@ -126,7 +127,7 @@ pub fn Pose.of(task: sim.FieldTask, ripe: bool) -> Pose {
         .Quarry => .Pick
         .PlantTree => .Dig
         .Fish => .Fish
-        .GatherSoybeans => .Sow
+        .GatherSoybeans => .Gather
         .Farm => if ripe { .Reap } else { .Sow }
     }
 }
