@@ -1,0 +1,111 @@
+/// The water-route carrier. Both ends are alike so it can back away from a flag.
+namespace walk
+
+@derive(Copy)
+pub struct Ferry {
+    pub at: math.Vec3
+    pub along: math.Vec2
+}
+
+pub fn ferry(map: sim.Map, road: sim.Road, c: sim.Carrier, alpha: f32) -> Ferry {
+    let last = road.path.len() - 1
+    let start = mooring(map, road.path[0], road.path[1])
+    let end = mooring(map, road.path[last], road.path[last - 1])
+    let (a, b, t) = scene.ferry_leg(road, c, alpha, start, end)
+    let p = point(map, a).lerp(point(map, b), t).truncate()
+    let wet = if map.terrain[a] == .Water { a } else { b }
+    let at = p.extend(water(map, p) ?? (point(map, wet).z - 0.25))
+    Ferry { at, along: live3d.unit2(point(map, b).sub(point(map, a)).truncate()) }
+}
+
+/// Leave half a hull beyond the point where the bank meets the water.
+priv fn mooring(map: sim.Map, bank: u32, wet: u32) -> f32 {
+    let rise = (point(map, bank).z - point(map, wet).z + 0.25).max(0.0)
+    (rise / (rise + 1.05) + 0.28).clamp(0.54, 0.98)
+}
+
+pub const FERRY_DECK: f32 = 0.84
+
+/// Four floorboards as the planks arrive, then frames, sides and fittings.
+pub fn ferry_stage(b: sim.Boat) -> u32 {
+    b.planks + b.progress * 3 / sim.BOAT_TICKS
+}
+
+priv fn ferry_model(stage: u32) -> live3d.Geo {
+    let g = live3d.Geo.new()
+    let frames = sim.BOAT_PLANKS + 1
+    let finished = stage == frames + 2
+    for x in [-1.9f32, 1.9] {
+        live3d.block(mut g, .DarkWood, 1.1, math.Vec3.new(x - 0.18, -1.99, -0.15), math.Vec3.new(x + 0.18, 1.99, 0.59), 0.06)
+        if stage >= frames {
+            for s in [-1.0f32, 1.0] {
+                let p = math.Vec3.new(x, s * 2.07, 0.0)
+                live3d.block(mut g, .DarkWood, 1.2, p.add(math.Vec3.new(-0.19, -0.16, 0.08)), p.add(math.Vec3.new(0.19, 0.16, 1.44)), 0.05)
+                live3d.rod(mut g, .Iron, .Steel, 0.91, math.Vec3.new(x, s * 2.2, 0.95), math.Vec3.new(x, s * 2.27, 0.95), 0.086, 8)
+            }
+        }
+    }
+    for i in 0..std.num.min(stage, sim.BOAT_PLANKS) {
+        let y = (i.to_f32() - 2.0) * 0.88
+        live3d.block(mut g, .Plank, if i % 2 == 0 { 0.91 } else { 1.0 }, math.Vec3.new(-3.78, y, 0.57), math.Vec3.new(3.78, y + 0.88, FERRY_DECK), 0.035)
+    }
+    for s in [-1.0f32, 1.0] {
+        // A straight run between the bands, then a short rising turn around each blunt end.
+        let end = live3d.Geo.new()
+        for (z, half, beam, mat, shade) in [
+            (0.08f32, 0.32f32, 1.76f32, live3d.Mat.DarkWood, 0.92f32),
+            (0.54, 0.19, 1.82, .Oak, 0.9), (0.89, 0.19, 1.88, .Oak, 1.04),
+            (1.24, 0.19, 1.93, .Plank, 1.17)
+        ] {
+            if (stage < frames && z > 0.6) || (stage == frames && z > 1.0) { break }
+            let profile = live3d.bevel(math.Vec2.new(half, 0.205), 0.045)
+            let y = s * beam
+            live3d.prism(mut g, mat, shade, profile, math.Vec3.Z, math.Vec3.new(-2.87, y, z), math.Vec3.new(2.87, y, z))
+            for sign in [-1.0f32, 1.0] {
+                let stripe = finished && z > 0.1
+                live3d.prism(mut g, if stripe { .Red } else { mat }, if stripe { 0.73 } else { shade }, profile, math.Vec3.Z,
+                    math.Vec3.new(sign * 2.87, y, z), math.Vec3.new(sign * 3.43, y, z))
+            }
+            // Start and finish tangent to the straight planks so the joint closes across its full width.
+            let tip = 4.29 + z * 0.24
+            live3d.twisted_sweep(mut end, mat, shade, profile, math.Vec3.Z, [
+                (math.Vec3.new(3.43, -beam, z), 0.0), (math.Vec3.new(3.57, -beam, z), 0.0),
+                (math.Vec3.new(tip - 0.67, -beam + 0.14, z + 0.05), 0.0),
+                (math.Vec3.new(tip - 0.14, -1.15, z + 0.18), 0.0), (math.Vec3.new(tip, -0.73, z + 0.21), 0.0),
+                (math.Vec3.new(tip, 0.73, z + 0.21), 0.0), (math.Vec3.new(tip - 0.14, 1.15, z + 0.18), 0.0),
+                (math.Vec3.new(tip - 0.67, beam - 0.14, z + 0.05), 0.0),
+                (math.Vec3.new(3.57, beam, z), 0.0), (math.Vec3.new(3.43, beam, z), 0.0)
+            ])
+        }
+        if finished {
+            for (x, to, width, mat) in [(2.28f32, 2.87f32, 1.8f32, live3d.Mat.Plank), (2.87, 3.43, 1.8, .Red), (3.43, 3.96, 1.58, .Plank), (3.96, 4.48, 1.05, .Plank)] {
+                live3d.block(mut end, mat, 1.0, math.Vec3.new(x, -width, 0.82), math.Vec3.new(to, width, 1.43), 0.04)
+            }
+            let post = math.Vec3.new(3.15, 0.0, 1.43)
+            live3d.block(mut end, .Oak, 1.08, math.Vec3.new(2.84, -0.31, 1.4), math.Vec3.new(3.46, 0.31, 2.33), 0.065)
+            live3d.block(mut end, .Endgrain, 1.0, math.Vec3.new(2.87, -0.28, 2.3), math.Vec3.new(3.43, 0.28, 2.36), 0.026)
+            for h in [0.09f32, 0.26] {
+                for i in 0..12 {
+                    let step = std.f32.TAU / 12.0
+                    let a = i.to_f32() * step + h
+                    live3d.lathe_arc(mut end, .Bone, if i % 2 == 0 { 0.94 } else { 0.74 },
+                        post.add(math.Vec3.Z.scale(h)), math.Vec3.Z,
+                        [(0.29, -0.08), (0.46, -0.08), (0.51, 0.0), (0.46, 0.08), (0.29, 0.08)], 1, a, a + step)
+                }
+            }
+        }
+        if s < 0.0 { end.transform(std.f32.PI, math.Vec3.ZERO) }
+        g.merge(end)
+    }
+    g
+}
+
+pub fn Models.ferry_mesh(mut bank: Models, stage: u32) -> ModelIds {
+    if bank.ferries.lookup(stage) is .Some(ids) { return ids }
+    let g = ferry_model(stage)
+    let mesh = bank.store(bake_occlusion(g, []))
+    let ink = bank.store(hull(g, 0.0, 0.65, { _ => true }))
+    let ids = ModelIds { mesh, ink: .Some(ink) }
+    bank.ferries.insert(stage, ids)
+    ids
+}
