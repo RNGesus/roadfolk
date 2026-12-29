@@ -1,0 +1,160 @@
+/// The player's skiff. Local +X points along the heading, Z zero is drawn water.
+namespace walk
+
+priv fn personal_boat(mut bank: Models) -> u64 {
+    if bank.skiff is .Some(id) { return id }
+    // The shallow open hull gets reflected light from the water. Keep
+    // the floor in shade and let the full sky reach the rail.
+    let g = skiff()
+    for v in mut g.vertices {
+        v.a = (143.0 + 112.0 * v.z.clamp(0.0, 1.0)).to_u8()
+        // The timber is seen at arm's length. Run finer grain than on the buildings.
+        if v.nw == live3d.Grain.Wood.code() {
+            v.u *= 4.0
+            v.v *= 6.0
+        }
+    }
+    let id = bank.store(Mesh.from_geo(move g))
+    bank.skiff = .Some(id)
+    id
+}
+
+// Follow the sheer from the stem down the port side, across the transom
+// and back up starboard. Each station gives the outer lip and its inward
+// offset direction. Both sides meet on the centreline at the stem.
+@derive(Copy)
+priv struct Station {
+    rail: math.Vec3
+    inward: math.Vec2
+}
+
+priv fn Station.point(s: Station, inset: f32, height: f32) -> math.Vec3 {
+    s.rail.truncate().add(s.inward.scale(inset)).extend(s.rail.z * height)
+}
+
+priv fn shell(mut g: live3d.Geo, a: Station, b: Station) {
+    // Section from tarred foot to overlapping strakes, red sheer stripe,
+    // chamfered gunwale and the two planks visible inside.
+    let section: [(f32, f32, live3d.Mat, f32); 19] = [
+        (0.32, -0.15, .DarkWood, 1.0),
+        (0.22, 0.13, .DarkWood, 0.8),
+        (0.18, 0.14, .Oak, 1.05),
+        (0.15, 0.37, .DarkWood, 0.85),
+        (0.10, 0.39, .Plank, 0.92),
+        (0.08, 0.61, .DarkWood, 0.9),
+        (0.03, 0.63, .Plank, 1.08),
+        (0.02, 0.77, .Red, 0.95),
+        (0.01, 0.86, .DarkWood, 1.0),
+        (-0.035, 0.88, .Oak, 1.2),
+        (-0.035, 0.97, .Plank, 1.16),
+        (0.0, 1.0, .Plank, 1.03),
+        (0.145, 1.0, .Plank, 1.16),
+        (0.18, 0.97, .Oak, 1.1),
+        (0.18, 0.88, .DarkWood, 0.9),
+        (0.14, 0.85, .Plank, 0.95),
+        (0.21, 0.54, .DarkWood, 0.85),
+        (0.23, 0.51, .Plank, 0.84),
+        (0.34, 0.10, .DarkWood, 1.0),
+    ]
+    for i in 0..section.len() - 1 {
+        let (d, z, mat, shade) = section[i]
+        let (e, h, _, _) = section[i + 1]
+        let p = [a.point(d, z), b.point(d, z), b.point(e, h), a.point(e, h)]
+        let n = p[1].sub(p[0]).cross(p[3].sub(p[0]))
+        let uv = [math.Vec2.new(if a.rail.x == b.rail.x { v.y } else { v.x }, v.z + v.y.abs() * 0.25) for v in p]
+        g.face(mat, shade, n, p, uv)
+    }
+    let floor = [math.Vec3.ZERO, a.point(0.30, 0.0), b.point(0.30, 0.0)]
+    for v in mut floor { v.z = 0.15 }
+    g.face(.DarkWood, 1.0, math.Vec3.Z, floor, [v.truncate() for v in floor])
+}
+
+priv fn skiff() -> live3d.Geo {
+    let g = live3d.Geo.new()
+    let stem = Station { rail: math.Vec3.new(2.96, 0.0, 1.18), inward: math.Vec2.new(-1.6, 0.0) }
+    // Distance along the keel, half beam and height of the rail.
+    let stations: [(f32, f32, f32); 8] = [
+        (2.25, 0.48, 1.08), (1.63, 0.80, 1.00),
+        (0.90, 1.06, 0.94), (0.05, 1.18, 0.90), (-0.80, 1.19, 0.90),
+        (-1.52, 1.13, 0.93), (-2.23, 1.00, 0.98), (-2.85, 0.81, 1.04),
+    ]
+    let stern = [stem; 2]
+    for flank in 0..2 {
+        let side: f32 = if flank == 0 { 1.0 } else { -1.0 }
+        let last = stem
+        for i in 0..stations.len() {
+            let (x, y, z) = stations[i]
+            let inward = math.Vec2.new(if i == stations.len() - 1 { 1.0 } else { 0.0 }, -side)
+            let s = Station { rail: math.Vec3.new(x, y * side, z), inward }
+            if flank == 0 { shell(mut g, last, s) } else { shell(mut g, s, last) }
+            if i is 1 | 2 | 5 | 6 {
+                let foot = s.point(0.40, 0.15)
+                let head = s.point(0.17, 0.90)
+                let up = head.sub(foot)
+                let across = live3d.unit3(up.cross(math.Vec3.X)).scale(0.14)
+                live3d.cuboid(mut g, .DarkWood, 1.22, foot.sub(across.scale(0.5)).sub(math.Vec3.X.scale(0.075)),
+                    math.Vec3.X.scale(0.15), across, up, 0.026)
+            }
+            last = s
+        }
+        for z in [0.29f32, 0.52, 0.72] {
+            let at = math.Vec3.new(2.16, side * (0.31 + z * 0.25), z + 0.07)
+            let n = math.Vec3.new(0.47, 0.88 * side, -0.16)
+            live3d.cylinder(mut g, .Iron, 0.92, at.sub(n.scale(0.07)), at.add(n.scale(0.04)), 0.036, 8)
+        }
+        let peg = math.Vec3.new(-2.70, side * 0.41, 0.75)
+        live3d.cylinder(mut g, .Iron, 1.0, peg, peg.add(math.Vec3.X.scale(0.055)), 0.039, 8)
+        stern[flank] = last
+    }
+    shell(mut g, stern[0], stern[1])
+    // Floorboards run fore and aft under the thwart.
+    for i in 0..5 {
+        let y = (i.to_f32() - 2.0) * 0.30
+        let first = g.vertices.len()
+        live3d.block(mut g, .Plank, if i % 2 == 0 { 0.91 } else { 1.0 },
+            math.Vec3.new(-2.56, y - 0.146, 0.13), math.Vec3.new(2.46, y + 0.146, 0.21), 0.016)
+        // Trim each board to the taper of the bow and the stern knees.
+        for j in first..g.vertices.len() {
+            let width = g.vertices[j].y.abs()
+            if g.vertices[j].x > 0.0 { g.vertices[j].x -= 1.85 * width }
+            else { g.vertices[j].x += 2.4 * (width - 0.48).max(0.0) }
+        }
+    }
+    live3d.block(mut g, .Plank, 1.08, math.Vec3.new(-0.74, -1.04, 0.59), math.Vec3.new(-0.06, 1.04, 0.73), 0.03)
+    prow(mut g)
+    g
+}
+
+priv fn prow(mut g: live3d.Geo) {
+    let deck = [math.Vec3.new(2.07, -0.45, 0.93), math.Vec3.new(2.93, 0.0, 1.04), math.Vec3.new(2.07, 0.45, 0.93)]
+    g.face(.Plank, 1.06, math.Vec3.new(-0.13, 0.0, 1.0), deck, [v.truncate() for v in deck])
+    live3d.block(mut g, .Oak, 0.92, math.Vec3.new(2.07, -0.44, 0.80), math.Vec3.new(2.19, 0.44, 0.929), 0.018)
+    for side in [-1.0f32, 1.0] {
+        let nail = math.Vec3.new(2.18, 0.265 * side, 0.94)
+        live3d.cylinder(mut g, .Iron, 1.0, nail, nail.add(math.Vec3.Z.scale(0.022)), 0.039, 8)
+    }
+    // Rake the stem back to meet the foot of the hull.
+    live3d.cuboid(mut g, .Oak, 0.88, math.Vec3.new(2.42, -0.123, -0.12),
+        math.Vec3.new(0.25, 0.0, -0.08), math.Vec3.Y.scale(0.246), math.Vec3.new(0.397, 0.0, 1.32), 0.023)
+    let post = math.Vec3.new(2.94, 0.0, 0.0)
+    live3d.block(mut g, .Oak, 0.86, post.add(math.Vec3.new(-0.13, -0.13, 1.11)), post.add(math.Vec3.new(0.13, 0.13, 1.475)), 0.029)
+    live3d.disc(mut g, .Endgrain, 0.96, post.add(math.Vec3.Z.scale(1.477)), math.Vec3.Z, 0.102, 12)
+    // Twist alternating strands around the two turns of the painter.
+    let angle = std.f32.TAU / 32.0
+    for h in [1.17f32, 1.263] {
+        let first = g.vertices.len()
+        let centre = post.add(math.Vec3.Z.scale(h))
+        for i in 0..32 {
+            live3d.lathe_arc(mut g, .Sack, if i % 2 == 0 { 0.97 } else { 0.76 }, centre, math.Vec3.Z,
+                [(0.12, -0.045), (0.18, -0.052), (0.202, -0.022), (0.202, 0.022), (0.18, 0.052), (0.12, 0.045)],
+                1, angle * i.to_f32(), angle * (i + 1).to_f32())
+        }
+        for j in first..g.vertices.len() {
+            let p = live3d.position(g.vertices[j]).sub(centre)
+            let turn = math.Quat.from_rotation_z(3.2 * p.z)
+            let n = turn.mul_vec3(live3d.normal(g.vertices[j]))
+            live3d.set_position(mut g.vertices[j], centre.add(turn.mul_vec3(p)))
+            live3d.set_normal(mut g.vertices[j], n)
+        }
+    }
+}
