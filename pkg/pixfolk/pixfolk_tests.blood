@@ -35,7 +35,7 @@ priv const GOLDEN: [(u64, u64); 24] = [
     (0x77f7d671da3c4525, 1372),
     (0x0b40c198615f151d, 6160),
     (0x8d16caea3f4ca7ad, 2650),
-    (0xdc7276bae43a553b, 2796),
+    (0xd5ac7ce15f6a188b, 2846),
 ]
 
 @derive(Copy)
