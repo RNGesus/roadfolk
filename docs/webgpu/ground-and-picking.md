@@ -113,18 +113,21 @@ at 3 of 12 tested points at 2.8×, 4 of 9 at 3.1× and 4 of 9 at 3.5×.
 These were deliberately selected boundary points, so the ratios say
 nothing about the frequency during play.
 
-| Screen at 2.8× | Pose and texel | Alpha GL / GPU | GL tile | GPU tile |
-| --- | --- | --- | --- | --- |
-| 930, 254 | Soybean Farm 0 at (18, 179) | 127 / 159 | 35, 30 | 36, 30 |
-| 715, 398 | Castle 0 at (404, 780) | 127 / 143 | 33, 32 | 32, 32 |
-| 852, 474 | Iron Smelter 4 at (33, 175) | 143 / 127 | 35, 34 | 34, 34 |
+I repeated three of those points with the `picks` capture. It sends a
+single click through the real event listeners and records whether the
+game asks for confirmation. Both pages cancelled every pending removal
+and kept the original building, flag and road counts.
 
-The `picks` capture exercises these three pixels through the real event
-listeners. It records the hovered tile and first-click confirmation
-state, cancels any pending removal and checks the building, flag and
-road counts. The earlier [roof check](verification.md#what-ran) tests
-the interior of the HQ silhouette. That point still selects the HQ.
-The diagnostic allows for different rasterization on other drivers.
+| Screen at 2.8× | Pose and texel | Alpha GL / GPU | GL tile | GPU tile | Confirmation GL / GPU |
+| --- | --- | --- | --- | --- | --- |
+| 930, 254 | Soybean Farm 0 at (18, 179) | 127 / 159 | 35, 30 | 36, 30 | Yes / Yes |
+| 715, 398 | Castle 0 at (404, 780) | 127 / 143 | 33, 32 | 32, 32 | No / No |
+| 852, 474 | Iron Smelter 4 at (33, 175) | 143 / 127 | 35, 34 | 34, 34 | Yes / No |
+
+The Iron Smelter edge changes whether the click selects a target for
+removal. The [roof check](verification.md#what-ran) tests the interior
+of the HQ silhouette, where both renderers select the HQ. The diagnostic
+records outcomes on other drivers without requiring the same discrepancy.
 
 ## Motion
 
