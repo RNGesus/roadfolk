@@ -8,6 +8,8 @@
 
 The three panels show the front painting, the original stand-in and the new farm. [The in-game lineup](lineup.png) also shows settler scale. All three rows and the water trough appear with optional yards absent.
 
+![Grain and soybean farms in the same lineup at zoom 2.8](grain-and-soy.png)
+
 ![Map at zoom 2.8, original on the left](gameplay.png)
 
 [Watch the water delivery](delivery.mp4) at the lower blue flag. Both runs reach the same simulation checksums at tick 1661 in the stills and tick 2405 at the end of the clip.
@@ -47,6 +49,7 @@ Compare the release game at `2a68eb6d` with this branch. Use seed 7 and fresh ou
 
 ```sh
 game=target/release/roadfolk
+"$game" --lineup --kinds Farm,SoybeanFarm --zoom 2.8 --size 1200x720 --screenshot target/grain-release.png
 "$game" --seed 7 --lineup --kinds SoybeanFarm --zoom 6 --screenshot target/map.png
 "$game" --seed 7 --walk-lineup target/views --kinds SoybeanFarm --size 1600x1200
 "$game" --seed 7 --walk-lineup target/detail --kinds SoybeanFarm --size 3200x2400
