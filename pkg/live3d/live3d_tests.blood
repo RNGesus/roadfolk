@@ -488,6 +488,21 @@ priv fn check_pens(m: Model, pens: [Pen; 2]) {
     }
 }
 
+test "soybean beds fit the medium plot and leave the delivery path open" {
+    let .Some(farm) = model(.SoybeanFarm, .Castle) else {
+        assert false
+        return
+    }
+    let g = farm.geo
+    let half = footprint_half(.Medium)
+    let (lo, hi) = g.bounds()
+    assert lo.z >= 0.0 && lo.x >= -half && lo.y >= -half && hi.x <= half && hi.y <= half
+    // Align the southeast flag with +X. The walk's strip is 0.83 wide on each side,
+    // plus up to 8.5% for its uneven edge.
+    g.transform(MODEL_YAW + std.f32.PI / 3.0, math.Vec3.ZERO)
+    assert clears(g, math.Vec3.new(0.0, -0.91, 0.0), math.Vec3.new(half * 2.0, 0.91, DOOR_H))
+}
+
 test "all baked buildings match the reference meshes in bake order including poses and emissions" {
     let all = models(.Castle)
     assert all.len() == sim.KIND_COUNT - 1
@@ -566,7 +581,12 @@ test "all baked buildings match the reference meshes in bake order including pos
     )
     assert all[10].1.poses.len() == 0
     assert all[11].0 == .SoybeanFarm
-    rust_building(all[11].1, (39472, 56214, (-8.488416, -8.2699995, 0.0), (7.06, 7.764358, 10.244814)), [], .None)
+    rust_building(
+        all[11].1,
+        (71088, 105198, (-7.792605, -7.792605, 0.0), (7.660505, 7.792605, 9.548126)),
+        [],
+        .Some((math.Vec3.new(-1.1, -2.2, 3.2), 0.68)),
+    )
     assert all[11].1.poses.len() == 0
     assert all[12].0 == .TofuPress
     rust_building(

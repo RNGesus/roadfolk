@@ -112,7 +112,8 @@ const sheet = search => paintings(search).map(name => name.match(/^assets\/build
 assert.deepEqual(sheet("?lineup&kinds=Bakery,%20well&kinds=Toolmaker&zoom=6"), ["bakery", "well", "metalworks"]);
 assert.deepEqual(sheet("?lineup&nature&kinds=Well"), ["oak", "pine", "stones", "wheat"]);
 assert.deepEqual(sheet("?lineup&kinds=DigSite,Mill"), ["mill"]);
-assert.deepEqual(sheet("?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress"), ["wild_soybean_gatherer", "farm", "tofu_press"]);
+assert.deepEqual(sheet("?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress"), ["wild_soybean_gatherer", "soybean_farm", "tofu_press"]);
+assert.deepEqual(sheet("?lineup&kinds=SoybeanFarm,Farm"), ["soybean_farm", "farm"]);
 assert.deepEqual(sheet("?lineup&kinds=TofuPress,Brewery"), ["tofu_press", "brewery"]);
 // Fetch shared paintings once. The mill has to be asked for.
 const defaultPaintings = new Set(painted.values());
