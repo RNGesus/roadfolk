@@ -532,8 +532,16 @@ test "all quarry cuts use measured crags and active trade yards occupy dry separ
 }
 
 test "mill, brewery and breeder yards keep approaches open and skip crowded plots" {
+    check_trade_yards([.Mill, .Brewery, .DonkeyBreeder], [.Millstones, .BreweryWashStand, .DonkeyHarnessRack])
+}
+
+test "soybean and tofu yards keep approaches open and skip crowded plots" {
+    check_trade_yards([.TofuPress, .WildSoybeanGatherer, .SoybeanFarm], [.TofuClothRack, .GathererSortingBench, .SoybeanWateringCan])
+}
+
+priv fn check_trade_yards(kinds: [sim.BuildingKind; 3], expected: [live3d.Cluster; 3]) {
     let w = sim.World.new(7)
-    for k in [sim.BuildingKind.Mill, .Brewery, .DonkeyBreeder] {
+    for k in kinds {
         assert sim.scenario.auto_place(mut w, k).is_some()
     }
     assert compute_placements(w, Obstacles.new(w)).is_empty()
@@ -541,7 +549,7 @@ test "mill, brewery and breeder yards keep approaches open and skip crowded plot
     let o = Obstacles.new(w)
     let props = compute_placements(w, o)
     assert props.len() == 3
-    assert props[0].cluster == .Millstones && props[1].cluster == .BreweryWashStand && props[2].cluster == .DonkeyHarnessRack
+    for i in 0..props.len() { assert props[i].cluster == expected[i] }
     for p in props {
         let at = p.pos.truncate()
         let r = p.cluster.radius()
@@ -556,7 +564,7 @@ test "mill, brewery and breeder yards keep approaches open and skip crowded plot
             for i in 1..road.path.len() {
                 let a = point(w.map, road.path[i - 1]).truncate()
                 let b = point(w.map, road.path[i]).truncate()
-                assert segment_distance(a, b, at) >= r + 2.6
+                assert segment_distance(a, b, at) >= r + (if road.donkey.is_some() { 3.1 } else { 2.6 })
             }
         }
     }
@@ -564,7 +572,7 @@ test "mill, brewery and breeder yards keep approaches open and skip crowded plot
     for b in w.buildings {
         let nearby = w.map.neighbors(b.node)
         for n in nearby.items() {
-            if w.map.at(n) == .None { w.map.object.set(n, .Field(0)) }
+            if w.map.at(n) is .None | .Tree(_) { w.map.object.set(n, .Field(0)) }
         }
     }
     assert compute_placements(w, o).is_empty()
