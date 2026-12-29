@@ -1,0 +1,116 @@
+// Drive the host with test_abi's polling Wasm probe. Only the device and
+// the browser are simulated. No WebGPU implementation is needed in CI.
+import assert from "node:assert/strict";
+import { launch, recoveryLink } from "./host.js";
+import { createPlatform } from "./rf_webgl2.js";
+import { mockGL } from "./mock_gl.mjs";
+
+const seeded = "?backend=webgpu&demo&seed=7&warmup=12000&zoom=2.8&walk&kinds=Well&kinds=Mill";
+for (const agent of ["", "&agent"]) {
+  const search = seeded + agent;
+  const retry = new URLSearchParams(recoveryLink(search, "retry").href);
+  assert.deepEqual([...retry], [...new URLSearchParams(search.replace("webgpu", "webgl2"))]);
+  const menu = "?backend=webgl2" + (agent ? "&agent=" : "");
+  assert.equal(recoveryLink(search, "saved").href, menu + "&continue=");
+  assert.equal(recoveryLink(search, "failed").href, menu);
+  assert.match(recoveryLink(search, "failed").warning, /Autosave failed/);
+  assert.equal(recoveryLink(search, "interrupted").href, menu + "&menu=load");
+}
+
+export async function testRecovery(binary) {
+  const instantiate = WebAssembly.instantiate, log = console.error;
+  const { window, fetch, requestAnimationFrame, cancelAnimationFrame } = globalThis;
+  try {
+    console.error = () => {}; // These failures are deliberate.
+    for (const fault of ["missing", "stale", "trap", "saved", "quota"]) {
+      const win = new EventTarget(), canvas = new EventTarget();
+      const slots = new Map(), pending = Promise.withResolvers();
+      let lose, frame, link, closed = 0, trapped = false, callsAfterTrap = 0;
+      const status = {
+        ownerDocument: { createElement: () => link = {} },
+        append(...items) { this.textContent += items.join(""); },
+      };
+      win.localStorage = { setItem(key, value) {
+        if (fault === "quota" && slots.has(key)) throw Error("Storage full");
+        slots.set(key, value);
+      } };
+      Object.assign(canvas, {
+        ownerDocument: { defaultView: win }, clientWidth: 8, clientHeight: 8, focus() {},
+        getContext: () => mockGL(),
+      });
+      Object.assign(globalThis, {
+        window: win, requestAnimationFrame: fn => { frame = fn; }, cancelAnimationFrame: () => { frame = null; },
+        fetch: async url => new URL(url).pathname.endsWith(".wasm") ? new Response(binary) :
+          new Response("asset", { status: fault === "missing" ? 404 : 200 }),
+      });
+      async function prepare(backend, canvas, mem, failed) {
+        assert.equal(backend, "webgpu");
+        lose = () => failed(Error("device lost"));
+        const platform = createPlatform(canvas, mem);
+        platform.backend = backend;
+        platform.env.rf_close = () => { closed++; };
+        if (fault === "missing") await pending.promise;
+        return platform;
+      }
+      WebAssembly.instantiate = async (module, imports) => {
+        const { exports } = await instantiate(module, imports);
+        const ptr = exports.__blood_last_trap_ptr();
+        const key = exports.blood_alloc(64, 16);
+        const data = new TextEncoder().encode("autosave.sav");
+        new Uint8Array(exports.memory.buffer, key, data.length).set(data);
+        let first = true;
+        const wrapped = { ...exports, roadfolk_frame(id, now) {
+          if (!first && fault === "trap") {
+            exports.memory.grow(1);
+            new DataView(exports.memory.buffer).setUint32(ptr, 7, true);
+            trapped = true;
+            throw new WebAssembly.RuntimeError("unreachable");
+          }
+          // The periodic save is older than the quit. Only the latter
+          // can authorise Continue, even when it writes no slot at all.
+          if (first || fault !== "stale") imports.env.rf_web_storage_write(key, data.length, key, first ? 1 : 2);
+          first = false;
+          return exports.roadfolk_frame(id, now);
+        } };
+        for (const [name, value] of Object.entries(wrapped)) {
+          if (typeof value !== "function") continue;
+          wrapped[name] = new Proxy(value, { apply(fn, _, args) {
+            if (trapped) callsAfterTrap++;
+            return fn(...args);
+          } });
+        }
+        return { exports: wrapped };
+      };
+      await launch(canvas, status, seeded, null, prepare);
+      if (fault === "missing") {
+        assert.match(status.textContent, /HTTP 404/);
+        assert.equal(closed, 0);
+        pending.resolve();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(frame, null);
+        assert.equal(link.href, recoveryLink(seeded, "retry").href);
+      } else {
+        assert.ok(status.hidden, status.textContent);
+        frame();
+        const before = slots.get("roadfolk/autosave.sav");
+        assert.ok(before);
+        if (fault === "trap") frame();
+        lose();
+        assert.equal(frame, null);
+        assert.equal(status.hidden, false);
+        assert.equal(callsAfterTrap, 0);
+        if (fault === "trap") assert.match(status.textContent, /Blood trap 7/);
+        if (fault === "quota") assert.match(status.textContent, /Autosave failed/);
+        const outcome = { stale: "retry", trap: "interrupted", saved: "saved", quota: "failed" }[fault];
+        assert.equal(link.href, recoveryLink(seeded, outcome).href);
+        assert.equal(slots.get("roadfolk/autosave.sav") !== before, fault === "saved");
+      }
+      assert.equal(closed, 1);
+    }
+  } finally {
+    WebAssembly.instantiate = instantiate;
+    console.error = log;
+    Object.assign(globalThis, { window, fetch, requestAnimationFrame, cancelAnimationFrame });
+  }
+  console.log("PASS recovery URLs, stale save, quota, terminal trap and late renderer cleanup");
+}

@@ -118,6 +118,39 @@ def fingerprint():
                 wasm=hashlib.sha256((WEB / "native.wasm").read_bytes()).hexdigest())
 
 
+def packaged(origin, browser, args, build):
+    """Use a separate session with WebGPU disabled for the two startup checks."""
+    def verify(mode, backend):
+        browser("wait", "--fn", "!!window.checkPackaged", "--timeout", "30000")
+        result = browser("eval", f"checkPackaged('{mode}', '{backend}')")["result"]
+        if build != fingerprint():
+            raise RuntimeError("The web build changed during the comparison")
+        expect = args.expect_webgpu if backend == "webgpu" else args.expect_gl
+        if mode != "disabled" and expect and expect.lower() not in json.dumps(result["driver"]).lower():
+            raise RuntimeError(f"Unverified hardware: {result['driver']}")
+        print(json.dumps({**build, "suite": "packaged", **result}), flush=True)
+
+    for flags, cases in [
+        (FLAGS, [("default", ""), ("auto", "auto"), ("missing", "webgpu"), ("loss", "webgpu"),
+                 ("quota", "webgpu"), ("trap", "webgpu")]),
+        ("--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,--disable-webgpu,--disable-features=Vulkan",
+         [("disabled", "webgpu"), ("fallback", "auto")]),
+    ]:
+        browser("--args", flags, "--init-script", str(HERE / "packaged.js"), "open", "about:blank")
+        browser("set", "viewport", "1280", "720")
+        for mode, requested in cases:
+            query = "?seed=7&warmup=120&agent" + ("&backend=" + requested if requested else "")
+            browser("open", f"{origin}/target/web/{query}#{mode}")
+            verify(mode, "webgl2" if mode in ("default", "fallback") else "webgpu")
+            if mode in ("loss", "quota", "trap"):
+                browser("click", "#status a")
+                browser("wait", "--url", "**/target/web/?backend=webgl2*")
+                verify(mode + "-return", "webgl2")
+            browser("open", "about:blank")
+        if flags == FLAGS:
+            browser("close")
+
+
 def bench(origin, args):
     session = "roadfolk-gpu-" + secrets.token_hex(6)
     identity, views = {}, {}
@@ -131,6 +164,8 @@ def bench(origin, args):
         return json.loads(run.stdout)["data"]
 
     try:
+        if args.suite == "packaged":
+            return packaged(origin, browser, args, build)
         browser("--args", FLAGS, "--idle-timeout", "6m", "open", "about:blank")
         browser("set", "viewport", "1280", "720")
         if args.save:
@@ -206,7 +241,7 @@ def bench(origin, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt"])
+    parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt", "packaged"])
     parser.add_argument("--runs", type=int, default=4, help="timed rounds after round zero")
     parser.add_argument("--scenes", nargs="+", help="override play or capture scenes")
     parser.add_argument("--save", type=Path, help="use a saved world for map or walking captures")

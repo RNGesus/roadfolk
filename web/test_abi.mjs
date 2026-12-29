@@ -11,6 +11,7 @@ import { assets, open, options, painted, paintings, trapRecord, validateImports 
 import { browserBridge } from "./bridge.js";
 import { listen } from "./input.js";
 import { mockGL } from "./mock_gl.mjs";
+import { testRecovery } from "./test_recovery.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = join(here, "..");
@@ -265,4 +266,5 @@ e.blood_free(p, 1024);
 console.log("PASS argv, input queue, epoch milliseconds, save slots, paste and agent requests, focus and projection");
 await import("./test_bakes.mjs");
 await import("./test_gpu.mjs");
+await testRecovery(binary);
 await import("./test_game.mjs");
