@@ -15,14 +15,12 @@ diagnostics. The game itself has no probe mode.
 
 ```sh
 python3 -I tools/web-dev.py --once
-mkdir -p target/release
-tools/blood.py build pngdiff.pixels.main --release -o target/release/pixels
 python3 -I tools/webgpu/run.py verify >target/edges.jsonl
-PIXELS_BIN=target/release/pixels python3 -I tools/webgpu/run.py captures --output target/ground \
+python3 -I tools/webgpu/run.py captures --output target/ground \
   --scenes animals walk forest lattice-animals noise-animals \
   lattice-walk noise-walk lattice-forest noise-forest picks
 target/release/pixels target/ground --ground
-PIXELS_BIN=target/release/pixels python3 -I tools/webgpu/run.py motion --scenes traverse --output target/motion
+python3 -I tools/webgpu/run.py motion --scenes traverse --output target/motion
 target/release/pixels target/motion
 ```
 

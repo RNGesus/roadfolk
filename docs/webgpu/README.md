@@ -206,13 +206,11 @@ blood --version
 tools/sync-blood-skill.sh --strict
 blood pkg fetch
 python3 -I tools/web-dev.py --once
-mkdir -p target/release
-tools/blood.py build pngdiff.pixels.main --release -o target/release/pixels
 ROADFOLK_WASM="$PWD/target/web/native.wasm" node web/test_abi.mjs
 
 mkdir -p target/comparison
 run_roadfolk_comparison() {
-  PIXELS_BIN=target/release/pixels python3 -I tools/webgpu/run.py "$@" --expect-gl 'radeonsi renoir' --expect-webgpu gcn-5
+  python3 -I tools/webgpu/run.py "$@" --expect-gl 'radeonsi renoir' --expect-webgpu gcn-5
 }
 run_roadfolk_comparison smoke >target/comparison/smoke.jsonl
 run_roadfolk_comparison interrupt >target/comparison/interrupt.jsonl
@@ -239,9 +237,14 @@ run_roadfolk_comparison all --runs 2 --scenes map >target/comparison/targeted.js
 python3 -I tools/webgpu/report.py target/comparison/targeted.jsonl --csv target/comparison/targeted.csv
 ```
 
-The `captures`, `staged`, `sampling` and `motion` suites build the Blood validator
-once before starting Chromium. Set `PIXELS_BIN` as above to reuse a current
-binary. It checks 1280×720 dimensions and rejects blank stills. Sampling
+The `captures`, `staged`, `sampling` and `motion` suites build `target/release/pixels`
+on first use. Later runs reuse it when the validator sources, manifests,
+lockfile, build settings, toolchain and executable match `pixels.sha256` beside it.
+Game, browser and test edits alone don't trigger a rebuild. A missing stamp
+triggers a build, including for a manually compiled binary. Set `PIXELS_BIN`
+only to use a specific executable and bypass these checks.
+
+The validator checks 1280×720 dimensions and rejects blank stills. Sampling
 hashes the decoded RGB bytes with SHA-256. Motion checks that the first and
 last frames differ in RGB.
 
