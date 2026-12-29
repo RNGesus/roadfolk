@@ -40,6 +40,10 @@ for colour, alpha, depth, cache, failure handling and the Bloodshot shader revie
 
 ## Catalogue and first frame
 
+The first-frame and live startup tables below predate the
+[map loading changes](map-loading.md). The follow-up measured 396 ms
+to WebGPU completion and 610 ms on the GL control on the same hardware.
+
 These are medians of four runs per backend, after a discarded warm-up.
 Both use the same release Wasm, Chromium 159, Radeon Renoir, 1280×720 and
 device scale 1. Negative changes mean the measured time was shorter on
@@ -69,6 +73,7 @@ timestamp.
 
 ## Live startup
 
+For the later map results, see [cold and warm launches](map-loading.md#while-the-game-continues).
 The First columns measure navigation to the first frame return while
 play continues. Ready measures submission of all
 required art. A walking launch draws a loading frame before its first
@@ -147,7 +152,8 @@ series are preserved with the raw evidence and excluded from the medians.
 ## Follow-up work
 
 - [#195](https://github.com/RNGesus/roadfolk/issues/195) tracks first-frame
-  GPU completion and the cold map loading stalls.
+  GPU completion and the cold map loading stalls. See the [map loading
+  profiles and updated timings](map-loading.md).
 - [#196](https://github.com/RNGesus/roadfolk/issues/196) covers the time
   to enter first person and long walking frames. The profile supports
   batching stream uploads. It gives little evidence for reordering
