@@ -230,6 +230,24 @@ priv fn check_upload(bank: ModelBank, key: ModelKey) {
     for f in s.frames { assert f.rgba.len() == s.rgba.len() && visible(f.rgba) }
 }
 
+@tag("gpu")
+test "preparing landmarks first keeps the same model order" {
+    provide { platform.Gpu, std.sys.Host } {
+        let w = sim.World.new(7)
+        let ctx = platform.Context.headless(320, 200)?
+        let normal = ModelBank.new(mut ctx)?
+        normal.queue_for_world(w)
+        let staged = ModelBank.new(mut ctx)?
+        staged.want_ruins(w)
+        assert !staged.order.is_empty()
+        staged.queue_for_world(w)
+        assert staged.order == normal.order
+        staged.destroy(mut ctx)
+        normal.destroy(mut ctx)
+        ctx.close()
+    }
+}
+
 /// No filesystem capability here. Building every model must work even with
 /// an empty asset directory. Only the caller writes out the capture.
 priv fn economy_catalog(mut ctx: platform.Context, world: sim.World) -> (ModelBank, u64) needs { platform.Gpu } fails { platform.Error } {
