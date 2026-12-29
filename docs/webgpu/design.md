@@ -125,10 +125,10 @@ shared memory or busy polling is required.
   in both languages. At the lattice point (−1, −1, 0), evaluating the
   product with the decimal constants gives about 8488.9981. Rounding
   each operation to single precision can give 8489.0. The fractional
-  part then jumps from almost one to zero. This is a plausible explanation
-  for shifted facets and the small darker patches under the lineup animals.
-  The arithmetic check does not establish how each driver compiled the
-  shader. Replacing the noise function would change the reference artwork.
+  part then jumps from almost one to zero. [Ground probes](ground-and-picking.md)
+  subsequently showed that jump under the lineup animals on the reference
+  device. The result does not establish the cause of other shifted facets.
+  Replacing the noise function would change the reference artwork.
 
 ## Bloodshot shader review
 

@@ -95,7 +95,7 @@ function reference(value) {
   });
 }
 function totals() { return { pixels: 0, changed: 0, over8: 0, alpha: 0, mask: 0, max: 0, absolute: 0 }; }
-function diff(stats, a, b) {
+function diff(stats, a, b, crossings) {
   check(a.length === b.length, "Mismatched plane size");
   stats.pixels += a.length / 4;
   let large = 0;
@@ -109,7 +109,10 @@ function diff(stats, a, b) {
     if (peak) stats.changed++;
     if (peak > 8) large++;
     if (a[i + 3] !== b[i + 3]) stats.alpha++;
-    if ((a[i + 3] >= 128) !== (b[i + 3] >= 128)) stats.mask++;
+    if ((a[i + 3] >= 128) !== (b[i + 3] >= 128)) {
+      stats.mask++;
+      if (crossings) crossings.push([i / 4, a[i + 3], b[i + 3]]);
+    }
     stats.max = Math.max(stats.max, peak);
   }
   stats.over8 += large;
@@ -159,12 +162,16 @@ export function inspectAtlas({ platform, env }, getGL) {
     result.colour = totals();
     result.surface = totals();
     result.moved = 0;
+    result.maskEdges = [];
     const differences = [];
     for (const [name, b] of slots) {
       const a = before.get(name);
       check(a && a.w === b.w && a.h === b.h && !!a.surface === !!b.surface, "Mismatched pose " + name);
       if (a.x !== b.x || a.y !== b.y) result.moved++;
-      const over8 = diff(result.colour, a.colour, b.colour);
+      const crossings = [];
+      const over8 = diff(result.colour, a.colour, b.colour, crossings);
+      if (crossings.length) result.maskEdges.push({ name, w: b.w, h: b.h,
+        texels: crossings.map(([i, gl, gpu]) => [i % b.w, Math.floor(i / b.w), gl, gpu]) });
       if (over8) differences.push({ name, over8 });
       if (a.surface) diff(result.surface, a.surface, b.surface);
     }

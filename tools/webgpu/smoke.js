@@ -93,3 +93,31 @@ export async function playChecks(canvas, report, walk) {
     "The save did not include the new building");
   report.built = { kind: well.kind, tile: well.tile, buildings: plan.buildings };
 }
+
+// These are real map pixels at 2.8x where the two reference drivers
+// straddled the alpha cutoff. Record the result on other devices too.
+// Click just once per location and cancel any pending removal.
+export async function edgeChecks(canvas, report) {
+  key("Space", " ");
+  key("Digit3", "3");
+  const state = () => window.roadfolk.fullState();
+  const start = await state();
+  check(start.seed === "7" && start.tick === 12000 && start.paused && start.mode === "map" &&
+    start.tool === "demolish" && start.camera.zoom === 2.8, "Unexpected picking scene");
+  report.picks = [];
+  for (const [x, y] of [[930, 254], [715, 398], [852, 474]]) {
+    const mouse = name => new MouseEvent(name, { clientX: x, clientY: y, button: 0 });
+    window.dispatchEvent(mouse("mousemove"));
+    const before = await state();
+    check(before.tool === "demolish" && !before.confirmingRemoval, "Removal already selected");
+    canvas.dispatchEvent(mouse("mousedown"));
+    window.dispatchEvent(mouse("mouseup"));
+    const after = await state();
+    check(after.hover && String(after.hover) === String(before.hover), "Pointer moved during click");
+    report.picks.push({ x, y, tile: after.hover, confirming: after.confirmingRemoval });
+    if (after.confirmingRemoval) key("Escape", "Escape");
+    const end = await state();
+    check(!end.confirmingRemoval && end.tick === start.tick && end.buildings.length === start.buildings.length &&
+      end.roads.flags === start.roads.flags && end.roads.segments === start.roads.segments, "Removal was not cancelled");
+  }
+}
