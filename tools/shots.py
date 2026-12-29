@@ -8,6 +8,7 @@ import sys
 
 # -I ignores the script directory; import our checked-in helpers.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from blood import release
 from capture import ROOT, capture_binary, capture_env
 
 KINDS = ("Mill", "Bakery", "Well")
@@ -28,7 +29,7 @@ def capture(directory):
     if any(directory.iterdir()):
         raise ValueError(f"{directory}: capture needs a new or empty directory")
 
-    exe = capture_binary(build=True)
+    exe = capture_binary()
     env = capture_env(exe)
     command = [exe, "--seed", "7", "--size", "1600x1000", "--ui-scale", "1"]
     walk_lineup = directory / "walk-lineup"
@@ -69,12 +70,7 @@ def compare(base, new, out):
     before, after = pngs(base), pngs(new)
     if not (before | after):
         raise ValueError("no PNGs to compare")
-    # Build once for the whole directory. An explicit path reuses a known build.
-    exe = os.environ.get("PNGDIFF_BIN")
-    if not exe:
-        exe = ROOT / "target/release/pngdiff"
-        exe.parent.mkdir(parents=True, exist_ok=True)
-        run([ROOT / "tools/blood.py", "build", "pngdiff.main", "--release", "-o", exe])
+    exe = os.environ.get("PNGDIFF_BIN") or release("pngdiff.main", "pngdiff")
     status = 0
     for shot in sorted(before | after):
         if shot not in before or shot not in after:

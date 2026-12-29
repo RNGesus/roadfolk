@@ -17,7 +17,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +25,9 @@ from urllib.parse import urlencode
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from blood import release
+
 WEB = ROOT / "target/web"
 FLAGS = ("--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,"
          "--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native")
@@ -152,60 +154,10 @@ def packaged(origin, browser, args, build):
         browser("open", "about:blank")
 
 
-def pixel_inputs(command):
-    """The validator only depends on its package and locked Blood libraries."""
-    # The blood executable on PATH can redirect to a different workspace toolchain.
-    version = subprocess.run(["blood", "--version"], cwd=ROOT, stdout=subprocess.PIPE)
-    if version.returncode:
-        raise RuntimeError("Could not identify the Blood toolchain")
-    digest = hashlib.sha256(version.stdout)
-    env = {k: v for k, v in os.environ.items() if k.startswith("BLOOD_") and k != "BLOOD_JOBS"}
-    digest.update(json.dumps([command, env, os.uname().machine], sort_keys=True, default=str).encode())
-    for tool in (env.get("BLOOD_CC") or "clang", env.get("BLOOD_LD") or "ld.lld"):
-        if path := shutil.which(tool):
-            exe = Path(path).resolve()
-            digest.update(f"{exe}:{exe.stat().st_ctime_ns}\0".encode())
-    files = [ROOT / name for name in ("package.blood", "workspace.blood", "package.lock", "tools/blood.py")]
-    files.extend(sorted((ROOT / "apps/pngdiff").rglob("*.blood")))
-    for path in files:
-        if not path.name.endswith("_tests.blood"):
-            digest.update(path.relative_to(ROOT).as_posix().encode() + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
-
-
-def pixel_stamp(inputs, exe):
-    return f"{inputs} {hashlib.sha256(exe.read_bytes()).hexdigest()}\n".encode()
-
-
 def pixel_tool(suite):
-    if suite not in ("captures", "staged", "sampling", "motion"):
-        return None
-    if exe := os.environ.get("PIXELS_BIN"):
-        return exe
-    exe = ROOT / "target/release/pixels"
-    stamp = exe.with_suffix(".sha256")
-    command = [ROOT / "tools/blood.py", "build", "pngdiff.pixels.main", "--release"]
-    inputs = pixel_inputs(command)
-    if exe.is_file() and os.access(exe, os.X_OK) and stamp.is_file():
-        if stamp.read_bytes() == pixel_stamp(inputs, exe):
-            return exe
-
-    # Publish only a successful build. If interrupted between replacements,
-    # the executable digest will disagree with the old stamp.
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
-        candidate = Path(tmp) / exe.name
-        build = subprocess.run([*command, "-o", candidate], cwd=ROOT, stdout=sys.stderr)
-        if build.returncode or not candidate.is_file() or not os.access(candidate, os.X_OK):
-            raise RuntimeError("Could not build the capture validator")
-        if inputs != pixel_inputs(command):
-            raise RuntimeError("Capture validator inputs changed during the build")
-        record = Path(tmp) / stamp.name
-        record.write_bytes(pixel_stamp(inputs, candidate))
-        candidate.replace(exe)
-        record.replace(stamp)
-    return exe
+    if suite in ("captures", "staged", "sampling", "motion"):
+        return os.environ.get("PIXELS_BIN") or release("pngdiff.pixels.main", "pixels")
+    return None
 
 
 def check_capture(exe, mode, path):

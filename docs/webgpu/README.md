@@ -238,8 +238,8 @@ python3 -I tools/webgpu/report.py target/comparison/targeted.jsonl --csv target/
 ```
 
 The `captures`, `staged`, `sampling` and `motion` suites build `target/release/pixels`
-on first use. Later runs reuse it when the validator sources, manifests,
-lockfile, build settings, toolchain and executable match `pixels.sha256` beside it.
+on first use. Later runs use the [shared native release cache](../../README.md#native-release-builds)
+and check `pixels.build.json` beside the executable.
 Game, browser and test edits alone don't trigger a rebuild. A missing stamp
 triggers a build, including for a manually compiled binary. Set `PIXELS_BIN`
 only to use a specific executable and bypass these checks.

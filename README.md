@@ -17,7 +17,6 @@ without compiler or linker overrides. Run from the checkout root so the game fin
 blood --version
 tools/blood.py check
 tools/blood.py run native.main
-mkdir -p target/release
 tools/blood.py build native.main --release -o target/release/roadfolk
 target/release/roadfolk --demo --seed 7
 target/release/roadfolk --headless --seed 7 --minutes 60
@@ -360,8 +359,8 @@ warehouse, works office, field worker, workshop, mine or restoration).
   `assets/buildings/sprites/illustrated/` serve as lineup references.
   The mill uses the same live tower, bearing, and sails on the map and in the walk (`pkg/live3d/mill.blood`).
 
-Run native review commands after building the release executable. The `tools/capture.py`
-launcher runs that binary with a separate image cache for each worktree and resolved
+The `tools/capture.py` launcher builds or reuses the release executable and
+runs it with a separate image cache for each worktree and resolved
 executable path under `target/capture-cache/`. It leaves Mesa's shader cache shared.
 Set `ROADFOLK_BIN` to select another executable. Scroll a windowed
 sheet with the wheel, arrow keys, W/S, Page Up/Down or Space. Use `--screenshot` for
@@ -379,7 +378,7 @@ python3 -I tools/turntable.py Well target/spin --parts target/parts --out target
 "$game" --walk-lineup target/repairs --ruins watchtower --ruin-stages --size 2800x1280
 "$game" --walk-lineup target/crown --ruins watchtower --dig-stage 3,4 --ruin-variant 1 --turntable 12 --size 800x800
 python3 -I tools/turntable.py Watchtower target/crown --out target/crown.html
-ROADFOLK_BIN=target/release/roadfolk python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
+python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
 ```
 
 The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
@@ -390,6 +389,33 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/live3d-style.md](docs/live3d-style.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
+
+## Native release builds
+
+From the checkout root, use this command form for a native workspace executable.
+New tools need no cache registration. Give each output its own name.
+
+```sh
+tools/blood.py build headless.main --release -o target/release/rf-headless
+target/release/rf-headless --help
+```
+
+In Python tools that already put the checkout's `tools/` directory on the
+import path, use `from blood import release` and call
+`exe = release("headless.main", "rf-headless")` once before the batch.
+It returns an absolute path.
+
+On a cache miss the launcher asks Blood for the entry package's dependencies.
+It records the local packages and hashes of the inputs and executable in
+`target/release/NAME.build.json`. Later runs verify the package sources,
+local C sources and headers, manifests, lockfile, compiler settings and binary.
+Game assets load at runtime. Editing them or a separate tool doesn't rebuild the game.
+Explicit binary overrides skip validation.
+
+CI, WebAssembly, other output locations and custom build flags go directly to Blood.
+Use `blood build` directly after changing system headers or libraries, or for tools
+with build inputs outside their packages. Delete the matching build record to
+force the launcher to run Blood again.
 
 ## Testing
 
@@ -421,8 +447,8 @@ tools/blood.py test --all-reaching
 tools/blood.py test --all-reaching --release
 tools/test-walk.sh
 # Optional PNGs using the same build, before editing any inputs
-ROADFOLK_BIN=target/release/roadfolk tools/test-walk.sh --full target/walk-test
-ROADFOLK_BIN=target/release/roadfolk python3 -I tools/shots.py capture target/reference
+tools/test-walk.sh --full target/walk-test
+python3 -I tools/shots.py capture target/reference
 python3 -I tools/web-dev.py --once
 python3 -I apps/pngdiff/test_cli.py
 python3 -I -m unittest discover -s tools -p 'test_*.py'
@@ -434,7 +460,7 @@ so it skips them with `--skip-tag gpu`, plays the gameplay scenarios and draws a
 renderer. Run the full suites above on a machine with a GPU before merging. Tag any new test that
 opens a headless context.
 
-`tools/test-walk.sh` builds once unless `ROADFOLK_BIN` already points to an executable.
+`tools/test-walk.sh` checks the release executable once for all three scenarios.
 The default checks gameplay on seed 7. Full mode renders 29 PNGs across the three scenarios.
 
 For repeatable [performance comparisons](docs/performance.md), use a fixed map, seed and tick count.
@@ -485,7 +511,8 @@ Its tests run with `python3 -I tools/test_token_report.py`.
 ### Before/after screenshots
 
 On Linux, `tools/shots.py capture`, `tools/variants.py` and `tools/test-walk.sh --full` use the same
-cache as `tools/capture.py`. Each builds once unless you set `ROADFOLK_BIN` to an existing executable.
+cache as `tools/capture.py`. They reuse the [native release build](#native-release-builds) automatically.
+Set `ROADFOLK_BIN` to select an existing executable instead.
 Use an absolute path or a checkout-relative path such as `./target/release/roadfolk`.
 Rebuild after source changes when using this override.
 
@@ -504,8 +531,8 @@ To compare captures from two revisions, run the following command.
 python3 -I tools/shots.py compare target/before target/after --out target/diffs
 ```
 
-`compare` builds the [Blood comparison tool](apps/pngdiff/main.blood) once per directory
-comparison and reports missing files and pixel differences by relative path. For one pair,
+`compare` builds or reuses the [Blood comparison tool](apps/pngdiff/main.blood)
+and reports missing files and pixel differences by relative path. For one pair,
 run the tool directly.
 
 ```sh
@@ -519,14 +546,13 @@ pixels in magenta on a dimmed copy of the new image. Equal images produce no ove
 Exit 0 means the changed percentage is within `--threshold` (default 0), 1 means it
 exceeds the threshold, and 2 means invalid input or an error.
 
-For [repeated comparisons](docs/performance.md#png-comparison), reuse a release build
-until the source, dependencies or compiler change.
+For [repeated comparisons](docs/performance.md#png-comparison), the directory
+command reuses the same binary automatically. Set `PNGDIFF_BIN` to override it.
 
 ```sh
-mkdir -p target/release
 tools/blood.py build pngdiff.main --release -o target/release/pngdiff
 target/release/pngdiff BASE.png NEW.png
-PNGDIFF_BIN=target/release/pngdiff tools/shots.sh compare target/before target/after
+tools/shots.sh compare target/before target/after
 ```
 
 ## Not in the POC yet

@@ -57,7 +57,8 @@ when checking parity.
 These are medians of three timed runs after one warm-up, including process startup
 and file I/O. CPU includes user and system time across child processes. Single pairs
 used the prebuilt binary. The first release build took 3.07 seconds with an existing
-Blood object cache. The default directory command includes one warm build check.
+Blood object cache. At the time, the default directory command included one warm
+build check. It now uses the [native release cache](../README.md#native-release-builds).
 
 To reproduce, use the [reference captures](../README.md#beforeafter-screenshots)
 and replace only `demo.png` in the second directory with frame 11 instead of frame 10.

@@ -101,7 +101,7 @@ def main():
             ffmpeg = installed.stdout.strip()
     if not ffmpeg:
         sys.exit("ffmpeg not found: put it on PATH or set FFMPEG")
-    exe = capture_binary(build=True)
+    exe = capture_binary()
     env = capture_env(exe)
     # Each variant's knobs and shot go in their own folder, so a sheet can't overwrite a shot.
     shot_dir = WORK / "shots"
@@ -159,4 +159,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as error:
+        sys.exit(str(error))

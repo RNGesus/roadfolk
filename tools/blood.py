@@ -1,12 +1,12 @@
 #!/usr/bin/env -S python3 -I
-"""Run the installed Blood CLI with Roadfolk's local worker and verdict defaults."""
+"""Run Blood with local worker limits and reuse verified native release binaries."""
 
 import os
 import sys
 
 
-def limit_workers():
-    if os.environ.get("BLOOD_JOBS"):
+def limit_workers(env):
+    if env.get("BLOOD_JOBS"):
         return
     try:
         cpus = len(os.sched_getaffinity(0))
@@ -14,12 +14,25 @@ def limit_workers():
     except (AttributeError, OSError):
         return  # Keep Blood's default if the host cannot report load or affinity.
     if load >= cpus / 2:
-        os.environ["BLOOD_JOBS"] = str(min(3, cpus))
+        env["BLOOD_JOBS"] = str(min(3, cpus))
+
+
+def is_local():
+    return os.environ.get("CI", "").lower() not in ("true", "1")
 
 
 def main(args):
-    if os.environ.get("CI", "").lower() not in ("true", "1"):
-        limit_workers()
+    if is_local():
+        # Only the standard native build from this checkout. Other options,
+        # targets, working directories and output paths go straight to Blood.
+        if len(args) == 5 and args[0] == "build" and args[2:4] == ["--release", "-o"]:
+            root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+            out = os.path.abspath(args[4])
+            if (os.getcwd() == root and os.path.dirname(out) == os.path.join(root, "target/release")
+                    and all(part.isidentifier() for part in args[1].split("."))):
+                release(args[1], os.path.basename(out))
+                return
+        limit_workers(os.environ)
         if args[:1] == ["test"] and os.environ.get("BLOOD_NO_VERDICT_CACHE") == "1":
             del os.environ["BLOOD_NO_VERDICT_CACHE"]
             print("Roadfolk: verdict caching enabled. Invoke blood directly for an uncached profile.",
@@ -27,5 +40,24 @@ def main(args):
     os.execvp("blood", ["blood", *args])
 
 
+# Keep imports for the build cache off the startup path of every test, check and lint.
+def release(entry, name):
+    """Ensure target/release/NAME is current and return its absolute path."""
+    from pathlib import Path
+    if not name or name in (".", "..") or Path(name).name != name:
+        raise ValueError(f"Expected an executable name, got {name!r}")
+    root = Path(__file__).resolve().parents[1]
+    from release_cache import ensure
+    env = os.environ.copy()
+    reuse = is_local()
+    if reuse:
+        limit_workers(env)
+    return ensure(root, entry, name, env, reuse=reuse)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    try:
+        main(sys.argv[1:])
+    except (OSError, RuntimeError, ValueError) as error:
+        sys.exit(f"Roadfolk: {error}")

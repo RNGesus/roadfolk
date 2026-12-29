@@ -1,0 +1,142 @@
+"""Native release cache tests use a fake compiler and a temporary workspace."""
+
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ensure = runpy.run_path(str(Path(__file__).with_name("release_cache.py")))["ensure"]
+
+
+class ReleaseCacheTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.source = self.root / "apps/pngdiff/pixels.blood"
+        for name in ("package.blood", "workspace.blood", "package.lock", "tools/blood.py", "tools/release_cache.py",
+                     "apps/pngdiff/package.blood", "apps/pngdiff/main.blood", "apps/pngdiff/pixels.blood"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        self.env = {"BLOOD_CPU": "generic"}
+        self.packages = {"pngdiff": ("apps/pngdiff", ["image"])}
+        self.version = b"blood 0.0.26"
+        self.builds = 0
+        stub = patch("subprocess.run", side_effect=self.compile)
+        self.addCleanup(stub.stop)
+        stub.start()
+
+    def tool(self, entry="pngdiff.pixels.main", name="pixels"):
+        return ensure(self.root, entry, name, self.env, reuse=True)
+
+    def compile(self, cmd, **kwargs):
+        if cmd == ["blood", "--version"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=self.version)
+        if cmd[1:3] == ["pkg", "info"]:
+            if cmd[3] == "image":
+                source, deps = {"kind": "git", "hash": "locked"}, []
+            else:
+                path, deps = self.packages[cmd[3]]
+                source = {"kind": "workspace", "path": path}
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(dict(source=source, deps=deps)))
+        self.assertEqual(cmd[1], "build")
+        self.assertEqual(cmd[3:5], ["--release", "-o"])
+        self.builds += 1
+        output = Path(cmd[-1])
+        output.write_text(f"build {self.builds}")
+        output.chmod(0o755)
+        if self.source.read_text() == "editing":
+            self.source.write_text("updated during build")
+        return subprocess.CompletedProcess(cmd, int(self.source.read_text() == "broken"))
+
+    def test_reuse_ignores_unrelated_edits(self):
+        exe = self.tool()
+        self.assertEqual(exe, self.root / "target/release/pixels")
+        self.source.touch()
+        self.source.with_name("pixels_tests.blood").write_text("new test")
+        (self.root / "web.js").write_text("changed")
+        self.assertEqual(self.tool(), exe)
+        self.assertEqual(self.builds, 1)
+
+    def test_content_changes_file_set_and_toolchain_invalidate(self):
+        self.tool()
+        old = self.source.stat()
+        self.source.write_bytes(b"x" * old.st_size)
+        os.utime(self.source, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertEqual(self.tool().read_text(), "build 2")
+        extra = self.source.with_name("extra.blood")
+        extra.touch()
+        self.assertEqual(self.tool().read_text(), "build 3")
+        extra.unlink()
+        self.assertEqual(self.tool().read_text(), "build 4")
+        (self.root / "package.lock").write_text("new dependencies")
+        self.assertEqual(self.tool().read_text(), "build 5")
+        self.version = b"next compiler"
+        self.assertEqual(self.tool().read_text(), "build 6")
+        self.env["BLOOD_CPU"] = "native"
+        self.assertEqual(self.tool().read_text(), "build 7")
+
+    def test_damaged_binary_and_failed_rebuild(self):
+        exe = self.tool()
+        exe.write_text("changed")
+        self.assertEqual(self.tool().read_text(), "build 2")
+        exe.chmod(0o644)
+        self.assertEqual(self.tool().read_text(), "build 3")
+        exe.unlink()
+        self.assertEqual(self.tool().read_text(), "build 4")
+        self.source.write_text("broken")
+        with self.assertRaisesRegex(RuntimeError, "Could not build"):
+            self.tool()
+        self.assertEqual(exe.read_text(), "build 4")
+        self.source.write_text("fixed")
+        self.assertEqual(self.tool().read_text(), "build 6")
+
+    def test_unverified_binary_and_mid_build_edit(self):
+        exe = self.tool()
+        exe.with_suffix(".build.json").unlink()
+        self.assertEqual(self.tool().read_text(), "build 2")
+        self.source.write_text("editing")
+        with self.assertRaisesRegex(RuntimeError, "inputs changed"):
+            self.tool()
+        self.assertEqual(exe.read_text(), "build 2")
+        self.assertEqual(self.tool().read_text(), "build 4")
+
+    def test_graph_changes_and_transitive_native_sources(self):
+        for name, deps in (("app", ["engine"]), ("engine", ["platform"]), ("platform", [])):
+            directory = "pkg/" + name
+            self.packages[name] = directory, deps
+            folder = self.root / directory
+            folder.mkdir(parents=True)
+            (folder / "package.blood").touch()
+
+        def game():
+            return self.tool("app.main", "game").read_text()
+
+        self.assertEqual(game(), "build 1")
+        self.source.write_text("unrelated")
+        self.assertEqual(game(), "build 1")
+        for i, name in enumerate(("platform.c", "local.h", "gpu.blood"), start=2):
+            (self.root / "pkg/platform" / name).write_text("new input")
+            self.assertEqual(game(), f"build {i}")
+        self.packages["engine"] = "pkg/engine", []
+        (self.root / "pkg/engine/package.blood").write_text("removed dependency")
+        self.assertEqual(game(), "build 5")
+        (self.root / "pkg/platform/gpu.blood").unlink()
+        self.assertEqual(game(), "build 5")
+
+    def test_entry_changes_at_same_output_and_corrupt_stamp(self):
+        exe = self.tool()
+        self.assertEqual(self.tool("pngdiff.main").read_text(), "build 2")
+        exe.with_suffix(".build.json").write_text("{")
+        self.assertEqual(self.tool("pngdiff.main").read_text(), "build 3")
+        self.assertEqual(self.tool(name="second").read_text(), "build 4")
+        self.assertEqual(self.tool("pngdiff.main").read_text(), "build 3")
+
+
+if __name__ == "__main__":
+    unittest.main()

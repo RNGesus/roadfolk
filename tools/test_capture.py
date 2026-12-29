@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 TOOLS = Path(__file__).resolve().parent
 GAME = """#!%s
@@ -32,7 +32,7 @@ class CaptureToolsTest(unittest.TestCase):
         self.checkout = self.root / "checkout"
         tools = self.checkout / "tools"
         tools.mkdir(parents=True)
-        for name in ("capture.py", "test-walk.sh"):
+        for name in ("blood.py", "capture.py", "test-walk.sh"):
             shutil.copy2(TOOLS / name, tools / name)
         self.env = dict(os.environ)
         for key in ("ROADFOLK_BIN", "XDG_CACHE_HOME", "MESA_SHADER_CACHE_DIR"):
@@ -57,19 +57,19 @@ class CaptureToolsTest(unittest.TestCase):
     def test_build_uses_original_environment_and_explicit_binary_skips_it(self):
         tool = runpy.run_path(str(self.checkout / "tools" / "capture.py"))
         release = self.checkout / "target/release/roadfolk"
-        with patch.dict(os.environ, self.env, clear=True), patch("subprocess.run") as run:
-            self.assertEqual(tool["capture_binary"](build=True), release)
-            run.assert_called_once_with([self.checkout / "tools/blood.py", "build", "native.main", "--release", "-o", release],
-                                        cwd=self.checkout, check=True)
+        run = Mock(return_value=release)
+        with patch.dict(os.environ, self.env, clear=True), patch.dict(tool["capture_binary"].__globals__, release=run):
+            self.assertEqual(tool["capture_binary"](), release)
+            run.assert_called_once_with("native.main", "roadfolk")
             self.assertNotIn("XDG_CACHE_HOME", os.environ)
             os.environ["ROADFOLK_BIN"] = "bin/other"
-            self.assertEqual(tool["capture_binary"](build=True), self.checkout / "bin/other")
+            self.assertEqual(tool["capture_binary"](), self.checkout / "bin/other")
             run.assert_called_once()
 
     def test_prebuilt_and_override_forward_arguments_from_checkout_root(self):
         prebuilt = self.fake_game("target/release/roadfolk")
         args = ["--walk-test", "--seed", "7", "--screenshot", "shot name.png"]
-        [record] = self.run_tool("capture.py", *args)
+        [record] = self.run_tool("capture.py", *args, ROADFOLK_BIN=str(prebuilt))
         self.assertEqual(record["argv"], [str(prebuilt), *args])
         self.assertEqual(record["cwd"], str(self.checkout))
         self.assertEqual(record["mesa"], str(self.root / ".cache"))

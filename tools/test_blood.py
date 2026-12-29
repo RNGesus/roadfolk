@@ -4,12 +4,32 @@ import os
 from pathlib import Path
 import runpy
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 main = runpy.run_path(str(Path(__file__).with_name("blood.py")))["main"]
 
 
 class BloodLauncherTest(unittest.TestCase):
+    def test_only_standard_local_release_builds_use_the_shared_cache(self):
+        release = Mock()
+        root = str(Path(__file__).resolve().parents[1])
+        cmd = ["build", "example.admin.main", "--release", "-o", "target/release/admin"]
+        with (patch.dict(os.environ, {}, clear=True), patch("os.getcwd", return_value=root),
+              patch.dict(main.__globals__, release=release), patch("os.execvp") as execute):
+            main(cmd)
+            main([*cmd[:-1], str(Path(root) / cmd[-1])])
+            self.assertEqual(release.call_count, 2)
+            release.assert_called_with("example.admin.main", "admin")
+            execute.assert_not_called()
+            for other in ([*cmd, "--symbols"], [*cmd[:-1], "target/custom"],
+                          ["build", "nativeweb", "--target", "wasm32-unknown-unknown", *cmd[2:]]):
+                main(other)
+                execute.assert_called_with("blood", ["blood", *other])
+            os.environ["CI"] = "true"
+            main(cmd)
+            execute.assert_called_with("blood", ["blood", *cmd])
+            self.assertEqual(release.call_count, 2)
+
     def launch(self, *args, load=6, cpus=12, **environment):
         with (patch.dict(os.environ, environment, clear=True),
               patch("os.getloadavg", return_value=(load, 0, 0), create=True),

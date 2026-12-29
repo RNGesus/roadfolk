@@ -1,18 +1,18 @@
 #!/usr/bin/env -S python3 -I
-"""Run the built game with a private image cache for this worktree and executable."""
+"""Run the game with a private image cache for this worktree and executable."""
 
 import hashlib
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE = ROOT / "target" / "release" / "roadfolk"
+sys.path.insert(0, str(ROOT / "tools"))
+from blood import release
 
 
-def capture_binary(*, build):
+def capture_binary():
     override = os.environ.get("ROADFOLK_BIN")
     if override:
         # Match test-walk.sh's checkout-relative paths and PATH lookup.
@@ -22,11 +22,7 @@ def capture_binary(*, build):
         if not found:
             sys.exit(f"ROADFOLK_BIN not found on PATH: {override}")
         return Path(found).absolute()
-    if build:
-        RELEASE.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([ROOT / "tools/blood.py", "build", "native.main", "--release", "-o", RELEASE],
-                       cwd=ROOT, check=True)
-    return RELEASE
+    return release("native.main", "roadfolk")
 
 
 def capture_env(exe):
@@ -41,8 +37,8 @@ def capture_env(exe):
 
 if __name__ == "__main__":
     os.chdir(ROOT)
-    game = capture_binary(build=False)
     try:
+        game = capture_binary()
         os.execve(game, [game, *sys.argv[1:]], capture_env(game))
-    except OSError as error:
+    except (OSError, RuntimeError) as error:
         sys.exit(f"capture: {error}")
