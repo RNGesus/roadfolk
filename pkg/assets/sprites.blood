@@ -2,7 +2,7 @@
 /// it goes on screen.
 namespace assets
 
-pub const PICTURE_COUNT: u64 = 33
+pub const PICTURE_COUNT: u64 = 34
 
 /// One illustration. `index()` is its place in `PICTURES` and `Assets.pictures`.
 @derive(Copy, Eq, Show, std.arena.Ordinal)
@@ -37,12 +37,13 @@ pub enum Picture {
     Slaughterhouse
     Stones
     Storehouse
+    TofuPress
     Well
     Wheat
     Woodcutter
 }
 
-pub const PICTURES: [Picture; 33] = [
+pub const PICTURES: [Picture; 34] = [
     .Armory,
     .Bakery,
     .Brewery,
@@ -73,6 +74,7 @@ pub const PICTURES: [Picture; 33] = [
     .Slaughterhouse,
     .Stones,
     .Storehouse,
+    .TofuPress,
     .Well,
     .Wheat,
     .Woodcutter,
@@ -110,6 +112,7 @@ priv fn Picture.file(p: Picture) -> str {
         .Slaughterhouse => "slaughterhouse"
         .Stones => "stones"
         .Storehouse => "storehouse"
+        .TofuPress => "tofu_press"
         .Well => "well"
         .Wheat => "wheat"
         .Woodcutter => "woodcutter"
@@ -173,7 +176,7 @@ priv fn building_picture(kind: sim.BuildingKind) -> Picture {
         .Mill => .Mill
         .Bakery => .Bakery
         .SoybeanFarm => .Farm
-        .TofuPress => .Brewery
+        .TofuPress => .TofuPress
         .Brewery => .Brewery
         .DonkeyBreeder => .DonkeyBreeder
         .CoalMine => .CoalMine

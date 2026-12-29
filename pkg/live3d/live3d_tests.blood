@@ -571,7 +571,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[12].0 == .TofuPress
     rust_building(
         all[12].1,
-        (78875, 115683, (-8.042604, -8.576937, -0.02539899), (7.905589, 6.7776384, 11.611223)),
+        (90906, 133188, (-8.042604, -8.576937, -0.026186792), (8.042604, 8.042604, 11.611223)),
         [(.Smoke, math.Vec3.new(-4.2000003, -0.6, 11.617224))],
         .None,
     )
