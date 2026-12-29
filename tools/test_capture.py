@@ -32,13 +32,13 @@ class CaptureToolsTest(unittest.TestCase):
         self.checkout = self.root / "checkout"
         tools = self.checkout / "tools"
         tools.mkdir(parents=True)
-        for name in ("blood.py", "capture.py", "test-walk.sh"):
+        for name in ("blood.py", "capture.py", "worktree_cache.py", "test-walk.sh"):
             shutil.copy2(TOOLS / name, tools / name)
         self.env = dict(os.environ)
         for key in ("ROADFOLK_BIN", "XDG_CACHE_HOME", "MESA_SHADER_CACHE_DIR"):
             self.env.pop(key, None)
         self.record_path = self.root / "records.jsonl"
-        self.env.update(HOME=str(self.root), CAPTURE_RECORD=str(self.record_path))
+        self.env.update(CI="", HOME=str(self.root), CAPTURE_RECORD=str(self.record_path))
 
     def fake_game(self, relative):
         path = self.checkout / relative
@@ -96,6 +96,51 @@ class CaptureToolsTest(unittest.TestCase):
         self.assertNotEqual(capture("bin/second"), cache)
         self.assertEqual(capture(alias), cache)
         self.assertEqual(capture("bin/first", MESA_SHADER_CACHE_DIR="/explicit/mesa"), cache)
+
+    def test_linked_checkouts_share_only_matching_game_bytes(self):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.checkout, check=True)
+
+        first = self.fake_game("bin/game")
+        git("init", "-q")
+        git("add", "tools", "bin")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-q", "--no-gpg-sign", "-m", "fixture")
+        other = self.root / "other"
+        git("worktree", "add", "-q", "--detach", other, "HEAD")
+        self.env.update(ROADFOLK_BIN="bin/game", XDG_CACHE_HOME=str(self.root / "cache"))
+        [original] = self.run_tool("capture.py")
+        shared = Path(original["xdg"])
+        self.assertTrue(shared.is_relative_to(self.root / "cache/roadfolk/bakes"))
+        self.checkout = other
+        [linked] = self.run_tool("capture.py")
+        self.assertEqual(linked["xdg"], original["xdg"])
+        self.assertEqual(linked["mesa"], self.env["XDG_CACHE_HOME"])
+        (other / "bin/game").write_text(GAME + "# different build")
+        [changed] = self.run_tool("capture.py")
+        self.assertNotEqual(changed["xdg"], original["xdg"])
+        [restored] = self.run_tool("capture.py", ROADFOLK_BIN=str(first))
+        self.assertEqual(restored["xdg"], original["xdg"])
+        for env in ({"CI": "true"}, {"XDG_CACHE_HOME": str(first)}):
+            [local] = self.run_tool("capture.py", **env)
+            self.assertTrue(Path(local["xdg"]).is_relative_to(other / "target/capture-cache"))
+
+    def test_retention_keeps_recent_batches_and_unrelated_files(self):
+        trim = runpy.run_path(str(TOOLS / "capture.py"))["trim_bakes"]
+        entries = [self.root / f"{i:064x}" for i in range(10)]
+        for path in entries:
+            path.mkdir()
+            (path / "slot").touch()
+        notes = self.root / "notes"
+        notes.mkdir()
+        os.utime(notes, (1, 1))
+        trim(self.root)
+        self.assertTrue(all(path.exists() for path in entries))
+        for i, path in enumerate(entries):
+            os.utime(path, (i + 1, i + 1))
+        trim(self.root)
+        self.assertTrue(notes.exists())
+        self.assertEqual([path for path in entries if path.exists()], entries[2:])
 
     def test_walk_full_uses_capture_cache_and_plain_keeps_original_environment(self):
         self.fake_game("bin/game")

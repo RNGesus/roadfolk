@@ -1,4 +1,4 @@
-"""Share completed build outputs between linked checkouts of the same repository."""
+"""Share build outputs and capture caches between linked checkouts of the same repository."""
 
 from contextlib import contextmanager, suppress
 import fcntl
@@ -11,7 +11,7 @@ import subprocess
 MAX_BYTES = 512 * 1024 * 1024  # Per repository, best effort on writes.
 
 
-def cache_dir(root, env):
+def cache_dir(root, env, group="builds"):
     if not (root / ".git").exists():
         return None
     result = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -22,7 +22,7 @@ def cache_dir(root, env):
     base = Path(env.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     if not base.is_absolute():
         return None
-    directory = base / "roadfolk/builds" / repo
+    directory = base / "roadfolk" / group / repo
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:

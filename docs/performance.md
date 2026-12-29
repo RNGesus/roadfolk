@@ -53,11 +53,24 @@ These are single observations on Blood 0.0.26, including child processes.
 | ABI probe | 4.70 s | 0.03 s | 1.30 s | 0.04 s |
 | PNG comparator | 4.55 s | 0.05 s | 1.87 s | 0.05 s |
 
-Build reuse leaves the cost of running tests. A follow-up debug handoff in
-the 583-test profile reused 393 verdicts and still consumed 651.6 CPU-seconds.
-Blood reported that it could not verify native link inputs for `apps/native`,
-`pkg/bake` and `pkg/platform`. The slow cases include the restoration walks,
-high-shaft picking and model cache checks.
+A debug handoff in the 583-test profile reused 393 verdicts and consumed
+651.6 CPU-seconds. Blood 0.0.26 could not verify native link inputs for
+`apps/native`, `pkg/bake` or `pkg/platform`. On this Linux host `libm.so` is a
+GNU linker script. The platform C code doesn't use libm. Removing the explicit
+`m` dependency let Blood verify the link and reuse eligible debug verdicts.
+
+To check reuse, run each command twice and look for `cached=1` on the second run.
+
+```sh
+tools/blood.py test platform -k "raw events"
+tools/blood.py test bake -k "sky and camera fitting"
+tools/blood.py test native -k "web cache: play catalogue"
+```
+
+These three cases reported `Pure` and `cached: true` with `--json`. Blood
+classified both the headless GPU test and the native frame timing simulation
+as `HostEffectful` and reran them. Release tests also run again. Use focused
+checks during development even when the link warning is gone.
 
 With both Wasm modules cached, a run of `node web/test_abi.mjs` used 65.57
 CPU-seconds in 15.18 seconds elapsed. In a separate run, timing each game
@@ -66,6 +79,12 @@ case with Node's `process.threadCpuUsage()` measured 60.90 CPU-seconds across
 map screenshot (12.42 s) accounted for 64% of that worker total. Staged
 sampling added 9.18 s. Worker timings exclude startup and work outside
 the measured threads.
+
+[Select a case](../web/README.md#verification) before starting workers.
+With warm modules, `node web/test_abi.mjs -k lineup:missing` used 0.65 CPU-seconds
+and 0.51 seconds elapsed. The full command used 65.54 CPU-seconds and 15.35
+seconds elapsed in the same checkout. These are single runs of different amounts
+of work. The full command still runs every case.
 
 ## PNG comparison
 
@@ -183,11 +202,26 @@ directory when alternating binaries. Keep Mesa's shader cache fixed with
 
 For routine comparisons, build A and B at different paths and run each with
 `ROADFOLK_BIN=target/release/A tools/capture.py ...` or its B equivalent. The launcher
-sets `XDG_CACHE_HOME` only for the game, under this checkout's `target/capture-cache/`.
-It preserves an explicit Mesa directory or uses the original cache root for Mesa.
-Rebuilding at the same path reuses the directory and the game validates each entry.
-Remove `target/capture-cache/` when done to reclaim space. For controlled cold runs
-like the one below, launch the executable directly.
+sets `XDG_CACHE_HOME` only for the game. It preserves an explicit Mesa directory
+or uses the original cache root for Mesa. Linked worktrees share bakes under
+`$XDG_CACHE_HOME/roadfolk/bakes/` (normally `~/.cache/roadfolk/bakes/`), grouped
+by repository and executable SHA-256. The launcher keeps the eight most recently
+used builds per repository plus any used in the past hour. CI, non-Git copies
+and unavailable shared storage fall back to `target/capture-cache/` per binary path.
+
+The game checks each slot's size, checksum and structure against the running
+executable. Building checks include vendor, renderer, driver version, maximum
+samples and software rendering status. Switching GPUs can replace building
+slots. Figures are CPU-generated. Writers rename complete files into place.
+
+Two linked checkouts captured the same 1600×1000 demo at seed 7, warmup 12000
+and zoom 2.8 with identical game binaries and the same GPU. The first run used
+12.57 CPU-seconds and 4.56 seconds elapsed. The second used 1.56 CPU-seconds
+and 2.15 seconds elapsed, reusing all 594 files (57 MiB) without a rewrite.
+After truncating one building entry, a third run replaced only that entry.
+All three PNGs were byte-identical.
+
+For controlled cold runs like the one below, launch the executable directly.
 Set `ROADFOLK_FIGURE_CACHE=0` and `ROADFOLK_MODEL_CACHE=0` to bypass both caches.
 
 To isolate the building cost, start with a private cache directory. Warm the

@@ -362,8 +362,9 @@ warehouse, works office, field worker, workshop, mine or restoration).
   The mill uses the same live tower, bearing, and sails on the map and in the walk (`pkg/live3d/mill.blood`).
 
 The `tools/capture.py` launcher builds or reuses the release executable and
-runs it with a separate image cache for each worktree and resolved
-executable path under `target/capture-cache/`. It leaves Mesa's shader cache shared.
+shares [baked images](docs/performance.md#map-renderer) across linked worktrees
+when executable bytes match. The game also checks GPU and driver identity for
+buildings. Each capture still renders a new PNG. Mesa's shader cache stays shared.
 Set `ROADFOLK_BIN` to select another executable. Scroll a windowed
 sheet with the wheel, arrow keys, W/S, Page Up/Down or Space. Use `--screenshot` for
 a fixed frame. For animals, add `--sculpts` to inspect the source meshes.
@@ -427,9 +428,9 @@ Wasm modules, the ABI probe and the compressed game module. On a local miss the
 launcher checks the shared copy against the build inputs and a checksum, then
 copies it into this checkout. Only simultaneous requests for the same input key
 wait for each other. Each worktree keeps its own writable `target/`, published
-site and screenshot cache. A missing or damaged shared entry can be rebuilt.
+site and screenshot output. A missing or damaged shared entry can be rebuilt.
 
-The shared files live under `$XDG_CACHE_HOME/roadfolk/builds/` (by default
+The shared builds live under `$XDG_CACHE_HOME/roadfolk/builds/` (by default
 `~/.cache/roadfolk/builds/`), grouped by Git's common directory. New writes
 trim older entries toward 512 MiB per repository, skipping active builds.
 Only share this local cache between trusted worktrees. To force a fresh build
