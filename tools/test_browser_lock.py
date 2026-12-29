@@ -1,6 +1,6 @@
 """Both timing commands must own the same lock for the entire browser session."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 import fcntl
 import http.server
 from pathlib import Path
@@ -39,7 +39,9 @@ class BrowserLock(unittest.TestCase):
                     attempted.set()
                     return handle
 
-                def browser(*_):
+                def browser(*params):
+                    if entry == "benchmark":
+                        self.assertEqual(params[-1]["id"], "rebuilt")
                     first = not entered.is_set()
                     entered.set()
                     with lock.open("a") as probe, self.assertRaises(BlockingIOError):
@@ -47,24 +49,37 @@ class BrowserLock(unittest.TestCase):
                     if first:
                         raise RuntimeError("browser failed")
 
+                def start():
+                    # A blocked flock must not hold up the suite on timeout.
+                    result = Future()
+
+                    def run():
+                        try:
+                            result.set_result(main())
+                        except BaseException as error:
+                            result.set_exception(error)
+
+                    threading.Thread(target=run, daemon=True).start()
+                    return result
+
                 with (patch.dict(main.__globals__, {"open": private_lock, entry: browser}),
                       patch.object(sys, "argv", argv),
                       patch("shutil.which", return_value="agent-browser"),
                       patch.object(runpy, "run_path", return_value=web),
-                      patch.object(http.server, "ThreadingHTTPServer", server),
-                      ThreadPoolExecutor(max_workers=1) as pool):
+                      patch.object(http.server, "ThreadingHTTPServer", server)):
                     with lock.open("a") as holder:
                         fcntl.flock(holder, fcntl.LOCK_EX)
-                        run = pool.submit(main)
+                        run = start()
                         self.assertTrue(attempted.wait(2), "runner did not open the shared lock")
                         self.assertFalse(entered.wait(0.1), "browser started while another run held the lock")
+                        (root / "build.json").write_text('{"ok": true, "id": "rebuilt"}')
                     with self.assertRaisesRegex(RuntimeError, "browser failed"):
                         run.result(timeout=3)
                     self.assertTrue(entered.is_set())
                     with lock.open("a") as probe:
                         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     # A second launch starts with a free lock and exits normally.
-                    pool.submit(main).result(timeout=3)
+                    start().result(timeout=3)
                     with lock.open("a") as probe:
                         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
