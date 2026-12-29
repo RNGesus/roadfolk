@@ -230,6 +230,7 @@ priv fn fits_sheet(st: Studio, ready: [(u32, bake.ModelKey)], rows: u32) -> bool
     true
 }
 
+/// Return false if the next model does not fit on the current sheet.
 priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, ready: [(u32, bake.ModelKey)]) -> bool needs { platform.Gpu } fails { platform.Error } {
     for (_, key) in ready { if sprite(st.bank, st.parts, key) is .Some(s) && !st.sheet.file_model(ctx, mut art, key, s)? { return false } }
     true

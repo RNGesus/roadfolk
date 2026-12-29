@@ -39,9 +39,12 @@ series below.
   next input is interpreted.
 - On the original cold 2.8× diagnostic page, optional cache persistence
   transferred 34,176,912 bytes back to Wasm through 63 model snapshots.
-  By the ready frame no snapshot was outstanding. Cache reads and writes
-  can miss a slot while IndexedDB catches up. The comparison checks the
-  final images independently of the hit count.
+  That page had no outstanding snapshots at readiness. Other pages can
+  finish submitting art before optional persistence catches up. On the
+  updated build the fourth measured cold 0.5× launch had four snapshots
+  pending then. They drained 33.9 ms later, during the three seconds
+  before the runner began measuring steady play. The comparison checks
+  the final images independently of the hit count.
 
 ## What the sky copies cost
 
@@ -96,7 +99,9 @@ is needed.
 
 Chromium 159, Linux, Radeon Renoir, 1280 × 720, seed 7 economy, 12,000
 warmup ticks. Each series used the hardware lock, an explicit renderer,
-one discarded round and four measured rounds with alternating order.
+one discarded round and four measured rounds with alternating renderer
+order. I ran the builds in separate sessions, so machine conditions
+can also contribute to differences between builds.
 The control Wasm starts with `702f3f974f10`. The updated build starts with
 `7ddf03a40f1d`. Both versions used the same compiler, assets and renderer
 settings. The browser default changed between the two revisions. These
@@ -154,7 +159,9 @@ between frames up to that point.
 Cold WebGPU loading peaks at 2.8× ranged from 192 to 329 ms before the
 change and 122 to 181 ms after. At 0.5× they ranged from 156 to 319 ms
 before and 126 to 167 ms after. Warm results were mixed. The longest
-gap at 2.8× increased by 4.6 ms even though the p95 fell. Both builds
+gap at 2.8× increased by 4.6 ms even though the p95 fell. Warm loading
+p95 on WebGPU was still higher than on GL at both zooms, 112.8 versus
+90.2 ms at 2.8× and 110.5 versus 91.5 ms at 0.5×. Both builds
 still have perceptible pauses while the cache fills. Cold readiness
 improved on GL as well, so the small difference in total cold time
 between WebGPU builds could reflect run conditions.
@@ -168,9 +175,10 @@ between WebGPU builds could reflect run conditions.
 
 Each page recorded 300 steady gaps. The updated WebGPU medians were
 within 0.3 ms of the originals. No measured page of either renderer on
-the updated build had a steady gap above 25 ms. All such gaps on the
-original build occurred on three warm pages in round four, affecting
-both renderers. The comparison retains that round. It does not show
+the updated build had a steady gap above 25 ms. In the measured rounds
+of the original build, all such gaps occurred on three warm pages in
+round four, affecting both renderers. The discarded GL warm-up at 0.5×
+also had ten. The comparison retains round four. It does not show
 a general improvement in steady play.
 
 ## Presentation and image checks
@@ -190,3 +198,28 @@ poses and 14,125,483 interior and gutter texels on each load. The
 offline 151-pose catalogue kept the same GL versus WebGPU differences,
 including 10,685 colour pixels over eight levels, 1,061 surface pixels
 and 79 colour-mask crossings.
+
+## Transfers during interactive loading
+
+I ran a separate diagnostic page per renderer, zoom and cache state
+on each build. These are WebGPU setup totals through the ready frame.
+Each row reproduced at both zooms. The warm pages had 54 model cache
+hits. Figure hits varied, so the exact byte counts describe these runs.
+
+| Cache | Poses baked | GPU pictures filed | Device-local texture copy bytes | Texture upload bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 149 → 149 | 349 → 255 | 3,911,356,344 → 3,854,823,608 | 82,266,812 → 68,555,452 |
+| Warm | 75 → 75 | 106 → 79 | 1,688,687,128 → 1,647,237,220 | 181,569,628 → 152,775,440 |
+
+Skipping the failed repack saved 94 GPU picture filings cold. The work
+still used one device and completed 93 models and 536 figures. Cold
+queue submissions rose from 633 to 648 at 2.8× and from 638 to 643 at
+0.5× as preparation spread over more frames. The cold 2.8× page still
+mapped 39,016,208 bytes in 64 calls. At 0.5×, where the game also needs
+distant silhouettes, maps changed from 73 to 75 calls and 39,278,264 to
+39,277,928 bytes.
+
+Both cold pages on each build returned 34,176,912 bytes in 63 optional
+model snapshots to Wasm by steady play. On the updated 2.8× diagnostic
+page, two of those snapshots (157,920 bytes) finished after the ready
+frame. Counting only setup would incorrectly suggest a readback saving.
