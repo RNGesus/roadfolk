@@ -1,17 +1,19 @@
 """Run with python3 -I tools/test_web_dev.py (no WASM build required)."""
 
+import contextlib
 import gzip
 import http.client
+import io
 import json
 import os
 from pathlib import Path
 import runpy
 import shutil
-import subprocess
 import tempfile
 import threading
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 web_dev = runpy.run_path(str(Path(__file__).with_name("web-dev.py")))
 Builds = web_dev["Builds"]
@@ -200,77 +202,227 @@ class WasmBuildTest(unittest.TestCase):
             self.assertEqual(gzip.decompress(first.read_bytes()), raw)
             self.assertEqual(first.read_bytes()[4:8], b"\x00\x00\x00\x00")
 
-    def test_build_publishes_gzip_and_preserves_last_good_on_failure(self):
-        with tempfile.TemporaryDirectory() as name:
-            tmp = Path(name)
-            repo = tmp / "repo"
-            (repo / "web").mkdir(parents=True)
-            (repo / "web" / "index.html").write_text("new page")
-            (repo / "web" / "gpu").mkdir()
-            (repo / "web" / "gpu" / "test.wgsl").write_text("shader")
-            layout = repo / "web" / "gpu" / "layout.js"
-            layout.write_text("export const offset = 1;")
-            (repo / "web" / "gpu" / "LICENSE").write_text("notice")
-            (repo / "assets").mkdir()
-            (repo / "assets" / "icon.svg").write_text("<svg/>")
-            paintings = Path("assets/buildings/sprites/illustrated")
-            (repo / paintings).mkdir(parents=True)
-            (repo / paintings / "well.png").write_bytes(b"painting")
-            new_raw = b"\x00asm new build" * 50
 
-            def compile_wasm(cmd, **kwargs):
-                self.assertEqual(cmd[:-1], ["blood", "build", "nativeweb", "--target",
-                                "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o"])
-                Path(cmd[-1]).write_bytes(new_raw)
-                return subprocess.CompletedProcess(cmd, 0, "", "")
+class HostRefreshTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        tmp = Path(scratch.name)
+        self.repo = tmp / "repo"
+        self.out = tmp / "out"
+        (self.repo / "web" / "gpu").mkdir(parents=True)
+        (self.repo / "assets").mkdir()
+        (self.repo / "assets" / "icon.svg").write_text("<svg/>")
+        (self.repo / "web" / "index.html").write_text("old page")
+        (self.repo / "web" / "host.js").write_text("old host")
+        self.layout = self.repo / "web" / "gpu" / "layout.js"
+        self.layout.write_text("export const offset = 1;")
+        (self.repo / "web" / "gpu" / "LICENSE").write_text("notice")
+        self.out.mkdir()
+        (self.out / "native.wasm").write_bytes(b"old wasm")
+        (self.out / "native.wasm.gz").write_bytes(b"old gzip")
+        self.globals = Builds.build.__globals__
+        files = patch.dict(self.globals, OUT=self.out, ROOT=self.repo)
+        self.addCleanup(files.stop)
+        files.start()
+        self.module = tmp / "nativeweb.wasm"
+        self.module.write_bytes(b"built wasm")
+        self.compiler = Mock(return_value=self.module)
+        self.globals["release"] = self.compiler
+        self.builds = Builds(watch=True)
+        self.host = self.repo / "web" / "host.js"
 
-            out = tmp / "out"
-            out.mkdir()
-            old_raw, old_gz = b"old wasm", b"old gzip"
-            (out / "native.wasm").write_bytes(old_raw)
-            (out / "native.wasm.gz").write_bytes(old_gz)
-            globals_ = Builds.build.__globals__
-            with patch.dict(globals_, OUT=out, ROOT=repo):
-                builds = Builds()
-                with patch("subprocess.run") as run:
-                    run.return_value = subprocess.CompletedProcess([], 1, "", "error: nope")
-                    self.assertFalse(builds.build())
-                self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
-                self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
-                self.assertFalse(builds.state["ok"])
+    def publish(self, *changed, check_release=True):
+        self.compiler.reset_mock()
+        old_id = self.builds.state["id"]
+        self.assertTrue(self.builds.build(changed))
+        self.assertEqual(self.compiler.call_count, int(check_release))
+        state = json.loads((self.out / "build.json").read_text())
+        self.assertNotEqual(old_id, state["id"])
+        self.assertTrue(state["ok"])
+        self.assertFalse(state["building"])
+        self.assertIsNone(state["error"])
 
-                def fail_gzip(source, destination):
-                    raise OSError("disk full")
+    def modules(self):
+        return [(self.out / name).read_bytes() for name in ("native.wasm", "native.wasm.gz")]
 
-                with patch.dict(globals_, write_gzip=fail_gzip):
-                    with patch("subprocess.run") as run:
-                        run.side_effect = compile_wasm
-                        self.assertFalse(builds.build())
-                self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
-                self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
-                self.assertFalse(builds.state["ok"])
+    def test_one_shot_keeps_old_module_pair_until_gzip_succeeds(self):
+        self.builds = Builds()
+        painting = Path("assets/buildings/sprites/illustrated/well.png")
+        (self.repo / painting).parent.mkdir(parents=True)
+        (self.repo / painting).write_bytes(b"painting")
+        previous = self.modules()
+        with patch.dict(self.globals, write_gzip=Mock(side_effect=OSError("disk full"))):
+            self.assertFalse(self.builds.build())
+        self.assertEqual(self.modules(), previous)
+        self.assertFalse(self.builds.state["ok"])
+        self.assertFalse(list(self.out.glob("*.tmp")))
 
-                with patch("subprocess.run") as run:
-                    run.side_effect = compile_wasm
-                    self.assertTrue(builds.build())
-                self.assertEqual((out / "gpu" / "test.wgsl").read_text(), "shader")
-                self.assertEqual((out / "gpu" / "LICENSE").read_text(), "notice")
-                version = (out / "gpu-version.js").read_text()
-                self.assertRegex(version, r'^export default "[0-9a-f]{64}";')
-                layout.write_text("export const offset = 2;")
-                builds.publish_files()
-                self.assertNotEqual(version, (out / "gpu-version.js").read_text())
-                self.assertEqual((out / "native.wasm").read_bytes(), new_raw)
-                self.assertEqual(gzip.decompress((out / "native.wasm.gz").read_bytes()), new_raw)
-                self.assertEqual((out / "assets/icon.svg").read_text(), "<svg/>")
-                self.assertEqual((out / "index.html").read_text(), "new page")
-                # ?lineup fetches these.
-                self.assertEqual((out / paintings / "well.png").read_bytes(), b"painting")
-                self.assertFalse(list(out.glob("*.tmp")))
+        self.publish()
+        self.compiler.assert_called_once_with("nativeweb", "nativeweb.wasm", wasm=True)
+        raw, gz = self.modules()
+        self.assertEqual(raw, self.module.read_bytes())
+        self.assertEqual(gzip.decompress(gz), raw)
+        self.assertEqual((self.out / painting).read_bytes(), b"painting")
+        self.assertEqual((self.out / "gpu/LICENSE").read_text(), "notice")
+
+    def test_watch_republishes_host_and_gpu_without_compiling_or_compressing(self):
+        self.publish()
+        version = self.out / "gpu-version.js"
+        before = version.read_text()
+        self.assertRegex(before, r'^export default "[0-9a-f]{64}";')
+        modules = self.modules()
+        page = self.repo / "web" / "index.html"
+        page.write_text("updated")
+        self.host.write_text("new host")
+        self.layout.write_text("export const offset = 2;")
+        shader = self.layout.with_name("extra.wgsl")
+        shader.write_text("shader")
+        with patch.dict(self.globals, write_gzip=lambda *_: self.fail("unexpected gzip")):
+            self.publish(page, self.host, self.layout, shader, check_release=False)
+            for path in (page, self.host, self.layout, shader):
+                dest = self.out / path.relative_to(self.repo / "web")
+                self.assertEqual(dest.read_bytes(), path.read_bytes())
+            self.assertNotEqual(before, version.read_text())
+            shader.unlink()
+            self.publish(shader, check_release=False)
+            self.assertFalse((self.out / "gpu/extra.wgsl").exists())
+        self.assertEqual(self.modules(), modules)
+
+    def test_startup_mixed_or_unknown_changes_and_missing_outputs_check_release(self):
+        self.publish(self.host)  # Existing files alone cannot prime the watcher.
+        for path in ("assets/icon.svg", "pkg/sim/world.blood", "workspace.blood",
+                     "package.blood", "package.lock", "web/probe.blood", "web/sub/page.html"):
+            with self.subTest(path=path):
+                self.publish(self.host, self.repo / path)
+        for name in ("native.wasm", "native.wasm.gz"):
+            (self.out / name).unlink()
+            self.publish(self.host)
+            self.assertTrue((self.out / name).is_file())
+        self.builds = Builds(watch=False)
+        self.publish()
+        self.publish(self.host)
+
+    def test_restart_once_and_asset_saves_reuse_module_and_gzip(self):
+        old = self.repo / "assets/old/file.txt"
+        old.parent.mkdir()
+        old.write_text("obsolete")
+        self.publish()
+        self.assertTrue((self.out / "assets/old/file.txt").is_file())
+        old.unlink()
+        old.parent.rmdir()
+        self.layout.unlink()
+        paths = [self.out / name for name in ("native.wasm", "native.wasm.gz")]
+        before = [p.stat().st_ctime_ns for p in paths]
+        icon = self.repo / "assets/icon.svg"
+        icon.write_text("changed")
+        self.host.write_text("also changed")
+        with patch.dict(self.globals, write_gzip=lambda *_: self.fail("unexpected compression")):
+            self.publish(icon)
+            self.builds = Builds()
+            self.publish()
+            self.builds = Builds(watch=True)
+            self.publish()
+        self.assertEqual([p.stat().st_ctime_ns for p in paths], before)
+        self.assertEqual((self.out / "icon.svg").read_text(), "changed")
+        self.assertEqual((self.out / "assets/icon.svg").read_text(), "changed")
+        self.assertEqual((self.out / "host.js").read_text(), "also changed")
+        self.assertFalse((self.out / "assets/old").exists())
+        self.assertFalse((self.out / "gpu/layout.js").exists())
+        self.assertFalse(list(self.out.glob("*.sha256")))
+
+    def test_repair_damaged_outputs_and_recompress_new_module(self):
+        self.publish()
+        raw, gz = self.out / "native.wasm", self.out / "native.wasm.gz"
+        original = self.modules()
+        raw_time = raw.stat().st_ctime_ns
+        gz.write_bytes(gzip.compress(b"another build"))
+        self.publish(self.host)
+        self.assertEqual(raw.stat().st_ctime_ns, raw_time)
+        self.assertEqual(self.modules(), original)
+        gzip_time = gz.stat().st_ctime_ns
+        raw.write_bytes(b"other wasm")
+        self.publish(self.host)
+        self.assertEqual(gz.stat().st_ctime_ns, gzip_time)
+        self.assertEqual(self.modules(), original)
+        self.module.write_bytes(b"new wasm")
+        self.publish(self.repo / "apps/nativeweb/nativeweb.blood")
+        self.assertEqual(raw.read_bytes(), b"new wasm")
+        self.assertEqual(gzip.decompress(gz.read_bytes()), b"new wasm")
+
+    def test_new_web_output_reuses_shared_gzip_only_for_identical_wasm(self):
+        shared = self.repo / "shared"
+        shared.mkdir()
+        with (patch.dict(os.environ, CI="", ROADFOLK_BUILD_CACHE="1"),
+              patch("worktree_cache.cache_dir", return_value=shared)):
+            self.publish()
+            original = self.modules()
+            self.out = self.repo / "other/target/web"
+            self.globals["OUT"] = self.out
+            self.builds = Builds()
+            with patch.dict(self.globals, write_gzip=lambda *_: self.fail("unexpected recompression")):
+                self.publish()
+            self.assertEqual(self.modules(), original)
+            self.module.write_bytes(b"edited")
+            self.publish()
+            self.assertEqual(gzip.decompress(self.modules()[1]), b"edited")
+
+    def test_errors_keep_last_good_module_and_require_a_release_check(self):
+        self.publish()
+        modules = self.modules()
+        for failure in ("compile", "publish"):
+            good_id = self.builds.state["id"]
+            if failure == "compile":
+                self.compiler.side_effect = RuntimeError("broken")
+                self.assertFalse(self.builds.build({self.repo / "package.lock"}))
+                self.compiler.side_effect = None
+            else:
+                with patch.object(Builds, "publish_host_files", side_effect=OSError("broken")):
+                    self.assertFalse(self.builds.build({self.host}))
+            self.assertEqual(self.modules(), modules)
+            self.assertEqual(self.builds.state["id"], good_id)
+            self.assertFalse(self.builds.state["ok"])
+            self.assertIn("broken", self.builds.state["error"])
+            self.publish(self.host)
+            self.publish(self.host, check_release=False)
+
+    def test_watcher_removes_a_deleted_module_after_a_failed_build(self):
+        removed = self.repo / "web/removed.js"
+        removed.write_text("old module")
+        broken = self.repo / "pkg/broken.blood"
+        broken.parent.mkdir()
+        published = self.out / "removed.js"
+
+        def delete_and_break():
+            self.assertTrue(published.is_file())
+            removed.unlink()
+            broken.touch()
+            self.compiler.side_effect = RuntimeError("broken")
+
+        def recover():
+            self.assertFalse(json.loads((self.out / "build.json").read_text())["ok"])
+            self.assertTrue(published.is_file())
+            broken.unlink()
+            self.compiler.side_effect = None
+
+        def stop():
+            self.assertTrue(json.loads((self.out / "build.json").read_text())["ok"])
+            self.assertFalse(published.exists())
+            raise KeyboardInterrupt
+
+        polls = iter((delete_and_break, recover, stop))
+        clock = Mock(wraps=time)
+        # The watcher polls every second. The shorter sleep lets saves settle.
+        clock.sleep.side_effect = lambda seconds: next(polls)() if seconds == 1.0 else None
+        with (patch.dict(self.globals, WATCHED=[self.repo / "web", self.repo / "pkg"], time=clock,
+                         DevServer=Mock(), addresses=lambda *_: [("Local", "http://localhost/")]),
+              patch("sys.argv", ["web-dev.py"]), contextlib.redirect_stdout(io.StringIO())):
+            web_dev["main"]()
+        self.assertIsNone(next(polls, None))
 
 
 class WatchedFilesTest(unittest.TestCase):
-    def test_watched_includes_blood_workspace_web_and_assets_but_not_tune(self):
+    def test_watch_list_includes_build_inputs_and_excludes_tests_and_live_tuning(self):
         root = web_dev["ROOT"]
         seen = web_dev["snapshot"]()
         for rel in ("assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png",
@@ -278,26 +430,98 @@ class WatchedFilesTest(unittest.TestCase):
                     "web/host.js", "workspace.blood", "package.blood", "package.lock"):
             with self.subTest(path=rel):
                 self.assertIn(root / rel, seen)
-        self.assertNotIn(root / "assets" / "tune.txt", seen)
+        for rel in ("assets/tune.txt", "pkg/sim/save_tests.blood", "apps/native/native_tests.blood",
+                    "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood", "web/build_probe.py"):
+            with self.subTest(path=rel):
+                self.assertNotIn(root / rel, seen)
 
-    def test_snapshot_detects_edits_to_a_watched_file_and_ignores_tune(self):
+    def test_snapshot_skips_non_build_files_and_preserves_paths_and_stamps(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
-            art = root / "walk-settlers.png"
-            tune = root / "tune.txt"
-            art.write_bytes(b"one")
-            tune.write_bytes(b"tune")
-            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[art]):
+            included = ("pkg/sim/world.blood", "apps/nativeweb/nativeweb.blood",
+                        "web/host.js", "web/gpu/layout.js", "web/gpu/live.mjs", "assets/icon.svg", "assets/tests.blood",
+                        "workspace.blood", "package.blood", "package.lock", "pkg/tune.txt")
+            for rel in included:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(rel)
+            world = root / "pkg/sim/world.blood"
+            stamp = 1_700_000_000_123_456_789
+            os.utime(world, ns=(stamp, stamp))
+            for rel in ("pkg/sim/world_tests.blood", "pkg/sim/world_spec.blood",
+                        "pkg/sim/tests.blood", "apps/native/native_tests.blood",
+                        "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood",
+                        "web/build_probe.py", "pkg/sim/target/cache.blood", "web/.git/HEAD"):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(rel)
+            tune = root / "assets" / "tune.txt"
+            tune.write_text("test.size = 1\n")
+            tune.with_suffix(".txt.tmp").write_text("temporary")
+            with patch.dict(web_dev["snapshot"].__globals__, ROOT=root, WATCHED=[root], TUNE=tune):
+                seen = web_dev["snapshot"]()
+            self.assertEqual(set(seen), {root / rel for rel in included})
+            self.assertEqual(seen[world], stamp)
+
+    def test_snapshot_reports_edits_additions_and_deleted_files_and_roots(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            pkg = root / "pkg"
+            old = pkg / "old.blood"
+            nested = pkg / "sub" / "gone.js"
+            web = root / "web"
+            keep = web / "host.js"
+            extra = web / "extra.js"
+            for path in (old, nested, keep, extra):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("content")
+            manifest = root / "workspace.blood"
+            manifest.touch()
+            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[pkg, web, manifest],
+                            TUNE=root / "assets" / "tune.txt"):
                 before = web_dev["snapshot"]()
-                self.assertEqual(set(before), {art})
-                tune.write_bytes(b"edited")
-                self.assertEqual(web_dev["snapshot"](), before)
-                stat = art.stat()
-                newer = stat.st_mtime_ns + 1_000_000
-                os.utime(art, ns=(stat.st_atime_ns, newer))
+                self.assertEqual(set(before), {old, nested, keep, extra, manifest})
+                added = web / "added.js"
+                added.touch()
+                newer = before[manifest] + 1_000_000
+                os.utime(manifest, ns=(newer, newer))
+                extra.unlink()
+                middle = web_dev["snapshot"]()
+                self.assertEqual(middle[manifest], newer)
+                self.assertEqual(web_dev["changed_paths"](before, middle), {extra, added, manifest})
+                shutil.rmtree(pkg)
                 after = web_dev["snapshot"]()
-                self.assertEqual(after[art], newer)
-                self.assertNotEqual(after, before)
+            self.assertEqual(set(after), {keep, added, manifest})
+            self.assertEqual(web_dev["changed_paths"](middle, after), {old, nested})
+
+    def test_snapshot_preserves_symlink_semantics(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            watched = root / "watched"
+            outside = root / "outside"
+            watched.mkdir()
+            outside.mkdir()
+            target = outside / "target.txt"
+            target.write_text("target")
+            link = watched / "link.txt"
+            link.symlink_to(target)
+            (watched / "linked").symlink_to(outside, target_is_directory=True)
+            (watched / "broken.txt").symlink_to(outside / "missing.txt")
+            real = watched / "real.blood"
+            real.write_text("real")
+            stamp = 1_700_000_000_123_456_789
+            os.utime(target, ns=(stamp, stamp))
+            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[watched],
+                            TUNE=root / "assets" / "tune.txt"):
+                before = web_dev["snapshot"]()
+                self.assertEqual(set(before), {link, real})
+                self.assertEqual(before[link], stamp)
+                self.assertEqual(before[link], target.stat().st_mtime_ns)
+                newer = stamp + 1_000_000_000
+                os.utime(target, ns=(newer, newer))
+                after = web_dev["snapshot"]()
+            self.assertEqual(web_dev["changed_paths"](before, after), {link})
+            self.assertEqual(after[link], newer)
 
 
 if __name__ == "__main__":

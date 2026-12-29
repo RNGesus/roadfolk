@@ -1,13 +1,12 @@
 // Plays the real nativeweb module through launch(), with a mock GL driver and a page that is only as
-// large as the host needs. ROADFOLK_WASM names a module that is already built. Otherwise this builds one.
+// large as the host needs. ROADFOLK_WASM overrides the shared release build.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
+import { bakeBridge } from "./bridge.js";
 import { mockGL } from "./mock_gl.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -15,7 +14,7 @@ const AUTOSAVE = "roadfolk/autosave.sav";
 const ORIGINAL = readFileSync(join(root, "fixtures/saves/dig-economy-0c73355.sav"));
 
 // A window, a canvas and a server. `next()` gives the page one animation frame.
-async function openPage(search, { wasm, slots, served = {}, record, observe }) {
+async function openPage(search, { wasm, slots, served = {}, record, observe, figures = workerData.figures }) {
   const queue = new Map();
   let ids = 0;
   const win = new EventTarget(), canvas = new EventTarget(), status = { textContent: "", hidden: false };
@@ -40,15 +39,43 @@ async function openPage(search, { wasm, slots, served = {}, record, observe }) {
     fetch: async (url, options) => {
       const { pathname } = new URL(url);
       const name = pathname.slice(pathname.indexOf("/assets/") + 1);
-      if (pathname.endsWith(".wasm")) return new Response(readFileSync(wasm));
+      if (pathname.endsWith(".wasm")) return new Response(typeof wasm === "string" ? readFileSync(wasm) : wasm);
       fetched.push({ name, cache: options?.cache });
       if (served[name] === null) return new Response("", { status: 404 });
       return new Response(served[name] ?? readFileSync(join(root, name)));
     },
   });
   const { launch } = await import("./host.js");
+  const reads = new Set();
+  if (figures) {
+    const cold = figures.size === 0;
+    const staged = workerData.name === "sampling";
+    const cache = {
+      enabled: path => path === "bakes/figures" || path === "bakes/writable",
+      read(path) { reads.add(path); return figures.get(path); },
+      write(path, bytes) {
+        assert.match(path, /^bakes\/figures\/\d+\.bin$/);
+        assert(staged ? !figures.has(path) : cold, "a warm figure failed validation");
+        figures.set(path, bytes.slice());
+      },
+    };
+    const setup = observe?.setup;
+    observe = { ...observe, setup(context) {
+      const { env, mem, bakes } = context;
+      if (!staged) assert.equal(bakes, null, "captures must bypass persistent storage");
+      Object.assign(env, bakeBridge(mem, cache));
+      setup?.(context);
+    } };
+  }
   await launch(canvas, status, search + "&backend=webgl2", observe);
   assert.equal(status.hidden, true, search + ": " + status.textContent);
+  function checkFigures() {
+    if (!figures) return;
+    assert(figures.size > 0, "capture skipped the figure bank");
+    // The staged test stops as soon as the models finish, possibly mid-bank.
+    if (workerData.name === "sampling") assert(reads.size > 0, "sampling skipped figure reads");
+    else assert.deepEqual(reads, new Set(figures.keys()), "capture must use the complete figure bank");
+  }
   return {
     fetched, status, canvas,
     next() {
@@ -58,6 +85,7 @@ async function openPage(search, { wasm, slots, served = {}, record, observe }) {
       assert.equal(status.hidden, true, search + ": " + status.textContent);
     },
     leave() {
+      checkFigures();
       win.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: false }));
       assert.equal(status.textContent, "Roadfolk closed");
       assert.equal(queue.size, 0);
@@ -144,6 +172,10 @@ const cases = {
     const { fieldSchedule } = await import("../tools/webgpu/sampling.js");
     const { counts } = await import("../tools/webgpu/measure.js");
     const { placements } = await import("../tools/webgpu/atlas.js");
+    // Keep the model bank cold in both passes. CPU figures have a separate
+    // atlas and are independent of the model upload schedule.
+    const figures = workerData.figures ?? new Map();
+    if (typeof wasm === "string") wasm = readFileSync(wasm);
     let reference;
     for (const timing of ["split", "together"]) {
       let schedule, ptr, slots;
@@ -163,7 +195,7 @@ const cases = {
           }
         },
       };
-      const page = await openPage("?demo&seed=7&warmup=12000&zoom=2.8", { wasm, slots: new Map(), observe });
+      const page = await openPage("?demo&seed=7&warmup=12000&zoom=2.8", { wasm, slots: new Map(), observe, figures });
       await until(page, () => slots, 120, "map models did not finish");
       schedule.finish();
       if (reference) assert.deepEqual(slots, reference, "a different time slice moved the map sprites");
@@ -372,38 +404,10 @@ const cases = {
 };
 
 if (!isMainThread) {
-  parentPort.postMessage(await cases[workerData.name](workerData));
+  const cold = workerData.figures?.size === 0;
+  const message = await cases[workerData.name](workerData);
+  parentPort.postMessage({ message, figures: cold ? workerData.figures : undefined });
 } else {
-  const cwd = mkdtempSync(join(tmpdir(), "roadfolk-game-"));
-  try {
-    let wasm = process.env.ROADFOLK_WASM;
-    if (!wasm) {
-      wasm = join(cwd, "native.wasm");
-      execFileSync("blood", ["build", "nativeweb", "--target", "wasm32-unknown-unknown",
-        "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
-    }
-    const jobs = [
-      { name: "play" }, { name: "protectedSlots" }, { name: "sampling" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
-      { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
-      { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
-      { name: "lineup", search: "?lineup&kinds=Harbour&zoom=5", wanted: [] },
-      { name: "lineup", search: "?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress", wanted: ["wild_soybean_gatherer", "soybean_farm", "tofu_press"] },
-      { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
-      { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },
-      { name: "lineup", search: "?lineup&nature&zoom=2.8", wanted: ["oak", "pine", "stones", "wheat"] },
-      { name: "lineup", search: "?lineup&kinds=Well&screenshot=x", wanted: ["well"] },
-      { name: "capture", search: "?seed=7&screenshot=x" }, { name: "capture", search: "?seed=7&bench-frames=1" },
-    ];
-    const results = await Promise.allSettled(jobs.map(job => new Promise((resolve, reject) => {
-      const worker = new Worker(new URL(import.meta.url), { workerData: { ...job, wasm } });
-      worker.once("message", resolve);
-      worker.once("error", reject);
-      worker.once("exit", code => reject(new Error(`${job.search ?? job.name} ended with ${code}`)));
-    })));
-    for (const r of results) if (r.status === "fulfilled") console.log("PASS " + r.value);
-    const failed = results.filter(r => r.status === "rejected").map(r => r.reason);
-    if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, "game tests failed");
-  } finally {
-    rmSync(cwd, { force: true, recursive: true });
-  }
+  const { gameIds, runGameTests, selectCases } = await import("./test_cases.mjs");
+  await runGameTests(selectCases(gameIds));
 }

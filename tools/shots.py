@@ -1,41 +1,43 @@
 """Capture or compare Roadfolk's reference screenshots on Linux."""
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
 
-# -I ignores the script directory; import only our checked-in helper.
+# -I ignores the script directory; import our checked-in helpers.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pngdiff
+from blood import release
+from capture import ROOT, capture_binary, capture_env
 
-ROOT = Path(__file__).resolve().parent.parent
+GROUPS = ("demo", "buildings", "nature", "walk-lineup", "walk-test")
 KINDS = ("Mill", "Bakery", "Well")
 WALK_STAGES = ("placement", "route", "construction", "wildlife", "stock", "stock-map")
 
 
-def run(argv):
-    cmd = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE,
+def run(argv, env=None):
+    cmd = subprocess.run(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace")
     if cmd.returncode:
         raise RuntimeError(f"{' '.join(map(str, argv))} exited {cmd.returncode}:\n{cmd.stdout.rstrip()}")
     return cmd.stdout
 
 
-def capture(directory):
+def capture(directory, only=GROUPS):
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     if any(directory.iterdir()):
         raise ValueError(f"{directory}: capture needs a new or empty directory")
 
-    exe = ROOT / "target" / "release" / "roadfolk"
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    run(["blood", "build", "native.main", "--release", "-o", exe])
+    exe = capture_binary()
+    env = capture_env(exe)
     command = [exe, "--seed", "7", "--size", "1600x1000", "--ui-scale", "1"]
     walk_lineup = directory / "walk-lineup"
     walk_test = directory / "walk-test"
     for folder in (walk_lineup, walk_test):
-        folder.mkdir()
+        if folder.name in only:
+            folder.mkdir()
 
     plan = [
         (["--demo", "--warmup", "12000", "--zoom", "2.8", "--screenshot", directory / "demo.png"],
@@ -50,8 +52,10 @@ def capture(directory):
          [walk_test / f"settlement-{stage}.png" for stage in WALK_STAGES]
          + [walk_test / "settlement.png"]),
     ]
-    for flags, files in plan:
-        log = run([*command, *flags])
+    for group, (flags, files) in zip(GROUPS, plan, strict=True):
+        if group not in only:
+            continue
+        log = run([*command, *flags], env)
         for file in files:
             if not file.is_file() or file.stat().st_size == 0:
                 raise RuntimeError(f"capture did not write {file}:\n{log.rstrip()}")
@@ -70,6 +74,7 @@ def compare(base, new, out):
     before, after = pngs(base), pngs(new)
     if not (before | after):
         raise ValueError("no PNGs to compare")
+    exe = os.environ.get("PNGDIFF_BIN") or release("pngdiff.main", "pngdiff")
     status = 0
     for shot in sorted(before | after):
         if shot not in before or shot not in after:
@@ -77,14 +82,17 @@ def compare(base, new, out):
             print(f"{shot}: missing from {side}")
             status = max(status, 1)
             continue
-        try:
-            diff = pngdiff.compare(base / shot, new / shot, out / shot if out is not None else None)
-        except (OSError, ValueError) as error:
-            print(f"{shot}: {error}")
-            status = 2
+        command = [exe]
+        if out is not None:
+            command.extend(["--out", out / shot])
+        command.extend(["--", base / shot, new / shot])
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode in (0, 1):
+            print(f"{shot}: {result.stdout.strip()}")
+            status = max(status, result.returncode)
         else:
-            print(f"{shot}: {diff}")
-            status = max(status, int(diff.changed != 0))
+            print(f"{shot}: {result.stderr.strip() or 'pngdiff failed'}")
+            status = 2
     return status
 
 
@@ -93,6 +101,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     cap = commands.add_parser("capture", help="build once and capture the reference set")
     cap.add_argument("directory", type=Path, metavar="DIR")
+    cap.add_argument("--only", choices=GROUPS, nargs="+", default=GROUPS, help="capture selected groups")
     cmp = commands.add_parser("compare", help="compare PNGs at matching relative paths")
     cmp.add_argument("base", type=Path, metavar="BASE")
     cmp.add_argument("new", type=Path, metavar="NEW")
@@ -100,10 +109,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "capture":
-            capture(args.directory)
+            capture(args.directory, args.only)
             return 0
         return compare(args.base, args.new, args.out)
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print(f"shots: {error}", file=sys.stderr)
         return 2
 

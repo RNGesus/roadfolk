@@ -14,7 +14,9 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 
 **Art review.** Use Claude Opus 5.6 (`claude-opus-5-6`) at high effort for `art_review`. Give the reviewer matched before-and-after captures at gameplay scale and close up, including several angles where applicable. Ask for specific examples of any changes to the painted style, silhouette, highlights and shadows. Keep the review read-only. If Opus is unavailable, tell the user and leave the review pending.
 
-**Patch preflight (advisory pilot).** After applying the routing rules, call `roadfolk_check_patch` on each proposed `flash_patch` brief before dispatch. If the harness doesn't expose the tool, run `node tools/check-patch-brief.mjs` from the repo root and pass the brief as one JSON object on stdin. The fields are `task`, `expectedBehavior`, `editableFiles`, and `acceptanceCommand`. Send only the sanitized brief (no secrets, source text, logs, or transcript). Correct invalid briefs; record the score or `unavailable` alongside the routing reason. The score never overrides a lead-only rule or grants permission to dispatch.
+**Patch preflight.** After applying the routing rules, call `roadfolk_check_patch` on each proposed `flash_patch` brief before dispatch. If the harness doesn't expose the tool, run `node tools/check-patch-brief.mjs` from the repo root and pass the brief as one JSON object on stdin. The fields are `task`, `expectedBehavior`, `editableFiles`, and `acceptanceCommand`. Send only the sanitized brief (no secrets, source text, logs, or transcript).
+
+Correct invalid briefs before dispatch. The local [command lint](docs/agent-routing-pilot.md#routine-command-lint) rejects broad Blood tests and explicit verdict-cache bypasses in patch acceptance commands. Jev's design score remains advisory. Record the score or `unavailable` alongside the routing reason. The score never overrides a lead-only rule or grants permission to dispatch.
 
 **Limits.** Scouts are read/test-only and write scratch artifacts only; leave tracked files untouched. Patch workers get separate worktrees. No pushing, merging, or redelegating. Start with two concurrent workers max and one retry per task. Hand back if scope grows, a design choice is needed, or the same check fails twice.
 
@@ -45,15 +47,19 @@ and X11 headers on Linux. Use the default compiler and linker. Run `blood --vers
 `tools/sync-blood-skill.sh --strict` to check the pinned version and link its local skill.
 See the [migration report](docs/blood-migration-experiment.md).
 
-- **During development:** use targeted tests for the affected package or case (`blood test <package>` or `blood test <package> -k <case>`), including in delegated work. Use `blood check` and `blood lint` as relevant. Save full-suite runs for handoff.
-- **Before handoff:** for changes to the native game or its tests, the lead runs `blood check`, `blood lint`, `blood test --all-reaching`, and `blood test --all-reaching --release` on the final revision. Reuse passing full-suite results if nothing that affects them has changed. For docs-only changes, use docs checks instead. Keep the change-specific review checks above.
-- Start with `blood run native.main`. For captures, run `mkdir -p target/release` then
-  `blood build native.main --release -o target/release/roadfolk`.
-- Use `tools/test-walk.sh` for scripted play and `tools/test-walk.sh --full DIR` for its PNGs.
-  Run `python3 -I tools/shots.py capture DIR` with an empty output directory.
-- Follow the [art review examples](README.md#game-views-and-art) for `tools/turntable.py`,
-  `--debug-parts` and `tools/variants.py`.
-- Run `python3 -I tools/web-dev.py` for the browser host (WebGPU with WebGL 2 fallback) or add `--once` to build `target/web/`.
+- Use `tools/blood.py` in place of `blood` for local tests, checks and builds, including delegated work. It keeps verdict caching on for tests and limits workers on a busy machine. Use the installed `blood` directly for deliberate uncached profiling or cache investigations.
+- **During development** run the affected case or package (`tools/blood.py test <package> -k <case>` or `tools/blood.py test <package>`). Use check and lint as relevant. Investigate timeouts with the failing case first.
+- For repeated package checks, add `--skip-tag slow` when the [slow tests](docs/performance.md#test-timings) are unrelated. Run affected slow cases explicitly. Add `--slowest 5` to an already planned run to locate expensive tests.
+- For native fixtures that read an empty store and never advance the clock, use `Clock.Fixed` and `SaveStore.Empty`. The latter fails on writes. Use the stateful mocks for tests of clock changes, saving and deletion. Check cache eligibility by repeating the affected debug case with `--json`.
+- **On a busy machine** stagger heavy jobs within your team. The launcher sets `BLOOD_JOBS` to at most 3 when one-minute load reaches half the available CPU count. An explicit `BLOOD_JOBS` takes precedence.
+- **Before handoff** for native game or test changes the lead runs `tools/blood.py handoff`. It runs check, lint, `test --all-reaching` and `test --all-reaching --release` in order or reports the matching successful run from this repository on this host. Reserve these unfiltered suites for handoff. Use `handoff --fresh` to investigate a suspect result. Keep the change-specific checks above. Use the relevant tool or docs checks for tooling-only or docs-only changes.
+- Start with `tools/blood.py run native.main`. For [reusable native binaries](README.md#release-builds), including new tools, use `tools/blood.py build ENTRY --release -o target/release/NAME` or `blood.release(entry, name)` from Python. Resolve the binary once per batch. The launcher checks the inputs and reuses an unchanged build.
+- Linked worktrees automatically reuse finished binaries, Wasm, gzip and the ABI probe. Keep using this checkout's own paths. Use `ROADFOLK_BUILD_CACHE=0` for fresh build measurements or cache investigations. Blood reuses eligible debug verdicts locally. Individual test commands still run GPU and other host-dependent cases.
+- Use `tools/test-walk.sh` for scripted play. Select one case with `--scenario settlement`, `dig` or `portal`. Append `--full DIR` only for PNGs. For references use `python3 -I tools/shots.py capture DIR --only demo walk-lineup` in an empty directory. Omit `--only` for the full set. These scripts and `tools/variants.py` reuse the game automatically. Set `ROADFOLK_BIN` only to select a specific build and bypass validation.
+- Use `tools/capture.py` for individual captures. See the [art review examples](README.md#game-views-and-art) for `--debug-parts` and `tools/turntable.py`. Linked worktrees share validated bakes for byte-identical games. Different builds have separate caches. Group views by build, use `--screenshot-count` for consecutive frames and pass variants together to `tools/variants.py` so identical settings render once. Use `--jobs 1` under load.
+- Keep one `python3 -I tools/web-dev.py` watcher per checkout during browser edits (WebGPU with WebGL 2 fallback). The watcher and `--once` reuse verified Wasm and gzip across runs. Use `--once` to publish `target/web/`. For a module alone use `blood.release("nativeweb", "nativeweb.wasm", wasm=True)`. The browser game tests use that cache automatically.
+- During browser test iteration, use `node web/test_abi.mjs --list` and `node web/test_abi.mjs -k <case>` (for example `-k lineup:missing` or `-k gpu`). Run without arguments for the full suite. See [case selection](web/README.md#verification).
+- Check GPU trial counts with `python3 -I tools/webgpu/run.py all --plan`. Use `play --quick` or `captures --scenes map` for iteration. Keep full paired runs for [performance claims](docs/webgpu/README.md#reproduce).
 
 ## Context cost
 
@@ -88,7 +94,7 @@ These come from a 2026-12-12 review of failed tool calls across roadfolk session
 - **Don't wait with `sleep`.** `sleep N; tail …` gets blocked. Run long commands in the background and wait for the notification, or poll with Monitor and an until-loop.
 - **Don't write to finished processes.** Before sending input to a background process (Codex `write_stdin`, for example), check that it's still running.
 - **Render on the GPU.** Never set `LIBGL_ALWAYS_SOFTWARE=1`; native captures already use the iGPU.
-- **Use the installed tools.** Pillow, ImageMagick and mise's ffmpeg work in any shell. Don't hand-roll PNG readers or prepend PATH entries.
+- **Use the installed tools.** Use Blood's `image` package for PNGs in project tooling. ImageMagick and mise's ffmpeg work in any shell. Don't hand-roll PNG readers or prepend PATH entries.
 - **Browser.** For game screenshots and timings, use agent-browser on the iGPU (`--args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist"`) with its own `--session NAME`. The T3 preview pane works, but it renders WebGL in software (SwiftShader), so it's only good for non-GPU pages.
 
 **T3 Code tools.** These rules depend on how T3 Code behaves today and may only be needed for now. T3 ships nightly builds, so drop a rule once T3 handles the case itself.

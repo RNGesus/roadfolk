@@ -1,0 +1,8 @@
+/// Standalone screenshot comparison. No window or GPU required.
+Package {
+    name: "pngdiff"
+    entry: "pngdiff.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "image", source: .Blood }]
+}

@@ -19,6 +19,8 @@ Workspace {
         "pkg/shell"
         "pkg/page"
         "apps/headless"
+        "apps/pngdiff"
+        "apps/turntable"
         "apps/native"
         "apps/nativeweb"
     ]

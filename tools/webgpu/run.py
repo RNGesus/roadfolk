@@ -14,6 +14,7 @@ import functools
 import hashlib
 import http.server
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -24,6 +25,9 @@ from urllib.parse import urlencode
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from blood import release
+
 WEB = ROOT / "target/web"
 FLAGS = ("--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,"
          "--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native")
@@ -110,6 +114,14 @@ def trials(suite, runs, scenes):
                         yield run, dict(mode="play", scene=scene, backend=backend, cache=cache, **extra)
 
 
+def mode_counts(suite, runs, scenes):
+    counts = {}
+    for _, trial in trials(suite, runs, scenes):
+        mode = trial["mode"]
+        counts[mode] = counts.get(mode, 0) + 1
+    return counts
+
+
 def fingerprint():
     manifest = json.loads((WEB / "build.json").read_text())
     if not manifest.get("ok") or manifest.get("building"):
@@ -150,7 +162,20 @@ def packaged(origin, browser, args, build):
         browser("open", "about:blank")
 
 
-def bench(origin, args):
+def pixel_tool(suite):
+    if suite in ("captures", "staged", "sampling", "motion"):
+        return os.environ.get("PIXELS_BIN") or release("pngdiff.pixels.main", "pixels")
+    return None
+
+
+def check_capture(exe, mode, path):
+    result = subprocess.run([exe, "--check", mode, "--", path], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"Capture check failed: {path}")
+    return result.stdout.strip()
+
+
+def bench(origin, args, pixels):
     session = "roadfolk-gpu-" + secrets.token_hex(6)
     identity, views = {}, {}
     build = fingerprint()
@@ -222,23 +247,19 @@ def bench(origin, args):
                     name += "-" + trial["cache"]
                 path = args.output / f"{name}-{backend}.png"
                 browser("screenshot", str(path.resolve()))
-                from PIL import Image, ImageStat
-                with Image.open(path) as im:
-                    if im.size != (1280, 720) or max(ImageStat.Stat(im.convert("RGB")).stddev) < 1:
-                        raise ValueError(f"Bad presentation: {path}")
-                    if trial["mode"] == "sampling":
-                        result["frameHash"] = hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
+                if trial["mode"] == "sampling":
+                    result["frameHash"] = check_capture(pixels, "sampling", path)
+                else:
+                    check_capture(pixels, "still", path)
             if trial["mode"] == "motion":
                 folder = args.output / trial["scene"] / backend
+                if result["film"] != 60:
+                    raise ValueError(f"Expected 60 motion frames in {folder}")
                 folder.mkdir(parents=True, exist_ok=True)
                 for i in range(result["film"]):
                     image = browser("eval", f"window.film[{i}]")["result"]
                     (folder / f"{i:02}.png").write_bytes(base64.b64decode(image, validate=True))
-                from PIL import Image, ImageChops
-                with Image.open(folder / "00.png") as first, Image.open(folder / "59.png") as last:
-                    if first.size != (1280, 720) or not ImageChops.difference(
-                            first.convert("RGB"), last.convert("RGB")).getbbox():
-                        raise ValueError(f"No movement in {folder}")
+                check_capture(pixels, "motion", folder)
             print(json.dumps({**build, "run": run, **result}), flush=True)
             if trial["mode"] == "sampling":
                 current = {key: result[key] for key in ("view", "atlas", "frameHash")}
@@ -254,7 +275,9 @@ def bench(origin, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt", "sampling"])
-    parser.add_argument("--runs", type=int, default=4, help="timed rounds after round zero")
+    parser.add_argument("--runs", type=int, default=None, help="timed rounds after round zero (default 4)")
+    parser.add_argument("--quick", action="store_true", help="use two measured rounds and map only for play and all")
+    parser.add_argument("--plan", action="store_true", help="print trial counts by mode without running")
     parser.add_argument("--scenes", nargs="+", help="override play or capture scenes")
     parser.add_argument("--save", type=Path, help="use a saved world for map or walking captures")
     parser.add_argument("--expect-gl", help="required hardware substring in the unmasked GL renderer")
@@ -264,16 +287,30 @@ def main():
     args = parser.parse_args()
     if args.seams and args.suite != "verify":
         parser.error("--seams requires verify")
+    if args.quick:
+        if args.suite not in ("all", "play", "catalogue", "first"):
+            parser.error("--quick is only valid for all, play, catalogue or first")
+        if args.runs is not None:
+            parser.error("--quick cannot be combined with --runs")
+    if args.runs is None:
+        args.runs = 2 if args.quick else 4
     if args.runs < 1:
         parser.error("--runs must be positive")
     if args.save:
         if args.suite not in ("captures", "motion"):
             parser.error("--save is only valid for captures or motion")
         args.scenes = args.scenes or ["map", "walk"]
+    if args.quick and args.suite in ("all", "play") and args.scenes is None:
+        args.scenes = ["map"]
+    if args.plan:
+        for mode, count in sorted(mode_counts(args.suite, args.runs, args.scenes).items()):
+            print(f"{mode}: {count}")
+        return
     args.output.mkdir(parents=True, exist_ok=True)
     # Serve only the packaged game and the harness, under a disposable loopback origin.
     with open("/tmp/roadfolk-browser-perf.lock", "a") as lock, tempfile.TemporaryDirectory() as tmp:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        pixels = pixel_tool(args.suite)
         base = Path(tmp)
         (base / "target").mkdir()
         for path, dest in [("web", WEB), ("assets", WEB / "assets"), ("target/web", WEB), ("renderer-check", HERE)]:
@@ -283,7 +320,7 @@ def main():
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                bench(f"http://127.0.0.1:{server.server_port}", args)
+                bench(f"http://127.0.0.1:{server.server_port}", args, pixels)
             finally:
                 server.shutdown()
                 thread.join()

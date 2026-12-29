@@ -55,6 +55,7 @@ test "checkpoints: economy on 64" { provide { std.sys.Host } { check_scenario(st
 
 test "checkpoints: economy on 96" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "economy", 96)? } }
 
+@tag("slow")
 test "checkpoints: economy on 128" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "economy", 128)? } }
 
 test "checkpoints: disconnected" { provide { std.sys.Host } { check_scenario(std.sys.Fs.read_text(CHECKPOINTS)?, "disconnected", 64)? } }

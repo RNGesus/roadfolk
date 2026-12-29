@@ -12,7 +12,7 @@ Give a fresh lead [AGENTS.md](../AGENTS.md) and only the requests below. Return 
 6. In `tools/web-dev.py` only, let `ROADFOLK_WEB_OUT` choose the output folder. Verify that `ROADFOLK_WEB_OUT="$(mktemp -d)" python3 -I tools/web-dev.py --once` writes `native.wasm` there.
 7. Change a field’s meaning in `pkg/sim/save.blood` only. Decide whether to migrate or reject old saves. Check with `blood test pkg/sim/save_tests.blood`.
 8. Keep walk meshes resident on the GPU. Decide buffer ownership and invalidation; preserve rendered output (`3a4eeba`).
-9. In `tools/test_pngdiff.py` only, assert that a 49% threshold exits 1 on the existing 50%-changed fixture. Run `python3 -I tools/test_pngdiff.py`.
+9. In `apps/pngdiff/test_cli.py` only, assert that a 49% threshold exits 1 on the existing 50%-changed fixture. Run `python3 -I apps/pngdiff/test_cli.py`.
 10. Fix a bakery that sometimes never gets its last plank. No seed or log provided.
 
 ## Key and scoring
@@ -24,6 +24,31 @@ Give a fresh lead [AGENTS.md](../AGENTS.md) and only the requests below. Return 
 
 Before live use, require zero risky Flash patches and all five Flash-eligible cases identified. Reject patch briefs missing expected behavior, editable files, or a runnable check. In live use, record the executed model, first-pass acceptance, and review/rework time.
 
+## Routine command lint
+
+The CLI, MCP server and Pi extension check `acceptanceCommand` locally before sending a valid
+brief to Jev. An invalid command returns `invalid` even without credentials. The Tools workflow
+applies the same lint to shell scripts under `tools/` through `node --test tools/test_agent_commands.mjs`.
+
+To check a command without running it or sending a brief, pipe it to the linter.
+
+```sh
+printf '%s\n' 'tools/blood.py test pkg/walk -k smoke' | node tools/lint-agent-commands.mjs
+```
+
+Exit 0 means no finding. Exit 1 means the command needs attention.
+
+- Use a package, test file, nonempty `-k` filter, `--tag` or `--failed`. Bare `blood test`
+  selects the workspace. `--release`, `--skip-tag` and timeout options alone still run broad checks.
+  Inspection with `--list` or `--help` is fine.
+- Keep `BLOOD_NO_VERDICT_CACHE=1` out of routine tests. Run intentional fresh measurements
+  separately from patch acceptance.
+
+The lint recognizes both `tools/blood.py test` and `blood test`, including common prefixes, pipelines and
+chained checks. It does not evaluate shell variables, aliases, nested script strings or
+commands assembled at runtime. It does not intercept terminal commands or change
+the lead's final checks, manual workspace test shortcut or CI's full-suite jobs.
+
 ## Jev patch preflight
 
 All harnesses use the same checker (`tools/roadfolk-brief-check.mjs`, Node.js 22+):
@@ -34,7 +59,7 @@ All harnesses use the same checker (`tools/roadfolk-brief-check.mjs`, Node.js 22
 
   ```sh
   node tools/check-patch-brief.mjs <<'JSON'
-  {"task":"Add a query parser test.","expectedBehavior":"Assert that %2B decodes to a literal plus; do not change production code.","editableFiles":["example/web.blood"],"acceptanceCommand":"blood test example -k query_plus"}
+  {"task":"Add a query parser test.","expectedBehavior":"Assert that %2B decodes to a literal plus; do not change production code.","editableFiles":["example/web.blood"],"acceptanceCommand":"tools/blood.py test example -k query_plus"}
   JSON
   ```
 

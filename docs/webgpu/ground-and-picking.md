@@ -19,9 +19,9 @@ python3 -I tools/webgpu/run.py verify >target/edges.jsonl
 python3 -I tools/webgpu/run.py captures --output target/ground \
   --scenes animals walk forest lattice-animals noise-animals \
   lattice-walk noise-walk lattice-forest noise-forest picks
-python3 -I tools/webgpu/pixels.py target/ground --ground
+target/release/pixels target/ground --ground
 python3 -I tools/webgpu/run.py motion --scenes traverse --output target/motion
-python3 -I tools/webgpu/pixels.py target/motion
+target/release/pixels target/motion
 ```
 
 ## What darkened the ground
@@ -46,7 +46,7 @@ into `0.88 + 0.16 × coarse + 0.10 × fine` after dividing each by 255
 predicts a 15% drop. This supports the [fractional wrap explanation](design.md#why-the-pictures-match-as-closely-as-they-do).
 It does not identify a particular compiler instruction.
 
-The counting script selects pixels whose colours changed in both noise
+The comparator selects pixels whose colours changed in both noise
 probes, whose encoded cell coordinates match across drivers, and whose
 hash bytes match between the two probes on each driver. This filters
 out unchanged materials and many blended edges. It cannot identify

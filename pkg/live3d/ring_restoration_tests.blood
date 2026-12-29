@@ -41,6 +41,7 @@ test "ring repairs: clearing the path and raising the stones leave surviving pla
     }
 }
 
+@tag("slow")
 test "ring repairs: seven poses retain the six megaliths, plinth and both unlit accents" {
     let old = ruin_model(.StoneRing, 0)
     let plinth = ring_plinth_faces(old.geo)

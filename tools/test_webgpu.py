@@ -1,10 +1,17 @@
 """Tests for the release comparison that need neither a GPU nor a browser."""
 
+import contextlib
+import http.server
+import io
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).with_name("webgpu")
 runner = runpy.run_path(str(HERE / "run.py"))
@@ -12,24 +19,75 @@ trials = runner["trials"]
 samples = runpy.run_path(str(HERE / "report.py"))["samples"]
 
 
+def cli(*arguments):
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with (patch.object(sys, "argv", ["run.py", *arguments]),
+          contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
+        try:
+            runner["main"]()
+        except SystemExit as error:
+            return error.code, stdout.getvalue(), stderr.getvalue()
+    return 0, stdout.getvalue(), stderr.getvalue()
+
+
+class CommandLine(unittest.TestCase):
+    def plan(self, *arguments):
+        code, out, err = cli(*arguments, "--plan")
+        self.assertEqual((code, err), (0, ""))
+        return {mode: int(count) for mode, count in (line.split(": ", 1) for line in out.splitlines())}
+
+    def test_plan_counts_without_building_or_launching_a_browser(self):
+        fail = MagicMock(side_effect=AssertionError("plan touched a runtime resource"))
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(runner["main"].__globals__, open=fail, pixel_tool=fail, fingerprint=fail, bench=fail),
+              patch.object(http.server, "ThreadingHTTPServer", fail),
+              patch.object(tempfile, "TemporaryDirectory", fail),
+              patch.object(Path, "mkdir", fail),
+              patch.object(subprocess, "run", fail)):
+            for suite, default, quick in [
+                ("all", {"catalogue": 10, "clear": 30, "play": 60}, {"catalogue": 6, "clear": 6, "play": 12}),
+                ("play", {"clear": 30, "play": 60}, {"clear": 6, "play": 12}),
+                ("catalogue", {"catalogue": 10}, {"catalogue": 6}),
+                ("first", {"first": 10}, {"first": 6}),
+            ]:
+                with self.subTest(suite=suite):
+                    self.assertEqual(self.plan(suite), default)
+                    self.assertEqual(self.plan(suite, "--quick"), quick)
+            output = Path(tmp) / "nested" / "plan"
+            self.assertEqual(self.plan("captures", "--output", str(output)), {"capture": 34})
+            self.assertFalse(output.exists())
+            self.assertEqual(self.plan("all", "--quick", "--scenes", "map", "walk"),
+                             {"catalogue": 6, "clear": 12, "play": 24})
+        fail.assert_not_called()
+
+    def test_quick_rejects_explicit_runs_and_unsupported_suites(self):
+        code, out, err = cli("play", "--quick", "--runs", "2", "--plan")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("--quick", err)
+        self.assertIn("--runs", err)
+        for suite in ("diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt", "sampling"):
+            with self.subTest(suite=suite):
+                code, out, err = cli(suite, "--quick", "--plan")
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("--quick", err)
+
+
 class BrowserTrials(unittest.TestCase):
-    def test_ground_counts_separate_lattice_and_interpolated_noise(self):
-        ground = runpy.run_path(str(HERE / "pixels.py"))["ground"]
-        a, b = (132, 98, 28), (110, 82, 23)
-        na, nb = (255, 255, 39), (0, 1, 39)
-        la, lb = (127, 127, 255), (127, 127, 0)
-        # One coarse difference and one fine difference. Then an unchanged
-        # material, mismatched coordinates and inconsistent hash output.
-        self.assertEqual(ground([
-            (a, b, la, lb, na, nb),
-            (a, b, (255, 0, 1), (255, 0, 1), (1, 125, 253), (1, 125, 2)),
-            (na, nb, la, lb, na, nb),
-            (a, b, la, (128, 127, 0), na, nb),
-            (a, b, la, (127, 127, 85), na, nb),
-        ]), dict(selected=2, atLimit=1, lowerHashAtLeast250=1, fineAtLeast250=1,
-                 coarseOver30=1, coarseOver30AndColourOver8=1, cells={"-1,-1": 1}))
-        with self.assertRaisesRegex(ValueError, "No matching ground"):
-            ground([(a, b, la, lb, a, b)])
+    def test_only_capture_suites_without_an_override_need_a_pixel_build(self):
+        tool = runner["pixel_tool"]
+        build = MagicMock(return_value="built")
+        with patch.dict(os.environ, PIXELS_BIN=""), patch.dict(tool.__globals__, release=build):
+            for suite in ("all", "diagnostics", "first", "play", "catalogue", "verify", "smoke", "interrupt"):
+                self.assertIsNone(tool(suite), suite)
+            captures = ("captures", "staged", "sampling", "motion")
+            with patch.dict(os.environ, PIXELS_BIN="/prebuilt/pixels"):
+                for suite in captures:
+                    self.assertEqual(tool(suite), "/prebuilt/pixels", suite)
+            build.assert_not_called()
+            for suite in captures:
+                self.assertEqual(tool(suite), "built", suite)
+                build.assert_called_once_with("pngdiff.pixels.main", "pixels")
+                build.reset_mock()
 
     def test_wait_retry_requires_the_original_tab(self):
         retry = runner["retry_wait"]

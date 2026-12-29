@@ -15,7 +15,7 @@ Package {
         linux: Link {
             c_sources: ["platform.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
-            libs: ["EGL", "GLESv2", "X11", "m"]
+            libs: ["EGL", "GLESv2", "X11"]
         }
     }
 }

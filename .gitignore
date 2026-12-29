@@ -1,8 +1,4 @@
 target/
 .blood/
 .agents/skills/blood
-
-# Offline FLUX candidates and picker exports (tools/sprites)
-assets/buildings/gen/
-assets/buildings/sprites/*.png
 __pycache__/

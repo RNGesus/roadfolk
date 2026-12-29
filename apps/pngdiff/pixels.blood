@@ -1,0 +1,259 @@
+/// Compare matched WebGL 2 and WebGPU browser captures, ignoring alpha.
+namespace pngdiff.pixels
+
+@derive(cli.Value, std.Eq, Copy)
+priv enum Check { Still, Sampling, Motion }
+
+@derive(cli.Command)
+@cli.Command(name: "pixels", about: "Report RGB differences as JSON lines and save 8x differences for stills.")
+priv struct PixelArgs {
+    @cli.Command(positional: true)
+    path: str
+    @cli.Command(help: "Compare lattice and noise probes for animals, walk and forest")
+    ground: bool
+    @cli.Command(conflicts: "ground", help: "Validate a 1280x720 still, sample (print RGB SHA-256), or motion directory")
+    check: Option<Check>
+}
+
+@derive(std.Json)
+priv struct PixelReport {
+    scene: str
+    @std.Json(omit_empty)
+    frame: Option<u64>
+    pixels: u64
+    changed: u64 = 0
+    over2: u64 = 0
+    over8: u64 = 0
+    over32: u64 = 0
+    maximum: u8 = 0
+    @std.Json(rename: "meanAbsoluteRGB")
+    mean: f64 = 0.0
+}
+
+priv fn delta(a: u8, b: u8) -> u8 {
+    if a > b { a - b } else { b - a }
+}
+
+/// Reuse the second image for the still's opaque, amplified difference.
+priv fn compare_rgb(scene: str, frame: Option<u64>, gl: [u8], mut gpu: [u8]) -> PixelReport {
+    let report = PixelReport { scene: scene.clone(), frame, pixels: gl.len() / 4 }
+    let red: u64 = 0
+    let green: u64 = 0
+    let blue: u64 = 0
+    for i in 0..report.pixels {
+        let p = i * 4
+        let r = delta(gl[p], gpu[p])
+        let g = delta(gl[p + 1], gpu[p + 1])
+        let b = delta(gl[p + 2], gpu[p + 2])
+        red += r.to_u64()
+        green += g.to_u64()
+        blue += b.to_u64()
+        let peak = std.num.max(r, std.num.max(g, b))
+        if peak > 0 { report.changed += 1 }
+        if peak > 2 { report.over2 += 1 }
+        if peak > 8 { report.over8 += 1 }
+        if peak > 32 { report.over32 += 1 }
+        report.maximum = std.num.max(report.maximum, peak)
+        if frame.is_none() {
+            gpu[p] = std.u8.saturating_mul(r, 8)
+            gpu[p + 1] = std.u8.saturating_mul(g, 8)
+            gpu[p + 2] = std.u8.saturating_mul(b, 8)
+            gpu[p + 3] = 255
+        }
+    }
+    let n = report.pixels.to_f64()
+    // Match Python 3.12+ sum(ImageStat.mean), including its compensated
+    // addition when the three channel means round in different directions.
+    let sum = 0.0
+    let correction = 0.0
+    for channel in [red, green, blue] {
+        let term = channel.to_f64() / n
+        let next = sum + term
+        correction += if sum >= term { (sum - next) + term } else { (term - next) + sum }
+        sum = next
+    }
+    report.mean = (sum + correction) / 3.0
+    report
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct GroundReport {
+    scene: str
+    selected: u64 = 0
+    at_limit: u64 = 0
+    lower_hash_at_least250: u64 = 0
+    fine_at_least250: u64 = 0
+    coarse_over30: u64 = 0
+    coarse_over30_and_colour_over8: u64 = 0
+    cells: Map<str, u64>
+}
+
+priv fn ground_samples(scene: str, a: [u8], b: [u8], la: [u8], lb: [u8], na: [u8], nb: [u8])
+    -> GroundReport fails { pngdiff.Problem } {
+    let report = GroundReport { scene: scene.clone(), cells: Map.new() }
+    for i in 0..a.len() / 4 {
+        let p = i * 4
+        // Exclude unchanged materials. Require matching cells and reproduce
+        // each driver's lower-corner hash. Ignore alpha throughout.
+        if a[p..p + 3].eq(na[p..p + 3]) || b[p..p + 3].eq(nb[p..p + 3]) ||
+            la[p] != lb[p] || la[p + 1] != lb[p + 1] || la[p + 2] != na[p] || lb[p + 2] != nb[p] {
+            continue
+        }
+        report.selected += 1
+        let x = la[p]
+        let y = la[p + 1]
+        if x == 0 || x == 255 || y == 0 || y == 255 { report.at_limit += 1 }
+        if delta(na[p], nb[p]) >= 250 { report.lower_hash_at_least250 += 1 }
+        if delta(na[p + 2], nb[p + 2]) >= 250 { report.fine_at_least250 += 1 }
+        if delta(na[p + 1], nb[p + 1]) <= 30 { continue }
+        report.coarse_over30 += 1
+        if delta(a[p], b[p]) > 8 || delta(a[p + 1], b[p + 1]) > 8 || delta(a[p + 2], b[p + 2]) > 8 {
+            report.coarse_over30_and_colour_over8 += 1
+        }
+        let key = "${x.to_i32() - 128},${y.to_i32() - 128}"
+        let count = report.cells.get(key) ?? 0
+        report.cells.insert(move key, count + 1)
+    }
+    if report.selected == 0 { fail pngdiff.Problem { why: "No matching ground samples for $scene" } }
+    report
+}
+
+priv fn load_capture(path: str) -> image.Image needs { std.sys.Fs } fails { pngdiff.Problem, std.sys.IoError } {
+    pngdiff.read_image(std.sys.Fs.read(path)?, path)?
+}
+
+priv fn browser_frame(path: str) -> image.Image needs { std.sys.Fs } fails { pngdiff.Problem, std.sys.IoError } {
+    let frame = load_capture(path)?
+    if frame.w != 1280 || frame.h != 720 {
+        fail pngdiff.Problem { why: "Bad presentation: $path (expected 1280x720, got ${frame.w}x${frame.h})" }
+    }
+    frame
+}
+
+/// Require a population standard deviation of at least one in any RGB channel.
+/// At 1280x720 the scaled variance fits in u64, including an all-white frame.
+priv fn has_contrast(pixels: [u8]) -> bool {
+    let n = pixels.len() / 4
+    for channel in 0..3u64 {
+        let sum: u64 = 0
+        let squares: u64 = 0
+        for i in 0..n {
+            let value = pixels[i * 4 + channel].to_u64()
+            sum += value
+            squares += value * value
+        }
+        if n * squares >= sum * sum + n * n { return true }
+    }
+    false
+}
+
+priv fn check_capture(path: str, mode: Check)
+    needs { std.sys.Fs, std.sys.Stdio } fails { pngdiff.Problem, std.sys.IoError } {
+    if mode == .Motion {
+        let first = browser_frame("$path/00.png")?
+        let last = browser_frame("$path/59.png")?
+        for i in 0..first.pixels.len() / 4 {
+            let p = i * 4
+            if !first.pixels[p..p + 3].eq(last.pixels[p..p + 3]) { return }
+        }
+        fail pngdiff.Problem { why: "No movement in $path" }
+    }
+    let frame = browser_frame(path)?
+    if !has_contrast(frame.pixels) { fail pngdiff.Problem { why: "Bad presentation: $path" } }
+    if mode == .Sampling {
+        // Pack RGB in place. Frame hashes exclude both alpha and PNG metadata.
+        let n = frame.pixels.len() / 4
+        for i in 0..n {
+            for c in 0..3u64 { frame.pixels[3 * i + c] = frame.pixels[4 * i + c] }
+        }
+        let hash = std.enc.hex_32(std.crypto.sha256(frame.pixels[..3 * n]))
+        std.sys.Stdio.write_out("$hash\n")?
+    }
+}
+
+priv fn ground_scene(dir: str, scene: str) -> GroundReport needs { std.sys.Fs } fails { pngdiff.Problem, std.sys.IoError } {
+    let images: Vec<image.Image> = []
+    for prefix in ["", "lattice-", "noise-"] {
+        for driver in ["webgl2", "webgpu"] {
+            let im = load_capture("$dir/$prefix$scene-$driver.png")?
+            if !images.is_empty() && (im.w != images[0].w || im.h != images[0].h) {
+                fail pngdiff.Problem { why: "Different sizes for $scene" }
+            }
+            images.push(move im)
+        }
+    }
+    ground_samples(scene, images[0].pixels, images[1].pixels, images[2].pixels,
+        images[3].pixels, images[4].pixels, images[5].pixels)?
+}
+
+priv fn pair(dir: str, scene: str, frame: Option<u64>, base: str, next: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { pngdiff.Problem, std.sys.IoError, image.Error } {
+    let gl = load_capture(base)?
+    let gpu = load_capture(next)?
+    if gl.w != gpu.w || gl.h != gpu.h { fail pngdiff.Problem { why: "Different sizes: $base, $next" } }
+    let report = compare_rgb(scene, frame, gl.pixels, mut gpu.pixels)
+    if frame.is_none() {
+        let out = "$dir/$scene-diff.png"
+        pngdiff.prepare_output(out, base, next)?
+        std.sys.Fs.write_atomic(out, image.png_encode(gpu)?)?
+    }
+    std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+}
+
+priv fn captures(dir: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio } fails { pngdiff.Problem, std.sys.IoError, image.Error } {
+    // Host directory listings are name-sorted. Emit all stills before motion.
+    let entries = std.sys.Fs.list(dir)?
+    let suffix = "-webgpu.png"
+    let found = false
+    for entry in entries {
+        if !entry.name.ends_with(suffix) { continue }
+        let scene = entry.name[..entry.name.len() - suffix.len()]
+        pair(dir, scene, .None, "$dir/$scene-webgl2.png", "$dir/${entry.name}")?
+        found = true
+    }
+    for entry in entries {
+        if entry.kind != .Dir && entry.kind != .Symlink { continue }
+        let folder = "$dir/${entry.name}"
+        if !std.sys.Fs.exists("$folder/webgpu")? { continue }
+        for file in std.sys.Fs.list("$folder/webgpu")? {
+            let name = file.name
+            if !name.ends_with(".png") { continue }
+            let index = std.num.parse_u64(name[..name.len() - 4]) ?? std.u64.MAX
+            if index > (std.u64.MAX - 1) / 3 { fail pngdiff.Problem { why: "Invalid motion frame: $name" } }
+            pair(dir, entry.name, .Some(index * 3 + 1), "$folder/webgl2/$name", "$folder/webgpu/$name")?
+            found = true
+        }
+    }
+    found
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = cli.parse<PixelArgs>(std.os.args())?
+            if args.check is .Some(mode) {
+                check_capture(args.path, mode)?
+            } else if args.ground {
+                for scene in ["animals", "walk", "forest"] {
+                    let report = ground_scene(args.path, scene)?
+                    std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+                }
+            } else if !captures(args.path)? {
+                std.sys.Stdio.eprintln("pixels: No captures found")
+                return 2
+            }
+            0
+        } catch {
+            cli.Usage { message, code, .. } => {
+                if code == 0 { std.sys.Stdio.write_out(message) ?? () }
+                else { std.sys.Stdio.eprintln(message) }
+                code
+            }
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { std.sys.Stdio.eprintln("pixels: image processing failed"); 1 }
+            pngdiff.Problem { why } => { std.sys.Stdio.eprintln("pixels: $why"); 1 }
+            std.sys.IoError { path, kind, .. } => { std.sys.Stdio.eprintln("pixels: $path: $kind"); 1 }
+        }
+    }
+}

@@ -22,16 +22,23 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from blood import is_local, release
+from worktree_cache import shared_output
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
-TARGET = "wasm32-unknown-unknown"
 WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.blood", "package.lock")]
+IGNORED_DIRS = frozenset(("target", ".git"))
+TEST_SUFFIXES = ("_tests.blood", "_spec.blood")
+WEB_TEST_FILES = frozenset(("probe.blood", "build_probe.py"))
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"
 VARIANTS = ROOT / "target" / "tune-variants"
@@ -45,24 +52,72 @@ def log(msg):
     print(f"{time.strftime('%H:%M:%S')}  {msg}", flush=True)
 
 
+# Keep immutable names between scans, never file metadata.
+watched_path = functools.lru_cache(maxsize=1024)(Path)
+
+
 def snapshot():
     """Modification times of every watched file."""
     seen = {}
+    tune_names = (TUNE.name, TUNE.with_suffix(".txt.tmp").name)
+    web = str(ROOT / "web")
+    sources = (str(ROOT / "pkg") + os.sep, str(ROOT / "apps") + os.sep)
+    tune_dir = str(TUNE.parent)
+    pending = []
     for base in WATCHED:
-        if base.is_file():
-            seen[base] = base.stat().st_mtime_ns
+        try:
+            info = base.stat()
+        except OSError:
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in ("target", ".git")]
-            for name in filenames:
-                p = Path(dirpath) / name
-                if p in (TUNE, TUNE.with_suffix(".txt.tmp")):
+        if stat.S_ISDIR(info.st_mode):
+            pending.append(str(base))
+        elif stat.S_ISREG(info.st_mode):
+            seen[base] = info.st_mtime_ns
+    while pending:
+        directory = pending.pop()
+        source = (directory + os.sep).startswith(sources)
+        try:
+            entries = os.scandir(directory)
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                name = entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    if name not in IGNORED_DIRS:
+                        pending.append(entry.path)
+                    continue
+                if source and (name == "tests.blood" or name.endswith(TEST_SUFFIXES)):
+                    continue
+                if directory == web and (name in WEB_TEST_FILES or name.endswith(".mjs")):
+                    continue
+                if name in tune_names and directory == tune_dir:
                     continue
                 try:
-                    seen[p] = p.stat().st_mtime_ns
+                    info = entry.stat()
                 except FileNotFoundError:
-                    pass
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    # os.walk did not follow symlinks to directories or include them as files.
+                    continue
+                seen[watched_path(entry.path)] = info.st_mtime_ns
     return seen
+
+
+def changed_paths(before, after):
+    """Watched files whose modification time changed, appeared or disappeared."""
+    changed = before.keys() - after.keys()
+    for path, stamp in after.items():
+        if before.get(path) != stamp:
+            changed.add(path)
+    return changed
+
+
+def host_path(path):
+    """Whether a watched file is copied by publish_host_files()."""
+    web = ROOT / "web"
+    return ((path.parent == web and path.suffix in (".html", ".js"))
+            or path.is_relative_to(web / "gpu"))
 
 
 def write_gzip(source, destination):
@@ -70,6 +125,27 @@ def write_gzip(source, destination):
     with open(source, "rb") as src, open(destination, "wb") as dst:
         with gzip.GzipFile(filename="", mode="wb", fileobj=dst, compresslevel=6, mtime=0) as gz:
             shutil.copyfileobj(src, gz)
+
+
+def module_times():
+    """Detect replacement, removal or damage between live host-only saves."""
+    try:
+        return tuple((OUT / name).stat().st_ctime_ns for name in ("native.wasm", "native.wasm.gz"))
+    except FileNotFoundError:
+        return None
+
+
+def publish_tree(source, destination, *, exclude=()):
+    """Keep generated asset and GPU directories in sync across branch switches."""
+    shutil.copytree(source, destination, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*exclude))
+    for path in sorted(destination.rglob("*"), reverse=True):
+        relative = path.relative_to(destination)
+        if (source / relative).exists() and not any(part in exclude for part in relative.parts):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink()
 
 
 def gpu_version(directory):
@@ -85,18 +161,22 @@ class Builds:
 
     def __init__(self, watch=False):
         self.state = {"watch": watch, "id": None, "ok": False, "building": False, "error": None}
+        self.module_times = None
         OUT.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
-    def publish_files():
+    def publish_host_files():
         for src in (ROOT / "web").iterdir():
             if src.suffix in (".html", ".js"):
                 shutil.copyfile(src, OUT / src.name)
         gpu = ROOT / "web" / "gpu"
-        shutil.copytree(gpu, OUT / "gpu", dirs_exist_ok=True)
+        publish_tree(gpu, OUT / "gpu")
         (OUT / "gpu-version.js").write_text(gpu_version(gpu))
-        shutil.copytree(ROOT / "assets", OUT / "assets", dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("gen", "tune.txt.tmp"))
+
+    @staticmethod
+    def publish_files():
+        Builds.publish_host_files()
+        publish_tree(ROOT / "assets", OUT / "assets", exclude=("gen", "tune.txt.tmp"))
         shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
 
     def write_state(self, **change):
@@ -105,47 +185,83 @@ class Builds:
         tmp.write_text(json.dumps(self.state))
         tmp.replace(OUT / "build.json")
 
-    def build(self):
+    def build(self, changed=()):
+        host_only = (self.state["watch"] and self.state["ok"] and changed
+                     and all(host_path(p) for p in changed)
+                     and self.module_times and self.module_times == module_times())
         self.write_state(building=True)
-        log("building…")
-        t0 = time.time()
-        # Build beside the published file. Only replace it when compression also succeeded.
-        wasm_tmp = OUT / "native.wasm.tmp"
-        gz_tmp = OUT / "native.wasm.gz.tmp"
-        cmd = ["blood", "build", "nativeweb", "--target", TARGET, "--emit", "cdylib",
-               "--release", "-o", str(wasm_tmp)]
-        run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-        took = time.time() - t0
-        if run.returncode != 0:
-            wasm_tmp.unlink(missing_ok=True)
-            error = errors_of(run.stderr or run.stdout)
-            first = next((line for line in error.splitlines() if line.strip()), "unknown error")
-            log(f"build failed after {took:.1f}s: {first}")
+        try:
+            if host_only:
+                self.publish_host_files()
+            elif not self.build_wasm():
+                return False
+            # A renamed module must no longer be importable at its old URL.
+            for path in changed:
+                if host_path(path) and not path.exists() and path != ROOT / "web" / "gpu-version.js":
+                    (OUT / path.relative_to(ROOT / "web")).unlink(missing_ok=True)
+        except OSError as exc:
+            error = f"could not publish web build: {exc}"
+            log(f"build failed: {error}")
             self.write_state(building=False, ok=False, error=error)
             return False
+
+        if not host_only:
+            self.module_times = module_times()
+        previous = int(self.state["id"] or 0)
+        build_id = str(max(int(time.time() * 1000), previous + 1))
+        self.write_state(id=build_id, building=False, ok=True, error=None)
+        if host_only:
+            log("refreshed web host without rebuilding Wasm")
+        return True
+
+    def build_wasm(self):
+        log("building…")
+        t0 = time.time()
         try:
-            write_gzip(wasm_tmp, gz_tmp)
+            module = release("nativeweb", "nativeweb.wasm", wasm=True)
+        except RuntimeError as exc:
+            error = errors_of(str(exc))
+            log(f"build failed after {time.time() - t0:.1f}s: {error}")
+            self.write_state(building=False, ok=False, error=error)
+            return False
+
+        raw, gz = OUT / "native.wasm", OUT / "native.wasm.gz"
+        # Keep cache metadata outside the served site. A matching pair needs
+        # neither compression nor replacement, even after a watcher restart.
+        stamp = OUT.parent / "web-wasm.sha256"
+        data = module.read_bytes()
+        digest = hashlib.sha256(data).digest()
+        raw_ok = raw.is_file() and raw.read_bytes() == data
+        reuse = os.environ.get("ROADFOLK_BUILD_CACHE") != "0"
+        gzip_ok = (reuse and gz.is_file() and stamp.is_file()
+                   and stamp.read_bytes() == digest + hashlib.sha256(gz.read_bytes()).digest())
+
+        wasm_tmp = OUT / "native.wasm.tmp"
+        gz_tmp = OUT / "native.wasm.gz.tmp"
+        try:
+            if not raw_ok:
+                wasm_tmp.write_bytes(data)
+            if not gzip_ok:
+                key = hashlib.sha256(b"wasm-gzip-level6-v1" + digest).hexdigest() if reuse and is_local() else None
+                with shared_output(ROOT, os.environ, key, gz_tmp) as hit:
+                    if not hit:
+                        write_gzip(raw if raw_ok else wasm_tmp, gz_tmp)
+                digest += hashlib.sha256(gz_tmp.read_bytes()).digest()
             self.publish_files()
             # Never serve stale gzip with a newer raw module, even if the second
             # rename fails. Requests during the switch can use the raw module.
-            (OUT / "native.wasm.gz").unlink(missing_ok=True)
-            wasm_tmp.replace(OUT / "native.wasm")
-            gz_tmp.replace(OUT / "native.wasm.gz")
-        except OSError as exc:
-            for tmp in (wasm_tmp, gz_tmp):
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-            error = f"could not publish web build: {exc}"
-            log(f"build failed after {took:.1f}s: {error}")
-            self.write_state(building=False, ok=False, error=error)
-            return False
-        took = time.time() - t0
-        build_id = f"{int(time.time() * 1000)}"
-        size = (OUT / "native.wasm").stat().st_size / 1e6
-        log(f"built in {took:.1f}s ({size:.1f} MB); open pages reload")
-        self.write_state(id=build_id, building=False, ok=True, error=None)
+            if not raw_ok:
+                if not gzip_ok:
+                    gz.unlink(missing_ok=True)
+                wasm_tmp.replace(raw)
+            if not gzip_ok:
+                gz_tmp.replace(gz)
+                stamp.write_bytes(digest)
+        finally:
+            wasm_tmp.unlink(missing_ok=True)
+            gz_tmp.unlink(missing_ok=True)
+        status = "reused Wasm and gzip" if raw_ok and gzip_ok else "published Wasm"
+        log(f"{status} in {time.time() - t0:.1f}s ({len(data) / 1e6:.1f} MB); open pages reload")
         return True
 
 
@@ -406,6 +522,7 @@ def main():
 
     seen = snapshot()
     builds.build()
+    pending = set()
     try:
         while True:
             time.sleep(1.0)
@@ -414,8 +531,12 @@ def main():
                 continue
             # Let a burst of saves settle, then build what is there.
             time.sleep(0.3)
-            seen = snapshot()
-            builds.build()
+            now = snapshot()
+            # Keep removals until a successful publish, including across failures.
+            pending.update(changed_paths(seen, now))
+            seen = now
+            if pending and builds.build(pending):
+                pending.clear()
     except KeyboardInterrupt:
         print()
     finally:

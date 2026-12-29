@@ -1,0 +1,17 @@
+namespace pngdiff
+
+test "squared error includes alpha without changing the source when no overlay is requested" {
+    let a: Vec<u8> = [6, 9, 12, 255, 6, 9, 12, 255]
+    let b: Vec<u8> = [6, 9, 12, 245, 10, 9, 12, 255]
+    let original = b.clone()
+    assert squared_error(a, mut b, false) == 116
+    assert b == original
+}
+
+test "overlay dims the new picture and highlights alpha changes and full-range RGB changes" {
+    let a: Vec<u8> = [6, 9, 12, 16, 0, 0, 0, 0, 255, 255, 255, 255]
+    let b: Vec<u8> = [6, 9, 12, 16, 0, 0, 0, 1, 0, 0, 0, 0]
+    assert squared_error(a, mut b, true) == 1 + 4 * 255 * 255
+    let expected: Vec<u8> = [2, 3, 4, 255, 255, 32, 160, 255, 255, 32, 160, 255]
+    assert b == expected
+}

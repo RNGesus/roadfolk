@@ -258,14 +258,17 @@ priv fn colour_parts(mut g: live3d.Geo) {
 /// For a dedicated inspector scene. Apply debug hues before lighting
 /// reuses the vertex alpha channel that carries the part ID.
 pub fn Models.prepare_parts(mut bank: Models, kind: sim.BuildingKind, size: sim.Size) -> bool {
-    let .Some(i) = bank.building(kind, size) else { return false }
     let .Some(src) = live3d.building_model(kind, size) else { return false }
     let m = src
     m.lamp = .None
     colour_parts(mut m.geo)
     for pose in mut m.poses { colour_parts(mut pose) }
     let debug = bank.bake(move m)
-    bank.buildings[i] = (kind, debug)
+    if bank.find(kind) is .Some(i) {
+        bank.buildings[i] = (kind, move debug)
+    } else {
+        let _ = add_building(mut bank, kind, move debug)
+    }
     true
 }
 

@@ -10,6 +10,13 @@ on:
       - '!tools/**/*.mjs'
       - '!tools/**/*.py'
       - 'tools/web-dev.py'
+      - 'tools/blood.py'
+      - 'tools/handoff.py'
+      - 'tools/release_cache.py'
+      - 'tools/worktree_cache.py'
+      - 'tools/capture.py'
+      - 'tools/shots.py'
+      - 'tools/turntable.py'
   push:
     branches: [main]
     paths: *build-inputs
@@ -41,6 +48,22 @@ env:
   BLOOD_CACHE_MAX_GB: '1'
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tools_only: ${{ steps.paths.outputs.tools_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/ci-scope.sh "$BASE" >> "$GITHUB_OUTPUT"
+
   lint:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04
@@ -71,7 +94,8 @@ jobs:
       - run: blood lint
 
   build:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: scope
+    if: needs.scope.outputs.tools_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     name: ${{ matrix.check }}
     # Ubuntu 26.04 packages LLVM 22, the version the project is tested with. 24.04 doesn't.
     runs-on: ubuntu-26.04
@@ -119,9 +143,9 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - if: matrix.check == 'web'
-        run: node web/test_abi.mjs
-      - if: matrix.check == 'web'
         run: python3 -I tools/web-dev.py --once
+      - if: matrix.check == 'web'
+        run: ROADFOLK_WASM="$PWD/target/web/native.wasm" node web/test_abi.mjs
       - if: matrix.check == 'web'
         name: Verify packaged web build
         shell: bash
@@ -135,7 +159,30 @@ jobs:
           diff -r web/gpu target/web/gpu
           diff -r assets target/web/assets
 
+  native-tools:
+    needs: scope
+    if: needs.scope.outputs.tools_only == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *setup-blood
+      - *native-deps
+      - *fetch
+      - *build-key
+      - *restore-objs
+      - run: blood test pngdiff turntable
+      - run: blood test pngdiff turntable --release
+      - &pngdiff
+        name: Test native PNG comparisons and screenshot directories
+        run: python3 -I apps/pngdiff/test_cli.py
+      - &turntable
+        name: Test native turntable packing
+        run: python3 -I apps/turntable/test_cli.py
+
   gameplay:
+    needs: scope
+    if: needs.scope.outputs.tools_only != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -145,6 +192,8 @@ jobs:
       - *fetch
       - *build-key
       - *restore-objs
+      - *pngdiff
+      - *turntable
       - name: Build the game
         run: |
           mkdir -p target/release

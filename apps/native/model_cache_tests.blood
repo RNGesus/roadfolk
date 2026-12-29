@@ -50,6 +50,36 @@ test "model cache: the executable and GPU identify a bake and either cache can b
     }
 }
 
+test "model cache: alternating test profiles leave player slots and each other intact" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc/self")?
+        std.sys.Fs.write("/proc/self/exe", [42])?
+        for i in 0..3 {
+            let profile = if i == 1 { "release" } else { "dev" }
+            let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", "/cache"), ("ROADFOLK_TEST_PROFILE", profile.clone())])?
+            provide { std.sys.Env.Fixed(move env) } {
+                let stores = open_bake_caches(test_gpu())
+                let .Some(models) = stores.models else { fail std.NotFound {} }
+                let .Some(figures) = stores.figures else { fail std.NotFound {} }
+                let root = "/cache/roadfolk/tests/$profile/"
+                assert models.folder.starts_with(root) && figures.folder.starts_with(root)
+                if i < 2 {
+                    assert read_bake<u64>(models, 1, 128).is_none()
+                    write_bake(models, 1, 128, i)
+                } else {
+                    assert read_bake<u64>(models, 1, 128) == .Some(0)
+                    let other = test_gpu()
+                    other.version = "changed"
+                    let .Some(m) = open_bake_caches(other).models else { fail std.NotFound {} }
+                    assert read_bake<u64>(m, 1, 128).is_none()
+                }
+            }
+        }
+        assert !std.sys.Fs.exists("/cache/roadfolk/models")?
+        assert !std.sys.Fs.exists("/cache/roadfolk/figures")?
+    }
+}
+
 priv fn sample_building() -> bake.BakedSprite {
     bake.BakedSprite {
         width: 2, height: 3, rgba: Vec.filled(24, 35), surface_rgba: .Some(Vec.filled(24, 201))
@@ -253,6 +283,7 @@ test "model cache: concurrent normal and part-colour writes publish separate com
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "model cache: a pending GL error stops publication in the bank and the review baker" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {

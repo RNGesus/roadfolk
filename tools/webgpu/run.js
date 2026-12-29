@@ -29,6 +29,9 @@ const now = () => performance.now();
 let gl, platform, counters, failed, faces;
 const next = () => new Promise(resolve => requestAnimationFrame(resolve));
 function require(condition, message) { if (!condition) throw Error(message); }
+function checkPlayWorkload({ models, figures }) {
+  require(models === 94 && figures === 548, `Unexpected workload: ${models} models, ${figures} figure jobs`);
+}
 function finish(state, data) {
   output.textContent = JSON.stringify(data);
   output.dataset.status = state;
@@ -309,8 +312,8 @@ function sample(e, id) {
     schedule.next();
     if (!counters.wanted || counters.models !== counters.wanted || counters.figures !== counters.jobs) return;
     const { tick, mode, camera } = window.roadfolk.state();
-    require(mode === "map" && tick === 12000 && camera && counters.models === 93 && counters.figures === 536,
-      "Wrong sampling workload");
+    checkPlayWorkload(counters);
+    require(mode === "map" && tick === 12000 && camera, "Wrong sampling view");
     Object.assign(report, schedule.finish(), { view: { tick, mode, camera } });
     done().catch(fail);
     return false;
@@ -320,8 +323,8 @@ function sample(e, id) {
     if (last) loading.push(t - last);
     if (counters.wanted && counters.wanted === counters.models && counters.jobs === counters.figures &&
         (!isWalk || counters.foot)) {
-      require(counters.models === 93 && counters.figures === 536 && !!counters.foot === isWalk,
-        "Unexpected workload " + JSON.stringify(counters));
+      checkPlayWorkload(counters);
+      require(!!counters.foot === isWalk, "Unexpected view " + JSON.stringify(counters));
       report.ready = t;
       if (inspect) drain().then(() => { report.readyFence = now(); }, fail);
       report.pendingAtReady = counters.pending;

@@ -174,9 +174,9 @@ series are preserved with the raw evidence and excluded from the medians.
 
 ## Scope and evidence
 
-- The full offline catalogue contains 95 models and 151 poses. The
-  separate staged map workload bakes 93 models with 149 poses and
-  prepares 536 figure jobs. Just 101 model poses go on that map's sheets.
+- The recorded offline catalogue contained 95 models and 151 poses. The
+  separate staged map workload baked 93 models with 149 poses and
+  prepared 536 figure jobs. Just 101 model poses went on that map's sheets.
   The pen animals use Blood figures during play.
 - Matched static views cover the map at different zooms, noon and night
   lighting, the palette, stock panel, menu, mills, animals, debug parts,
@@ -194,8 +194,15 @@ series are preserved with the raw evidence and excluded from the medians.
 
 ## Reproduce
 
+For iteration, `python3 -I tools/webgpu/run.py all --quick --plan` counts the
+navigations without building, acquiring the browser lock or opening a page.
+Drop `--plan` to run. The quick timing suites keep round zero and two measured
+rounds, alternating backend order. Play defaults to the map. Add `--scenes walk`
+for a different scene. Use `captures --scenes map` for a single pair of stills.
+Keep the full runs below for comparisons you intend to publish.
+
 Use the [pinned native prerequisites](../../README.md#testing), Blood 0.0.26,
-Python with Pillow, Node, agent-browser with Chromium, and a hardware
+Python 3 (standard library only), Node, agent-browser with Chromium, and a hardware
 WebGPU adapter. The example pins the two driver strings for the machine
 used here. Supply the identifiers of the same physical GPU on your own
 system. A matching vendor alone cannot distinguish adapters on every
@@ -216,13 +223,13 @@ run_roadfolk_comparison smoke >target/comparison/smoke.jsonl
 run_roadfolk_comparison interrupt >target/comparison/interrupt.jsonl
 run_roadfolk_comparison verify >target/comparison/verify.jsonl
 run_roadfolk_comparison captures --output target/comparison/images >target/comparison/images.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/images
+target/release/pixels target/comparison/images
 run_roadfolk_comparison staged --output target/comparison/staged >target/comparison/staged.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/staged
+target/release/pixels target/comparison/staged
 run_roadfolk_comparison captures --scenes nightwalk noonwalk --output target/comparison/lighting >target/comparison/lighting.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/lighting
+target/release/pixels target/comparison/lighting
 run_roadfolk_comparison motion --scenes map traverse repair zoom --output target/comparison/film >target/comparison/film.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/film
+target/release/pixels target/comparison/film
 run_roadfolk_comparison captures --save fixtures/saves/dig-economy-0c73355.sav \
   --scenes map --output target/comparison/save >target/comparison/save.jsonl
 
@@ -236,6 +243,25 @@ python3 -I tools/webgpu/report.py target/comparison/{first,all}.jsonl --csv targ
 run_roadfolk_comparison all --runs 2 --scenes map >target/comparison/targeted.jsonl
 python3 -I tools/webgpu/report.py target/comparison/targeted.jsonl --csv target/comparison/targeted.csv
 ```
+
+The `captures`, `staged`, `sampling` and `motion` suites build `target/release/pixels`
+on first use. Later runs use the [shared native release cache](../../README.md#release-builds)
+and check `pixels.build.json` beside the executable.
+Game, browser and test edits alone don't trigger a rebuild. A missing stamp
+triggers a build, including for a manually compiled binary. Set `PIXELS_BIN`
+only to use a specific executable and bypass these checks.
+
+The validator checks 1280×720 dimensions and rejects blank stills. Sampling
+hashes the decoded RGB bytes with SHA-256. Motion checks that the first and
+last frames differ in RGB.
+
+The [Blood comparator](../../apps/pngdiff/pixels.blood) reads the captured
+PNGs without a browser or GPU. It writes one JSON record per pair, sorted
+by filename with stills before motion. It ignores alpha, counts pixels by
+their largest absolute RGB channel difference and writes an 8× amplified
+`*-diff.png` for every still. Motion uses the original frame numbers
+(1, 4, …, 178). For lattice and noise probes, see [ground sampling](ground-and-picking.md).
+The [timings](../performance.md#webgpu-capture-comparison) exclude capture time.
 
 [The runner](../../tools/webgpu/run.py) holds
 `/tmp/roadfolk-browser-perf.lock` across each series. It opens a private
@@ -275,8 +301,9 @@ Normal players use their browser's own support.
   navigation-through-completion times.
 - Play uses seed 7, a 64² economy after 12,000 ticks, and a 1280×720 canvas
   at device scale 1. First and ready are navigation to the first returned
-  game frame and to the frame that submitted all 93 models and 536 figure
-  jobs. Walk also requires the first-person scene. The loading gaps start
+  game frame and to the frame that submitted all models and figure jobs.
+  The current runner checks for 94 models and 548 figure jobs. Walk also
+  requires the first-person scene. The loading gaps start
   after the first frame and include the last loading frame. Allow three
   seconds to settle, then keep 300 consecutive frame-return gaps. Each
   percentile uses nearest rank within its page. Report the median of page

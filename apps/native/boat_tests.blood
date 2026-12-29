@@ -1,5 +1,6 @@
 namespace native
 
+@tag("slow")
 test "personal boat: preview, launch away from the quay, cross, land and walk" {
     let g = game_of("--seed 2")
     let quay: u32 = 3212

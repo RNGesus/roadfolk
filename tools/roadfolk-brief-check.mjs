@@ -1,3 +1,4 @@
+import { lintAgentCommands } from "./lint-agent-commands.mjs";
 import { askJev } from "./jev.mjs";
 
 const QUESTION = {
@@ -19,7 +20,7 @@ const properties = {
 export const patchTool = {
   name: "roadfolk_check_patch",
   title: "Check Roadfolk patch brief",
-  description: "Send only a sanitized flash_patch brief to Jev for an advisory design-scope check. Does not dispatch or run the acceptance command.",
+  description: "Lint the acceptance command locally, then send only a sanitized flash_patch brief to Jev for an advisory design-scope check. Does not dispatch or run the acceptance command.",
   inputSchema: { type: "object", properties, required: Object.keys(properties), additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 };
@@ -39,6 +40,8 @@ function validate(brief) {
       return `${field}: expected nonblank text of at most ${limit} characters.`;
     }
   }
+  const error = lintAgentCommands(brief.acceptanceCommand);
+  if (error) return `acceptanceCommand: ${error}`;
 }
 
 export async function checkPatchBrief(brief, { signal, piRegistry } = {}) {

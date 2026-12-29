@@ -15,10 +15,9 @@ without compiler or linker overrides. Run from the checkout root so the game fin
 
 ```sh
 blood --version
-blood check
-blood run native.main
-mkdir -p target/release
-blood build native.main --release -o target/release/roadfolk
+tools/blood.py check
+tools/blood.py run native.main
+tools/blood.py build native.main --release -o target/release/roadfolk
 target/release/roadfolk --demo --seed 7
 target/release/roadfolk --headless --seed 7 --minutes 60
 target/release/roadfolk --help
@@ -32,8 +31,12 @@ See the [migration report](docs/blood-migration-experiment.md) for the port and 
 ### Playing in the browser (live build)
 
 The browser build runs the same game in WebAssembly and renders on your machine's GPU.
-`tools/web-dev.py` builds it, serves it and rebuilds when Blood sources, manifests, browser files or assets change. Open pages reload after a successful build; a failed build shows the compiler error while
-the last good build keeps running.
+`tools/web-dev.py` builds it and serves it. The watcher and `--once` reuse the
+verified Wasm module and gzip file across runs. Changes to the browser host or
+runtime assets republish those files without recompiling the game. Live tuning
+still updates in place. Changes to the game's source, dependencies or toolchain
+trigger a rebuild.
+Open pages reload on success. A failed compile shows the error while the last good build keeps running.
 ```
 python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
 python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, another port
@@ -358,12 +361,16 @@ warehouse, works office, field worker, workshop, mine or restoration).
   `assets/buildings/sprites/illustrated/` serve as lineup references.
   The mill uses the same live tower, bearing, and sails on the map and in the walk (`pkg/live3d/mill.blood`).
 
-Run native review commands after building the release executable. Scroll a windowed
+The `tools/capture.py` launcher builds or reuses the release executable and
+shares [baked images](docs/performance.md#map-renderer) across linked worktrees
+when executable bytes match. The game also checks GPU and driver identity for
+buildings. Each capture still renders a new PNG. Mesa's shader cache stays shared.
+Set `ROADFOLK_BIN` to select another executable. Scroll a windowed
 sheet with the wheel, arrow keys, W/S, Page Up/Down or Space. Use `--screenshot` for
 a fixed frame. For animals, add `--sculpts` to inspect the source meshes.
 
 ```sh
-game=target/release/roadfolk
+game=tools/capture.py
 "$game" --lineup --kinds Bakery,Well --zoom 4 --screenshot target/buildings.png
 "$game" --lineup --nature --zoom 2.8 --screenshot target/nature.png
 "$game" --lineup --animals --sculpts --screenshot target/animals.png
@@ -379,6 +386,12 @@ python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
 
 The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
 works offline. Use the same frame count (4–120) and dimensions for both passes.
+`tools/turntable.py` launches the [cached Blood packer](#release-builds).
+It streams one frame at a time and replaces the viewer only after all PNGs
+pass validation. To run the binary directly from the checkout root, build it
+with `tools/blood.py build turntable.main --release -o target/release/turntable`
+and use the same arguments. Test it with `python3 -I apps/turntable/test_cli.py`.
+
 Use `--animals` for animal turntables or `--ruins` for [landmark studies](docs/ruins.md#reviewing-restoration). The variants tool needs
 ffmpeg with drawtext support.
 See [docs/art-notes.md](docs/art-notes.md),
@@ -386,39 +399,106 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
 
-### Offline FLUX tools
+## Release builds
 
-`tools/sprites/` made the old painted set, which is no longer shipped. The offline generator,
-manifest, reference image, picker and variant metadata are kept for possible future art work;
-rembg is an optional matte tool for that pipeline. Picker exports to `assets/buildings/sprites/`
-are not read by the game. The illustrated paintings in `sprites/illustrated/` and the windmill sailcloth in
-`mill3d/` are separate runtime assets.
+From the checkout root, use this command form for a native workspace executable.
+New tools need no cache registration. Give each output its own name.
+
+```sh
+tools/blood.py build headless.main --release -o target/release/rf-headless
+target/release/rf-headless --help
+```
+
+The standard browser target uses the same cache. To prepare just the module
+without publishing a site, use the following command.
+
+```sh
+tools/blood.py build nativeweb --target wasm32-unknown-unknown --emit cdylib --release -o target/release/nativeweb.wasm
+```
+
+In Python tools that already put the checkout's `tools/` directory on the
+import path, use `from blood import release` and call
+`release("headless.main", "rf-headless")` or
+`release("nativeweb", "nativeweb.wasm", wasm=True)` once before the batch.
+Each returns an absolute path.
+
+On a cache miss the launcher asks Blood for the entry package's dependencies.
+It records the local packages and hashes of the inputs and executable in
+`target/release/NAME.build.json`. Later runs verify the package sources,
+local C sources and headers, manifests, lockfile, compiler settings and binary.
+A change in workspace membership triggers dependency resolution again. If the
+entry's graph and build inputs still match, the binary remains reusable.
+Unrecognized manifest syntax falls back to hashing the full manifest.
+Game assets load at runtime. Editing them or a separate tool doesn't rebuild the game.
+Explicit binary overrides skip validation.
+
+Linked Git worktrees of the same repository also share completed native binaries,
+Wasm modules, the ABI probe and the compressed game module. On a local miss the
+launcher checks the shared copy against the build inputs and a checksum, then
+copies it into this checkout. Only simultaneous requests for the same input key
+wait for each other. Each worktree keeps its own writable `target/`, published
+site and screenshot output. A missing or damaged shared entry can be rebuilt.
+
+The shared builds live under `$XDG_CACHE_HOME/roadfolk/builds/` (by default
+`~/.cache/roadfolk/builds/`), grouped by Git's common directory. New writes
+trim older entries toward 512 MiB per repository, skipping active builds.
+Only share this local cache between trusted worktrees. To force a fresh build
+without reusing a local or shared artifact, set `ROADFOLK_BUILD_CACHE=0`
+on the command. Blood's own compiler object cache still applies.
+
+CI, other targets, other output locations and custom build flags bypass the cache.
+Use `blood build` directly after changing system headers or libraries, or for tools
+with build inputs outside their packages.
 
 ## Testing
+
+The local `tools/blood.py` launcher wraps the installed Blood CLI.
+At startup it limits Blood to three workers (or fewer if fewer CPUs are available)
+when the one-minute load average reaches half the CPU count available to the process.
+Otherwise Blood chooses its usual parallelism. An explicit `BLOOD_JOBS` takes precedence.
+This applies per invocation, without a shared lock. Local tests ignore an inherited
+`BLOOD_NO_VERDICT_CACHE=1` and print a reminder. Use `blood` directly for fresh
+measurements. The launcher preserves CI settings.
+
+While editing, start with the affected package or case, for example
+`tools/blood.py test pkg/walk -k "economy 64"`. For a wider local check, run
+`tools/blood.py test --all-reaching --skip-tag slow`. Use `--tag slow` to run only the slow
+tests. Both selections include GPU tests. Run a relevant slow case directly even
+if you skip the rest.
+
+The `slow` tag marks tests that took at least three seconds in either profile
+in the [timing pass](docs/performance.md#test-timings). It does not change the default
+selection or replace the full checks before handoff.
 
 Run these from the checkout root with access to a hardware EGL device. The default
 debug and optimized suites both include GPU readback and the full model bank.
 
 ```sh
-blood check
-blood test --all-reaching
-blood test --all-reaching --release
-blood lint
+tools/blood.py handoff
 tools/test-walk.sh
+# Optional PNGs using the same build, before editing any inputs
 tools/test-walk.sh --full target/walk-test
 python3 -I tools/shots.py capture target/reference
 python3 -I tools/web-dev.py --once
+python3 -I apps/pngdiff/test_cli.py
 python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
 
+The [native handoff](docs/performance.md#native-handoff) checks and lints the workspace,
+then runs both unfiltered test suites. Linked checkouts can reuse a matching pass.
+Use `tools/blood.py handoff --fresh` to run the four commands again.
+
 Tests that need the GPU are tagged `gpu`. [CI](.github/workflows/ci.yml) runs on machines without one,
 so it skips them with `--skip-tag gpu`, plays the gameplay scenarios and draws a frame on Mesa's CPU
 renderer. Run the full suites above on a machine with a GPU before merging. Tag any new test that
-opens a headless context.
+opens a headless context. Changes confined to the standalone PNG and turntable tools
+run lint, package and CLI checks without the game build matrix or gameplay captures.
 
-`tools/test-walk.sh` builds once unless `ROADFOLK_BIN` already points to an executable.
+`tools/test-walk.sh` checks the release executable once for all three scenarios.
 The default checks gameplay on seed 7. Full mode renders 29 PNGs across the three scenarios.
+For one scenario use `tools/test-walk.sh --scenario portal` or
+`tools/test-walk.sh --scenario dig --full target/dig`. The third name is `settlement`.
 
 For repeatable [performance comparisons](docs/performance.md), use a fixed map, seed and tick count.
 
@@ -454,7 +534,7 @@ headquarters, `portal-home.png` (looking at the headquarters' arch), `portal-hom
 `portal-home-close.png`, `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`,
 `portal-ruin-wide.png`, `portal-ruin-close.png`, `portal-ruin-menu.png` and `portal.png`.
 
-Run `blood test -k 'personal boat'` for the reward, shore, input and steering checks. To try the
+Run `tools/blood.py test -k 'personal boat'` for the reward, shore, input and steering checks. To try the
 crossing in a preview with the first repairs complete, run
 `target/release/roadfolk --seed 2 --walk --look-at 17,6 --circle -90,1 --look-up -5 --dig-stage 1,4`.
 Press **Q**, hold **W** across the water, then press **Q** at the far bank and keep walking.
@@ -463,16 +543,33 @@ The preview leaves your saves alone.
 `python3 -I tools/token-report.py` summarises agent token usage for this project from T3 Code's
 database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,
 `--by day|thread`, `--json`, or `--images` (slower) to see what images cost in Claude sessions.
-Its tests run with `python3 -I tools/test_token_report.py`.
+The report always queries T3. It caches summaries of unchanged Pi and Claude
+transcripts in `$XDG_CACHE_HOME/roadfolk/token-report/` (normally
+`~/.cache/roadfolk/token-report/`). This private directory includes message IDs,
+token counts and Pi titles derived from the first 55 characters of the
+initial user message. It contains no image data or command logs. Delete it to clear saved summaries, or use
+`--no-cache` to skip reading and writing them. Changing `--since` refreshes
+the Claude image summaries. Tests run with `python3 -I tools/test_token_report.py`.
 
 ### Before/after screenshots
 
-On Linux, `python3 -I tools/shots.py capture DIR` builds once and renders the 1600×1000 reference set with seed 7 and UI scale 1:
+On Linux, `tools/shots.py capture`, `tools/variants.py` and `tools/test-walk.sh --full` use the same
+cache as `tools/capture.py`. They reuse the [native release build](#release-builds) automatically.
+Set `ROADFOLK_BIN` to select an existing executable instead.
+Use an absolute path or a checkout-relative path such as `./target/release/roadfolk`.
+Rebuild after source changes when using this override.
+
+`python3 -I tools/shots.py capture DIR` renders the 1600×1000 reference set with seed 7 and UI scale 1:
 
 - `demo.png`: settlement after 12,000 simulation ticks, zoom 2.8.
 - `buildings.png` and `nature.png`: overhead lineups at zoom 1.5 and 2.8 respectively.
 - `walk-lineup/`: four views each of the Mill, Bakery and Well.
 - `walk-test/` contains the seven settlement frames listed above.
+
+Select one or more groups with `--only demo buildings nature walk-lineup walk-test`.
+For example, `python3 -I tools/shots.py capture target/portraits --only walk-lineup`
+renders just the three building portraits. Pass tuning variants together to
+`tools/variants.py` to render identical settings once while keeping each tile's label.
 
 Compare on the same GPU and Mesa version. Captures use a fixed 60 Hz frame clock.
 Capture needs a new or empty directory and prints one line per checked PNG.
@@ -482,11 +579,29 @@ To compare captures from two revisions, run the following command.
 python3 -I tools/shots.py compare target/before target/after --out target/diffs
 ```
 
-`compare` prints the changed-pixel count and percentage, PSNR, and bounding box per shot, and
-exits nonzero on any difference or missing shot. `--out` highlights differences in magenta on
-otherwise dimmed copies; it only writes overlays for changed images of equal size. For one pair,
-run `python3 -I tools/pngdiff.py BASE.png NEW.png [--out DIFF.png] [--threshold PERCENT]`.
-The threshold is the maximum allowed percentage of changed pixels (default: 0).
+`compare` builds or reuses the [Blood comparison tool](apps/pngdiff/main.blood)
+and reports missing files and pixel differences by relative path. For one pair,
+run the tool directly.
+
+```sh
+tools/blood.py run pngdiff.main --release -- BASE.png NEW.png --out DIFF.png --threshold 0
+```
+
+Use non-interlaced 8-bit RGB or RGBA PNGs up to 40 million pixels. The report
+counts changed pixels including alpha, gives the percentage and PSNR, and lists
+the inclusive bounding box (left, top, right, bottom). Optional `--out` marks changed
+pixels in magenta on a dimmed copy of the new image. Equal images produce no overlay.
+Exit 0 means the changed percentage is within `--threshold` (default 0), 1 means it
+exceeds the threshold, and 2 means invalid input or an error.
+
+For [repeated comparisons](docs/performance.md#png-comparison), the directory
+command reuses the same binary automatically. Set `PNGDIFF_BIN` to override it.
+
+```sh
+tools/blood.py build pngdiff.main --release -o target/release/pngdiff
+target/release/pngdiff BASE.png NEW.png
+tools/shots.sh compare target/before target/after
+```
 
 ## Not in the POC yet
 Ideas and planned features are [GitHub issues](https://github.com/RNGesus/roadfolk/issues), not documents in the repo.

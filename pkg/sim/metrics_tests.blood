@@ -55,6 +55,14 @@ test "metrics: percentiles come from the most recent samples" {
     for i in 0..SAMPLE_WINDOW + 10 { push_sample(mut s, i) }
     let sorted = sorted_samples(s)
     assert sorted.len() == SAMPLE_WINDOW && sorted[0] == 10 && percentile(sorted, 1.0) == SAMPLE_WINDOW + 9
+    // Wrap the full window with unsorted, repeated values. Reading a
+    // percentile must preserve the order used to evict the oldest sample.
+    for i in 0..SAMPLE_WINDOW { push_sample(mut s, (SAMPLE_WINDOW - i - 1) % 256) }
+    let full = sorted_samples(s)
+    for i in 0..SAMPLE_WINDOW { assert full[i] == i / (SAMPLE_WINDOW / 256) }
+    assert percentile(full, 0.5) == 128 && percentile(full, 0.95) == 243
+    push_sample(mut s, 0)
+    assert sorted_samples(s)[32] == 0
 }
 
 test "metrics: demolition keeps unrelated demand clocks and excludes salvaged loads from deliveries" {

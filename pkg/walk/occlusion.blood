@@ -31,17 +31,16 @@ priv struct Key {
 
 priv fn quant(f: f32) -> i32 { (f * 64.0).round().to_i32() }
 
-priv fn corner_key(v: scene.SceneLitVertex, ink: bool) -> Key {
-    let p = live3d.position(v)
-    if ink { return Key { x: quant(p.x), y: quant(p.y), z: quant(p.z), a: v.a.to_i32() } }
-    let n = unit_or(live3d.normal(v), math.Vec3.Z).scale(2.0)
-    Key { x: quant(p.x), y: quant(p.y), z: quant(p.z), a: n.x.round().to_i32(), b: n.y.round().to_i32(), c: n.z.round().to_i32() }
+priv fn ink_key(v: scene.SceneLitVertex) -> Key {
+    Key { x: quant(v.x), y: quant(v.y), z: quant(v.z), a: v.a.to_i32() }
 }
 
 /// Compute shared corner normals before extruding any faces. Live landmark
 /// changes can yield between batches of either pass.
 priv struct InkShell {
-    smooth: Map<Key, math.Vec3> = Map.new()
+    ids: Vec<u64> = []
+    smooth: Vec<math.Vec3> = []
+    corners: Map<Key, u64> = Map.new()
     lo: Vec<math.Vec3> = Vec.filled(256, math.Vec3.splat(std.f32.MAX))
     hi: Vec<math.Vec3> = Vec.filled(256, math.Vec3.splat(std.f32.MIN))
     vertices: u64 = 0
@@ -54,9 +53,14 @@ priv fn step_shell(mut h: InkShell, geo: live3d.Geo, least: f32, width: f32, kee
         let end = std.num.min(h.vertices + 4096, geo.vertices.len())
         for i in h.vertices..end {
             let v = geo.vertices[i]
-            let key = corner_key(v, true)
-            let n = h.smooth.lookup(key) ?? math.Vec3.ZERO
-            h.smooth.insert(key, n.add(live3d.normal(v)))
+            let key = ink_key(v)
+            let id = h.corners.lookup(key) ?? h.smooth.len()
+            if id == h.smooth.len() {
+                h.corners.insert(key, id)
+                h.smooth.push(math.Vec3.ZERO)
+            }
+            h.ids.push(id)
+            h.smooth[id] = h.smooth[id].add(live3d.normal(v))
             h.lo[v.a] = h.lo[v.a].min(live3d.position(v))
             h.hi[v.a] = h.hi[v.a].max(live3d.position(v))
         }
@@ -74,7 +78,7 @@ priv fn step_shell(mut h: InkShell, geo: live3d.Geo, least: f32, width: f32, kee
         if !accepted { continue }
         for id in tri {
             let v = geo.vertices[id]
-            let n = live3d.unit3(h.smooth.lookup(corner_key(v, true)) ?? math.Vec3.ZERO)
+            let n = live3d.unit3(h.smooth[h.ids[id]])
             h.mesh.push(scene.SceneLitVertex { x: v.x, y: v.y, z: v.z, u: width, r: 52, g: 30, b: 20, nx: n.x, ny: n.y, nz: n.z, nw: INK })
         }
     }
@@ -156,9 +160,29 @@ priv struct RayAxis {
     delta: f32
 }
 
+/// Sky and sun rays through the same vertex start in the same voxel.
+@derive(Copy)
+priv struct RayStart {
+    q: math.Vec3
+    x: i32
+    y: i32
+    z: i32
+    index: i32
+}
+
+priv fn ray_start(grid: Grid, p: math.Vec3) -> RayStart {
+    let rel = p.sub(grid.lo)
+    let q = math.Vec3.new(rel.x / grid.cell, rel.y / grid.cell, rel.z / grid.cell)
+    let (x, y, z) = (q.x.floor().to_i32(), q.y.floor().to_i32(), q.z.floor().to_i32())
+    let size = grid.size
+    let index = if x < 0 || x >= size[0] || y < 0 || y >= size[1] || z < 0 || z >= size[2] {
+        -1
+    } else { (z * size[1] + y) * size[0] + x }
+    RayStart { q, x, y, z, index }
+}
+
 @inline
-priv fn ray_axis(q: f32, d: f32) -> RayAxis {
-    let at = q.floor().to_i32()
+priv fn ray_axis(q: f32, at: i32, d: f32) -> RayAxis {
     if d > 0.0 { return RayAxis { at, step: 1, next: (at.to_f32() + 1.0 - q) / d, delta: 1.0 / d } }
     if d < 0.0 { return RayAxis { at, step: -1, next: (q - at.to_f32()) / -d, delta: -1.0 / d } }
     RayAxis { at, step: 0, next: std.f32.MAX, delta: std.f32.MAX }
@@ -168,19 +192,17 @@ priv fn ray_axis(q: f32, d: f32) -> RayAxis {
 /// loop needs no dynamic array indexing. Ties still go to Z, then Y, then X.
 /// Reach and hit distance are in cells. A clear ray returns std.f32.MAX.
 priv fn first_solid(grid: Grid, p: math.Vec3, dir: math.Vec3, reach: f32) -> f32 {
-    trace_cells(grid, grid.solid, p, dir, reach)
+    trace_cells(grid, grid.solid, ray_start(grid, p), dir, reach)
 }
 
-priv fn trace_cells(grid: Grid, bits: [u64], p: math.Vec3, dir: math.Vec3, reach: f32) -> f32 {
-    let rel = p.sub(grid.lo)
-    let x = ray_axis(rel.x / grid.cell, dir.x)
-    let y = ray_axis(rel.y / grid.cell, dir.y)
-    let z = ray_axis(rel.z / grid.cell, dir.z)
+priv fn trace_cells(grid: Grid, bits: [u64], start: RayStart, dir: math.Vec3, reach: f32) -> f32 {
+    if start.index < 0 { return std.f32.MAX }
+    let x = ray_axis(start.q.x, start.x, dir.x)
+    let y = ray_axis(start.q.y, start.y, dir.y)
+    let z = ray_axis(start.q.z, start.z, dir.z)
     let size = grid.size
-    if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return std.f32.MAX }
-    // Only the crossed axis can leave the grid. Advance the bit index
-    // by its signed stride instead of flattening all three axes again.
-    let index = (z.at * size[1] + y.at) * size[0] + x.at
+    // Only the crossed axis can leave the grid.
+    let index = start.index
     let row = y.step * size[0]
     let plane = z.step * size[0] * size[1]
     let distance: f32 = 0.0
@@ -212,15 +234,15 @@ priv fn trace_cells(grid: Grid, bits: [u64], p: math.Vec3, dir: math.Vec3, reach
     }
 }
 
-priv fn Grid.open(grid: Grid, p: math.Vec3, dir: math.Vec3) -> bool {
-    first_solid(grid, p, dir, grid.reach) == std.f32.MAX
-}
-
-priv fn Grid.mask(grid: Grid, origin: math.Vec3, dirs: [math.Vec3], wanted: u32 = std.u32.MAX) -> u32 {
+priv fn Grid.mask(grid: Grid, start: RayStart, dirs: [math.Vec3], wanted: u32 = std.u32.MAX) -> u32 {
+    if start.index >= 0 {
+        let k = start.index.to_u64()
+        if ((grid.solid[k >> 6] >> (k & 63)) & 1) != 0 { return 0 }
+    }
     let mask: u32 = 0
     for i in 0..dirs.len() {
         let bit = 1u32 << i.to_u32()
-        if (wanted & bit) != 0 && grid.open(origin, dirs[i]) { mask |= bit }
+        if (wanted & bit) != 0 && trace_cells(grid, grid.solid, start, dirs[i], grid.reach) == std.f32.MAX { mask |= bit }
     }
     mask
 }
@@ -267,17 +289,18 @@ priv fn trace_mesh(move grid: Grid, move mesh: Mesh, suns: [math.Vec3], architec
 pub fn Trace.building(geo: live3d.Geo) -> Trace { Trace.new(geo, sunlight.directions(), true) }
 
 priv fn Trace.group(mut t: Trace, v: scene.SceneLitVertex) {
-    let key = corner_key(v, false)
+    let n = live3d.unit3(live3d.normal(v))
+    let face = if n == math.Vec3.ZERO { math.Vec3.Z } else { n }
+    let dir = face.scale(2.0)
+    let key = Key { x: quant(v.x), y: quant(v.y), z: quant(v.z), a: dir.x.round().to_i32(), b: dir.y.round().to_i32(), c: dir.z.round().to_i32() }
     let id = t.keys.lookup(key) ?? t.corners.len()
     if id == t.corners.len() {
         t.keys.insert(key, id)
         t.corners.push(Corner { position: live3d.position(v) })
     }
-    let n = live3d.unit3(live3d.normal(v))
     t.corners[id].normal = t.corners[id].normal.add(n)
     // Only positive weights contribute to sky_fraction. A corner groups
     // similar normals, so take their union before tracing any of them.
-    let face = if n == math.Vec3.ZERO { math.Vec3.Z } else { n }
     let rays = t.corners[id].sky_rays
     for j in 0..t.sky.len() {
         if face.dot(t.sky[j]) > 0.0 { rays |= 1u32 << j.to_u32() }
@@ -319,12 +342,12 @@ priv fn tree_trace(geo: live3d.Geo) -> Trace {
     t
 }
 
-priv fn tree_sun(grid: Grid, origin: math.Vec3, dirs: [math.Vec3]) -> u32 {
+priv fn tree_sun(grid: Grid, origin: RayStart, dirs: [math.Vec3]) -> u32 {
     let code: u32 = 0
     for i in 0..dirs.len() {
         let d = dirs[dirs.len() - 1 - i]
         code *= 3
-        if grid.open(origin, d) { code += 2 }
+        if trace_cells(grid, grid.solid, origin, d, grid.reach) == std.f32.MAX { code += 2 }
         else if trace_cells(grid, grid.wood, origin, d, grid.reach) == std.f32.MAX { code += 1 }
     }
     code
@@ -338,7 +361,7 @@ priv fn Trace.light(mut t: Trace, i: u64) {
     }
     if t.corners[id].visibility.is_none() {
         let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
-        let origin = t.corners[id].position.add(ray_offset(dir, t.grid.cell))
+        let origin = ray_start(t.grid, t.corners[id].position.add(ray_offset(dir, t.grid.cell)))
         let sun = if t.grid.wood.is_empty() { t.grid.mask(origin, t.suns) } else { tree_sun(t.grid, origin, t.suns) }
         let sky = t.grid.mask(origin, t.sky, t.corners[id].sky_rays)
         t.corners[id].visibility = .Some((sky, sun))
@@ -412,7 +435,7 @@ priv fn facet_light(grid: Grid, sky: [math.Vec3], suns: [math.Vec3], p: [math.Ve
     let seen = [0.0f32; 7]
     for j in 0..7 {
         let radius: f32 = if j < 3 { 0.7 } else if j < 6 { -0.35 } else { 0.0 }
-        let at = origin.add(p[j % 3].sub(centre).scale(radius))
+        let at = ray_start(grid, origin.add(p[j % 3].sub(centre).scale(radius)))
         seen[j] = sky_fraction(sky, grid.mask(at, sky), n)
         open[j] = grid.mask(at, suns)
     }

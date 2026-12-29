@@ -351,21 +351,25 @@ priv fn restoration_cost_map(kind: sim.RuinKind, label: str)
     ctx.close()
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost watchtower map" {
     provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.Watchtower, "watchtower")? }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost harbour map" {
     provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.HarbourLight, "harbour")? }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost shrine map" {
     provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.Shrine, "shrine")? }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost ring map" {
     provide { platform.Gpu, std.sys.Host } { restoration_cost_map(.StoneRing, "ring")? }

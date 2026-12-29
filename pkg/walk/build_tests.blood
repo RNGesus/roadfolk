@@ -36,6 +36,7 @@ test "stepped building occlusion is bit identical across batch boundaries" {
     assert same_mesh_bits(expected, OcclusionBake.finish(move early))
 }
 
+@tag("slow")
 test "stepped scene matches synchronous models layout lighting and obstacles" {
     let w = sim.World.new(7)
     assert sim.scenario.auto_place(mut w, .Well).is_some()
@@ -281,8 +282,8 @@ test "tree light filters through the green oak core and stops at wood" {
         let t = tree_trace(g)
         while !t.step(g) {}
         let ray = [math.Vec3.Z]
-        assert tree_sun(t.grid, math.Vec3.new(0.0, 0.0, 0.98), ray) == if tree_wood(v) { 0u32 } else { 1u32 }
-        assert tree_sun(t.grid, math.Vec3.new(0.0, 0.0, 1.1), ray) == 2
+        assert tree_sun(t.grid, ray_start(t.grid, math.Vec3.new(0.0, 0.0, 0.98)), ray) == if tree_wood(v) { 0u32 } else { 1u32 }
+        assert tree_sun(t.grid, ray_start(t.grid, math.Vec3.new(0.0, 0.0, 1.1)), ray) == 2
     }
 }
 

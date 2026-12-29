@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Run all three gameplay scenarios. --full adds screenshot-only art and PNGs.
+# Run one or all gameplay scenarios. --full adds screenshot-only art and PNGs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 usage() {
-    echo "usage: $0 [--fast | --full [OUTPUT_DIR] | OUTPUT_DIR]" >&2
+    echo "usage: $0 [--scenario settlement|dig|portal] [--fast | --full [OUTPUT_DIR] | OUTPUT_DIR]" >&2
     exit 2
 }
 
+selected=
+if [[ ${1:-} == --scenario ]]; then
+    case ${2:-} in
+        settlement|dig|portal) selected=$2; shift 2 ;;
+        *) usage ;;
+    esac
+fi
 case ${1:-} in
     ''|--fast) output_dir= ;;
     --full) shift; output_dir=${1:-target/walk-test} ;;
@@ -21,15 +28,16 @@ fi
 if [[ -z ${ROADFOLK_BIN:-} ]]; then
     ROADFOLK_BIN=target/release/roadfolk
     mkdir -p target/release
-    blood build native.main --release -o "$ROADFOLK_BIN"
+    tools/blood.py build native.main --release -o "$ROADFOLK_BIN"
 fi
 
 scenario() {
-    local capture=()
+    [[ -z $selected || $selected == "$2" ]] || return 0
     if [[ -n $output_dir ]]; then
-        capture=(--screenshot "$output_dir/$2.png")
+        ROADFOLK_BIN="$ROADFOLK_BIN" tools/capture.py "$1" --seed 7 --screenshot "$output_dir/$2.png"
+    else
+        "$ROADFOLK_BIN" "$1" --seed 7
     fi
-    "$ROADFOLK_BIN" "$1" --seed 7 "${capture[@]}"
 }
 
 scenario --walk-test settlement
