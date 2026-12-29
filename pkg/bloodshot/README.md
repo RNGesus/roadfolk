@@ -1,7 +1,7 @@
 # Bloodshot geometry for Roadfolk
 
 Use this package to model a smooth shell with a controlled ridge, or cut a hole through
-a solid. It runs on the CPU in Blood 0.0.25, including Wasm. It needs no separate
+a solid. It runs on the CPU in Blood 0.0.26, including Wasm. It needs no separate
 installation. The [live3d adapter](../live3d/bloodshot.blood) feeds the same indexed
 mesh into the map baker and the walk. For armour, branches and other tapered
 forms, start with [Roadfolk's Z-up loft kit](../live3d/API.md#sculpted-forms).

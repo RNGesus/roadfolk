@@ -1,12 +1,12 @@
 namespace live3d
 
-// Stand-in for #173. The irrigated beds share the shed's medium plot.
-priv const SOY_FARM_X0: f32 = -7.0
-priv const SOY_FARM_X1: f32 = -0.3
-priv const SOY_FARM_Y0: f32 = -7.5
-priv const SOY_FARM_Y1: f32 = 1.4
+// The bay faces +X. The flag path runs from the centre towards +Y, between shed and beds.
+priv const SOY_FARM_X0: f32 = -6.34
+priv const SOY_FARM_X1: f32 = -0.68
+priv const SOY_FARM_Y0: f32 = -6.15
+priv const SOY_FARM_Y1: f32 = 3.7
 
-priv const SOY_FARM_EAVE: f32 = 6.6
+priv const SOY_FARM_EAVE: f32 = 6.35
 
 pub fn soybean_farm() -> Model {
     let g = Geo.new()
@@ -16,25 +16,28 @@ pub fn soybean_farm() -> Model {
     let back = Frame.new(math.Vec3.new(SOY_FARM_X0, SOY_FARM_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
     let rear = Frame.new(math.Vec3.new(SOY_FARM_X0, SOY_FARM_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
     let footing: f32 = 0.9
-    // The back two walls, which the map never shows: the walk goes round.
-    let back_holes: Vec<Hole> = back_wall(wide, (3.0, 4.8), .None)
-    let rear_holes: Vec<Hole> = back_wall(deep, (3.0, 4.8), .None)
-    let walls: [(Frame, f32, Vec<Hole>); 3] = [(side, deep, []), (back, wide, back_holes.clone()), (rear, deep, rear_holes.clone())]
+    let walls = [
+        (side, deep, back_wall(deep, (2.45, 4.35), .None)),
+        (back, wide, back_wall(wide, (2.45, 4.35), .None)),
+        (rear, deep, back_wall(deep, (2.45, 4.35), .None)),
+    ]
     masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
     for (f, len, holes) in walls {
         plaster(mut g, mut rng, f, len, (footing, SOY_FARM_EAVE - 0.5), holes)
         half_timber(mut g, mut rng, f, len, (footing, SOY_FARM_EAVE - 0.5), holes)
         f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (SOY_FARM_EAVE - 0.55, SOY_FARM_EAVE), (-WALL, 0.14), BEVEL)
-    }
-    for (f, holes) in [(back, back_holes), (rear, rear_holes)] {
+
         for hole in holes {
             shed_window(mut g, mut rng, f, hole)
         }
     }
-    // The open front: corner posts and an eave beam.
-    // A hair proud of the walls' ends, so the two don't flicker.
-    for y in [SOY_FARM_Y0 + 0.45, SOY_FARM_Y1 - 0.45] {
-        post(mut g, mut rng, math.Vec3.new(SOY_FARM_X1 - 0.41, y, 0.0), SOY_FARM_EAVE - 0.5, 0.9)
+    let bay = Frame.new(math.Vec3.new(SOY_FARM_X1, SOY_FARM_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
+    g.mark(bay, (0.7, wide - 0.7), (0.0, SOY_FARM_EAVE - 0.6), true, "open bay")
+    for (y, inward) in [(SOY_FARM_Y0 + 0.32, 1.0f32), (SOY_FARM_Y1 - 0.32, -1.0)] {
+        let foot = math.Vec3.new(SOY_FARM_X1 - 0.31, y, 0.0)
+        post(mut g, mut rng, foot, SOY_FARM_EAVE - 0.5, 0.74)
+        let knee = foot.add(math.Vec3.new(0.2, 0.0, SOY_FARM_EAVE - 2.32))
+        strut(mut g, .Oak, knee, knee.add(math.Vec3.new(0.0, inward * 1.96, 1.95)), math.Vec3.X, 0.49)
     }
     block(mut g, Mat.Oak, 0.95, math.Vec3.new(SOY_FARM_X1 - 0.95, SOY_FARM_Y0, SOY_FARM_EAVE - 0.6), math.Vec3.new(SOY_FARM_X1 + 0.05, SOY_FARM_Y1, SOY_FARM_EAVE), BEVEL)
     let roof = Gable {
@@ -43,24 +46,145 @@ pub fn soybean_farm() -> Model {
         half_len: wide * 0.5,
         half_span: deep * 0.5,
         eave: SOY_FARM_EAVE,
-        tile: Mat.Moss,
+        tile: Mat.Tile,
     }
-    roof.build(mut g, mut rng)
+    roof.build_finer(mut g, mut rng, 0.8)
     roof.gable_end(mut g, mut rng, 1.0)
     roof.gable_end(mut g, mut rng, -1.0)
-    barrel(mut g, mut rng, math.Vec3.new(-2.2, -4.8, 0.0), 1.2, 2.6, Mat.Water)
-    sack(mut g, mut rng, math.Vec3.new(-2.2, -1.7, 0.0), 1.0, 2.2)
-    trough(mut g, mut rng, math.Vec3.new(-3.1, 3.2, 0.0), math.Vec3.X, 5.3, 1.6, 1.1, Mat.Water)
-    // Keep an aisle across the front of the shed.
-    for y in [-4.25f32, 3.7] {
-        for x in [1.65f32, 3.9, 6.15] {
-            block(mut g, Mat.Soil, 0.95, math.Vec3.new(x - 0.91, y - 2.85, 0.0), math.Vec3.new(x + 0.91, y + 2.85, 0.35), 0.12)
-            for i in 0..4 {
-                let stem = math.Vec3.new(x, y - 2.1 + i.to_f32() * 1.4, 0.32)
-                herb_tuft(mut g, mut rng, stem, 1.5)
-            }
+    barrel(mut g, mut rng, math.Vec3.new(-2.3, -4.1, 0.0), 1.1, 2.55, .Water)
+    soy_basket(mut g, math.Vec3.new(-1.92, -1.32, 0.0))
+    trough(mut g, mut rng, math.Vec3.new(-3.47, 5.04, 0.0), math.Vec3.X, 5.25, 1.94, 1.08, .Water)
+
+    // A patch of reflected sky leaves the darker water visible along the planks.
+    g.next_part()
+    quad(mut g, .Water, 1.46, [
+        math.Vec3.new(-5.78, 4.45, 0.895), math.Vec3.new(-1.18, 4.36, 0.895),
+        math.Vec3.new(-1.36, 5.52, 0.895), math.Vec3.new(-5.63, 5.69, 0.895),
+    ])
+
+    for y in [-6.32f32, -3.22, -0.12] {
+        // Taper the ends of each wet ridge down into the ground.
+        let ridge: Vec<Section> = []
+        for (x, w, h) in [(1.68f32, 0.76f32, 0.09f32), (2.12, 1.03, 0.24), (4.7, 1.08, 0.26), (7.12, 1.0, 0.24), (7.59, 0.71, 0.08)] {
+            ridge.push(Section { centre: math.Vec3.new(x, y, h), roll: 0.0, half: math.Vec2.new(w, h), cut: h * 0.92 })
+        }
+        twisted_bevel_sweep(mut g, .Soil, 0.82, math.Vec3.Y, ridge)
+        for x in [2.78f32, 4.63, 6.48] {
+            let root = math.Vec3.new(x, y + rng.range(-0.06, 0.06), 0.42)
+            soy_plant(mut g, mut rng, root)
         }
     }
-    bush(mut g, mut rng, math.Vec3.new(-6.4, 6.6, 0.0), 1.3)
-    Model { geo: g }
+    Model { geo: g, lamp: .Some((math.Vec3.new(-1.1, -2.2, 3.2), 0.68)) }
+}
+
+// Three swollen seeds, with a pinched waist between them and both tips turned up.
+// The same profile hangs from the plant and lies across the wicker rim.
+priv fn soy_pod(mut g: Geo, at: math.Vec3, along: math.Vec3, bend: math.Vec3, shade: f32, plump: f32) {
+    let len = along.length()
+    let axis = unit3(along)
+    let arc = bend.sub(axis.scale(bend.dot(axis)))
+    let first = g.vertices.len()
+    let profile: Vec<(f32, f32)> = []
+    for (t, r) in [
+        (-1.09f32, 0.0f32), (-0.94, 0.065), (-0.65, 0.32), (-0.5, 0.31), (-0.32, 0.28),
+        (-0.18, 0.32), (0.0, 0.36), (0.18, 0.32), (0.32, 0.28), (0.5, 0.31),
+        (0.65, 0.32), (0.94, 0.065), (1.09, 0.0),
+    ] { profile.push((r * len * plump, t * len)) }
+    lathe(mut g, .Leaf, shade, at, axis, profile, 8)
+    // Bend each ring along a parabola. Tilt its normals by the local slope.
+    for i in first..g.vertices.len() {
+        let v = g.vertices[i]
+        let (p, n) = (position(v), normal(v))
+        let t = p.sub(at).dot(axis) / len
+        // Darken the hollows between beans, leaving three warm sunlit cheeks.
+        let light = 0.91 + 0.09 * (t * 3.0 * std.f32.PI).cos()
+        v.r = channel(v.r, light)
+        v.g = channel(v.g, light)
+        v.b = channel(v.b, light)
+        set_position(mut v, p.add(arc.scale(t * t)))
+        set_normal(mut v, unit3(n.sub(axis.scale(n.dot(arc) * 2.0 * t / len))))
+        g.vertices[i] = v
+    }
+}
+
+priv fn soy_basket(mut g: Geo, at: math.Vec3) {
+    for i in 0..3 {
+        let r = 0.78f32 + i.to_f32() * 0.12
+        let z = i.to_f32() * 0.31
+        let pitch = std.f32.TAU / 16.0
+        for j in 0..16 {
+            let a = pitch * (j.to_f32() + 0.5 * i.to_f32())
+            lathe_arc(mut g, .Wicker, if j % 2 == 0 { 1.13 } else { 0.84 }, at, math.Vec3.Z,
+                [(r, z), (r + 0.15, z + 0.13), (r + 0.12, z + 0.31)], 1, a, a + pitch)
+        }
+    }
+    lathe(mut g, .Wicker, 1.2, at, math.Vec3.Z, [(1.1, 0.89), (1.29, 0.94), (1.29, 1.1), (1.12, 1.18), (1.02, 1.02)], 16)
+    for i in 0..8 {
+        let d = from_angle(i.to_f32() * std.f32.TAU / 8.0).extend(0.0)
+        let a = at.add(d.scale(1.25)).add(math.Vec3.Z.scale(0.9))
+        rod(mut g, .Wicker, .Wicker, 1.35, a, a.add(math.Vec3.Z.scale(0.26)), 0.1, 6)
+    }
+    disc(mut g, .Shoot, 0.3, at.add(math.Vec3.Z.scale(0.89)), math.Vec3.Z, 1.06, 16)
+    // A crosswise pod fills the centre under two overlapping pairs.
+    let right = unit3(math.Vec3.Y.sub(math.Vec3.X))
+    let front = unit3(math.Vec3.X.add(math.Vec3.Y))
+    for (x, y, z, turn, tilt, tone) in [
+        (0.05f32, 0.13f32, 1.76f32, -0.75f32, 0.32f32, 1.03f32),
+        (-0.56, 0.16, 1.31, 0.92, -0.2, 1.04),
+        (0.2, 0.67, 1.33, -0.21, 0.08, 1.36),
+        (0.35, -0.38, 1.44, 0.46, 0.16, 0.87),
+        (-0.28, -0.19, 2.03, 0.74, 0.22, 1.26),
+    ] {
+        let p = at.add(right.scale(x)).add(front.scale(y)).add(math.Vec3.Z.scale(z))
+        let axis = right.scale(turn.cos() * 0.84).add(front.scale(turn.sin() * 0.84)).add(math.Vec3.Z.scale(tilt))
+        soy_pod(mut g, p, axis, math.Vec3.Z.scale(0.28), tone, 1.1)
+    }
+}
+
+// Flatten a tapered spindle into a leaf, then arch its centre above the root and tip.
+// The side roll leaves a soft ridge along the centre of each leaflet.
+priv fn soy_leaf(mut g: Geo, base: math.Vec3, d: math.Vec3, reach: f32, drop: f32, shade: f32) {
+    let first = g.vertices.len()
+    lathe(mut g, .Leaf, shade, base, d, [
+        (0.0, 0.0), (0.36, 0.15 * reach), (0.52, 0.4 * reach),
+        (0.46, 0.64 * reach), (0.28, 0.86 * reach), (0.0, reach),
+    ], 8)
+    let across = math.Vec3.Z.cross(d)
+    for i in first..g.vertices.len() {
+        let v = g.vertices[i]
+        let (p, n) = (position(v), normal(v))
+        let u = p.sub(base).dot(d) / reach
+        let w = p.sub(base).dot(across)
+        let tint = 1.0 - 0.25 * w.abs()
+        v.r = channel(v.r, tint)
+        v.g = channel(v.g, tint)
+        v.z = base.z + (p.z - base.z) * 0.22 + u * (1.15 * (1.0 - u) - drop) - 0.54 * w * w
+        let slope = (1.15 * (1.0 - 2.0 * u) - drop) / reach
+        let up = math.Vec3.Z.sub(d.scale(slope)).add(across.scale(1.08 * w))
+        set_normal(mut v, unit3(n.sub(math.Vec3.Z.scale(n.z)).add(up.scale(n.z / 0.22))))
+        g.vertices[i] = v
+    }
+}
+
+priv fn soy_plant(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    let top = at.add(math.Vec3.Z.scale(rng.range(1.15, 1.37)))
+    rod(mut g, .Shoot, .Shoot, 0.68, at, top, 0.12, 6)
+    let turn = rng.range(-0.66, 0.66)
+    // The top three leaflets overlap a broader, darker whorl.
+    for (count, reach, drop, tone, height) in [(5u64, 1.18f32, 0.73f32, 0.74f32, -0.13f32), (3, 0.98, 0.37, 0.97, 0.1)] {
+        let base = top.add(math.Vec3.Z.scale(height))
+        for i in 0..count {
+            let d = from_angle(turn + (if count == 3 { 0.75 } else { 0.0 }) + i.to_f32() * std.f32.TAU / count.to_f32()).extend(0.0)
+            soy_leaf(mut g, base, d, reach, drop + rng.range(-0.16, 0.16), tone * jitter(mut rng, 0.09))
+        }
+    }
+    // The outer pairs hang below a leaf instead of meeting the soil.
+    for side in [-1.0f32, 1.0] {
+        let d = from_angle(turn + 0.21).extend(0.0).scale(side)
+        let joint = top.add(d.scale(0.84)).sub(math.Vec3.Z.scale(0.12))
+        for k in [-1.0f32, 1.0] {
+            let along = math.Vec3.Z.cross(d).scale(0.23 * k).sub(math.Vec3.Z.scale(0.41 + k * 0.045))
+            soy_pod(mut g, joint.add(along).add(d.scale(0.22)), along, d.scale(-0.22), 1.15 + k * 0.12, 1.0)
+        }
+    }
 }

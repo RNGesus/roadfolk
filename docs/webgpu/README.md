@@ -194,7 +194,7 @@ series are preserved with the raw evidence and excluded from the medians.
 
 ## Reproduce
 
-Use the [pinned native prerequisites](../../README.md#testing), Blood 0.0.25,
+Use the [pinned native prerequisites](../../README.md#testing), Blood 0.0.26,
 Python with Pillow, Node, agent-browser with Chromium, and a hardware
 WebGPU adapter. The example pins the two driver strings for the machine
 used here. Supply the identifiers of the same physical GPU on your own

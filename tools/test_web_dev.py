@@ -275,7 +275,7 @@ class WatchedFilesTest(unittest.TestCase):
         seen = web_dev["snapshot"]()
         for rel in ("assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png",
                     "pkg/sim/world.blood", "apps/nativeweb/nativeweb.blood",
-                    "web/host.js", "workspace.blood", "package.lock"):
+                    "web/host.js", "workspace.blood", "package.blood", "package.lock"):
             with self.subTest(path=rel):
                 self.assertIn(root / rel, seen)
         self.assertNotIn(root / "assets" / "tune.txt", seen)

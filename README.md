@@ -8,7 +8,7 @@ and 27 data-driven building kinds (25 placeable, plus headquarters and restorati
 
 ## Getting started on Linux
 
-Install Blood 0.0.25, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
+Install Blood 0.0.26, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
 and the X11 development headers. The browser build uses `wasm-ld` from LLD. Use Python
 3.10+ for the launchers and Node 22.7+ for JavaScript tests. The default toolchain works
 without compiler or linker overrides. Run from the checkout root so the game finds `assets/`.
@@ -332,7 +332,8 @@ warehouse, works office, field worker, workshop, mine or restoration).
 
 ## Layout
 
-- `workspace.blood` pins the toolchain and lists all members. `package.lock` pins dependencies.
+- `workspace.blood` pins the toolchain and lists all members. The root `package.blood`
+  names `native.main` as the desktop entry point. `package.lock` pins dependencies.
 - `apps/native/` owns the desktop entry point, input, menus, GPU batches and art captures.
   `apps/nativeweb/` exports the same session to the [browser host](web/README.md).
 - `pkg/sim/` owns the deterministic 20 Hz simulation, commands, saves and reports.
