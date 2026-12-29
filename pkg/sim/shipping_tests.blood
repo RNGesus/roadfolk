@@ -139,3 +139,34 @@ test "shipping: cut a busy route with a bypass, including a passenger's last ste
     for _ in 0..4000 { w.tick() }
     assert goods && rider && w.buildings[2].staffed
 }
+
+test "shipping: donkey dispatch skips a nearer warehouse across the lake" {
+    let w = shipping_world()?
+    w.apply(.PlaceBuilding { kind: .Storehouse, node: 406 })?
+    let store = w.buildings[2].flag
+    w.apply(.BuildRoad { from: 405, to: w.flags[store].node })?
+    while w.tick < 6000 && !w.buildings[2].is_active() { w.tick() }
+    assert w.buildings[2].is_active() && w.roads[1].open()
+
+    // Split off the last two steps of the HQ road at the near shore.
+    let split = w.roads[0].path[w.roads[0].path.len() - 3]
+    w.apply(.PlaceFlag(split))?
+    let road = w.roads.len() - 1
+    let start = w.roads[road].ends[0]
+    assert w.flag_dijkstra(store).dist[start] < w.flag_dijkstra(w.hq_flag()).dist[start]
+    assert w.road_route(w.flags[store].node, start, true).is_none()
+
+    w.buildings[2].stock.gain(.Donkey)
+    w.roads[road].load = DONKEY_LOAD * 2
+    for _ in 0..4 { w.tick() }
+    assert w.roads[road].donkey.is_none() && w.buildings[2].stock.at(.Donkey) == 1
+
+    w.buildings[w.hq].stock.gain(.Donkey)
+    for _ in 0..4 { w.tick() }
+    let .Some(d) = w.roads[road].donkey else { fail NotFound {} }
+    assert w.carriers[d].job == .Joining && w.carriers[d].walker.pos == w.flags[w.hq_flag()].node
+    assert w.buildings[2].stock.at(.Donkey) == 1 && w.buildings[w.hq].stock.at(.Donkey) == 0
+    shipping_replay(w)?
+    for _ in 0..400 { w.tick() }
+    assert w.carriers[d].job == .Idle && w.carriers[d].road == road
+}

@@ -673,7 +673,21 @@ priv fn nearest_consumer(w: World, ware: Ware, dist: [u32]) -> Option<u32> {
     best
 }
 
-/// Busy roads get a donkey from the nearest warehouse that has one.
+/// The warehouse ranking includes boats. Skip suppliers whose donkeys can't walk to the road.
+priv fn donkey_route(w: World, cache: RouteCache, warehouses: [u32], r: u32) -> Option<(u32, Vec<u32>)> {
+    let skipped: Vec<u32> = []
+    loop {
+        let source = nearest_warehouse(w, warehouses, cache, w.roads[r].ends[0]) { x =>
+            w.buildings[x].stock.at(.Donkey) > 0 && !skipped.contains(x)
+        }
+        let .Some(x) = source else { return .None }
+        let start = w.flags[w.buildings[x].flag].node
+        if w.route_to_road(start, r) is .Some(path) { return .Some((x, move path)) }
+        skipped.push(x)
+    }
+}
+
+/// Busy roads get a donkey from the nearest warehouse that can supply one.
 priv fn dispatch_donkeys(mut w: World, cache: RouteCache, warehouses: [u32]) {
     for ri in 0..w.roads.len() {
         let r = ri.to_u32()
@@ -687,11 +701,8 @@ priv fn dispatch_donkeys(mut w: World, cache: RouteCache, warehouses: [u32]) {
         let load = w.roads[ri].load - w.roads[ri].load / 8 + waiting * 8
         w.roads[ri].load = load
         if load < DONKEY_LOAD || w.roads[ri].donkey is .Some(_) { continue }
-        let source = nearest_warehouse(w, warehouses, cache, w.roads[ri].ends[0]) { x => w.buildings[x].stock.at(.Donkey) > 0 }
-        let .Some(x) = source else { continue }
-        // Along the roads from the warehouse's flag to the middle of the road.
+        let .Some((x, path)) = donkey_route(w, cache, warehouses, r) else { continue }
         let start = w.flags[w.buildings[x].flag].node
-        let .Some(path) = w.route_to_road(start, r) else { continue }
         w.buildings[x].stock.spend(.Donkey)
         let c = new_carrier(r, start, 0, true)
         c.job = .Joining
