@@ -293,6 +293,7 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     landmarks(mut s.models, mut f, mut scratch.dots)
     draw_portals(mut f, world, mut s.models, mut scratch.dots, knob)
     actors(mut f, s, world, input, pose)
+    if pose.sailing { f.append(.Actors, boat(pose, camera.eye)) }
     placement(mut f, world, input.preview, mut s.models)
     draw_dots(mut f, mut scratch.dots)
     scratch.ink.clear()
@@ -302,4 +303,25 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     scratch.dots.clear()
     s.scratch = move scratch
     f
+}
+
+/// Stand-in for #218. A flat floor, two sides and a raised prow inside HULL.
+priv fn boat(pose: WalkPose, eye: math.Vec3) -> Mesh {
+    let at = eye.sub(math.Vec3.Z.scale(BOAT_EYE))
+    let forward = pose.forward().extend(0.0)
+    let side = pose.right().extend(0.0)
+    let tip = at.add(forward.scale(3.1)).add(math.Vec3.Z.scale(1.35))
+    let floor = at.add(math.Vec3.Z.scale(0.18))
+    let bow = floor.add(forward.scale(2.8))
+    let mesh = Mesh {}
+    for sign in [-1.0f32, 1.0] {
+        let edge = floor.add(side.scale(sign * 1.15))
+        let back = edge.sub(forward.scale(1.3))
+        let front = edge.add(forward.scale(1.3))
+        let rim = math.Vec3.Z.scale(0.8)
+        mesh.face3([floor.sub(forward.scale(1.3)), back, front, bow], rgb(152, 100, 54), math.Vec3.Z)
+        mesh.face3([back, front, front.add(rim), back.add(rim)], rgb(103, 61, 31))
+        mesh.face3([front, bow, tip, front.add(rim)], rgb(183, 118, 58))
+    }
+    mesh
 }

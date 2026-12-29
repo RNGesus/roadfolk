@@ -101,3 +101,39 @@ test("track report: regions in order of entry, ruins reached and looked at, the 
   // Without the sidecar the totals come from what the rows saw.
   assert.equal(trackReport(parse(trackCsv(samples))).regions.total, 3);
 });
+
+test("track row keeps the schema and records sailing snapshots", () => {
+  const [r] = parse(trackCsv([[1000.4, walker(40, [27, 11], { region: 1, notice: 1, facing: [25, 11], facingRuin: 1 }, { mode: "sail" })]]));
+  assert.deepEqual(Object.keys(r), TRACK_HEADER);
+  assert.equal(r.mode, "sail");
+  assert.equal(r.walking, "false");
+  assert.equal(r.tile, "27:11");
+  assert.equal(r.near_ruin, "1");
+});
+
+test("track report: sailing gives no credit and fails an otherwise complete walking trial", () => {
+  const aboard = [2000, walker(20, [27, 11], { region: 1, facing: [25, 11], facingRuin: 1 }, { mode: "sail" })];
+  const mixed = [
+    [0, walker(0, [33, 34], { walking: true })],
+    [1000, walker(10, [32, 40], { region: 2, walking: true })],
+    aboard,
+    [3000, walker(30, [32, 40], { region: 2, walking: true })],
+    [5000, walker(50, [32, 40], { region: 2, walking: true })],
+    // All regions and ruins are reached and looked at on foot.
+    [6000, walker(60, [30, 46], { region: 2, facing: [30, 46], facingRuin: 0, walking: true })],
+    [7000, walker(70, [27, 11], { region: 1, facing: [25, 11], facingRuin: 1, walking: true })],
+  ];
+  const rows = parse(trackCsv(mixed));
+  const beforeFoot = trackReport(rows.slice(0, 5), marks);
+  assert.deepEqual(beforeFoot.modes, { walk: 4, sail: 1 });
+  assert.deepEqual(beforeFoot.regions.missing, [{ id: 1, name: "Belmara's \"Lake\", north" }], "sail region doesn't count");
+  assert.equal(beforeFoot.ruins.list[1].reached, null, "sail tile doesn't reach a ruin");
+  assert.equal(beforeFoot.ruins.list[1].lookedAt, null, "sail facing doesn't look at a ruin");
+  assert.equal(beforeFoot.stalls.count, 0, "sail sample breaks the held-key run on 32,40");
+
+  const r = trackReport(rows, marks);
+  assert.deepEqual(r.modes, { walk: 6, sail: 1 });
+  assert.equal(r.regions.missing.length, 0);
+  assert.ok(r.ruins.list.every(ruin => ruin.reached && ruin.lookedAt));
+  assert.equal(r.pass, false, "any sail sample fails the walking-only trial");
+});

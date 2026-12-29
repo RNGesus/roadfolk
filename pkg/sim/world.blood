@@ -1074,6 +1074,14 @@ pub fn World.building_gate(w: World, kind: BuildingKind, centre: u32) -> Option<
     best
 }
 
+/// Repairing a quay grants the personal boat, including in worlds saved before sailing.
+pub fn World.has_boat(w: World) -> bool {
+    for r in w.ruins.all() {
+        if r.kind == .HarbourLight && w.restoration(r.node).finished >= 1 { return true }
+    }
+    false
+}
+
 /// Where the player can travel: a ruin whose first dig is finished has a portal, and the headquarters
 /// has one as soon as any ruin does. Headquarters first, then ruins in map order.
 pub fn World.portals(w: World) -> Vec<Portal> {

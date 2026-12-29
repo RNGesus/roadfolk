@@ -110,6 +110,12 @@ Use `s.mesh(frame, d.mesh_id)` to borrow any of the three without copying. A fra
 - The yard has no building mesh or obstacles. Supplies sit on the saved yard tile. The landmark carries scaffolding while a project is underway. `s.sync(world)` refreshes stone and scaffold collisions at stage changes.
 - A live frontend can call `s.step_restoration(world)` before drawing, yielding between calls according to its frame budget. It returns true when all previously seen landmarks are current. While a replacement is pending, the last whole model and its collisions stay active together. A new stage supersedes unfinished work. A capture using a fresh scene prepares the requested appearance synchronously.
 
+### Personal boat
+
+Use `world.has_boat()` for the permanent reward. After a scene sync, `player.boat_target(world, s.obstacles)` returns a position when **Q** can launch or land. On a fresh press call `player.use_boat(world, s.obstacles)`. A refused transfer leaves the pose unchanged. During a crossing `pose.sailing` selects water collision, the lower eye and the stand-in bow. Keep the pose across map visits. Request walk routes only on foot.
+
+The hull turns with the heading. Keep it within 3.5 walk units of the player in every direction. The eye is 2.6 units above the drawn water. The transfer checks a single waterline within one step, a clear path, an empty bank at most 2.6 units above water and space to turn afloat.
+
 ### Portal input and HUD
 
 Keep the `Walk` value across frames. The pose alone omits the open menu, notices and arrival flash. Call `s.sync(world)` after world edits and before input. Use edge events for E, Escape and mouse presses. The frontend supplies a monotonic clock in seconds and a positive viewport in pixels.

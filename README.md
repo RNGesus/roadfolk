@@ -162,6 +162,12 @@ first person you can walk round it (and into the stone ring). Find one on foot, 
 a portal. Find more ruins and select the landmark again to order the next two repairs.
 See [Restoration](docs/ruins.md#restoration) for bills and work times.
 
+**Repair the quay** at a harbour light to get a personal boat. In first person, face open water
+from a clear, low shore and press **Q** when the launch prompt appears. Use **WASD** to sail,
+**Shift** for speed and the **arrow keys** or a **right-drag** to steer. Face a clear bank and
+press **Q** to land. You can launch again at any suitable shore. Land to discover ruins or
+use a portal. **F** lets you check the map and return to your boat.
+
 To check every side of the buildings as the walk draws them, run
 `target/release/roadfolk --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
 PNG per building with four views round it (native only). The portraits show staffed buildings
@@ -187,7 +193,9 @@ fields and flags. To step into the walk somewhere other than home, add `--look-a
 | Map: right-drag, `WASD` or arrows | Pan the map |
 | Map: mouse wheel | Zoom around the cursor |
 | Walk: `WASD`, hold `Shift` | Move, or run |
-| Walk: arrows or right-drag | Look around |
+| First person, arrows or right-drag | Look around on land or water |
+| `Q` | Launch or land the personal boat at a suitable shore |
+| Sailing, `WASD`, hold `Shift` | Move, or speed up |
 | `Space` | Pause/resume |
 | `+`/`=` or keypad `+`, `-` or keypad `-` | Increase or decrease simulation speed |
 | `Ctrl` + `+`/`=` / `-` / `0` (also keypad) | Display scale up / down / reset |
@@ -420,6 +428,12 @@ during restoration in `portal-site.png`, then writes `portal-ruin-map.png` at th
 headquarters, `portal-home.png` (looking at the headquarters' arch), `portal-home-wide.png`,
 `portal-home-close.png`, `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`,
 `portal-ruin-wide.png`, `portal-ruin-close.png`, `portal-ruin-menu.png` and `portal.png`.
+
+Run `blood test -k 'personal boat'` for the reward, shore, input and steering checks. To try the
+crossing in a preview with the first repairs complete, run
+`target/release/roadfolk --seed 2 --walk --look-at 17,6 --circle -90,1 --look-up -5 --dig-stage 1,4`.
+Press **Q**, hold **W** across the water, then press **Q** at the far bank and keep walking.
+The preview leaves your saves alone.
 
 `python3 -I tools/token-report.py` summarises agent token usage for this project from T3 Code's
 database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,

@@ -187,6 +187,16 @@ test("walk stops when blocked, on timeout and outside walk mode", async () => {
   await assert.rejects(walkTo({ session, target: "1,2;" }, fakeWalk()), /Usage/);
 });
 
+test("walkTo and visit explain how to land from a sailing snapshot before steering", async () => {
+  const runner = {
+    now: () => 0,
+    read: () => ({ mode: "sail", player: { tile: [0, 0] } }),
+    press: () => assert.fail("steered while sailing"),
+  };
+  await assert.rejects(walkTo({ session, target: "1,0" }, runner), /sailing.*land with Q/i);
+  await assert.rejects(visit({ session, ruin: 0 }, runner), /sailing.*land with Q/i);
+});
+
 test("place validates input and emits one JSON error without starting a browser", () => {
   assert.deepEqual(placeArgs(["--session", session, "Farm", "--near", "9,13", "--connect"]),
     { session, kind: "Farm", near: [9, 13], connect: true, pause: true });

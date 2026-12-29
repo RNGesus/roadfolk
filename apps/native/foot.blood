@@ -76,7 +76,7 @@ priv fn Game.take_scene(mut g: Game) -> walk.WalkScene {
     walk.WalkScene.new(g.world, g.regions)
 }
 
-/// Goes on foot, starting where the map's camera looks. The first time in a world this makes its scene.
+/// Resume a crossing even if the map has panned. On foot, start at the map focus.
 pub fn Game.start_walking(mut g: Game) {
     if !g.has_scene() {
         let scene = g.take_scene()
@@ -86,11 +86,14 @@ pub fn Game.start_walking(mut g: Game) {
         g.trek_revision += 1
     } else {
         g.treks[0].scene.sync(g.world)
-        g.treks[0].player = walk.Walk.enter(g.world, g.regions, g.treks[0].scene.obstacles, g.node_pos, math.Vec2 { x: g.view.cam_x, y: g.view.cam_y })
+        if !g.treks[0].player.pose.sailing {
+            g.treks[0].player = walk.Walk.enter(g.world, g.regions, g.treks[0].scene.obstacles, g.node_pos, math.Vec2 { x: g.view.cam_x, y: g.view.cam_y })
+        }
     }
     // A map drag can start while the first walk loads. End it at the
     // actual change of view, before the next button event goes to the walk.
     g.drag = .None
+    g.words.key = .None
     g.on_foot = true
 }
 
@@ -105,6 +108,9 @@ pub fn Game.stand(mut g: Game, dt: f32) {
 /// Back to the map, over the node the player stood on.
 pub fn Game.stop_walking(mut g: Game) {
     if !g.on_foot { return }
+    let _ = g.treks[0].player.look(walk.Input {})
+    g.look = Look {}
+    g.words.key = .None
     g.on_foot = false
     g.look_at(g.treks[0].player.pose.node(g.world.map))
 }
@@ -155,6 +161,26 @@ pub fn Game.stroll(mut g: Game, dt: f32) {
 
 /// A key for walking is down.
 pub fn Game.is_stepping(g: Game) -> bool { g.held & (W | A | S | D) != 0 }
+
+/// Q uses the same shore check as the prompt. Clear any press that began
+/// before the change of viewpoint so its release cannot build or remove.
+priv fn use_boat(mut g: Game) {
+    if !g.on_foot || !g.world.has_boat() { return }
+    let .Ok(trek) = try g.treks.pop() else { return }
+    trek.scene.sync(g.world)
+    let crossed = trek.player.use_boat(g.world, trek.scene.obstacles)
+    g.treks.push(move trek)
+    if !crossed {
+        g.say(if g.treks[0].player.pose.sailing { "Face a clear, low shore to land." } else { "Face open water from a low shore to launch." })
+        return
+    }
+    g.close_panels()
+    g.run(.Tool(.Inspect))
+    g.look = Look {}
+    g.drag = .None
+    g.toast = ""
+    g.words.key = .None
+}
 
 /// E at a portal, and the list of places it leads to. True while that takes all the input.
 pub fn Game.travel(mut g: Game, event: platform.Event) -> bool {

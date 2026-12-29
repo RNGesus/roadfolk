@@ -1,0 +1,67 @@
+namespace native
+
+test "personal boat: preview, launch away from the quay, cross, land and walk" {
+    let g = game_of("--seed 2")
+    let quay: u32 = 3212
+    assert g.order(.DiscoverRuin(quay))
+    g.run(.Tool(.Build(.DigSite)))
+    assert describe(g, quay).any({ line => line.contains("portal") && line.contains("personal boat") })
+    assert g.order(.PlaceBuilding { kind: .DigSite, node: quay })
+    let bill = sim.DigTier.of(1)
+    g.world.buildings[1].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+    press(mut g, .F)
+    // An eastward crossing from (16,6) to (21,6), far north of the repair.
+    let start = walk.point(g.world.map, g.world.map.node(16, 6)).truncate()
+    g.treks[0].player.pose = walk.WalkPose { pos: start, focus: start }
+    press(mut g, .Q)
+    assert !g.treks[0].player.pose.sailing && g.treks[0].player.pose.pos == start
+    g.step()
+    let bytes = g.world.to_bytes()
+    assert g.world.has_boat() && g.world.portals().len() == 2
+
+    // A held click cannot be applied from the new viewpoint.
+    press(mut g, .Digit1)
+    act(mut g, [
+        .MouseDown { button: .Left, x: 600.0, y: 400.0 },
+        .KeyDown { key: .Q, repeat: false },
+        .MouseUp { button: .Left, x: 600.0, y: 400.0 }
+    ])
+    let launch = g.treks[0].player.pose
+    assert launch.sailing && g.drag.is_none() && g.tool == .Inspect
+    assert g.words.help.contains("sail") && walk.water(g.world.map, launch.pos).is_some()
+    // Look away, open the map and pan it. Returning keeps the crossing.
+    act(mut g, [.KeyDown { key: .Left, repeat: false }])
+    g.glide(0.05)
+    act(mut g, [.KeyUp(.Left)])
+    let turned = g.treks[0].player.pose
+    assert turned.yaw != launch.yaw
+    press(mut g, .F)
+    assert !g.on_foot
+    press(mut g, .H)
+    press(mut g, .F)
+    act(mut g, [.KeyDown { key: .Q, repeat: true }, .KeyUp(.Q)])
+    assert g.treks[0].player.pose == turned
+    act(mut g, [.KeyDown { key: .Right, repeat: false }])
+    g.glide(0.05)
+    act(mut g, [.KeyUp(.Right), .KeyDown { key: .W, repeat: false }])
+    for _ in 0..28 { g.glide(0.05) }
+    let middle = g.treks[0].player.pose
+    assert middle.pos.x > launch.pos.x + walk.STEP && middle.sailing
+    press(mut g, .Q)
+    assert g.treks[0].player.pose == middle
+    for _ in 0..60 { g.glide(0.05) }
+    act(mut g, [.KeyUp(.W)])
+    let end = g.treks[0].player.pose
+    assert end.pos.x > start.x + 4.0 * walk.STEP && walk.water(g.world.map, end.pos).is_some()
+    act(mut g, [.KeyDown { key: .Q, repeat: false }, .Focus(false), .KeyUp(.Q), .Focus(true)])
+    let landed = g.treks[0].player.pose
+    assert !landed.sailing && landed.node(g.world.map) == g.world.map.node(21, 6)
+    assert g.treks[0].scene.obstacles.obstruction(g.world.map, landed.pos) <= 0.0
+    act(mut g, [.KeyDown { key: .W, repeat: false }])
+    g.glide(0.05)
+    act(mut g, [.KeyUp(.W)])
+    assert g.treks[0].player.pose.pos.x > landed.pos.x && g.world.to_bytes() == bytes
+    press(mut g, .Digit1)
+    click_at(mut g, g.screen_size().scale(0.5), .Right)
+    assert g.tool == .Inspect
+}

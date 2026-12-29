@@ -807,6 +807,17 @@ The five loose boulders outside the shrine leave with the first repair. The flan
 outcrops and the tree ledge stay. Walkers can cross the cleared ground as soon as the
 new model appears, including when a saved project resumes.
 
+**Personal boat.** Finishing **Repair the quay** at any harbour light also gives you a boat.
+The sim reads the completed repair from the saved yard, including during later projects and in
+older saves. Loading opens the map as usual. The boat, like your walking position, has no saved
+coordinates.
+
+In first person, face open water within one tile step and press **Q** to launch. Steer with
+the arrows or a right-drag, move with **WASD** and hold **Shift** to speed up. Face a clear,
+low bank and press **Q** to go ashore. The same key works anywhere you have room to launch
+or land. You can cross without flags, a route or a harbour. **F** returns you to the boat
+after checking the map, even if you pan away. Go ashore to find ruins or enter a portal.
+
 **Portals.** Finishing the first stage lights the crystal in the ground beside the stonework
 and opens an upright oval above it. The first such repair anywhere opens the headquarters arch.
 Only the player travels. Carriers, goods and donkeys keep to the roads. The walk graph and

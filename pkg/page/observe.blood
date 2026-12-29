@@ -20,7 +20,7 @@ pub struct Sight {
     pub confirming_removal: bool = false
     pub paused: bool = false
     pub speed: u32 = 1
-    /// There while the player is on foot.
+    /// Present in first person, including aboard the boat.
     pub walker: Option<Walker> = .None
     /// The middle of every button in the open panels, on the screen.
     pub buttons: Vec<(Button, math.Vec2)> = []
@@ -173,10 +173,13 @@ priv fn ruin_index(w: sim.World, node: Option<u32>) -> Option<u64> {
 priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Option<str>, walk_hit: math.Vec2 -> Option<u32>, is_covered: math.Vec2 -> bool) -> str {
     let w = s.world
     let routes = w.flag_dijkstra(w.hq_flag())
-    let mode = if s.page.is_some() { "menu" } else if s.walker.is_some() { "walk" } else { "map" }
+    let mode = if s.page.is_some() { "menu" }
+        else if s.walker is .Some(player) { if player.walk.pose.sailing { "sail" } else { "walk" } }
+        else { "map" }
     let panel = if s.page is .Some(p) { p.name() } else { s.panel.clone() }
     let out: Vec<str> = [
         "\"mode\":\"$mode\",\"panel\":\"$panel\",\"seed\":\"${w.seed}\",\"mapSize\":${w.map.w},\"tick\":${w.tick},\"paused\":${s.paused},\"speed\":${s.speed}"
+        "\"hasBoat\":${w.has_boat()}"
         "\"tool\":\"${tool_name(s.tool)}\",\"hover\":${tile_or_null(w, s.hover)},\"pin\":${tile_or_null(w, s.pin)}"
     ]
     let why = refusal(s)
@@ -184,9 +187,9 @@ priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Optio
     out.push("\"hoverLegal\":${why.is_empty()}")
     if !why.is_empty() { out.push("\"hoverReason\":\"$why\"") }
     if focus is .Some(f) { out.push("\"focus\":{\"near\":${tile(w, f.near)},\"to\":${tiles(w, f.to)}}") }
-    if s.page.is_none() && s.walker is .Some(walker) { push_walk(mut out, s, walker, focus, routes.dist) } else {
+    if mode == "walk" && s.walker is .Some(walker) { push_walk(mut out, s, walker, focus, routes.dist) } else {
         push_landmarks(mut out, s, .None, .None)
-        if s.page.is_none() { push_sites(mut out, s, is_covered) }
+        if mode == "map" { push_sites(mut out, s, is_covered) }
     }
     push_congestion(mut out, w)
     if s.walker is .Some(walker) {
@@ -341,8 +344,9 @@ priv fn push_player(mut out: Vec<str>, s: Sight, walker: Walker, facing: Option<
     let looking: Option<u32> = if facing is .Some(n) && w.ruins.at(n) is .Some(r) { .Some(r.node) } else { .None }
     let notice: Option<u64> = if walk.notice.shown() is .Some(id) { region_index(s.regions, id) } else { .None }
     let found: Option<u32> = if walk.found is .Some(f) { f.shown() } else { .None }
+    let action = if walk.boat_target(w, walker.obstacles).is_none() { "null" } else if walk.pose.sailing { "\"land\"" } else { "\"launch\"" }
     out.push(
-        "\"player\":{${walk.portal_json(w, walker.obstacles)},\"x\":${walk.pose.pos.x},\"y\":${walk.pose.pos.y},\"heading\":${walk.pose.yaw},\"pitch\":${walk.pose.pitch},\"tile\":${tile(w, here)},\"facing\":${tile_or_null(w, facing)},\"region\":${index(region_index(s.regions, s.regions.at(here)))},\"notice\":${index(notice)},\"foundNotice\":${index(ruin_index(w, found))},\"facingRuin\":${index(ruin_index(w, looking))},\"walking\":${walker.is_stepping}}",
+        "\"player\":{${walk.portal_json(w, walker.obstacles)},\"x\":${walk.pose.pos.x},\"y\":${walk.pose.pos.y},\"heading\":${walk.pose.yaw},\"pitch\":${walk.pose.pitch},\"tile\":${tile(w, here)},\"facing\":${tile_or_null(w, facing)},\"region\":${index(region_index(s.regions, s.regions.at(here)))},\"notice\":${index(notice)},\"foundNotice\":${index(ruin_index(w, found))},\"facingRuin\":${index(ruin_index(w, looking))},\"boatAction\":$action,\"walking\":${walker.is_stepping && !walk.pose.sailing}}",
     )
 }
 
