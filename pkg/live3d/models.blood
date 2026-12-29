@@ -46,7 +46,8 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
         let half = footprint_half(size)
         let seed: u64 = 0x6EA5 ^ (kind.index() * 0x9E37)
         let spots = foot_greenery(m.geo, seed, half, scale)
-        plant_greenery(mut m.geo, spots, seed, half)
+        // The farm keeps even the grass fringe inside its irrigated plot.
+        plant_greenery(mut m.geo, spots, seed, if kind == .SoybeanFarm { half - 0.25 } else { half })
         for pose in mut m.poses { plant_greenery(mut pose, spots, seed, half) }
     }
     .Some(m)

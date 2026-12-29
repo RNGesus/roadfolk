@@ -14,10 +14,10 @@ priv fn check_image(img: DecodedImage) {
     assert solid > 100 && clear > 100
 }
 
-test "all 34 illustrations and the three atlases load" {
+test "all 35 illustrations and the three atlases load" {
     provide { std.sys.Host } {
         let art = load_assets(find_assets_root()?)?
-        assert art.pictures.len() == PICTURE_COUNT && PICTURE_COUNT == 34
+        assert art.pictures.len() == PICTURE_COUNT && PICTURE_COUNT == 35
         for i in 0..art.pictures.len() {
             check_image(art.pictures[i])
             assert PICTURES[i].index() == i
@@ -30,7 +30,7 @@ test "all 34 illustrations and the three atlases load" {
         check_image(art.font)
         // The folder holds nothing this table doesn't know.
         let folder = std.sys.Fs.list("${find_assets_root()?}/buildings/sprites/illustrated")?
-        assert folder.len() == 34
+        assert folder.len() == 35
     }
 }
 
@@ -53,6 +53,7 @@ test "every building has a sprite as wide as the Rust game's" {
     }
     assert building_sprite(.Headquarters, .Castle).world_w == 76.0 * 1.8
     assert building_sprite(.Headquarters, .Large).world_w == 76.0
+    assert building_sprite(.SoybeanFarm, .Castle).picture == .SoybeanFarm
     assert building_sprite(.TofuPress, .Castle).picture == .TofuPress
     assert building_sprite(.Toolmaker, .Castle).picture == .Metalworks
     assert building_sprite(.WorksOffice, .Castle).picture == .Storehouse

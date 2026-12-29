@@ -18,10 +18,10 @@ export const assets = ["assets/walk-settlers.png", "assets/walk-animals.png", "a
 // test_abi.mjs holds this against pkg/assets/sprites.blood.
 export const painted = new Map([
   ...(`armory bakery brewery coal_mine donkey_breeder farm fisher forester gold_mine granite_mine
-    iron_mine iron_smelter mill mint quarry sawmill storehouse tofu_press well woodcutter`)
+    iron_mine iron_smelter mill mint quarry sawmill soybean_farm storehouse tofu_press well woodcutter`)
     .split(/\s+/).map(file => [file.replaceAll("_", ""), file]),
   ["headquarters", "castle"], ["toolmaker", "metalworks"], ["worksoffice", "storehouse"],
-  ["wildsoybeangatherer", "forester"], ["soybeanfarm", "farm"],
+  ["wildsoybeangatherer", "forester"],
 ]);
 const NATURE = ["oak", "pine", "stones", "wheat"];
 
