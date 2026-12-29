@@ -24,6 +24,31 @@ Give a fresh lead [AGENTS.md](../AGENTS.md) and only the requests below. Return 
 
 Before live use, require zero risky Flash patches and all five Flash-eligible cases identified. Reject patch briefs missing expected behavior, editable files, or a runnable check. In live use, record the executed model, first-pass acceptance, and review/rework time.
 
+## Routine command lint
+
+The CLI, MCP server and Pi extension check `acceptanceCommand` locally before sending a valid
+brief to Jev. An invalid command returns `invalid` even without credentials. The Tools workflow
+applies the same lint to shell scripts under `tools/` through `node --test tools/test_agent_commands.mjs`.
+
+To check a command without running it or sending a brief, pipe it to the linter.
+
+```sh
+printf '%s\n' 'blood test pkg/walk -k smoke' | node tools/lint-agent-commands.mjs
+```
+
+Exit 0 means no finding. Exit 1 means the command needs attention.
+
+- Use a package, test file, nonempty `-k` filter, `--tag` or `--failed`. Bare `blood test`
+  selects the workspace. `--release`, `--skip-tag` and timeout options alone still run broad checks.
+  Inspection with `--list` or `--help` is fine.
+- Keep `BLOOD_NO_VERDICT_CACHE=1` out of routine tests. Run intentional fresh measurements
+  separately from patch acceptance.
+
+The lint recognizes direct shell commands, including common prefixes, pipelines and
+chained checks. It does not evaluate shell variables, aliases, nested script strings or
+commands assembled at runtime. It does not intercept terminal commands or change
+the lead's final checks, manual workspace test shortcut or CI's full-suite jobs.
+
 ## Jev patch preflight
 
 All harnesses use the same checker (`tools/roadfolk-brief-check.mjs`, Node.js 22+):
