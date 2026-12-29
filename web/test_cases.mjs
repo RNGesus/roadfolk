@@ -64,6 +64,8 @@ export async function runGameTests(selected) {
   // Only these cases synchronously bake the whole figure catalogue. Pin a
   // single Wasm image even if a watcher replaces the file during the run.
   const captures = jobs.filter(([id]) => ["capture:screenshot", "capture:benchmark", "walkCapture"].includes(id));
+  // Sampling can consume a complete bank, but may finish too early to produce one.
+  if (captures.length && selected.includes("sampling")) captures.push(jobs.find(([id]) => id === "sampling"));
   const module = captures.length > 1 && readFileSync(wasm);
   const first = module && run(captures[0], module, new Map());
   const results = await Promise.allSettled(jobs.map(async job => {

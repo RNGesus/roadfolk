@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
 WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.blood", "package.lock")]
 IGNORED_DIRS = frozenset(("target", ".git"))
-TEST_SUFFIXES = ("_tests.blood", "_spec.blood", ".mjs")
+TEST_SUFFIXES = ("_tests.blood", "_spec.blood")
 WEB_TEST_FILES = frozenset(("probe.blood", "build_probe.py"))
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"
@@ -52,12 +52,17 @@ def log(msg):
     print(f"{time.strftime('%H:%M:%S')}  {msg}", flush=True)
 
 
+# Keep immutable names between scans, never file metadata.
+watched_path = functools.lru_cache(maxsize=1024)(Path)
+
+
 def snapshot():
     """Modification times of every watched file."""
     seen = {}
-    tune = TUNE
-    tune_tmp = tune.with_suffix(".txt.tmp")
-    tune_names = (tune.name, tune_tmp.name)
+    tune_names = (TUNE.name, TUNE.with_suffix(".txt.tmp").name)
+    web = str(ROOT / "web")
+    sources = (str(ROOT / "pkg") + os.sep, str(ROOT / "apps") + os.sep)
+    tune_dir = str(TUNE.parent)
     pending = []
     for base in WATCHED:
         try:
@@ -65,12 +70,12 @@ def snapshot():
         except OSError:
             continue
         if stat.S_ISDIR(info.st_mode):
-            pending.append(base)
+            pending.append(str(base))
         elif stat.S_ISREG(info.st_mode):
             seen[base] = info.st_mtime_ns
     while pending:
         directory = pending.pop()
-        in_web = directory.name == "web"
+        source = (directory + os.sep).startswith(sources)
         try:
             entries = os.scandir(directory)
         except OSError:
@@ -80,13 +85,13 @@ def snapshot():
                 name = entry.name
                 if entry.is_dir(follow_symlinks=False):
                     if name not in IGNORED_DIRS:
-                        pending.append(Path(entry.path))
+                        pending.append(entry.path)
                     continue
-                if (name == "tests.blood" or name.endswith(TEST_SUFFIXES)
-                        or (in_web and name in WEB_TEST_FILES)):
+                if source and (name == "tests.blood" or name.endswith(TEST_SUFFIXES)):
                     continue
-                path = Path(entry.path)
-                if name in tune_names and (path == tune or path == tune_tmp):
+                if directory == web and (name in WEB_TEST_FILES or name.endswith(".mjs")):
+                    continue
+                if name in tune_names and directory == tune_dir:
                     continue
                 try:
                     info = entry.stat()
@@ -95,7 +100,7 @@ def snapshot():
                 if stat.S_ISDIR(info.st_mode):
                     # os.walk did not follow symlinks to directories or include them as files.
                     continue
-                seen[path] = info.st_mtime_ns
+                seen[watched_path(entry.path)] = info.st_mtime_ns
     return seen
 
 

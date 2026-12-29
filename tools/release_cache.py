@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,17 @@ def package_dirs(root, entry):
             return []  # Only the lockfile can stand in for external package contents.
         pending.update(set(info["deps"]) - seen)
     return sorted(dirs)
+
+
+def workspace_input(data, dirs):
+    """Narrow only the known manifest grammar. Preserve any other settings verbatim."""
+    match = re.fullmatch(rb'\s*Workspace\s*\{\s*toolchain:\s*"([0-9.]+)"\s+'
+                         rb'members:\s*\[((?:\s*"[a-zA-Z0-9_/-]+")*)\s*\]\s*\}\s*', data)
+    if not match:
+        return data
+    members = re.findall(rb'"([^"]+)"', match[2])
+    selected = [name for name in members if name.decode() in dirs]
+    return b"workspace\0" + match[1] + b"\0" + b"\0".join(selected)
 
 
 def fingerprint(root, command, dirs, env):
@@ -69,7 +81,10 @@ def fingerprint(root, command, dirs, env):
                 files.append(path)
     for path in files:
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+        data = path.read_bytes()
+        if path == root / "workspace.blood":
+            data = workspace_input(data, dirs)
+        digest.update(hashlib.sha256(data).digest())
     return digest.hexdigest()
 
 
@@ -82,7 +97,7 @@ def valid_output(path, command):
     return os.access(path, os.X_OK)
 
 
-def current(root, exe, stamp, command, env, sources):
+def current(root, exe, stamp, command, env, sources, workspace):
     if not valid_output(exe, command) or not stamp.is_file():
         return False
     try:
@@ -92,8 +107,23 @@ def current(root, exe, stamp, command, env, sources):
             return False
         if not isinstance(dirs, list) or not dirs or not all(map(package_path, dirs)):
             return False
-        return (record["inputs"] == fingerprint(root, command, dirs, env)
-                and record["binary"] == hashlib.sha256(exe.read_bytes()).hexdigest())
+        # An added member could replace an external dependency. Ask Blood
+        # again before ignoring membership changes in the content key.
+        changed = record.get("workspace") != workspace
+        if changed and sources is None and package_dirs(root, command[2]) != dirs:
+            return False
+        if (record["inputs"] != fingerprint(root, command, dirs, env)
+                or record["binary"] != hashlib.sha256(exe.read_bytes()).hexdigest()):
+            return False
+        if changed:
+            if workspace != hashlib.sha256((root / "workspace.blood").read_bytes()).hexdigest():
+                return False
+            record["workspace"] = workspace
+            with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+                updated = Path(tmp) / stamp.name
+                updated.write_text(json.dumps(record))
+                updated.replace(stamp)
+        return True
     except (ValueError, KeyError, TypeError, FileNotFoundError):
         return False
 
@@ -108,7 +138,9 @@ def cached_build(root, exe, command, env, *, reuse, sources=None, prepare=None):
     """For generated workspaces, fingerprint original sources and prepare a copy only on misses."""
     reuse = reuse and env.get("ROADFOLK_BUILD_CACHE") != "0"
     stamp = exe.with_name(exe.name + ".build.json")
-    if reuse and current(root, exe, stamp, command, env, sources):
+    manifest = root / "workspace.blood"
+    workspace = hashlib.sha256(manifest.read_bytes()).hexdigest() if reuse else None
+    if reuse and current(root, exe, stamp, command, env, sources, workspace):
         return exe
 
     exe.parent.mkdir(parents=True, exist_ok=True)
@@ -131,11 +163,12 @@ def cached_build(root, exe, command, env, *, reuse, sources=None, prepare=None):
                     raise RuntimeError(f"Could not build {entry}\n{build.stderr or build.stdout or ''}".strip())
             if not valid_output(candidate, command):
                 raise RuntimeError(f"Could not build {entry}")
-            if dirs and inputs != fingerprint(root, command, dirs, env):
+            if dirs and (inputs != fingerprint(root, command, dirs, env)
+                         or workspace != hashlib.sha256(manifest.read_bytes()).hexdigest()):
                 raise RuntimeError(f"{entry} inputs changed during the build")
         if dirs:
             record = Path(tmp) / stamp.name
-            record.write_text(json.dumps(dict(packages=dirs, inputs=inputs,
+            record.write_text(json.dumps(dict(packages=dirs, inputs=inputs, workspace=workspace,
                                               binary=hashlib.sha256(candidate.read_bytes()).hexdigest())))
         candidate.replace(exe)
         if dirs:

@@ -181,8 +181,10 @@ When several of `walkCapture`, `capture:screenshot` and `capture:benchmark` run
 together, the first worker builds the CPU figure catalogue. The other workers
 receive copies of its packed figures for the same Wasm bytes. They check that
 all slots were read without a rewrite. Each worker still starts its own game
-and checks its own saves. An individual case always runs cold. This in-memory
-cache lasts one command and never touches browser storage.
+and checks its own saves. The staged `sampling` test also consumes this bank, or
+starts cold and shares its partial figure bank between the two schedules when run
+alone. It still bakes the models from scratch twice, checks the grain upload frames
+and compares final slots. The cache lasts one command and never touches browser storage.
 
 For hardware comparisons, use the [WebGPU runner](../docs/webgpu/README.md#reproduce).
 It rejects hidden pages, unverified devices, unexpected contexts and silent fallback.

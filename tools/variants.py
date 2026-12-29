@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from capture import ROOT, capture_binary, capture_env
@@ -103,30 +104,54 @@ def main():
         sys.exit("ffmpeg not found: put it on PATH or set FFMPEG")
     exe = capture_binary()
     env = capture_env(exe)
-    # Each variant's knobs and shot go in their own folder, so a sheet can't overwrite a shot.
-    shot_dir = WORK / "shots"
-    shot_dir.mkdir(parents=True, exist_ok=True)
+    shots = WORK / "shots"
+    shots.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=shots) as tmp:
+        render(args, exe, env, ffmpeg, Path(tmp))
 
+
+def render(args, exe, env, ffmpeg, shot_dir):
     base = knobs(committed())
-    shots = []
+    shots, unique = [], {}
     for name in args.variants:
         label, about, text = variant(name)
         values = {**base, **knobs(text)}
-        file = shot_dir / f"{label}.tune.txt"
-        file.write_text("".join(f"{k} = {v}\n" for k, v in values.items()))
-        shots.append((label, about, file, shot_dir / f"{label}.png"))
+        tune = "".join(f"{key} = {values[key]}\n" for key in sorted(values))
+        # One game per distinct input. Preserve every label and tile position,
+        # even when different files have the same stem or the same settings.
+        if tune not in unique:
+            file = shot_dir / f"{len(unique)}.tune.txt"
+            file.write_text(tune)
+            unique[tune] = (label, file, shot_dir / f"{len(unique)}.png")
+        shots.append((label, about, *unique[tune][1:]))
 
     def shoot(shot):
-        label, _, file, png = shot
+        label, file, png = shot
         cmd = [str(exe), *query_args(args.view), "--size", args.size, "--tune", str(file), "--screenshot", str(png)]
         run = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
         if run.returncode or not png.is_file():
             sys.exit(f"{label}: {' '.join(cmd)} failed:\n{run.stdout}{run.stderr}")
-        print(f"  {label}: {png.relative_to(ROOT)}", flush=True)
 
-    print(f"Rendering {len(shots)} variants of ?{args.view} …", flush=True)
+    print(f"Rendering {len(shots)} variants of ?{args.view} ({len(unique)} distinct settings) …", flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        list(pool.map(shoot, shots))
+        list(pool.map(shoot, unique.values()))
+
+    # Keep the individual files available to reviewers. Compose from the
+    # private copies so a concurrent sheet cannot change this one's inputs.
+    used = set()
+    for label, _, file, png in shots:
+        stem = label
+        index = 1
+        while stem in used:
+            index += 1
+            stem = f"{label}-{index}"
+        used.add(stem)
+        for src, suffix in ((file, ".tune.txt"), (png, ".png")):
+            copy = shot_dir / "export"
+            shutil.copyfile(src, copy)
+            dest = shot_dir.parent / (stem + suffix)
+            copy.replace(dest)
+        print(f"  {label}: {dest}", flush=True)
 
     tiles = []
     if args.reference:

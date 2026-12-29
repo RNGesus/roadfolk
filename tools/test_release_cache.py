@@ -71,6 +71,38 @@ class ReleaseCacheTest(unittest.TestCase):
         self.assertEqual(self.tool(), exe)
         self.assertEqual(self.builds, 1)
 
+    def test_workspace_membership_rechecks_resolution_and_preserves_settings(self):
+        manifest = self.root / "workspace.blood"
+        original = 'Workspace { toolchain: "0.0.26" members: ["apps/pngdiff"] }'
+        manifest.write_text(original)
+        self.tool()
+        added = original.replace("]", ' "apps/other"]')
+        manifest.write_text(added)
+        self.assertEqual(self.tool().read_text(), "build 1")
+        self.packages["pngdiff"] = "apps/pngdiff", ["other"]
+        self.packages["other"] = "apps/other", []
+        (self.root / "apps/other").mkdir()
+        (self.root / "apps/other/package.blood").touch()
+        manifest.write_text(added + "\n")
+        self.assertEqual(self.tool().read_text(), "build 2")
+        manifest.write_text(added.replace("26", "27"))
+        self.assertEqual(self.tool().read_text(), "build 3")
+        manifest.write_text(added.replace("members:", "custom: true members:"))
+        self.assertEqual(self.tool().read_text(), "build 4")
+
+    def test_shared_key_ignores_only_unrelated_members(self):
+        manifest = self.root / "workspace.blood"
+        original = 'Workspace { toolchain: "0.0.26" members: ["apps/pngdiff"] }'
+        shared = self.root / "shared"
+        shared.mkdir()
+        with patch("worktree_cache.cache_dir", return_value=shared):
+            manifest.write_text(original)
+            self.tool()
+            manifest.write_text(original.replace("]", ' "apps/other"]'))
+            self.assertEqual(self.tool(name="second").read_text(), "build 1")
+            manifest.write_text(original.replace("26", "27"))
+            self.assertEqual(self.tool(name="third").read_text(), "build 2")
+
     def test_wasm_target_linker_and_module_contents(self):
         def wasm():
             return ensure(self.root, "pngdiff", "example", self.env, flags=WASM, reuse=True)

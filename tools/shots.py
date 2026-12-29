@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blood import release
 from capture import ROOT, capture_binary, capture_env
 
+GROUPS = ("demo", "buildings", "nature", "walk-lineup", "walk-test")
 KINDS = ("Mill", "Bakery", "Well")
 WALK_STAGES = ("placement", "route", "construction", "wildlife", "stock", "stock-map")
 
@@ -23,7 +24,7 @@ def run(argv, env=None):
     return cmd.stdout
 
 
-def capture(directory):
+def capture(directory, only=GROUPS):
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     if any(directory.iterdir()):
@@ -35,7 +36,8 @@ def capture(directory):
     walk_lineup = directory / "walk-lineup"
     walk_test = directory / "walk-test"
     for folder in (walk_lineup, walk_test):
-        folder.mkdir()
+        if folder.name in only:
+            folder.mkdir()
 
     plan = [
         (["--demo", "--warmup", "12000", "--zoom", "2.8", "--screenshot", directory / "demo.png"],
@@ -50,7 +52,9 @@ def capture(directory):
          [walk_test / f"settlement-{stage}.png" for stage in WALK_STAGES]
          + [walk_test / "settlement.png"]),
     ]
-    for flags, files in plan:
+    for group, (flags, files) in zip(GROUPS, plan, strict=True):
+        if group not in only:
+            continue
         log = run([*command, *flags], env)
         for file in files:
             if not file.is_file() or file.stat().st_size == 0:
@@ -97,6 +101,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     cap = commands.add_parser("capture", help="build once and capture the reference set")
     cap.add_argument("directory", type=Path, metavar="DIR")
+    cap.add_argument("--only", choices=GROUPS, nargs="+", default=GROUPS, help="capture selected groups")
     cmp = commands.add_parser("compare", help="compare PNGs at matching relative paths")
     cmp.add_argument("base", type=Path, metavar="BASE")
     cmp.add_argument("new", type=Path, metavar="NEW")
@@ -104,7 +109,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "capture":
-            capture(args.directory)
+            capture(args.directory, args.only)
             return 0
         return compare(args.base, args.new, args.out)
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:

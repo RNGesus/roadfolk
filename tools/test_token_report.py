@@ -161,7 +161,7 @@ class TokenReportTest(unittest.TestCase):
         before = run("--no-cache")
         self.assertFalse((self.root / "xdg").exists())
         self.assertEqual(run(), before)
-        with sqlite3.connect(db) as con:
+        with contextlib.closing(sqlite3.connect(db)) as con, con:
             con.execute("delete from orchestration_v2_projection_provider_turns where started_at like '2026-12-01%'")
         with patch.object(token_report, "cache_directory", side_effect=AssertionError("unexpected cache access")):
             live = run("--no-cache")

@@ -51,13 +51,13 @@ def trim(directory):
 
 
 @contextmanager
-def shared_output(root, env, key, destination, *, executable=False):
+def shared_output(root, env, key, destination, *, executable=False, group="builds", refresh=False):
     """On a miss the caller produces destination. Publish only after its checks pass."""
     slot = None
     hit = False
     try:
         try:
-            directory = cache_dir(root, env) if key else None
+            directory = cache_dir(root, env, group) if key else None
             if directory:
                 # The file itself is the lock. Only builders of this exact key wait.
                 fd = os.open(directory / key, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -66,6 +66,9 @@ def shared_output(root, env, key, destination, *, executable=False):
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
                     raise OSError("Unsafe shared build entry")
                 fcntl.flock(slot, fcntl.LOCK_EX)
+                if refresh:
+                    # Invalidate the previous success even if this run is interrupted.
+                    slot.truncate(0)
                 expected = slot.read(32)
                 data = slot.read()
                 # Bind the payload to its key. A short or misplaced file is a miss.

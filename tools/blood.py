@@ -24,6 +24,10 @@ def is_local():
 
 
 def main(args):
+    if args[:1] == ["handoff"]:
+        from handoff import main as handoff
+        handoff(args[1:])
+        return
     if is_local():
         # Only standard release builds from this checkout. Other options,
         # targets, working directories and output paths go straight to Blood.

@@ -194,6 +194,13 @@ series are preserved with the raw evidence and excluded from the medians.
 
 ## Reproduce
 
+For iteration, `python3 -I tools/webgpu/run.py all --quick --plan` counts the
+navigations without building, acquiring the browser lock or opening a page.
+Drop `--plan` to run. The quick timing suites keep round zero and two measured
+rounds, alternating backend order. Play defaults to the map. Add `--scenes walk`
+for a different scene. Use `captures --scenes map` for a single pair of stills.
+Keep the full runs below for comparisons you intend to publish.
+
 Use the [pinned native prerequisites](../../README.md#testing), Blood 0.0.26,
 Python 3 (standard library only), Node, agent-browser with Chromium, and a hardware
 WebGPU adapter. The example pins the two driver strings for the machine

@@ -224,7 +224,7 @@ priv fn review_knobs(args: contracts.Args) -> Knobs needs { std.sys.Fs } fails {
 priv fn Stage.open_scene(mut st: Stage, args: contracts.Args) -> (App, walk.WalkScene) needs { platform.Gpu, std.sys.Fs, SaveStore, Clock } fails { platform.Error, assets.Error } {
     let app = App.new(args, 1.0, false)
     for _ in 0..args.warmup { app.game.step() }
-    let scene = walk.WalkScene.new(app.game.world, app.game.regions)
+    let scene = walk.WalkScene.for_review(app.game.world.hq_size())
     st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
     (app, scene)
 }

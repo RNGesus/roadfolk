@@ -1,5 +1,6 @@
 """Run with python3 -I tools/test_capture.py."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -141,6 +142,54 @@ class CaptureToolsTest(unittest.TestCase):
         trim(self.root)
         self.assertTrue(notes.exists())
         self.assertEqual([path for path in entries if path.exists()], entries[2:])
+
+    def test_one_scenario_with_and_without_images(self):
+        self.env["ROADFOLK_BIN"] = str(self.fake_game("game"))
+        [portal] = self.run_tool("test-walk.sh", "--scenario", "portal")
+        self.assertEqual(portal["argv"][1:], ["--portal-test", "--seed", "7"])
+        [dig] = self.run_tool("test-walk.sh", "--scenario", "dig", "--full", "shots")
+        self.assertEqual(dig["argv"][1:], ["--dig-test", "--seed", "7", "--screenshot", "shots/dig.png"])
+        invalid = subprocess.run([self.checkout / "tools/test-walk.sh", "--scenario", "typo"],
+                                 env=self.env, capture_output=True)
+        self.assertEqual(invalid.returncode, 2)
+
+    def test_capture_only_runs_selected_groups(self):
+        capture = runpy.run_path(str(TOOLS / "shots.py"))["capture"]
+        output = self.root / "selected"
+
+        def shoot(argv, env):
+            Path(argv[-1]).write_bytes(b"shot")
+        run = Mock(side_effect=shoot)
+        with patch.dict(capture.__globals__, capture_binary=lambda: "game", capture_env=lambda _: {}, run=run):
+            capture(output, ["nature", "demo", "demo"])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(set(output.iterdir()), {output / "nature.png", output / "demo.png"})
+
+    def test_variants_keep_labels_and_duplicate_stems_but_share_identical_inputs(self):
+        render = runpy.run_path(str(TOOLS / "variants.py"))["render"]
+        args = argparse.Namespace(variants=["first", "copy", "last"], view="seed=7", size="320x200",
+                                  jobs=1, reference=None, out=str(self.root / "result.png"), crop=None)
+        variants = {"first": ("same", "one", ""), "copy": ("alias", "two", "x = 1.0"),
+                    "last": ("same", "three", "x = 2")}
+        tunes = []
+
+        def execute(cmd, **kwargs):
+            if cmd[0] == "game":
+                tunes.append(Path(cmd[-3]).read_text())
+                Path(cmd[-1]).touch()
+            else:
+                self.assertEqual(cmd.count("-i"), 3)
+                for label in ("one", "two", "three"):
+                    self.assertIn(label, cmd[cmd.index("-filter_complex") + 1])
+            return subprocess.CompletedProcess(cmd, 0)
+        with (patch.dict(render.__globals__, committed=lambda: "x = 1", variant=variants.get),
+              patch("subprocess.run", side_effect=execute)):
+            private = self.root / "private"
+            private.mkdir()
+            render(args, "game", {}, "ffmpeg", private)
+        for stem in ("same", "alias", "same-2"):
+            self.assertTrue((self.root / (stem + ".png")).is_file())
+        self.assertEqual(tunes, ["x = 1.0\n", "x = 2.0\n"])
 
     def test_walk_full_uses_capture_cache_and_plain_keeps_original_environment(self):
         self.fake_game("bin/game")

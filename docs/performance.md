@@ -3,6 +3,52 @@
 Use the same compiler, build profile, CPU and GPU for both revisions. Keep other builds
 idle while timing. Don't compare the timing line as part of the simulation output.
 
+## Native handoff
+
+Run `tools/blood.py handoff` at the checkout root. It runs `tools/blood.py check`,
+`tools/blood.py lint`, `tools/blood.py test --all-reaching` and
+`tools/blood.py test --all-reaching --release` in order. The default timeout is
+300 seconds per test. With no display it uses `xvfb-run -a` when available.
+An ordinary test command never consults a handoff result.
+
+A successful local run leaves a timestamp bound to a checksum in the repository's
+private `roadfolk/handoffs` cache. The key covers manifests, lockfile, app and package
+trees including tests, assets, fixtures, the launcher, toolchain, build and graphics
+settings, host boot, system package state and the surfaceless EGL driver. Only
+identical keys wait for one another. The launcher checks again after waiting or
+running. It prints the timestamp and key prefix on reuse. CI and machines without
+a verifiable host (including missing `eglinfo` or Debian package state) run the
+checks directly. Use `tools/blood.py handoff --fresh` to invalidate a previous
+pass and repeat the sequence. Blood's own per-test verdict cache stays enabled.
+
+## Development workflow measurements
+
+On this 12-CPU Linux host a native handoff covering 589 tests in each profile
+used 741.28 CPU-seconds and 145.50 seconds elapsed. The debug run reused
+472 verdicts. The verified repeat took 0.29 CPU-seconds and 0.31 seconds elapsed.
+Removing the unrelated turntable member in a scratch copy left both release
+files untouched. Rechecking the graph cost 0.15 CPU-seconds for the game
+and 0.17 for Wasm, then 0.04 and 0.05 on subsequent calls.
+
+| Local workload | Earlier CPU | Updated CPU |
+|---|---:|---:|
+| One idle watcher scan, median of 50 | 5.56 ms | 1.73 ms |
+| Walk review, 50 PNGs | 9.18 s | 5.24 s |
+| Browser sampling case alone | 9.15 s | 7.23 s |
+| Browser suite, warm modules | 43.47 s | 39.64 s |
+
+The watcher and review comparisons used `e0e1511a` as the baseline. Reviews
+covered seed 7 at 640×480 with buildings, animals, nature, a watchtower and
+part colours. All images and the 29 full gameplay PNGs matched byte for byte.
+The full gameplay script saw little change with warm bakes. Select one scenario
+or reference group to avoid preparing the others.
+
+The browser measurements use the earlier local audit as a baseline. Each timing
+is one run and the sampling case overlaps the suite. Elapsed time for the full
+suite went from 17.14 to 19.53 seconds. Sharing a figure bank means the sampling
+worker waits for a capture to finish. Use `node web/test_abi.mjs -k sampling`
+to check that case independently.
+
 ## Test timings
 
 Use `blood test pkg/walk --skip-tag slow` for a shorter package run, or replace

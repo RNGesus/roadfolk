@@ -2486,7 +2486,7 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
         args.walk_lineup = .Some(dir.path().clone())
         let st = open_stage(platform.Context.headless(args.width, args.height)?)?
         let w = sim.World.new(7)
-        let s = walk.WalkScene.new(w, w.regions())
+        let s = walk.WalkScene.for_review(w.hq_size())
         st.studio.trails.push(Trail.open(st.ctx, st.studio.root, st.studio.linen_png)?)
         let last: Vec<u8> = []
         let eye = math.Vec3.ZERO

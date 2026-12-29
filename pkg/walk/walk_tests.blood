@@ -723,6 +723,12 @@ test "walk frame separates a ghost, rising site, cached foundations and extensio
     w.map.height[0] += 1
     assert !s.fits(w)
     assert brush_pixels(.Puff).len() == 32 * 32 * 4 && brush_pixels(.Vapour).len() == 64 * 64 * 4
+}
+
+test "review scenes build only the models requested for portraits" {
+    let w = sim.World.new(7)
+    let s = WalkScene.for_review(w.hq_size())
+    assert s.models.meshes.is_empty() && s.models.buildings.is_empty()
     let fields = s.grove(.Fields { against: true, close: true }, SCREEN)
     assert fields.draws.len() == 10
     let animals = s.animal_portrait(.Stag, vox.GRAZE, 0.6, SCREEN, w.tick, true)
@@ -730,6 +736,7 @@ test "walk frame separates a ghost, rising site, cached foundations and extensio
     let sprite = s.animal_portrait(.Stag, vox.GRAZE, 0.6, SCREEN, w.tick, false)
     assert sprite.draws[1].surface == .Sprite(.Animals)
     assert s.models.prepare_parts(.Well, s.hq_size)
+    assert s.models.buildings.len() == 1
     let lineup = s.portrait(w, .Well, 0.4, SCREEN, .Lineup(true))
     assert lineup.is_some()
     if lineup is .Some(viewport) {

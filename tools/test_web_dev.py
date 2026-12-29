@@ -468,7 +468,7 @@ class WatchedFilesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             included = ("pkg/sim/world.blood", "apps/nativeweb/nativeweb.blood",
-                        "web/host.js", "web/gpu/layout.js", "assets/icon.svg",
+                        "web/host.js", "web/gpu/layout.js", "web/gpu/live.mjs", "assets/icon.svg", "assets/tests.blood",
                         "workspace.blood", "package.blood", "package.lock", "pkg/tune.txt")
             for rel in included:
                 path = root / rel
@@ -487,7 +487,7 @@ class WatchedFilesTest(unittest.TestCase):
             tune = root / "assets" / "tune.txt"
             tune.write_text("test.size = 1\n")
             tune.with_suffix(".txt.tmp").write_text("temporary")
-            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[root], TUNE=tune):
+            with patch.dict(web_dev["snapshot"].__globals__, ROOT=root, WATCHED=[root], TUNE=tune):
                 seen = web_dev["snapshot"]()
             self.assertEqual(set(seen), {root / rel for rel in included})
             self.assertTrue(all(isinstance(path, Path) for path in seen))

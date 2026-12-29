@@ -248,7 +248,6 @@ pub fn draw_rehearsal(args: contracts.Args, move r: Rehearsal, path: str) needs 
     st.debug_parts = args.debug_parts
     if args.zoom is .Some(zoom) { app.game.view.zoom = std.f32.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }
     app.fit(args.width, args.height)
-    st.prepare(app)?
     let Rehearsal { checkpoints, world, end, .. } = move r
     let paths = [stage_path(path, c.step.stage) for c in checkpoints]
     checkpoints.push(Checkpoint { world: move world, step: move end })

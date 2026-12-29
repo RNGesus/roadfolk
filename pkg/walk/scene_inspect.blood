@@ -2,6 +2,12 @@
 /// The caller sets the viewport and clears the background.
 namespace walk
 
+/// Review frames request their own meshes on demand. They never draw the
+/// settlement terrain, roads or actors and cannot be used for a live walk.
+pub fn WalkScene.for_review(size: sim.Size) -> WalkScene {
+    WalkScene { palette: [], key: 0, hq_size: size, obstacles: Obstacles {}, wares: [] }
+}
+
 @derive(Copy, Eq)
 pub enum Portrait { Lineup { aloft: bool }, Turntable }
 

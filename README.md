@@ -426,6 +426,9 @@ On a cache miss the launcher asks Blood for the entry package's dependencies.
 It records the local packages and hashes of the inputs and executable in
 `target/release/NAME.build.json`. Later runs verify the package sources,
 local C sources and headers, manifests, lockfile, compiler settings and binary.
+A change in workspace membership triggers dependency resolution again. If the
+entry's graph and build inputs still match, the binary remains reusable.
+Unrecognized manifest syntax falls back to hashing the full manifest.
 Game assets load at runtime. Editing them or a separate tool doesn't rebuild the game.
 Explicit binary overrides skip validation.
 
@@ -449,7 +452,7 @@ with build inputs outside their packages.
 
 ## Testing
 
-The local `tools/blood.py` launcher passes arguments to the installed Blood CLI.
+The local `tools/blood.py` launcher wraps the installed Blood CLI.
 At startup it limits Blood to three workers (or fewer if fewer CPUs are available)
 when the one-minute load average reaches half the CPU count available to the process.
 Otherwise Blood chooses its usual parallelism. An explicit `BLOOD_JOBS` takes precedence.
@@ -471,10 +474,7 @@ Run these from the checkout root with access to a hardware EGL device. The defau
 debug and optimized suites both include GPU readback and the full model bank.
 
 ```sh
-tools/blood.py check
-tools/blood.py lint
-tools/blood.py test --all-reaching
-tools/blood.py test --all-reaching --release
+tools/blood.py handoff
 tools/test-walk.sh
 # Optional PNGs using the same build, before editing any inputs
 tools/test-walk.sh --full target/walk-test
@@ -485,13 +485,20 @@ python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
 
+The [native handoff](docs/performance.md#native-handoff) checks and lints the workspace,
+then runs both unfiltered test suites. Linked checkouts can reuse a matching pass.
+Use `tools/blood.py handoff --fresh` to run the four commands again.
+
 Tests that need the GPU are tagged `gpu`. [CI](.github/workflows/ci.yml) runs on machines without one,
 so it skips them with `--skip-tag gpu`, plays the gameplay scenarios and draws a frame on Mesa's CPU
 renderer. Run the full suites above on a machine with a GPU before merging. Tag any new test that
-opens a headless context.
+opens a headless context. Changes confined to the standalone PNG and turntable tools
+run lint, package and CLI checks without the game build matrix or gameplay captures.
 
 `tools/test-walk.sh` checks the release executable once for all three scenarios.
 The default checks gameplay on seed 7. Full mode renders 29 PNGs across the three scenarios.
+For one scenario use `tools/test-walk.sh --scenario portal` or
+`tools/test-walk.sh --scenario dig --full target/dig`. The third name is `settlement`.
 
 For repeatable [performance comparisons](docs/performance.md), use a fixed map, seed and tick count.
 
@@ -558,6 +565,11 @@ Rebuild after source changes when using this override.
 - `buildings.png` and `nature.png`: overhead lineups at zoom 1.5 and 2.8 respectively.
 - `walk-lineup/`: four views each of the Mill, Bakery and Well.
 - `walk-test/` contains the seven settlement frames listed above.
+
+Select one or more groups with `--only demo buildings nature walk-lineup walk-test`.
+For example, `python3 -I tools/shots.py capture target/portraits --only walk-lineup`
+renders just the three building portraits. Pass tuning variants together to
+`tools/variants.py` to render identical settings once while keeping each tile's label.
 
 Compare on the same GPU and Mesa version. Captures use a fixed 60 Hz frame clock.
 Capture needs a new or empty directory and prints one line per checked PNG.

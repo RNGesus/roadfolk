@@ -14,7 +14,7 @@ const AUTOSAVE = "roadfolk/autosave.sav";
 const ORIGINAL = readFileSync(join(root, "fixtures/saves/dig-economy-0c73355.sav"));
 
 // A window, a canvas and a server. `next()` gives the page one animation frame.
-async function openPage(search, { wasm, slots, served = {}, record, observe }) {
+async function openPage(search, { wasm, slots, served = {}, record, observe, figures = workerData.figures }) {
   const queue = new Map();
   let ids = 0;
   const win = new EventTarget(), canvas = new EventTarget(), status = { textContent: "", hidden: false };
@@ -46,29 +46,35 @@ async function openPage(search, { wasm, slots, served = {}, record, observe }) {
     },
   });
   const { launch } = await import("./host.js");
-  const figures = workerData.figures;
   const reads = new Set();
   if (figures) {
     const cold = figures.size === 0;
+    const staged = workerData.name === "sampling";
     const cache = {
       enabled: path => path === "bakes/figures" || path === "bakes/writable",
       read(path) { reads.add(path); return figures.get(path); },
       write(path, bytes) {
         assert.match(path, /^bakes\/figures\/\d+\.bin$/);
-        assert(cold, "a warm figure failed validation");
+        assert(staged ? !figures.has(path) : cold, "a warm figure failed validation");
         figures.set(path, bytes.slice());
       },
     };
-    observe = { setup({ env, mem, bakes }) {
-      assert.equal(bakes, null, "captures must bypass persistent storage");
+    const setup = observe?.setup;
+    observe = { ...observe, setup(context) {
+      const { env, mem, bakes } = context;
+      if (!staged) assert.equal(bakes, null, "captures must bypass persistent storage");
       Object.assign(env, bakeBridge(mem, cache));
+      setup?.(context);
     } };
   }
   await launch(canvas, status, search + "&backend=webgl2", observe);
   assert.equal(status.hidden, true, search + ": " + status.textContent);
-  if (figures) {
+  function checkFigures() {
+    if (!figures) return;
     assert(figures.size > 0, "capture skipped the figure bank");
-    assert.deepEqual(reads, new Set(figures.keys()), "capture must use the complete figure bank");
+    // The staged test stops as soon as the models finish, possibly mid-bank.
+    if (workerData.name === "sampling") assert(reads.size > 0, "sampling skipped figure reads");
+    else assert.deepEqual(reads, new Set(figures.keys()), "capture must use the complete figure bank");
   }
   return {
     fetched, status, canvas,
@@ -79,6 +85,7 @@ async function openPage(search, { wasm, slots, served = {}, record, observe }) {
       assert.equal(status.hidden, true, search + ": " + status.textContent);
     },
     leave() {
+      checkFigures();
       win.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: false }));
       assert.equal(status.textContent, "Roadfolk closed");
       assert.equal(queue.size, 0);
@@ -165,6 +172,10 @@ const cases = {
     const { fieldSchedule } = await import("../tools/webgpu/sampling.js");
     const { counts } = await import("../tools/webgpu/measure.js");
     const { placements } = await import("../tools/webgpu/atlas.js");
+    // Keep the model bank cold in both passes. CPU figures have a separate
+    // atlas and are independent of the model upload schedule.
+    const figures = workerData.figures ?? new Map();
+    if (typeof wasm === "string") wasm = readFileSync(wasm);
     let reference;
     for (const timing of ["split", "together"]) {
       let schedule, ptr, slots;
@@ -184,7 +195,7 @@ const cases = {
           }
         },
       };
-      const page = await openPage("?demo&seed=7&warmup=12000&zoom=2.8", { wasm, slots: new Map(), observe });
+      const page = await openPage("?demo&seed=7&warmup=12000&zoom=2.8", { wasm, slots: new Map(), observe, figures });
       await until(page, () => slots, 120, "map models did not finish");
       schedule.finish();
       if (reference) assert.deepEqual(slots, reference, "a different time slice moved the map sprites");
