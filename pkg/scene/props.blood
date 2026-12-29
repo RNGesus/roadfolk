@@ -1,5 +1,5 @@
-/// The two things on the map that have no picture: flags, and fields before the grain is ripe. Drawn
-/// from shapes, in the coordinates of `foot`, at `z` pixels per world pixel.
+/// Procedural 2D map shapes for flags (and legacy unbaked fields), in the coordinates of `foot`,
+/// at `z` pixels per world pixel. Current map fields use baked `live3d` nature sprites instead.
 namespace scene
 
 priv const POLE: Rgba = Rgba { r: 122, g: 84, b: 52 }
@@ -43,8 +43,8 @@ pub fn Mesh.push_flag_shadow(mut m: Mesh, foot: math.Vec2, z: f32, offset: math.
     m.push_triangle(tip, foot.add(offset.scale(9.0 * z)), foot.add(offset.scale(12.5 * z)).add(math.Vec2 { x: 8.0 * z, y: 0.0 }), WHITE)
 }
 
-/// Draw a grain field on `node` from bare soil to nearly ripe, using `growth` from its `DrawItem`.
-/// Ripe fields use `assets.WHEAT`.
+/// Legacy 2D grain field helper retained for scene tests; current map rendering uses baked `live3d`
+/// field sprites.
 pub fn Mesh.push_field(mut m: Mesh, foot: math.Vec2, z: f32, growth: f32, node: u32, time: f32) {
     let left = above(foot, z, -11.0, 0.0)
     let right = above(foot, z, 11.0, 0.0)

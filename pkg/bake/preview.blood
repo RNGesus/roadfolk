@@ -77,7 +77,7 @@ pub fn ModelBank.icon(bank: ModelBank, kind: sim.BuildingKind, corner: math.Vec2
     .Some(s.icon(corner, room))
 }
 
-/// Top-down preview.rs layout for new-game and saved maps. Draw the terrain
+/// Top-down preview map layout for new-game and saved maps. Draw the terrain
 /// in this rectangle, then project roads and buildings at the final scale.
 @derive(Copy)
 pub struct PreviewMap {

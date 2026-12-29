@@ -232,5 +232,5 @@ pub fn Placement.rising(p: Placement, fraction: f32) -> (Placement, f32) {
     (Placement { y: p.y + p.h * (1.0 - f), h: p.h * f, ..p }, 1.0 - f)
 }
 
-/// A placed mill's hub on screen and its sails' radius, for `scene.push_sails`.
+/// A placed mill's hub on screen and its sails' radius, for legacy 2D sails (`scene.Mesh.push_sails`).
 pub fn Placement.hub(p: Placement, hub: Hub) -> (f32, f32, f32) { (p.x + hub.x * p.w, p.y + hub.y * p.h, p.h * hub.radius) }

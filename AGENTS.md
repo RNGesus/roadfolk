@@ -52,7 +52,7 @@ See the [migration report](docs/blood-migration-experiment.md).
   Run `python3 -I tools/shots.py capture DIR` with an empty output directory.
 - Follow the [art review examples](README.md#game-views-and-art) for `tools/turntable.py`,
   `--debug-parts` and `tools/variants.py`.
-- Run `python3 -I tools/web-dev.py` for the WebGL 2 host or add `--once` to build `target/web/`.
+- Run `python3 -I tools/web-dev.py` for the browser host (WebGPU with WebGL 2 fallback) or add `--once` to build `target/web/`.
 
 ## Context cost
 

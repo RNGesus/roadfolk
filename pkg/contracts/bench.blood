@@ -3,7 +3,7 @@ namespace contracts
 
 @derive(Eq, Show)
 pub struct BenchReport {
-    /// `quad`, `ecs` or `native`.
+    /// Frontend variant identifier (currently `"native"`).
     pub variant: str
     pub gpu_renderer: str
     /// Process start to the first frame drawn, without the warmup.

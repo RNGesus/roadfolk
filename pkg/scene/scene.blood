@@ -1,6 +1,6 @@
 /// What to draw, worked out without drawing: the projection (here), the terrain and road meshes
 /// (`terrain.blood`, `roads.blood`), the sun (`light.blood`), the sorted sprites (`sprites.blood`),
-/// what has no picture (`props.blood`, `mill.blood`) and the shader sources (`shaders.blood`).
+/// procedural flag/legacy prop shapes (`props.blood`, `mill.blood`) and the shader sources (`shaders.blood`).
 ///
 /// World coordinates are pixels at zoom 1, y down. Screen coordinates are the window's, y down, from
 /// its top left corner.

@@ -1,4 +1,4 @@
-/// The mill's sails turn independently of the illustrated tower.
+/// Mill sail spin state and legacy 2D sail helper (the live map mill uses `bake.MillRenderer`).
 namespace scene
 
 priv const CANVAS: Rgba = Rgba { r: 236, g: 224, b: 196, a: 237 }
