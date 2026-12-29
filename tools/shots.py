@@ -5,17 +5,17 @@ from pathlib import Path
 import subprocess
 import sys
 
-# -I ignores the script directory; import only our checked-in helper.
+# -I ignores the script directory; import our checked-in helpers.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from capture import ROOT, capture_binary, capture_env
 import pngdiff
 
-ROOT = Path(__file__).resolve().parent.parent
 KINDS = ("Mill", "Bakery", "Well")
 WALK_STAGES = ("placement", "route", "construction", "wildlife", "stock", "stock-map")
 
 
-def run(argv):
-    cmd = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE,
+def run(argv, env):
+    cmd = subprocess.run(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace")
     if cmd.returncode:
         raise RuntimeError(f"{' '.join(map(str, argv))} exited {cmd.returncode}:\n{cmd.stdout.rstrip()}")
@@ -28,9 +28,8 @@ def capture(directory):
     if any(directory.iterdir()):
         raise ValueError(f"{directory}: capture needs a new or empty directory")
 
-    exe = ROOT / "target" / "release" / "roadfolk"
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    run(["blood", "build", "native.main", "--release", "-o", exe])
+    exe = capture_binary(build=True)
+    env = capture_env(exe)
     command = [exe, "--seed", "7", "--size", "1600x1000", "--ui-scale", "1"]
     walk_lineup = directory / "walk-lineup"
     walk_test = directory / "walk-test"
@@ -51,7 +50,7 @@ def capture(directory):
          + [walk_test / "settlement.png"]),
     ]
     for flags, files in plan:
-        log = run([*command, *flags])
+        log = run([*command, *flags], env)
         for file in files:
             if not file.is_file() or file.stat().st_size == 0:
                 raise RuntimeError(f"capture did not write {file}:\n{log.rstrip()}")
@@ -103,7 +102,7 @@ def main():
             capture(args.directory)
             return 0
         return compare(args.base, args.new, args.out)
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print(f"shots: {error}", file=sys.stderr)
         return 2
 

@@ -22,7 +22,9 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from capture import ROOT, capture_binary, capture_env
+
 TUNE = ROOT / "assets" / "tune.txt"
 VARIANTS = ROOT / "target" / "tune-variants"
 WORK = ROOT / "target" / "variant-shots"
@@ -99,9 +101,8 @@ def main():
             ffmpeg = installed.stdout.strip()
     if not ffmpeg:
         sys.exit("ffmpeg not found: put it on PATH or set FFMPEG")
-    exe = ROOT / "target" / "release" / "roadfolk"
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["blood", "build", "native.main", "--release", "-o", exe], cwd=ROOT, check=True)
+    exe = capture_binary(build=True)
+    env = capture_env(exe)
     # Each variant's knobs and shot go in their own folder, so a sheet can't overwrite a shot.
     shot_dir = WORK / "shots"
     shot_dir.mkdir(parents=True, exist_ok=True)
@@ -118,7 +119,7 @@ def main():
     def shoot(shot):
         label, _, file, png = shot
         cmd = [str(exe), *query_args(args.view), "--size", args.size, "--tune", str(file), "--screenshot", str(png)]
-        run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        run = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
         if run.returncode or not png.is_file():
             sys.exit(f"{label}: {' '.join(cmd)} failed:\n{run.stdout}{run.stderr}")
         print(f"  {label}: {png.relative_to(ROOT)}", flush=True)

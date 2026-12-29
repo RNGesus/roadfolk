@@ -25,11 +25,11 @@ if [[ -z ${ROADFOLK_BIN:-} ]]; then
 fi
 
 scenario() {
-    local capture=()
     if [[ -n $output_dir ]]; then
-        capture=(--screenshot "$output_dir/$2.png")
+        ROADFOLK_BIN="$ROADFOLK_BIN" tools/capture.py "$1" --seed 7 --screenshot "$output_dir/$2.png"
+    else
+        "$ROADFOLK_BIN" "$1" --seed 7
     fi
-    "$ROADFOLK_BIN" "$1" --seed 7 "${capture[@]}"
 }
 
 scenario --walk-test settlement
