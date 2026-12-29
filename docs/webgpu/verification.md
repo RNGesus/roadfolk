@@ -231,7 +231,38 @@ field area. In the crop shown, just two pixels exceed 8 between WebGPU
 and cold GL. This matches the scheduling sensitivity described in
 [#191](https://github.com/RNGesus/roadfolk/issues/191). A single pair
 does not establish which cache condition will show it on the next load.
-The control still uses the original WebGL shelf scheduling.
+The control in that comparison used the original WebGL shelf scheduling.
+
+### Staged map sampling
+
+For [#191](https://github.com/RNGesus/roadfolk/issues/191), build the browser
+game and run the GL-only check on a hardware device.
+
+```sh
+python3 -I tools/web-dev.py --once
+python3 -I tools/webgpu/run.py sampling --output target/sampling >target/sampling.jsonl
+```
+
+This loads the seed 7 economy at tick 12,000 with a frozen game clock and
+no sprite cache. The test clock ends one Studio slice after the first grain
+stage or gives the baker enough time to finish both. A third schedule
+changes earlier batches, including the ones that fill the sheet. The runner
+checks that the two uploads really occurred on the requested frames and that
+the model sheets were repacked. It compares the final camera, positions,
+per-pose colour and surface hashes, replicated gutters, every smaller mip
+level and the displayed RGB pixels at 0.5×, 2.8× and 3.5× zoom. The JSONL
+records the hashes and upload frames. The output folder holds nine PNGs.
+These artificial schedules are for pixel checks only.
+
+Before the fix on Chromium 159 and Radeon Renoir, the two 2.8× runs had
+matching sprite contents. Only the two grain stages moved. Their padded
+origins changed from (3439, 2536) and (3606, 2536) to (3595, 2536) and
+(3439, 2536). Filtering averages texels relative to the sheet origin. This
+changed ten colour mip levels and 5,821 screen pixels, with 1,559 changing
+by more than eight channel values. After the fix, all three schedules
+matched at each zoom, including all 101 placed poses and twelve smaller
+levels on each sheet. The Node host suite also checks the split and shared
+slice placements with mock GL.
 
 ### Motion and saves
 
