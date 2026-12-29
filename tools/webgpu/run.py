@@ -114,6 +114,14 @@ def trials(suite, runs, scenes):
                         yield run, dict(mode="play", scene=scene, backend=backend, cache=cache, **extra)
 
 
+def mode_counts(suite, runs, scenes):
+    counts = {}
+    for _, trial in trials(suite, runs, scenes):
+        mode = trial["mode"]
+        counts[mode] = counts.get(mode, 0) + 1
+    return counts
+
+
 def fingerprint():
     manifest = json.loads((WEB / "build.json").read_text())
     if not manifest.get("ok") or manifest.get("building"):
@@ -267,7 +275,9 @@ def bench(origin, args, pixels):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt", "sampling"])
-    parser.add_argument("--runs", type=int, default=4, help="timed rounds after round zero")
+    parser.add_argument("--runs", type=int, default=None, help="timed rounds after round zero (default 4)")
+    parser.add_argument("--quick", action="store_true", help="use two measured rounds and map only for play and all")
+    parser.add_argument("--plan", action="store_true", help="print trial counts by mode without running")
     parser.add_argument("--scenes", nargs="+", help="override play or capture scenes")
     parser.add_argument("--save", type=Path, help="use a saved world for map or walking captures")
     parser.add_argument("--expect-gl", help="required hardware substring in the unmasked GL renderer")
@@ -277,12 +287,25 @@ def main():
     args = parser.parse_args()
     if args.seams and args.suite != "verify":
         parser.error("--seams requires verify")
+    if args.quick:
+        if args.suite not in ("all", "play", "catalogue", "first"):
+            parser.error("--quick is only valid for all, play, catalogue or first")
+        if args.runs is not None:
+            parser.error("--quick cannot be combined with --runs")
+    if args.runs is None:
+        args.runs = 2 if args.quick else 4
     if args.runs < 1:
         parser.error("--runs must be positive")
     if args.save:
         if args.suite not in ("captures", "motion"):
             parser.error("--save is only valid for captures or motion")
         args.scenes = args.scenes or ["map", "walk"]
+    if args.quick and args.suite in ("all", "play") and args.scenes is None:
+        args.scenes = ["map"]
+    if args.plan:
+        for mode, count in sorted(mode_counts(args.suite, args.runs, args.scenes).items()):
+            print(f"{mode}: {count}")
+        return
     args.output.mkdir(parents=True, exist_ok=True)
     # Serve only the packaged game and the harness, under a disposable loopback origin.
     with open("/tmp/roadfolk-browser-perf.lock", "a") as lock, tempfile.TemporaryDirectory() as tmp:

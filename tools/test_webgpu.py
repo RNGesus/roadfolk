@@ -1,17 +1,96 @@
 """Tests for the release comparison that need neither a GPU nor a browser."""
 
+import contextlib
+import http.server
+import io
 import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).with_name("webgpu")
 runner = runpy.run_path(str(HERE / "run.py"))
 trials = runner["trials"]
 samples = runpy.run_path(str(HERE / "report.py"))["samples"]
+
+
+def cli(*arguments):
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with (patch.object(sys, "argv", ["run.py", *arguments]),
+          contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
+        try:
+            runner["main"]()
+        except SystemExit as error:
+            return error.code, stdout.getvalue(), stderr.getvalue()
+    return 0, stdout.getvalue(), stderr.getvalue()
+
+
+class CommandLine(unittest.TestCase):
+    def plan(self, *arguments):
+        code, out, err = cli(*arguments, "--plan")
+        self.assertEqual((code, err), (0, ""))
+        return {mode: int(count) for mode, count in (line.split(": ", 1) for line in out.splitlines())}
+
+    def test_plan_keeps_default_counts(self):
+        self.assertEqual(self.plan("all"), {"catalogue": 10, "clear": 30, "play": 60})
+        self.assertEqual(self.plan("play"), {"clear": 30, "play": 60})
+        self.assertEqual(self.plan("catalogue"), {"catalogue": 10})
+        self.assertEqual(self.plan("first"), {"first": 10})
+
+    def test_quick_uses_two_measured_rounds_and_map_only(self):
+        self.assertEqual(self.plan("all", "--quick"), {"catalogue": 6, "clear": 6, "play": 12})
+        self.assertEqual(self.plan("play", "--quick"), {"clear": 6, "play": 12})
+        self.assertEqual(self.plan("catalogue", "--quick"), {"catalogue": 6})
+        self.assertEqual(self.plan("first", "--quick"), {"first": 6})
+        self.assertEqual(self.plan("all", "--quick", "--scenes", "map", "walk"),
+                         {"catalogue": 6, "clear": 12, "play": 24})
+        self.assertEqual(self.plan("play", "--quick", "--scenes", "map", "walk"),
+                         {"clear": 12, "play": 24})
+
+    def test_quick_rejects_explicit_runs_and_unsupported_suites(self):
+        for suite in ("all", "play", "catalogue", "first"):
+            with self.subTest(suite=suite):
+                code, out, err = cli(suite, "--quick", "--runs", "2", "--plan")
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("--quick", err)
+                self.assertIn("--runs", err)
+        for suite in ("diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt", "sampling"):
+            with self.subTest(suite=suite):
+                code, out, err = cli(suite, "--quick", "--plan")
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("--quick", err)
+
+    def test_plan_needs_no_browser_build_output_or_server(self):
+        main = runner["main"]
+        fail = MagicMock(side_effect=AssertionError("plan touched a runtime resource"))
+        commands = (
+            (("run.py", "all", "--quick", "--plan"), "catalogue: 6"),
+            (("run.py", "captures", "--plan"), "capture: 34"),
+        )
+        for argv, expected in commands:
+            with self.subTest(command=argv), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "nested" / "plan"
+                stdout = io.StringIO()
+                with (patch.object(sys, "argv", [*argv, "--output", str(output)]),
+                      patch.dict(main.__globals__, {
+                          "open": fail, "pixel_tool": fail, "fingerprint": fail, "bench": fail,
+                      }),
+                      patch.object(http.server, "ThreadingHTTPServer", fail),
+                      patch.object(tempfile, "TemporaryDirectory", fail),
+                      patch.object(Path, "mkdir", fail),
+                      patch.object(subprocess, "run", fail),
+                      contextlib.redirect_stdout(stdout)):
+                    main()
+                self.assertFalse(output.exists())
+                self.assertIn(expected, stdout.getvalue())
+        fail.assert_not_called()
 
 
 class BrowserTrials(unittest.TestCase):
