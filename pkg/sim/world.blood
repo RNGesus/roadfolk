@@ -125,6 +125,7 @@ pub struct Road {
     pub path: Vec<u32>
     pub ends: [u32; 2]
     pub carrier: u32
+    pub boat: Option<Boat> = .None
     /// Second carrier for busy roads.
     pub donkey: Option<u32>
     /// Decaying sum of the goods waiting for this road (see `DONKEY_LOAD`).
@@ -137,6 +138,8 @@ pub struct Good {
     /// Flag the good is lying at (None while carried).
     pub flag: Option<u32>
     pub dest: Option<u32>
+    /// Road ID for a construction plank, mutually exclusive with dest.
+    pub boat_order: Option<u32> = .None
     pub next_road: Option<u32>
     /// A carrier is on its way to pick this good up.
     pub reserved: bool
@@ -162,6 +165,8 @@ pub enum CarrierJob {
     /// `end` is 0 or 1, an index into `Road.ends`.
     Fetch { end: u64, good: u32 }
     Deliver { end: u64 }
+    /// Empty to fetch a settler, or occupied by the recruit for this building.
+    Sail { end: u64, passenger: Option<u32> }
 }
 
 pub struct Carrier {
@@ -607,6 +612,7 @@ pub fn World.max_size_at(w: World, n: u32) -> Option<Size> {
 
 pub fn World.can_place(w: World, kind: BuildingKind, n: u32) -> bool {
     if kind == .DigSite { return w.dig_spot(n).is_some() }
+    if kind == .Harbour { return harbour_gate(w, n).is_some() }
     w.size_fits(kind.size(), n)
 }
 
@@ -653,7 +659,12 @@ pub fn World.find_road_path(w: World, from: u32, to: u32) -> Option<Vec<u32>> {
     if from == to || w.flag_at(from) is .None { return .None }
     if w.flag_at(to) is .None && !w.can_place_flag(to) { return .None }
     let search = bfs(w.map, [from], ROAD_LIMIT, .Some(to)) { n => n == to || w.road_open(n) }
-    path_from(search.parent, from, to)
+    let land = path_from(search.parent, from, to)
+    if water_path(w, from, to) is .Some(sea) && sea.len() > 1 {
+        if land is .Some(path) && path.len() <= sea.len() { return land }
+        return .Some(sea)
+    }
+    land
 }
 
 /// Nothing keeps a new road from running through `n`.
@@ -696,6 +707,7 @@ pub fn World.flag_dijkstra(w: World, src: u32) -> Routes {
         if d > dist[f] { continue }
         for r in w.flags[f].roads {
             let road = w.roads[r]
+            if !road.open() { continue }
             let other = road.other_end(f)
             // Length plus a congestion penalty, so goods avoid jammed flags.
             let nd = d + road.steps() * 2 + w.flags[other].goods.len().to_u32()
@@ -713,7 +725,7 @@ pub fn World.flag_dijkstra(w: World, src: u32) -> Routes {
 /// `from` up to and including the flag's node. `from` is a flag or a node on a road; `None` if it is
 /// neither, or `to` can't be reached over roads. Settlers and donkeys only travel this way; field
 /// workers leave the roads for their own work.
-pub fn World.road_route(w: World, from: u32, to: u32) -> Option<Vec<u32>> {
+pub fn World.road_route(w: World, from: u32, to: u32, land_only: bool = false) -> Option<Vec<u32>> {
     // Ways onto the flag graph: the flag, and the nodes walked from `from` to reach it.
     let start_flags: Vec<u32> = []
     let start_nodes: Vec<Vec<u32>> = []
@@ -723,6 +735,7 @@ pub fn World.road_route(w: World, from: u32, to: u32) -> Option<Vec<u32>> {
     } else {
         let .Some(r) = w.map.road[from] else { return .None }
         let road = w.roads[r]
+        if !road.open() || (land_only && road.boat.is_some()) { return .None }
         let .Some(i) = index_in(road.path, from) else { return .None }
         start_flags.push(road.ends[0])
         start_nodes.push(piece(road.path, 0, i, true))
@@ -750,6 +763,7 @@ pub fn World.road_route(w: World, from: u32, to: u32) -> Option<Vec<u32>> {
         if d > dist[f] { continue }
         for r in w.flags[f].roads {
             let road = w.roads[r]
+            if !road.open() || (land_only && road.boat.is_some()) { continue }
             let other = road.other_end(f)
             let nd = d + road.steps()
             if nd < dist[other] {
@@ -809,6 +823,7 @@ priv fn road_steps_from(w: World, starts: [u32]) -> Vec<u32> {
         if d > dist[f] { continue }
         for r in w.flags[f].roads {
             let road = w.roads[r]
+            if !road.open() { continue }
             let other = road.other_end(f)
             let nd = d + road.steps()
             if nd < dist[other] {
@@ -845,8 +860,8 @@ pub fn World.route_to_road(w: World, from: u32, r: u32) -> Option<Vec<u32>> {
     if index_in(road.path, from) is .Some(i) {
         return .Some(if i <= mid { piece(road.path, i + 1, mid + 1, false) } else { piece(road.path, mid, i, true) })
     }
-    let via0 = w.road_route(from, road.ends[0])
-    let via1 = w.road_route(from, road.ends[1])
+    let via0 = w.road_route(from, road.ends[0], true)
+    let via1 = w.road_route(from, road.ends[1], true)
     let len0 = if via0 is .Some(p) { p.len() + mid } else { std.u64.MAX }
     let len1 = if via1 is .Some(p) { p.len() + len - 1 - mid } else { std.u64.MAX }
     if via1 is .Some(p) && len1 < len0 {
@@ -1044,9 +1059,10 @@ priv fn is_ruin_gate(w: World, r: Ruin, site: u32, n: u32) -> bool {
 
 priv fn bit(on: bool) -> u64 { if on { 1 } else { 0 } }
 
-/// Preview and construction share the same delivery point. Prefer a connected flag or road, then the
-/// shrine entrance, then a short approach from the network.
+/// Preview and construction share the same delivery point. Harbours and restoration
+/// yards can use any side. Other buildings face southeast.
 pub fn World.building_gate(w: World, kind: BuildingKind, centre: u32) -> Option<u32> {
+    if kind == .Harbour { return harbour_gate(w, centre) }
     if kind != .DigSite { return entrance(w, kind.size(), centre) }
     let .Some(site) = w.dig_spot(centre) else { return .None }
     let .Some(r) = w.ruins.at(centre) else { return .None }
@@ -1097,6 +1113,17 @@ pub fn World.building_gate(w: World, kind: BuildingKind, centre: u32) -> Option<
     best
 }
 
+/// Repairing a quay grants the personal boat, including in worlds saved before sailing.
+pub fn World.has_boat(w: World) -> bool { w.harbour_stage() >= 1 }
+
+pub fn World.harbour_stage(w: World) -> u8 {
+    let stage: u8 = 0
+    for r in w.ruins.all() {
+        if r.kind == .HarbourLight { stage = std.num.max(stage, w.restoration(r.node).finished) }
+    }
+    stage
+}
+
 /// Where the player can travel: a ruin whose first dig is finished has a portal, and the headquarters
 /// has one as soon as any ruin does. Headquarters first, then ruins in map order.
 pub fn World.portals(w: World) -> Vec<Portal> {
@@ -1140,7 +1167,17 @@ pub fn World.checksum(w: World) -> u64 {
             for n in b.missed.n { h.add(n.to_u64()) }
         }
     }
-    for r in w.roads { h.add(r.load.to_u64()) }
+    for r in w.roads {
+        h.add(r.load.to_u64())
+        if r.boat is .Some(b) {
+            for n in r.path { h.add(n.to_u64()) }
+            h.add(b.planks.to_u64())
+            h.add(b.progress.to_u64())
+            let c = w.carriers[r.carrier]
+            h.add(word_or_max(c.carrying))
+            if c.job is .Sail { end, passenger } { h.add(end); h.add(word_or_max(passenger)) }
+        }
+    }
     // Only non-empty queues, so worlds without waiting carriers hash as before queues existed.
     for fi in 0..w.flags.len() {
         if w.flags[fi].waiting.is_empty() { continue }
@@ -1173,6 +1210,7 @@ pub fn World.checksum(w: World) -> u64 {
         h.add(w.goods.ids[i].to_u64())
         h.add(word_or_max(g.flag))
         h.add(word_or_max(g.dest))
+        if g.boat_order is .Some(r) { h.add(r.to_u64()) }
     }
     // Only once something is found or dug, so older worlds hash as before digs existed.
     if !w.found.is_empty() || w.buildings.any({ b => b.dig is .Some(_) }) {

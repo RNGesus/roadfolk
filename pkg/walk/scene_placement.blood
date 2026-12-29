@@ -104,8 +104,9 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
         if preview.road_start is .Some(start) {
             if world.find_road_path(start, n) is .Some(path) {
                 let a = start
+                let sea = map.terrain[path[0]] == .Water
                 for b in path {
-                    m.strip(map, a, b, 0.7, 0.24, green)
+                    m.strip(map, a, b, 0.7, if sea { 1.2 } else { 0.24 }, if sea { rgb(97, 235, 255) } else { green })
                     a = b
                 }
                 valid = true
@@ -137,5 +138,5 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
 }
 
 priv fn mark_road(mut m: Mesh, map: sim.Map, road: sim.Road, color: math.Vec3) {
-    for i in 1..road.path.len() { m.strip(map, road.path[i - 1], road.path[i], 0.9, 0.28, color) }
+    for i in 1..road.path.len() { m.strip(map, road.path[i - 1], road.path[i], 0.9, if road.boat.is_some() { 1.2 } else { 0.28 }, color) }
 }

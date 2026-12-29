@@ -83,6 +83,7 @@ priv fn portal_name(world: sim.World, portal: sim.Portal) -> str {
 }
 
 pub fn Walk.nearby(w: Walk, world: sim.World, o: Obstacles) -> Option<Gate> {
+    if w.pose.sailing { return .None }
     let nearest: Option<live3d.PortalMarker> = .None
     let best = std.f32.MAX
     for m in live3d.portal_markers(world) {

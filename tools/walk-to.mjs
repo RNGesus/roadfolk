@@ -208,6 +208,15 @@ function browser(session) {
   };
 }
 
+function requireWalk(state) {
+  if (state.mode === "sail") {
+    throw new Error("You are sailing. Face a clear shore and land with Q before walking.");
+  }
+  if (state.mode !== "walk" || !state.player) {
+    throw new Error("Expected first person. Open Roadfolk with ?walk&agent.");
+  }
+}
+
 // `heading` and `pitch` (radians, as `player` reports them) turn to an exact pose instead of
 // towards `target`; they need `face`. tools/map-shot.mjs uses them to restore a recorded view.
 // Without `timeout` the budget is TIMEOUT_MS, or STEP_MS per step of the first planned route
@@ -229,7 +238,7 @@ export async function walkTo({ session, target, face = false, run = false, withi
     while (remaining() > 0) {
       const state = await runner.read(remaining());
       signal?.throwIfAborted();
-      if (state.mode !== "walk" || !state.player) throw new Error("Expected first person. Open Roadfolk with ?walk&agent.");
+      requireWalk(state);
       player = state.player;
       const distance = p => Math.hypot(p.x - player.x, p.y - player.y);
       const arrived = within === 0 ? player.tile[0] === tile[0] && player.tile[1] === tile[1] : distance(goal) <= within * STEP;
@@ -325,7 +334,7 @@ export async function visit({ session, ruin, region, timeout, signal }, runner =
   const started = runner.now();
   const left = () => timeout === undefined ? undefined : Math.max(1, Math.ceil(started + timeout - runner.now()));
   const state = await runner.read(2000);
-  if (state.mode !== "walk" || !state.player) throw new Error("Expected first person. Open Roadfolk with ?walk&agent.");
+  requireWalk(state);
   const list = ruin !== undefined ? state.ruins : state.regions;
   const entry = list?.[index];
   if (!entry) throw new Error(`No ${ruin !== undefined ? "ruin" : "region"} ${index}; the snapshot lists ${list?.length ?? 0}`);

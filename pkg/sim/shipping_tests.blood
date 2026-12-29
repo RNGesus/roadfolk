@@ -1,0 +1,185 @@
+namespace sim
+
+priv fn shipping_world() -> World fails { Refused } {
+    let w = World.new(2)
+    w.apply(.DiscoverRuin(3212))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: 3212 })?
+    w.buildings[1].state = .Active
+    let more = [r.node for r in w.ruins.all()]
+    for n in more { w.apply(.DiscoverRuin(n))? }
+    w.apply(.PostDig(1))?
+    w.apply(.BuildRoad { from: w.flags[w.hq_flag()].node, to: 400 })?
+    assert !w.water_routes()
+    let before = w.find_road_path(400, 405)
+    assert before.is_none() || (before is .Some(p) && p.len() > 5)
+    let bill = DigTier.of(2)
+    w.buildings[1].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+    w.tick()
+    assert w.water_routes() && w.has_boat()
+    w.apply(.BuildRoad { from: 400, to: 405 })?
+    assert w.roads[1].boat.is_some() && w.flags[w.roads[1].ends[1]].building.is_none()
+    w
+}
+
+priv fn shipping_job(mut w: World) fails { Refused } {
+    w.apply(.PlaceBuilding { kind: .Woodcutter, node: 408 })?
+    w.apply(.BuildRoad { from: 405, to: w.flags[w.buildings[2].flag].node })?
+    assert w.roads[w.roads.len() - 1].boat.is_none()
+}
+
+priv fn shipping_replay(w: World) fails { LoadError } {
+    let a = w.clone()
+    let b = World.from_bytes(w.to_bytes())?
+    assert a.to_bytes() == b.to_bytes() && same_ruins(a.ruins, b.ruins)
+    assert a.reserved == b.reserved && a.restoration_site(3212) == b.restoration_site(3212)
+    assert goods_agree(a) && goods_agree(b) && buildings_agree(b) && roads_agree(b)
+    for _ in 0..1800 { a.tick(); b.tick() }
+    assert a.to_bytes() == b.to_bytes() && a.checksum() == b.checksum()
+    assert a.reserved == b.reserved && same_ruins(a.ruins, b.ruins) && goods_agree(b)
+}
+
+test "shipping: orders, work and cargo survive reload and demolition" {
+    let w = shipping_world()?
+    let far = w.roads[1].ends[1]
+    let before = all_wares(w)
+    assert !w.connected_to_hq(far)
+    for _ in 0..4 { w.tick() }
+    assert w.goods.vals.count({ g => g.boat_order == .Some(1) }) == 4
+    shipping_replay(w)?
+    let cancelled = w.clone()
+    cancelled.apply(.Demolish(402))?
+    assert !cancelled.goods.vals.any({ g => g.boat_order.is_some() || g.reserved })
+    assert all_wares(cancelled) == before
+    check_replay(cancelled)?
+    while w.tick < 3000 && !(w.roads[1].boat is .Some(b) && b.progress > 0) { w.tick() }
+    assert w.roads[1].boat == .Some(Boat { planks: BOAT_PLANKS, progress: 1 })
+    assert !w.connected_to_hq(far) && all_wares(w) == before
+    shipping_replay(w)?
+    let cut = w.clone()
+    cut.apply(.Demolish(405))?
+    assert all_wares(cut) == before && cut.roads.len() == 1
+    check_replay(cut)?
+    for _ in 1..BOAT_TICKS { w.tick() }
+    assert w.connected_to_hq(far) && w.roads[1].open()
+    assert w.stored().at(.Plank) == before.at(.Plank) - BOAT_PLANKS
+    shipping_job(mut w)?
+    let boat = w.roads[1].carrier
+    let carried = false
+    let rode = false
+    let until = w.tick + 5000
+    while w.tick < until && !w.buildings[2].staffed {
+        w.tick()
+        if w.map.terrain[w.carriers[boat].walker.pos] != .Water { continue }
+        if !carried && w.carriers[boat].carrying is .Some(gid) {
+            assert w.goods.vals[w.goods.pos(gid)].dest == .Some(2)
+            assert w.buildings[2].incoming.at(.Plank) > 0
+            shipping_replay(w)?
+            let lost = w.clone()
+            lost.apply(.Demolish(402))?
+            assert lost.buildings[2].incoming == NO_STOCK && all_wares(lost) == all_wares(w)
+            check_replay(lost)?
+            carried = true
+        }
+        if !rode && !w.recruits.is_empty() && w.aboard(w.recruits[0]) {
+            assert w.carriers[boat].carrying.is_none() && w.carriers[boat].walker.pos == w.recruits[0].walker.pos
+            shipping_replay(w)?
+            let lost = w.clone()
+            lost.apply(.Demolish(402))?
+            assert lost.recruits.is_empty() && all_wares(lost) == all_wares(w)
+            check_replay(lost)?
+            rode = true
+        }
+    }
+    assert carried && rode && w.buildings[2].staffed && w.roads[1].donkey.is_none()
+    assert w.stored().at(.Tools) + 1 == before.at(.Tools)
+}
+
+test "shipping: an interrupted supply road releases the plank orders and can reconnect" {
+    let w = shipping_world()?
+    let before = all_wares(w)
+    for _ in 0..40 { w.tick() }
+    let cut = w.roads[0].path[1]
+    w.apply(.Demolish(cut))?
+    assert !w.goods.vals.any({ g => g.boat_order.is_some() }) && all_wares(w) == before
+    assert w.roads[0].boat == .Some(Boat {})
+    shipping_replay(w)?
+    w.apply(.BuildRoad { from: w.flags[w.hq_flag()].node, to: 400 })?
+    for _ in 0..3000 { w.tick() }
+    assert w.roads[0].open() && w.stored().at(.Plank) + BOAT_PLANKS == before.at(.Plank)
+}
+
+test "shipping: cut a busy route with a bypass, including a passenger's last step" {
+    let w = shipping_world()?
+    for _ in 0..3000 { w.tick() }
+    shipping_job(mut w)?
+    let boat = w.roads[1].carrier
+    let goods = false
+    let rider = false
+    for _ in 0..4000 {
+        w.tick()
+        if !goods && w.carriers[boat].job is .Fetch { .. } {
+            let other = w.clone()
+            other.apply(.BuildRoad { from: other.flags[other.hq_flag()].node, to: 405 })?
+            other.apply(.Demolish(402))?
+            assert all_wares(other) == all_wares(w) && goods_agree(other)
+            for _ in 0..4000 { other.tick() }
+            assert other.buildings[2].staffed
+            goods = true
+        }
+        if !w.recruits.is_empty() && w.aboard(w.recruits[0]) && w.recruits[0].walker.next == .Some(405) {
+            w.apply(.BuildRoad { from: w.flags[w.hq_flag()].node, to: 405 })?
+            let before = all_wares(w)
+            w.apply(.Demolish(402))?
+            assert all_wares(w) == before && w.connected_to_hq(w.buildings[2].flag)
+            shipping_replay(w)?
+            rider = true
+            break
+        }
+    }
+    for _ in 0..4000 { w.tick() }
+    assert goods && rider && w.buildings[2].staffed
+}
+
+test "shipping: donkey dispatch skips a nearer warehouse across the lake" {
+    let w = shipping_world()?
+    w.apply(.PlaceBuilding { kind: .Storehouse, node: 406 })?
+    let store = w.buildings[2].flag
+    w.apply(.BuildRoad { from: 405, to: w.flags[store].node })?
+    while w.tick < 6000 && !w.buildings[2].is_active() { w.tick() }
+    assert w.buildings[2].is_active() && w.roads[1].open()
+
+    // Split off the last two steps of the HQ road at the near shore.
+    let split = w.roads[0].path[w.roads[0].path.len() - 3]
+    w.apply(.PlaceFlag(split))?
+    let road = w.roads.len() - 1
+    let start = w.roads[road].ends[0]
+    assert w.flag_dijkstra(store).dist[start] < w.flag_dijkstra(w.hq_flag()).dist[start]
+    assert w.road_route(w.flags[store].node, start, true).is_none()
+
+    w.buildings[2].stock.gain(.Donkey)
+    w.roads[road].load = DONKEY_LOAD * 2
+    for _ in 0..4 { w.tick() }
+    assert w.roads[road].donkey.is_none() && w.buildings[2].stock.at(.Donkey) == 1
+
+    w.buildings[w.hq].stock.gain(.Donkey)
+    for _ in 0..4 { w.tick() }
+    let .Some(d) = w.roads[road].donkey else { fail NotFound {} }
+    assert w.carriers[d].job == .Joining && w.carriers[d].walker.pos == w.flags[w.hq_flag()].node
+    assert w.buildings[2].stock.at(.Donkey) == 1 && w.buildings[w.hq].stock.at(.Donkey) == 0
+    shipping_replay(w)?
+    for _ in 0..400 { w.tick() }
+    assert w.carriers[d].job == .Idle && w.carriers[d].road == road
+}
+
+test "shipping: blocked flags treat boat planks as requested loads" {
+    let w = shipping_world()?
+    let flag = w.hq_flag()
+    let order = w.next_good
+    spawn_good(mut w, .Plank, flag, .None, .Some(1))
+    spawn_good(mut w, .Water, flag, .Some(w.hq))
+    w.goods.vals[w.goods.pos(order + 1)].next_road = .Some(0)
+    w.flags[flag].goods.swap(0, 1)
+    assert good_for_road(w, flag, 0) == .Some(order + 1)
+    w.flags[flag].waiting.push(0)
+    assert good_for_road(w, flag, 0) == .Some(order)
+}

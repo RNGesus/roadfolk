@@ -807,6 +807,32 @@ The five loose boulders outside the shrine leave with the first repair. The flan
 outcrops and the tree ledge stay. Walkers can cross the cleared ground as soon as the
 new model appears, including when a saved project resumes.
 
+**Personal boat.** Finishing **Repair the quay** at any harbour light also gives you a boat.
+The sim reads the completed repair from the saved yard, including during later projects and in
+older saves. Loading opens the map as usual. The boat, like your walking position, has no saved
+coordinates.
+
+In first person, face open water within one tile step and press **Q** to launch. Steer with
+the arrows or a right-drag, move with **WASD** and hold **Shift** to speed up. Face a clear,
+low bank and press **Q** to go ashore. The same key works anywhere you have room to launch
+or land. You can cross without flags, a route or a harbour. **F** returns you to the boat
+after checking the map, even if you pan away. Go ashore to find ruins or enter a portal.
+
+**Water routes.** Mend both pillars to connect shoreline flags with **2 Road**. The first flag
+receives four planks and builds the boat in 600 ticks. The route has the usual 40-step limit.
+Every intermediate tile must be open interior water. A blue preview marks a crossing, and the
+second shore needs only a flag. Each completed route has one boat. It takes one waiting settler
+before fetching another ware and finishes an existing load first. Donkeys stay on land.
+A cut releases outstanding orders, salvages unfinished supplies and carried cargo, and lets
+interrupted jobs request another worker with the recovered tools.
+
+**Harbours.** Light the beacon to unlock the Harbour in Logistics. Each is a separate small
+building on one unoccupied grass tile next to playable water. No neighbouring building or
+height difference over two is allowed. The water stays free. The gate uses an adjacent
+unclaimed flag if present. Otherwise it checks dry flag sites clockwise from southeast.
+The construction bill is three planks and two stone. Once built, a Harbour has no projects,
+recruit or production cycle. Removing one leaves its flag and water routes in service.
+
 **Portals.** Finishing the first stage lights the crystal in the ground beside the stonework
 and opens an upright oval above it. The first such repair anywhere opens the headquarters arch.
 Only the player travels. Carriers, goods and donkeys keep to the roads. The walk graph and

@@ -1,0 +1,34 @@
+namespace native
+
+test "shipping: reward preview, road tool, status and cancellation in the same frame" {
+    let g = game_of("--seed 2")
+    digs.show_stage(mut g.world, 1, 3)
+    let .Some(site) = g.world.dig_site(3212) else { fail NotFound {} }
+    assert describe(g, 3212).any({ line => line.contains("unlock water routes") })
+    g.run(.PostDig(site))
+    g.world.buildings[site].state = .Active
+    g.look_at(402)
+    press(mut g, .Digit1)
+    click_node(mut g, 400)
+    press(mut g, .Digit2)
+    click_node(mut g, 400)
+    assert g.road_start == .Some(400)
+    let to = g.screen_of(405)
+    act(mut g, [
+        .MouseDown { button: .Left, x: to.x, y: to.y },
+        .KeyDown { key: .Escape, repeat: false },
+        .MouseUp { button: .Left, x: to.x, y: to.y },
+        .KeyUp(.Escape)
+    ])
+    assert g.world.roads.is_empty()
+    press(mut g, .Escape)
+    press(mut g, .Digit2)
+    click_node(mut g, 400)
+    click_node(mut g, 405)
+    assert g.world.roads.len() == 1 && g.world.roads[0].boat.is_some()
+    assert describe(g, 402)[1].contains("0/4 planks")
+    press(mut g, .Digit3)
+    click_node(mut g, 402)
+    click_node(mut g, 402)
+    assert g.world.roads.is_empty() && g.world.flag_at(405).is_some()
+}

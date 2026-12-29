@@ -121,8 +121,9 @@ export const sidecar = out => out.replace(/(\.csv)?$/, ".landmarks.json");
  * The explorer report: regions entered (first tick, in order), ruins reached (player within
  * radius + 2 steps) and looked at (`facing` on the ruin), each with its first tick, and stalls:
  * runs of samples on one tile in walk mode during which a movement key was held for at least
- * `stall` seconds (from the first to the last sample that saw it held). `pass` needs every region
- * entered and every ruin both reached and looked at.
+ * `stall` seconds (from the first to the last sample that saw it held). Sail samples appear only
+ * in `modes`: they earn no credit and fail `pass`. `pass` needs every region entered, every ruin
+ * both reached and looked at, and no sail samples.
  */
 export function trackReport(rows, marks = { regions: [], ruins: [] }, stall = 3) {
   const walk = rows.filter(r => r.mode === "walk");
@@ -160,7 +161,8 @@ export function trackReport(rows, marks = { regions: [], ruins: [] }, stall = 3)
   stalls.sort((a, b) => b.seconds - a.seconds);
   const modes = {};
   for (const r of rows) modes[r.mode] = (modes[r.mode] ?? 0) + 1;
-  const pass = regionCount > 0 && missing.length === 0 && ruins.every(r => r.reached && r.lookedAt);
+  const sailed = (modes.sail ?? 0) > 0;
+  const pass = !sailed && regionCount > 0 && missing.length === 0 && ruins.every(r => r.reached && r.lookedAt);
   return {
     rows: rows.length, seconds: rows.length ? (Number(rows.at(-1).ms) - Number(rows[0].ms)) / 1000 : 0, modes,
     regions: { total: regionCount, entered, missing },

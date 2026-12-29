@@ -34,7 +34,11 @@ pub fn price(kind: sim.BuildingKind) -> sim.Stock { digs.build_cost(kind) }
 
 pub fn help_text(g: Game) -> str {
     match g.tool {
-        .Inspect => if g.on_foot {
+        .Inspect => if g.on_foot && g.treks[0].player.pose.sailing {
+            "WASD sail | Shift speed up | Right-drag or arrows to look | Q land at a clear shore | F map"
+        } else if g.on_foot && g.world.has_boat() {
+            "WASD walk | Shift run | Right-drag or arrows to look | Q launch at shore | B build | F map"
+        } else if g.on_foot {
             "WASD walk | Shift run | Right-drag or arrows to look | B build | 1 flag | 2 road | 3 remove | F map"
         } else {
             "1 flag, 2 road, 3 remove, B build, I stock, R regions, F walk | WASD or drag scrolls | wheel zooms | Space pause | +/- speed | Esc menu"
@@ -48,7 +52,8 @@ pub fn help_text(g: Game) -> str {
         .Road => if g.road_start.is_none() {
             "Click a flag to start a road, or drag from it"
         } else {
-            "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop"
+            if g.world.water_routes() { "Connect flags. Blue route builds a boat at the first flag for ${sim.BOAT_PLANKS} planks." }
+            else { "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop" }
         }
         .Build(.DigSite) => "Select a ruin you found on foot (${bill_text(price(.DigSite))}). Esc to cancel"
         .Build(kind) => {
@@ -56,6 +61,7 @@ pub fn help_text(g: Game) -> str {
                 .Mine => if g.on_foot { "on a mountain" } else { "on a mountain; the dots show what lies underneath" }
                 .Large | .Castle => "where there is room for a large building"
                 .Medium => "where there is room for a medium building"
+                .Small if kind == .Harbour => "on low grass by water with a dry flag site"
                 .Small if kind == .WildSoybeanGatherer => if g.on_foot { "near open grass beside mature trees" } else { "near green dots marking wild soybeans" }
                 .Small => "on a free spot"
             }
@@ -70,7 +76,7 @@ priv fn removal_name(w: sim.World, target: sim.Demolition) -> str {
             let b = w.buildings[i]
             if b.is_active() { b.kind.name() } else { "${b.kind.name()} site" }
         }
-        .Road(_) => "road"
+        .Road(i) => if w.roads[i].boat.is_some() { "water route" } else { "road" }
         .Flag(f) => match w.flags[f].roads.len() {
             0 => "flag"
             1 => "flag and 1 road"
@@ -96,6 +102,9 @@ priv fn removal_text(g: Game, n: u32) -> Vec<str> {
             else { lines.push("Delivered materials return to storage.") }
         }
         .Road(r) => {
+            if w.roads[r].boat.is_some() {
+                lines.push(if w.roads[r].open() { "The transport boat will be lost." } else { "Delivered planks return to storage." })
+            }
             let ends = w.roads[r].ends
             let a = w.map.xy(w.flags[ends[0]].node)
             let b = w.map.xy(w.flags[ends[1]].node)
@@ -115,7 +124,7 @@ pub fn palette_name(kind: sim.BuildingKind) -> str {
 /// What a building of this kind is for, for the palette: size and bill, then what it makes, needs and does.
 pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
     if kind == .DigSite {
-        return [kind.name(), "First stage costs ${bill_text(price(kind))}", "Connect the ruin's flag by road to supply all three stages.", "The first stage opens a portal. Select the ruin to continue."]
+        return [kind.name(), "First stage costs ${bill_text(price(kind))}", "Connect the ruin's flag by road to supply all three stages.", "First repair opens a portal. Harbour lights also give a personal boat."]
     }
     let size = match kind.size() {
         .Small => "small"
@@ -154,6 +163,7 @@ pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
         })
         .Mine { deposit, .. } => out.push("Digs ${deposit_name(deposit)} within ${sim.MINE_RADIUS} steps")
         .Warehouse => if kind == .Storehouse { out.push("Stores wares closer to where they are needed") }
+        .Harbour => out.push("Build on a level shore. No projects available yet.")
         .WorksOffice => out.push("Visit to view settlement supply issues and road bottlenecks")
         .Dig | .Produce { .. } => {}
     }
@@ -207,9 +217,13 @@ pub fn describe(g: Game, n: u32) -> Vec<str> {
         if !g.world.found.contains(r.node) { return ["An unexplored ruin", "Walk there (F) to find out what it is"] }
         if g.world.dig_site(r.node) is .Some(id) { return describe_building(g, id) }
         let hint = if g.world.can_place(.DigSite, r.node) { "Press B and choose Restore ruin" } else { "Clear room for supplies and a delivery flag" }
+        if r.kind == .HarbourLight && !g.world.has_boat() {
+            return [r.name.clone(), "Repair the quay for a portal and a personal boat", hint]
+        }
         return [r.name.clone(), hint]
     }
     let lies = m.resource[n]
+    if m.road[n] is .Some(i) && g.world.roads[i].boat.is_some() { return ["Water route", boat_status(g.world, i)] }
     if m.terrain[n] == .Mountain {
         return [if lies.kind == .None { "Mountain: nothing left to mine" } else { "Mountain: ${deposit_name(lies.kind)} (${lies.amount} loads)" }]
     }
@@ -229,12 +243,28 @@ priv fn describe_flag(g: Game, id: u32) -> Vec<str> {
     let snap = g.metrics.flag_snapshot(g.world, id)
     let full = if snap.occupancy >= sim.FLAG_CAPACITY { " (full)" } else { "" }
     let out: Vec<str> = ["Flag", "Goods waiting: ${snap.occupancy}/${sim.FLAG_CAPACITY}$full", "Roads: ${g.world.flags[id].roads.len()}"]
+    for r in g.world.flags[id].roads {
+        if g.world.roads[r].boat.is_some() { out.push(boat_status(g.world, r)) }
+    }
     if snap.oldest_dwell_ticks > 0 { out.push("Oldest waiting: ${seconds(snap.oldest_dwell_ticks)}s (${snap.state.label()})") }
     if snap.blocked_carriers > 0 { out.push("Delayed: ${snap.blocked_carriers} carriers waiting to unload") }
     if snap.avg_dwell_ticks > 0.0 {
         out.push("Avg wait: ${tenths(snap.avg_dwell_ticks / sim.TICKS_PER_SECOND.to_f32())}s (peak ${seconds(snap.max_dwell_ticks)}s)")
     }
     out
+}
+
+priv fn boat_status(w: sim.World, r: u32) -> str {
+    let road = w.roads[r]
+    let .Some(b) = road.boat else { return "" }
+    if !road.open() {
+        let (x, y) = w.map.xy(road.path[0])
+        return "Boat at ($x,$y) - ${b.planks}/${sim.BOAT_PLANKS} planks, ${100 * b.progress / sim.BOAT_TICKS}% built"
+    }
+    let c = w.carriers[road.carrier]
+    if c.carrying is .Some(id) { return "Boat carrying ${w.goods.vals[w.goods.pos(id)].ware.unit()}" }
+    if c.job is .Sail { passenger: .Some(_), .. } { return "Boat carrying a settler" }
+    if c.walker.is_moving() { "Boat collecting a load" } else { "Boat ready" }
 }
 
 /// "Not connected to a storehouse!" and the like; `ware` is named unless empty.
@@ -281,6 +311,11 @@ priv fn describe_building(g: Game, id: u32) -> Vec<str> {
             .DigSite => {
                 if b.dig is .Some(dig) {
                     out.push("Stage complete. Portal open.")
+                    if w.ruins.at(dig.ruin) is .Some(ruin) && ruin.kind == .HarbourLight {
+                        if dig.tier == 1 { out.push("Mend both pillars to unlock water routes") }
+                        if dig.tier == 2 { out.push("Light the beacon to build harbours on any suitable shore") }
+                        if dig.tier == 3 { out.push("Harbours unlocked in Logistics") }
+                    }
                     out.push(next_dig_text(g, dig))
                 }
                 if !g.world.connected_to_hq(b.flag) { out.push("Not connected to a storehouse!") }
@@ -290,6 +325,7 @@ priv fn describe_building(g: Game, id: u32) -> Vec<str> {
                 out.push("Click for the settlement overview")
                 out.push("Issues: ${g.overview.issues.len()}, transit avg ${tenths(s.avg_transit_secs)}s, flag wait max ${tenths(s.max_flag_dwell_secs)}s")
             }
+            .Harbour => out.push("No harbour projects available yet")
             .Headquarters | .Storehouse => out.push("Stores ${b.stock.total()} wares")
             _ => push_work(g, id, mut out)
         }
@@ -418,7 +454,9 @@ pub fn counts_text(g: Game) -> str {
     let w = g.world
     let donkeys: u64 = 0
     for c in w.carriers { if c.donkey { donkeys += 1 } }
-    "carriers ${w.carriers.len() - donkeys}  donkeys $donkeys  goods on the road ${w.goods.len()}  game ${w.animals.len()}"
+    let boats = w.roads.count({ r => r.boat.is_some() })
+    let fleet = if boats > 0 { "  boats $boats" } else { "" }
+    "carriers ${w.carriers.len() - donkeys - boats}$fleet  donkeys $donkeys  goods on the road ${w.goods.len()}  game ${w.animals.len()}"
 }
 
 /// What the banner over the map says about the pinned node.

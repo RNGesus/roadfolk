@@ -107,11 +107,13 @@ assert.deepEqual(painted, new Map([...painted.keys()].map(key => {
   return [key, pictureFiles.get(pictures.get(kind))];
 })));
 assert.equal(kindNames.get("DigSite"), "Restore ruin");
-assert.equal(painted.size, kindNames.size - 1);
+assert.equal(kindNames.get("Harbour"), "Harbour");
+assert.equal(painted.size, kindNames.size - 2);
 const sheet = search => paintings(search).map(name => name.match(/^assets\/buildings\/sprites\/illustrated\/(\w+)\.png$/)[1]);
 assert.deepEqual(sheet("?lineup&kinds=Bakery,%20well&kinds=Toolmaker&zoom=6"), ["bakery", "well", "metalworks"]);
 assert.deepEqual(sheet("?lineup&nature&kinds=Well"), ["oak", "pine", "stones", "wheat"]);
 assert.deepEqual(sheet("?lineup&kinds=DigSite,Mill"), ["mill"]);
+assert.deepEqual(sheet("?lineup&kinds=Harbour,Fisher"), ["fisher"]);
 assert.deepEqual(sheet("?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress"), ["wild_soybean_gatherer", "soybean_farm", "tofu_press"]);
 assert.deepEqual(sheet("?lineup&kinds=SoybeanFarm,Farm"), ["soybean_farm", "farm"]);
 assert.deepEqual(sheet("?lineup&kinds=TofuPress,Brewery"), ["tofu_press", "brewery"]);

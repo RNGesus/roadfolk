@@ -257,6 +257,8 @@ pub enum Job {
     /// A dig site at a ruin: all its work is construction, one tier at a time (see `DigTier`).
     /// Nothing happens while it stands finished.
     Dig
+    /// A finished harbour has no projects or production yet.
+    Harbour
 }
 
 /// How far around a mine its miners dig.
@@ -302,12 +304,13 @@ pub enum BuildingKind {
     WorksOffice
     /// A supply yard placed automatically when the player starts restoring a ruin.
     DigSite
+    Harbour
 }
 
-pub const KIND_COUNT: u64 = 26
+pub const KIND_COUNT: u64 = 27
 
 /// Runtime order, also used for SPECS.
-pub const KINDS: [BuildingKind; 26] = [
+pub const KINDS: [BuildingKind; 27] = [
     .Headquarters,
     .Storehouse,
     .Woodcutter,
@@ -334,12 +337,13 @@ pub const KINDS: [BuildingKind; 26] = [
     .Mint,
     .WorksOffice,
     .DigSite,
+    .Harbour,
 ]
 
 /// One row per kind, in `KINDS` order. A dig site's row holds the materials of the first tier; its
 /// real bill is `Building.cost`. The toolmaker brings their own hammer, or a lost tool supply could
 /// never be rebuilt.
-priv const SPECS: [Spec; 26] = [
+priv const SPECS: [Spec; 27] = [
     // Headquarters
     Spec { size: .Castle, category: .Storage, planks: 0, stones: 0, tool: false, job: .Warehouse },
     // Storehouse
@@ -392,6 +396,8 @@ priv const SPECS: [Spec; 26] = [
     Spec { size: .Small, category: .Storage, planks: 2, stones: 1, tool: false, job: .WorksOffice },
     // DigSite
     Spec { size: .Small, category: .Storage, planks: 4, stones: 2, tool: false, job: .Dig },
+    // Harbour
+    Spec { size: .Small, category: .Storage, planks: 3, stones: 2, tool: false, job: .Harbour },
 ]
 
 /// Everything the player can build from the build menu (all but the headquarters and dig sites,
@@ -435,6 +441,7 @@ pub fn BuildingKind.name(k: BuildingKind) -> str {
         .Mint => "Mint"
         .WorksOffice => "Works office"
         .DigSite => "Restore ruin"
+        .Harbour => "Harbour"
     }
 }
 
@@ -450,8 +457,8 @@ pub fn BuildingKind.cost(k: BuildingKind) -> Stock {
 pub fn BuildingKind.is_warehouse(k: BuildingKind) -> bool { k is .Headquarters | .Storehouse }
 
 /// A finished building of this kind waits for its worker to walk in from a warehouse (#39).
-/// Storehouses, the Works Office and dig sites are staffed the moment they are finished.
-pub fn BuildingKind.worker_walks_in(k: BuildingKind) -> bool { !(k.job() is .Warehouse | .WorksOffice | .Dig) }
+/// Storehouses, the Works Office, harbours and dig sites are staffed the moment they are finished.
+pub fn BuildingKind.worker_walks_in(k: BuildingKind) -> bool { !(k.job() is .Warehouse | .WorksOffice | .Dig | .Harbour) }
 
 /// Input slots: what the building asks carriers for while it runs.
 @inline
@@ -466,7 +473,7 @@ pub fn BuildingKind.inputs(k: BuildingKind) -> Inputs {
 /// What comes out (for the build menu and the inspector).
 pub fn BuildingKind.outputs(k: BuildingKind) -> Wares {
     match k.job() {
-        .Warehouse | .WorksOffice | .Dig => NO_WARES
+        .Warehouse | .WorksOffice | .Dig | .Harbour => NO_WARES
         .Produce { outputs, .. } => outputs
         .Field { task, .. } => match task {
             .CutTree => one_ware(.Log)
@@ -485,7 +492,7 @@ pub fn BuildingKind.outputs(k: BuildingKind) -> Wares {
 /// farms, the grain ripening (enough fields hide it).
 pub fn BuildingKind.cycle_ticks(k: BuildingKind) -> Option<u32> {
     match k.job() {
-        .Warehouse | .WorksOffice | .Dig => .None
+        .Warehouse | .WorksOffice | .Dig | .Harbour => .None
         .Produce { ticks, .. } => .Some(ticks)
         .Mine { ticks, .. } => .Some(ticks)
         .Field { task, radius, work, rest } => {

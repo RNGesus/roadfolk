@@ -139,6 +139,31 @@ priv fn work_frame(work: Work, i: u32, time: f32) -> u64 {
     }
 }
 
+/// Spread the carrier's crossing time over the navigable stretch, measured
+/// in road steps. Both views keep the boat and its load at the same mooring.
+pub fn ferry_leg(road: sim.Road, c: sim.Carrier, alpha: f32, start: f32, end: f32) -> (u32, u32, f32) {
+    let steps = road.steps().to_f32()
+    let progress = if c.walker.is_moving() {
+        let left = (c.walker.ticks_left().to_f32() - alpha) / (steps * sim.STEP_TICKS.to_f32())
+        if c.idx == 0 { 1.0 - left } else { left }
+    } else { c.idx.to_f32() / steps }
+    let distance = start + (steps - end - start) * progress.clamp(0.0, 1.0)
+    let i = distance.floor().to_u64()
+    (road.path[i], road.path[i + 1], distance - i.to_f32())
+}
+
+/// The map's painted beach is wider than the walk's bank. On short
+/// routes leave room for the two moorings to be distinct.
+pub fn map_ferry(road: sim.Road, c: sim.Carrier, alpha: f32) -> (u32, u32, f32) {
+    let beach = (road.steps().to_f32() * 0.32).min(1.25)
+    ferry_leg(road, c, alpha, beach, beach)
+}
+
+priv fn ferry_position(w: sim.World, road: sim.Road, node_pos: [math.Vec2], alpha: f32) -> math.Vec2 {
+    let (a, b, t) = map_ferry(road, w.carriers[road.carrier], alpha)
+    node_pos[a].lerp(node_pos[b], t)
+}
+
 /// Fills `out` with all there is to draw in `view`, unsorted. `alpha` is how much of the next tick has
 /// passed (0 to 1), `time` a clock in seconds for what moves on its own. `out` keeps its memory from
 /// frame to frame.
@@ -197,7 +222,8 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
     }
     for i in 0..w.carriers.len() {
         let c: view sim.Carrier = w.carriers[i]
-        let p = walker_position(c.walker, node_pos, alpha)
+        let road = w.roads[c.road]
+        let p = if road.boat.is_some() { ferry_position(w, road, node_pos, alpha) } else { walker_position(c.walker, node_pos, alpha) }
         if !view.sees(p.x, p.y, 20.0) { continue }
         let id = i.to_u32()
         let pose = walker_pose(c.walker, node_pos, alpha, id)
@@ -236,12 +262,21 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
     for i in 0..w.recruits.len() {
         let r: view sim.Recruit = w.recruits[i]
         let p = walker_position(r.walker, node_pos, alpha)
-        if !view.sees(p.x, p.y, 20.0) { continue }
+        let lift: f32 = 0.0
         let look = 20_000 + r.building
         let pose = walker_pose(r.walker, node_pos, alpha, look)
-        // A trade that needs a tool brings it along.
-        let carrying: Option<sim.Ware> = if w.buildings[r.building].kind.needs_tool() { .Some(.Tools) } else { .None }
-        out.push(DrawItem { kind: .Recruit, id: i.to_u32(), x: p.x, y: p.y, depth: p.y * z + 0.2, look, facing: pose.0, frame: pose.1, carrying })
+        let carrying: Option<sim.Ware> = .None
+        if w.crossing(r) is .Some(ri) {
+            // A waiting recruit stays on shore. Sort a rider at the hull's depth,
+            // just after the carrier, with their tools stowed for the crossing.
+            pose = (pose.0, STAND)
+            if w.aboard(r) {
+                p = ferry_position(w, w.roads[ri], node_pos, alpha)
+                lift = 2.8
+            } else { p = node_pos[r.walker.pos] }
+        } else if w.buildings[r.building].kind.needs_tool() { carrying = .Some(.Tools) }
+        if !view.sees(p.x, p.y, 20.0 + lift) { continue }
+        out.push(DrawItem { kind: .Recruit, id: i.to_u32(), x: p.x, y: p.y - lift, depth: p.y * z + 0.2, look, facing: pose.0, frame: pose.1, carrying })
     }
 }
 

@@ -216,6 +216,7 @@ priv fn road_strips(w: sim.World, node_pos: [math.Vec2], z: f32) -> Vec<Strip> {
         }
     }
     for r in w.roads {
+        if r.boat.is_some() { continue }
         let nodes = [node_pos[n].scale(z) for n in r.path]
         let first = r.path[0]
         let last = r.path[r.path.len() - 1]

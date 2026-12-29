@@ -18,6 +18,7 @@ pub struct WalkPose {
     pub focus: math.Vec2
     pub yaw: f32 = 0.0
     pub pitch: f32 = 0.0
+    pub sailing: bool = false
 }
 
 @derive(Copy)
@@ -117,33 +118,40 @@ priv fn box_distance(p: math.Vec2, center: math.Vec2) -> f32 {
 }
 
 /// Positive penetration permits escape if a new obstacle appears around the walker.
-pub fn Obstacles.obstruction(o: Obstacles, map: sim.Map, p: math.Vec2) -> f32 {
+pub fn Obstacles.obstruction(o: Obstacles, map: sim.Map, p: math.Vec2, sailing: bool = false) -> f32 {
     let .Some((n, _)) = surface(map, p) else { return 1000000.0 }
-    if !map.is_interior(n) || map.terrain[n] == .Water || water(map, p).is_some() { return 1000000.0 }
+    if !map.is_interior(n) { return 1000000.0 }
+    if sailing { return boat_depth(o, map, p, n) }
+    if map.terrain[n] == .Water || water(map, p).is_some() { return 1000000.0 }
+    solid_depth(o, map, p, n, BODY * 0.5)
+}
+
+priv fn solid_depth(o: Obstacles, map: sim.Map, p: math.Vec2, n: u32, radius: f32) -> f32 {
     let center = point(map, n).truncate()
     let depth: f32 = match map.at(n) {
-        .Tree(_) => 1.2 + BODY * 0.5 - length(p.sub(center))
-        .Rock(amount) => o.rock(amount).0 + BODY * 0.5 - length(p.sub(center))
+        .Tree(_) => 1.2 + radius - length(p.sub(center))
+        .Rock(amount) => o.rock(amount).0 + radius - length(p.sub(center))
         _ => 0.0
     }
     for ruin in o.ruins {
         if length(ruin.center.truncate().sub(p)) > ruin.reach + STEP { continue }
-        for (c, r) in ruin.circles { depth = depth.max(r + BODY * 0.5 - length(p.sub(c))) }
+        for (c, r) in ruin.circles { depth = depth.max(r + radius - length(p.sub(c))) }
     }
     for b in o.buildings {
         let delta = p.sub(b.origin.truncate())
-        let half = b.half + BODY
+        let half = b.half + (radius + BODY * 0.5)
         if delta.dot(delta) < 2.0 * half * half { depth = depth.max(half - box_distance(p, b.origin.truncate())) }
     }
     depth
 }
 
-pub fn Obstacles.slide(o: Obstacles, map: sim.Map, start: math.Vec2, delta: math.Vec2) -> math.Vec2 {
+pub fn Obstacles.slide(o: Obstacles, map: sim.Map, start: math.Vec2, delta: math.Vec2, sailing: bool = false) -> math.Vec2 {
+    if delta == math.Vec2.ZERO { return start }
     let pos = start
-    let here = o.obstruction(map, pos)
+    let here = o.obstruction(map, pos, sailing)
     for step in [math.Vec2.new(delta.x, 0.0), math.Vec2.new(0.0, delta.y)] {
         let p = pos.add(step)
-        let there = o.obstruction(map, p)
+        let there = o.obstruction(map, p, sailing)
         if there <= 0.0 || (there < here && there < 100000.0) {
             pos = p
             here = there
@@ -205,11 +213,15 @@ pub fn WalkPose.enter(world: sim.World, o: Obstacles, focus: u32) -> WalkPose {
 pub fn WalkPose.node(p: WalkPose, map: sim.Map) -> u32 { (surface(map, p.pos) ?? (0, 0.0)).0 }
 pub fn WalkPose.forward(p: WalkPose) -> math.Vec2 { axis(p.yaw) }
 pub fn WalkPose.right(p: WalkPose) -> math.Vec2 { perp(p.forward()).scale(-1.0) }
-pub fn WalkPose.eye(p: WalkPose, map: sim.Map) -> math.Vec3 { grounded(map, p.pos, EYE) }
+pub fn WalkPose.eye(p: WalkPose, map: sim.Map) -> math.Vec3 {
+    if p.sailing && water(map, p.pos) is .Some(z) { return p.pos.extend(z + BOAT_EYE) }
+    grounded(map, p.pos, EYE)
+}
 pub fn WalkPose.direction(p: WalkPose) -> math.Vec3 { p.forward().scale(p.pitch.cos()).extend(p.pitch.sin()) }
 
 /// Public orbit and tilt commands use degrees. The stored pose and input deltas use radians.
 pub fn WalkPose.circle(mut p: WalkPose, map: sim.Map, o: Obstacles, degrees: f32, steps: Option<f32> = .None) -> bool {
+    if p.sailing { return false }
     let offset = p.pos.sub(p.focus)
     if offset == math.Vec2.ZERO {
         if steps.is_none() { return false }
@@ -295,7 +307,7 @@ pub fn Walk.enter(world: sim.World, regions: sim.Regions, o: Obstacles, position
 pub fn Walk.show_found(mut walk: Walk, node: u32) { walk.found = .Some(Found.new(node)) }
 
 pub fn WalkPose.move_by(mut p: WalkPose, map: sim.Map, o: Obstacles, delta: math.Vec2) {
-    p.pos = o.slide(map, p.pos, delta)
+    p.pos = o.slide(map, p.pos, delta, p.sailing)
 }
 
 /// Handle a pointer event without advancing time. Return true when the
@@ -327,7 +339,7 @@ pub fn Walk.input(mut w: Walk, map: sim.Map, regions: sim.Regions, o: Obstacles,
     w.pose.pitch += key_axis(keys.up, keys.down) * dt * 1.4
     let click = w.look(keys)
     let dir = w.pose.forward().scale(key_axis(keys.w, keys.s)).add(w.pose.right().scale(key_axis(keys.d, keys.a)))
-    let speed: f32 = if keys.run { 29.0 } else { 16.0 }
+    let speed: f32 = if keys.run { 29.0 } else if w.pose.sailing { 22.0 } else { 16.0 }
     w.pose.move_by(map, o, live3d.unit2(dir).scale(dt).scale(speed))
     if face(map, w.pose.pos) is .Some(tri) { w.notice.update(regions, tri, dt) }
     if w.found is .Some(f) { w.found = .Some(Found { ruin: f.ruin, elapsed: f.elapsed + dt }) }
@@ -438,6 +450,7 @@ priv fn first_hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Vec3,
 
 pub fn WalkPose.sighted_ruin(p: WalkPose, world: sim.World, o: Obstacles) -> Option<u32> {
     let map = world.map
+    if p.sailing { return .None }
     let here = p.node(map)
     let near = false
     for r in world.ruins.all() {

@@ -1,0 +1,84 @@
+namespace walk
+
+test "personal boat: shallow, obstructed, steep and off-map shores refuse transfers" {
+    let w = sim.World.new(2)
+    digs.show_stage(mut w, 1, 3)
+    let regions = w.regions()
+    let o = Obstacles.new(w)
+    let n = w.map.node(16, 6)
+    let pos = point(w.map, n).truncate()
+    let player = Walk.new(WalkPose { pos, focus: pos }, w.map, regions)
+    let ashore = player.pose
+    assert player.use_boat(w, o)
+    player.pose.yaw = std.f32.PI
+    let afloat = player.pose
+    assert player.use_boat(w, o)
+    assert !player.pose.sailing && o.obstruction(w.map, player.pose.pos) <= 0.0
+
+    // A solid between two clear endpoints blocks both directions.
+    let gap = afloat.pos.lerp(ashore.pos, 0.5)
+    o.buildings.push(BuildingBox { node: n, origin: gap.extend(0.0), half: 1.0, height: 8.0 })
+    for pose in [ashore, afloat] {
+        player.pose = pose
+        assert !player.use_boat(w, o) && player.pose == pose
+    }
+    let _ = o.buildings.pop()?
+    player.pose = afloat
+    w.map.object.set(n, .Rock(6))
+    assert !player.use_boat(w, o) && player.pose == afloat
+    w.map.object.set(n, .None)
+    w.map.height[n] = 14
+    player.pose.pos = point(w.map, n + 1).truncate()
+    assert !player.use_boat(w, o)
+    player.pose = ashore
+    assert !player.use_boat(w, o)
+
+    // A thin sliver of drawn water has no room to turn a hull.
+    for m in w.map.neighbors(n + 1).items() {
+        w.map.terrain[m] = .Grass
+        w.map.height[m] = 14
+    }
+    w.map.height[n] = 2
+    assert !player.use_boat(w, o)
+    let edge = w.map.node(0, 6)
+    w.map.terrain[edge] = .Water
+    w.map.height[edge] = 2
+    player.pose = WalkPose { pos: point(w.map, edge).truncate(), focus: pos, sailing: true }
+    assert player.boat_target(w, o).is_none()
+}
+
+test "personal boat: only feet discover ruins and open portals" {
+    let w = sim.World.new(7)
+    let ruin = w.ruins.all()[0].node
+    let o = Obstacles.new(w)
+    let p = WalkPose.enter(w, o, ruin)
+    assert p.sighted_ruin(w, o) == .Some(ruin)
+    p.sailing = true
+    assert p.sighted_ruin(w, o).is_none()
+    digs.show_stage(mut w, 1, 3)
+    let g = gates(w, o)[0]
+    let .Some(n) = g.landing else { fail NotFound {} }
+    p.pos = point(w.map, n).truncate()
+    p.look_at(w.map, g.at.add(math.Vec3.Z.scale(4.0)))
+    let player = Walk.new(p, w.map, w.regions())
+    assert !player.open_travel(w, o)
+    player.pose.sailing = false
+    assert player.open_travel(w, o)
+    assert !player.use_boat(w, o) && player.travel_menu()
+}
+
+test "harbour: adding a shoreline site from the map lets a nearby personal boat sail clear" {
+    let w = sim.World.new(2)
+    digs.show_stage(mut w, 3, 3)
+    let o = Obstacles.new(w)
+    let regions = w.regions()
+    let n = w.map.node(16, 6)
+    let pos = point(w.map, n).truncate()
+    let player = Walk.new(WalkPose { pos, focus: pos }, w.map, regions)
+    assert player.use_boat(w, o)
+    let at = player.pose.pos
+    w.apply(.PlaceBuilding { kind: .Harbour, node: n })?
+    o.refresh(w, { _ => 8.0 })
+    for _ in 0..15 { let _ = player.input(w.map, regions, o, Input { w: true }, 0.05) }
+    assert player.pose.pos.x > at.x + 10.0 && water(w.map, player.pose.pos).is_some()
+}

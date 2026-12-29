@@ -4,6 +4,7 @@ test "economy: enum tables list every variant in order" {
     for i in 0..WARE_COUNT { assert WARES[i].idx() == i }
     for i in 0..KIND_COUNT { assert KINDS[i].index() == i }
     for i in 0..DEPOSITS.len() { assert DEPOSITS[i].index() == i }
+    assert BuildingKind.Harbour.index() + 1 == KIND_COUNT
 }
 
 test "economy: specs, costs and slots" {

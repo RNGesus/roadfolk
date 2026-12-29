@@ -32,8 +32,8 @@ export function paintings(search) {
   if (!params.has("nature")) {
     // Like the game, which drops a list with a name in it that it doesn't know.
     const kinds = params.getAll("kinds").map(list => list.split(",").map(name => name.trim().toLowerCase()))
-      .filter(list => list.every(name => painted.has(name) || name === "digsite" || name === "restoreruin")).flat();
-    // The restoration tool has a scaffold icon and no painting.
+      .filter(list => list.every(name => painted.has(name) || name === "digsite" || name === "restoreruin" || name === "harbour")).flat();
+    // The restoration tool and the Harbour stand-in have no paintings.
     // The mill turns, so it is only shown when asked for.
     const shown = kinds.length ? kinds : [...painted.keys()].filter(name => name !== "mill");
     files = new Set(shown.filter(name => painted.has(name)).map(name => painted.get(name)));

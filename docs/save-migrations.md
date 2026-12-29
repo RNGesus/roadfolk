@@ -45,7 +45,15 @@ a complete permutation of its IDs. All stocks, including targets, use file
 order. Individual references use zero-based indices, with optional indices
 offset by one. Deposits use a single byte. Keep IDs stable across display
 changes and runtime reorderings. Fixed union tags are explicit. Format 2 drops
-the old hunt fields. Both readers accept omitted trailing sections.
+the old hunt fields. The building dictionary has its original 26 entries
+unless the world contains a Harbour, in which case it also includes `harbour`.
+Both readers accept omitted trailing sections.
+
+Section 5 records delivery priorities and missed assignments. Section 6
+records transport boats and their plank orders. Saves with boats and no
+priorities include a zero count in section 5. Format 1 saves from the
+sailing branch used section 5 for boats. The reader recognises those
+worlds by their roads through water.
 
 ## Moving the window
 

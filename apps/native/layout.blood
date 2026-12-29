@@ -149,6 +149,7 @@ priv fn palette_at(g: Game, s: f32, with_dig: bool) -> Palette {
         let first = p.count
         for kind in sim.KINDS {
             if kind.spec().category != sim.CATEGORIES[c] || !(kind.placeable() || (kind == .DigSite && with_dig)) { continue }
+            if kind == .Harbour && !g.world.harbours() { continue }
             let i = p.count - first
             let x = left + pad + (i % COLUMNS).to_f32() * (TILE_W * s + gap)
             p.tiles[p.count] = Tile { rect: Rect { x, y: y + (i / COLUMNS).to_f32() * (TILE_H * s + gap), w: TILE_W * s, h: TILE_H * s }, kind }

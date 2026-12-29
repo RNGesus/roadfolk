@@ -14,6 +14,7 @@
 ///    walker. A save without it has none; tools already on the road to, or in the stock of, an
 ///    unstaffed building still staff it on arrival, as they did before.
 /// 5. Delivery preferences and missed assignments for buildings with non-default dispatch state.
+/// 6. Transport boats under construction or in service and their outstanding plank orders.
 namespace sim
 
 /// Only the current writer and one previous reader. See docs/save-migrations.md.
@@ -53,7 +54,9 @@ priv fn corrupt(what: str) -> LoadError { .Corrupt(what.clone()) }
 pub fn World.to_bytes(w: World) -> Vec<u8> {
     let body: Vec<u8> = Vec.with_capacity(w.map.len().to_u64() * 7)
     put_names(mut body, WARES, ware_id)
-    put_names(mut body, KINDS, kind_id)
+    // Keep the original format 2 dictionary for worlds without a Harbour.
+    let kinds = if w.buildings.any({ b => b.kind == .Harbour }) { KIND_COUNT } else { BuildingKind.Harbour.index() }
+    put_names(mut body, KINDS[..kinds], kind_id)
     put_names(mut body, DEPOSITS, deposit_id)
     write_world(mut body, w)
     let out: Vec<u8> = Vec.with_capacity(body.len() + SAVE_HEAD)
@@ -121,7 +124,7 @@ priv fn read_v1(mut r: SaveReader) -> World fails { LoadError } {
         .Fisher, .WildSoybeanGatherer, .Well, .Farm, .Mill, .Bakery,
         .SoybeanFarm, .TofuPress, .Brewery, .DonkeyBreeder, .CoalMine, .IronMine,
         .GoldMine, .GraniteMine, .IronSmelter, .Toolmaker, .Armory, .Mint,
-        .WorksOffice, .DigSite,
+        .WorksOffice, .DigSite, .Harbour,
     ]
     r.deposits = [
         .None, .Fish, .Coal, .Iron, .Gold, .Granite,
@@ -147,7 +150,7 @@ priv fn read_v1(mut r: SaveReader) -> World fails { LoadError } {
 
 priv fn read_v2(mut r: SaveReader) -> World fails { LoadError } {
     r.wares = read_names(mut r, WARES, ware_id)?
-    r.kinds = read_names(mut r, KINDS, kind_id)?
+    r.kinds = read_names(mut r, KINDS, kind_id, kind_id(.Harbour))?
     r.deposits = read_names(mut r, DEPOSITS, deposit_id)?
     let (w, _) = read_world(mut r)?
     w
@@ -207,6 +210,7 @@ priv fn kind_id(value: BuildingKind) -> str {
         .Mint => "mint"
         .WorksOffice => "works_office"
         .DigSite => "dig_site"
+        .Harbour => "harbour"
     }
 }
 
@@ -232,12 +236,15 @@ priv fn put_names<T: Copy>(mut out: Vec<u8>, values: [T], id: T -> str) {
 
 /// A complete permutation is required. Removing each ID on use rejects
 /// unknown and repeated names, even if the body never refers to them.
-priv fn read_names<T: Copy>(mut r: SaveReader, values: [T], id: T -> str) -> Vec<T> fails { LoadError } {
-    if r.count()? != values.len() { fail corrupt("table size") }
+priv fn read_names<T: Copy>(mut r: SaveReader, values: [T], id: T -> str, optional: str = "") -> Vec<T> fails { LoadError } {
+    let count = r.count()?
     let available: std.Map<str, T> = std.Map.new()
     for value in values { available.insert(id(value), value.clone()) }
+    if count != values.len() {
+        if count + 1 != values.len() || available.remove(optional).is_none() { fail corrupt("table size") }
+    }
     let order: Vec<T> = []
-    for _ in 0..values.len() {
+    for _ in 0..count {
         let size = r.count()?
         if size > 64 { fail corrupt("identifier length") }
         let .Ok(name) = try std.text.from_utf8_slice(r.data[r.pos..r.pos + size]) else { fail corrupt("identifier") }
@@ -348,6 +355,11 @@ priv fn write_carrier(mut out: Vec<u8>, c: Carrier) {
     put_walker(mut out, c.walker)
     put(mut out, c.idx)
     match c.job {
+        .Sail { end, passenger } => {
+            out.push(5)
+            put(mut out, end)
+            put_opt(mut out, passenger)
+        }
         .Joining => out.push(0)
         .Idle => out.push(1)
         .ToMiddle => out.push(2)
@@ -446,8 +458,9 @@ priv fn write_world(mut out: Vec<u8>, w: World) {
 priv fn write_sections(mut out: Vec<u8>, w: World) {
     let queues = w.flags.count({ f => !f.waiting.is_empty() })
     let digs = w.buildings.count({ b => b.dig is .Some(_) })
+    let boats = w.roads.count({ road => road.boat.is_some() })
     let priorities = w.buildings.count(has_dispatch_state)
-    let recruiting = !w.recruits.is_empty() || priorities > 0
+    let recruiting = !w.recruits.is_empty() || priorities > 0 || boats > 0
     let cooling = w.portal_cooldown > 0 || recruiting
     let digging = !w.found.is_empty() || digs > 0 || cooling
     // Section 1: queues at full flags, as (flag, carriers in arrival order).
@@ -481,7 +494,7 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
             put_walker(mut out, k.walker)
         }
     }
-    if priorities > 0 {
+    if priorities > 0 || boats > 0 {
         put(mut out, priorities)
         for i in 0..w.buildings.len() {
             let b = w.buildings[i]
@@ -494,6 +507,19 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
                 .High => 2
             })
             put_stock(mut out, b.missed)
+        }
+    }
+    if boats > 0 {
+        put(mut out, boats)
+        for i in 0..w.roads.len() {
+            let .Some(b) = w.roads[i].boat else { continue }
+            put(mut out, i)
+            put32(mut out, b.planks)
+            put32(mut out, b.progress)
+        }
+        put(mut out, w.goods.vals.count({ g => g.boat_order.is_some() }))
+        for i in 0..w.goods.len() {
+            if w.goods.vals[i].boat_order is .Some(road) { put(mut out, i); put32(mut out, road) }
         }
     }
 }
@@ -717,6 +743,7 @@ priv fn read_carrier(mut r: SaveReader) -> Carrier fails { LoadError } {
             .Fetch { end, good: r.num()? }
         }
         4 => .Deliver(r.end()?)
+        5 => .Sail { end: r.end()?, passenger: r.opt()? }
         _ => fail corrupt("carrier job")
     }
     let carrying = r.opt()?
@@ -727,6 +754,7 @@ priv fn read_carrier(mut r: SaveReader) -> Carrier fails { LoadError } {
 priv fn read_worker(mut r: SaveReader) -> (Worker, Option<u32>) fails { LoadError } {
     let building = r.num()?
     let kind = r.kind()?
+    if kind == .Harbour { fail corrupt("building kind") }
     let walker = r.walker()?
     let state: WorkerState = match r.byte()? {
         0 => .Inside
@@ -884,9 +912,17 @@ priv fn read_sections(mut r: SaveReader, mut w: World) fails { LoadError } {
         if w.recruits.is_empty() { fail corrupt("recruits") }
         return
     }
+    // Before format 2 the sailing branch used section 5 for boats. Only
+    // those worlds can have roads through water. Check indices before validation.
+    if r.legacy_hunts && w.roads.any({ road =>
+        road.path.len() > 2 && road.path[1] < w.map.len() && w.map.terrain[road.path[1]] == .Water
+    }) {
+        read_boats(mut r, mut w)?
+        return
+    }
     // Section 5. Older games start with Normal and no missed assignments.
     let count = r.count()?
-    if count == 0 { fail corrupt("empty priorities") }
+    if count == 0 && !r.more() { fail corrupt("empty priorities") }
     for _ in 0..count {
         let i = r.num()?
         if i >= w.buildings.len() { fail corrupt("priority") }
@@ -899,6 +935,32 @@ priv fn read_sections(mut r: SaveReader, mut w: World) fails { LoadError } {
         }
         w.buildings[i].missed = r.stock()?
         if !has_dispatch_state(w.buildings[i]) { fail corrupt("empty priority") }
+    }
+    if r.more() { read_boats(mut r, mut w)? }
+}
+
+/// Section 6. Good slots refer to the ordered list just read.
+priv fn read_boats(mut r: SaveReader, mut w: World) fails { LoadError } {
+    let boats = r.count()?
+    if boats == 0 { fail corrupt("boats") }
+    for _ in 0..boats {
+        let i = r.num()?
+        let planks = r.num()?
+        let progress = r.num()?
+        if i >= w.roads.len() || w.roads[i].boat.is_some() || planks > BOAT_PLANKS ||
+            progress > BOAT_TICKS || (progress > 0 && planks < BOAT_PLANKS) { fail corrupt("boat") }
+        w.roads[i].boat = .Some(Boat { planks, progress })
+    }
+    let ordered = Vec.filled(w.roads.len(), 0u32)
+    for _ in 0..r.count()? {
+        let i = r.num()?
+        let road = r.num()?
+        if i >= w.goods.len() || road >= w.roads.len() || w.goods.vals[i].ware != .Plank ||
+            w.goods.vals[i].dest.is_some() || w.goods.vals[i].boat_order.is_some() { fail corrupt("boat order") }
+        let .Some(b) = w.roads[road].boat else { fail corrupt("boat order") }
+        if ordered[road] >= BOAT_PLANKS - b.planks { fail corrupt("boat order") }
+        ordered[road] += 1
+        w.goods.vals[i].boat_order = .Some(road)
     }
 }
 
@@ -977,9 +1039,22 @@ priv fn validate_world(w: World) fails { LoadError } {
             located[i] = true
         }
     }
-    for r in w.roads {
+    for ri in 0..w.roads.len() {
+        let r = w.roads[ri]
         if r.path.len() < 2 || r.path.len() > ROAD_LIMIT + 1 || !all_below(r.path, nodes) || !all_below(r.ends, flags) { fail corrupt("road") }
         if r.carrier >= carriers || !opt_below(r.donkey, carriers) { fail corrupt("road") }
+        if r.boat.is_some() {
+            let c = w.carriers[r.carrier]
+            if r.path.len() < 3 || r.donkey.is_some() || c.donkey || c.road != ri || c.job is .Joining | .ToMiddle ||
+                (!r.open() && (c.job != .Idle || c.walker.is_moving())) { fail corrupt("boat crew") }
+            if r.path[0] != w.flags[r.ends[0]].node || r.path[r.path.len() - 1] != w.flags[r.ends[1]].node { fail corrupt("boat flags") }
+        }
+        for i in 1..r.path.len() - 1 {
+            let n = r.path[i]
+            if (w.map.terrain[n] == .Water) != r.boat.is_some() || (r.boat.is_some() && w.map.road[n] != .Some(ri.to_u32())) {
+                fail corrupt("road terrain")
+            }
+        }
     }
     if saved_total(w.produced) > MAX_SAVE_COUNT || saved_total(w.stored_now) > MAX_SAVE_COUNT { fail corrupt("stock") }
     for target in w.stock_target.n {
@@ -1023,6 +1098,17 @@ priv fn validate_world(w: World) fails { LoadError } {
         let b = w.buildings[k.building]
         if b.staffed || !b.kind.worker_walks_in() || called[k.building] { fail corrupt("recruit") }
         called[k.building] = true
+    }
+    for c in w.carriers {
+        let .Sail { passenger, .. } = c.job else { continue }
+        if w.roads[c.road].boat.is_none() { fail corrupt("boat trip") }
+        if passenger is .Some(b) {
+            let .Some(i) = w.recruit_for(b) else { fail corrupt("passenger") }
+            let k = w.recruits[i]
+            if w.crossing(k) != .Some(c.road) || !w.aboard(k) || k.walker.pos != c.walker.pos || k.walker.next != c.walker.next || k.walker.step != c.walker.step {
+                fail corrupt("passenger")
+            }
+        }
     }
     for g in w.goods.vals {
         if !opt_below(g.flag, flags) || !opt_below(g.dest, buildings) || !opt_below(g.next_road, roads) { fail corrupt("good") }

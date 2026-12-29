@@ -64,6 +64,10 @@ priv fn update_building(mut w: World, b: u64) {
 priv fn update_recruits(mut w: World) {
     let i: u64 = 0
     while i < w.recruits.len() {
+        if w.crossing(w.recruits[i]).is_some() && !w.aboard(w.recruits[i]) {
+            i += 1
+            continue
+        }
         if !walker_tick(mut w.recruits[i].walker) {
             i += 1
             continue
@@ -384,8 +388,12 @@ priv fn update_animal(mut a: Animal, map: Map, ruins: Ruins, mut rng: Rng) {
 // ---------------------------------------------------------------- carriers
 
 priv fn update_carrier(mut w: World, ci: u32) {
-    if !walker_tick(mut w.carriers[ci].walker) { return }
     let r = w.carriers[ci].road
+    if w.roads[r].boat is .Some(b) && b.progress < BOAT_TICKS {
+        if b.planks == BOAT_PLANKS { w.roads[r].boat = .Some(Boat { progress: b.progress + 1, ..b }) }
+        return
+    }
+    if !walker_tick(mut w.carriers[ci].walker) { return }
     let len = w.roads[r].path.len()
     match w.carriers[ci].job {
         .Joining => {
@@ -400,6 +408,10 @@ priv fn update_carrier(mut w: World, ci: u32) {
             // roads, and only it walks cross-country again.
             let path = w.route_to_road(pos, r) ?? walk_path(w, pos, w.roads[r].path[len / 2])
             set_path(mut w.carriers[ci].walker, path)
+        }
+        .Sail { end, .. } => {
+            w.carriers[ci].idx = end_index(end, len)
+            look_for_work(mut w, ci)
         }
         .ToMiddle => {
             w.carriers[ci].idx = len / 2
@@ -432,7 +444,7 @@ priv fn unload(mut w: World, ci: u32, r: u32, end: u64, len: u64) {
         w.carriers[ci].job = .Idle
         return
     }
-    let home = w.goods.vals[w.goods.pos(gid)].dest is .Some(d) && w.buildings[d].flag == f
+    let home = destination(w, w.goods.vals[w.goods.pos(gid)]) == .Some(f)
     if home || w.flags[f].has_room_for(ci) {
         drop_id(mut w.flags[f].waiting, ci)
         w.carriers[ci].carrying = .None
@@ -462,7 +474,7 @@ priv fn good_for_road(w: World, f: u32, r: u32) -> Option<u32> {
         let g = w.goods.vals[w.goods.pos(gid)]
         if g.reserved || g.next_road != .Some(r) { continue }
         if w.flags[f].waiting.is_empty() { return .Some(gid) }
-        if g.dest is .Some(b) && !is_warehouse(w, b) {
+        if g.boat_order.is_some() || (g.dest is .Some(b) && !is_warehouse(w, b)) {
             return .Some(std.num.min(gid, surplus ?? gid))
         }
         if surplus.is_none() { surplus = .Some(gid) }
@@ -477,6 +489,7 @@ priv fn look_for_work(mut w: World, ci: u32) {
     let idx = w.carriers[ci].idx
     let near: u64 = if idx * 2 < len { 0 } else { 1 }
     w.carriers[ci].job = .Idle
+    if w.roads[r].boat.is_some() && board(mut w, ci, r, near) { return }
     for k in 0..2u64 {
         let end = if k == 0 { near } else { 1 - near }
         if good_for_road(w, w.roads[r].ends[end], r) is .Some(gid) {
@@ -486,7 +499,7 @@ priv fn look_for_work(mut w: World, ci: u32) {
             return
         }
     }
-    if idx != len / 2 {
+    if w.roads[r].boat.is_none() && idx != len / 2 {
         w.carriers[ci].job = .ToMiddle
         carrier_walk_to(mut w, ci, len / 2)
     }
@@ -505,10 +518,10 @@ priv fn carrier_walk_to(mut w: World, ci: u32, target: u64) {
 
 // ------------------------------------------------------------------- goods
 
-priv fn spawn_good(mut w: World, ware: Ware, flag: u32, dest: Option<u32>) {
+priv fn spawn_good(mut w: World, ware: Ware, flag: u32, dest: Option<u32>, boat_order: Option<u32> = .None) {
     let id = w.next_good
     w.next_good += 1
-    w.goods.insert(id, Good { ware, flag: .None, dest, next_road: .None, reserved: false })
+    w.goods.insert(id, Good { ware, flag: .None, dest, boat_order, next_road: .None, reserved: false })
     put_good_on_flag(mut w, id, flag)
 }
 
@@ -523,8 +536,7 @@ priv fn put_good_on_flag(mut w: World, gid: u32, f: u32) {
 
 /// The road a good at flag `at` should take next.
 priv fn good_route(w: World, gid: u32, at: u32) -> Option<u32> {
-    let .Some(dest) = w.goods.vals[w.goods.pos(gid)].dest else { return .None }
-    let df = w.buildings[dest].flag
+    let .Some(df) = destination(w, w.goods.vals[w.goods.pos(gid)]) else { return .None }
     if df == at { return .None }
     w.flag_dijkstra(df).via[at]
 }
@@ -539,6 +551,10 @@ priv fn reroute_flag(mut w: World, f: u32) {
 
 priv fn deliver(mut w: World, gid: u32) {
     let .Some(g) = w.goods.remove(gid) else { return }
+    if g.boat_order is .Some(r) && w.roads[r].boat is .Some(boat) {
+        w.roads[r].boat = .Some(Boat { planks: boat.planks + 1, ..boat })
+        return
+    }
     let .Some(b) = g.dest else { return }
     match w.buildings[b].state {
         .Construction { delivered, progress } => {
@@ -603,6 +619,7 @@ priv fn dispatch(mut w: World) {
             }
         }
     }
+    supply_boats(mut w, cache, warehouses)
     send_recruits(mut w, warehouses)
     dispatch_donkeys(mut w, cache, warehouses)
 }
@@ -624,7 +641,7 @@ priv fn dispatch_goods(mut w: World, mut cache: RouteCache, warehouses: [u32]) {
             .Some(d) => is_warehouse(w, d)
             .None => true
         }
-        if flexible {
+        if flexible && good.boat_order.is_none() {
             cache_routes(mut cache, w, f)
             if assign_request(mut w, ware, cache.tables[f].dist, false) is .Some(b) {
                 dest = .Some(b)
@@ -640,8 +657,7 @@ priv fn dispatch_goods(mut w: World, mut cache: RouteCache, warehouses: [u32]) {
             }
             w.goods.vals[w.goods.pos(gid)].dest = dest
         }
-        let .Some(d) = dest else { continue }
-        let df = w.buildings[d].flag
+        let .Some(df) = destination(w, w.goods.vals[w.goods.pos(gid)]) else { continue }
         if df == f {
             drop_id(mut w.flags[f].goods, gid)
             deliver(mut w, gid)
@@ -692,10 +708,25 @@ priv fn assign_request(mut w: World, ware: Ware, dist: [u32], stored: bool) -> O
     best
 }
 
-/// Busy roads get a donkey from the nearest warehouse that has one.
+/// The warehouse ranking includes boats. Skip suppliers whose donkeys can't walk to the road.
+priv fn donkey_route(w: World, cache: RouteCache, warehouses: [u32], r: u32) -> Option<(u32, Vec<u32>)> {
+    let skipped: Vec<u32> = []
+    loop {
+        let source = nearest_warehouse(w, warehouses, cache, w.roads[r].ends[0]) { x =>
+            w.buildings[x].stock.at(.Donkey) > 0 && !skipped.contains(x)
+        }
+        let .Some(x) = source else { return .None }
+        let start = w.flags[w.buildings[x].flag].node
+        if w.route_to_road(start, r) is .Some(path) { return .Some((x, move path)) }
+        skipped.push(x)
+    }
+}
+
+/// Busy roads get a donkey from the nearest warehouse that can supply one.
 priv fn dispatch_donkeys(mut w: World, cache: RouteCache, warehouses: [u32]) {
     for ri in 0..w.roads.len() {
         let r = ri.to_u32()
+        if w.roads[ri].boat.is_some() { continue }
         let waiting: u32 = 0
         for f in w.roads[ri].ends {
             for gid in w.flags[f].goods {
@@ -705,11 +736,8 @@ priv fn dispatch_donkeys(mut w: World, cache: RouteCache, warehouses: [u32]) {
         let load = w.roads[ri].load - w.roads[ri].load / 8 + waiting * 8
         w.roads[ri].load = load
         if load < DONKEY_LOAD || w.roads[ri].donkey is .Some(_) { continue }
-        let source = nearest_warehouse(w, warehouses, cache, w.roads[ri].ends[0]) { x => w.buildings[x].stock.at(.Donkey) > 0 }
-        let .Some(x) = source else { continue }
-        // Along the roads from the warehouse's flag to the middle of the road.
+        let .Some((x, path)) = donkey_route(w, cache, warehouses, r) else { continue }
         let start = w.flags[w.buildings[x].flag].node
-        let .Some(path) = w.route_to_road(start, r) else { continue }
         w.buildings[x].stock.spend(.Donkey)
         let c = new_carrier(r, start, 0, true)
         c.job = .Joining

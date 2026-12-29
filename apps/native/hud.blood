@@ -73,7 +73,12 @@ priv fn Frame.add_notices(mut f: Frame, g: Game) {
     let player: view walk.Walk = g.treks[0].player
     if player.notice.banner(g.regions, ui) is .Some(b) { f.add_banner(g, b) }
     if player.found is .Some(found) && found.banner(g.world, ui) is .Some(b) { f.add_banner(g, b) }
-    if player.travel_prompt(g.world, g.treks[0].scene.obstacles, g.view.screen_h) is .Some(b) { f.add_banner(g, b) }
+    let obstacles = g.treks[0].scene.obstacles
+    if player.travel_prompt(g.world, obstacles, g.view.screen_h) is .Some(b) { f.add_banner(g, b) }
+    else if player.boat_target(g.world, obstacles).is_some() {
+        let text = if player.pose.sailing { "Q  Land" } else { "Q  Launch boat" }
+        f.add_banner(g, walk.Banner { text, alpha: 1.0, y: g.view.screen_h * 0.65 })
+    }
 }
 
 /// The places a portal leads to, and the flash on arriving.

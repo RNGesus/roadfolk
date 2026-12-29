@@ -20,7 +20,7 @@ pub struct Sight {
     pub confirming_removal: bool = false
     pub paused: bool = false
     pub speed: u32 = 1
-    /// There while the player is on foot.
+    /// Present in first person, including aboard the boat.
     pub walker: Option<Walker> = .None
     /// The middle of every button in the open panels, on the screen.
     pub buttons: Vec<(Button, math.Vec2)> = []
@@ -174,10 +174,13 @@ priv fn ruin_index(w: sim.World, node: Option<u32>) -> Option<u64> {
 priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Option<str>, walk_hit: math.Vec2 -> Option<u32>, is_covered: math.Vec2 -> bool) -> str {
     let w = s.world
     let routes = w.flag_dijkstra(w.hq_flag())
-    let mode = if s.page.is_some() { "menu" } else if s.walker.is_some() { "walk" } else { "map" }
+    let mode = if s.page.is_some() { "menu" }
+        else if s.walker is .Some(player) { if player.walk.pose.sailing { "sail" } else { "walk" } }
+        else { "map" }
     let panel = if s.page is .Some(p) { p.name() } else { s.panel.clone() }
     let out: Vec<str> = [
         "\"mode\":\"$mode\",\"panel\":\"$panel\",\"seed\":\"${w.seed}\",\"mapSize\":${w.map.w},\"tick\":${w.tick},\"paused\":${s.paused},\"speed\":${s.speed}"
+        "\"hasBoat\":${w.has_boat()}"
         "\"tool\":\"${tool_name(s.tool)}\",\"hover\":${tile_or_null(w, s.hover)},\"pin\":${tile_or_null(w, s.pin)}"
     ]
     let why = refusal(s)
@@ -185,9 +188,9 @@ priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Optio
     out.push("\"hoverLegal\":${why.is_empty()}")
     if !why.is_empty() { out.push("\"hoverReason\":\"$why\"") }
     if focus is .Some(f) { out.push("\"focus\":{\"near\":${tile(w, f.near)},\"to\":${tiles(w, f.to)}}") }
-    if s.page.is_none() && s.walker is .Some(walker) { push_walk(mut out, s, walker, focus, routes.dist) } else {
+    if mode == "walk" && s.walker is .Some(walker) { push_walk(mut out, s, walker, focus, routes.dist) } else {
         push_landmarks(mut out, s, .None, .None)
-        if s.page.is_none() { push_sites(mut out, s, is_covered) }
+        if mode == "map" { push_sites(mut out, s, is_covered) }
     }
     push_congestion(mut out, w)
     if s.walker is .Some(walker) {
@@ -230,6 +233,7 @@ priv fn refusal(s: Sight) -> str {
         .Build(kind) => {
             if s.walker is .Some(walker) && !walk.build_clear(w, kind, n, walker.walk.pose.pos) { return "step clear" }
             if w.can_place(kind, n) { return "" }
+            if kind == .Harbour { return "needs a clear shore and dry flag site" }
             if kind == .DigSite { return "select a found ruin with room for supplies and a flag" }
             match kind.size() {
                 .Mine => "needs mountain spot"
@@ -290,8 +294,8 @@ priv fn push_walk(mut out: Vec<str>, s: Sight, walker: Walker, focus: Option<wal
         let sites: Vec<str> = []
         for (n, stand) in pose.build_sites(w, walker.obstacles, grid, dist, kind, focus) {
             let json = target(w, n, stand)
-            // A dig can have its flag on any side, even without a focus.
-            if focus.is_some() || kind == .DigSite {
+            // Restoration yards and harbours can have their flags on any side.
+            if focus.is_some() || kind is .DigSite | .Harbour {
                 json.push(",\"gate\":${tile_or_null(w, w.building_gate(kind, n))}${linked(w, .Some(kind), n, wanted)}")
                 if kind == .Farm { json.push(",\"room\":${sim.pods.farm_room(w, n)}") }
             }
@@ -342,8 +346,9 @@ priv fn push_player(mut out: Vec<str>, s: Sight, walker: Walker, facing: Option<
     let looking: Option<u32> = if facing is .Some(n) && w.ruins.at(n) is .Some(r) { .Some(r.node) } else { .None }
     let notice: Option<u64> = if walk.notice.shown() is .Some(id) { region_index(s.regions, id) } else { .None }
     let found: Option<u32> = if walk.found is .Some(f) { f.shown() } else { .None }
+    let action = if walk.boat_target(w, walker.obstacles).is_none() { "null" } else if walk.pose.sailing { "\"land\"" } else { "\"launch\"" }
     out.push(
-        "\"player\":{${walk.portal_json(w, walker.obstacles)},\"x\":${walk.pose.pos.x},\"y\":${walk.pose.pos.y},\"heading\":${walk.pose.yaw},\"pitch\":${walk.pose.pitch},\"tile\":${tile(w, here)},\"facing\":${tile_or_null(w, facing)},\"region\":${index(region_index(s.regions, s.regions.at(here)))},\"notice\":${index(notice)},\"foundNotice\":${index(ruin_index(w, found))},\"facingRuin\":${index(ruin_index(w, looking))},\"walking\":${walker.is_stepping}}",
+        "\"player\":{${walk.portal_json(w, walker.obstacles)},\"x\":${walk.pose.pos.x},\"y\":${walk.pose.pos.y},\"heading\":${walk.pose.yaw},\"pitch\":${walk.pose.pitch},\"tile\":${tile(w, here)},\"facing\":${tile_or_null(w, facing)},\"region\":${index(region_index(s.regions, s.regions.at(here)))},\"notice\":${index(notice)},\"foundNotice\":${index(ruin_index(w, found))},\"facingRuin\":${index(ruin_index(w, looking))},\"boatAction\":$action,\"walking\":${walker.is_stepping && !walk.pose.sailing}}",
     )
 }
 
@@ -353,6 +358,15 @@ priv fn push_roads(mut out: Vec<str>, s: Sight, dist: [u32], is_full: bool) {
     let cut_off: u64 = 0
     for d in dist { if d == sim.UNREACHABLE { cut_off += 1 } }
     let json = "\"segments\":${w.roads.len()},\"flags\":${w.flags.len()},\"disconnected\":$cut_off,\"start\":${tile_or_null(w, s.road_start)}"
+    let boats: Vec<str> = []
+    for r in w.roads {
+        let .Some(b) = r.boat else { continue }
+        let c = w.carriers[r.carrier]
+        let cargo = if c.carrying is .Some(id) { quoted(bare("${w.goods.vals[w.goods.pos(id)].ware}")) } else { "null" }
+        let passenger = if c.job is .Sail { passenger: .Some(i), .. } { tile(w, w.buildings[i].node) } else { "null" }
+        boats.push("{\"from\":${tile(w, r.path[0])},\"to\":${tile(w, r.path[r.path.len() - 1])},\"planks\":${b.planks},\"progress\":${b.progress},\"ready\":${r.open()},\"tile\":${tile(w, c.walker.pos)},\"cargo\":$cargo,\"passengerJob\":$passenger}")
+    }
+    if !boats.is_empty() { json.push(",\"boats\":${list(boats)}") }
     if is_full {
         let paths = ["{\"ends\":[${tile(w, w.flags[r.ends[0]].node)},${tile(w, w.flags[r.ends[1]].node)}],\"path\":${tiles(w, r.path)}}" for r in w.roads]
         json.push(",\"paths\":${list(paths)}")
@@ -402,7 +416,7 @@ priv fn building(w: sim.World, i: u64, dist: [u32]) -> str {
     let b: view sim.Building = w.buildings[i]
     let out: Vec<str> = ["\"kind\":\"${bare("${b.kind}")}\",\"tile\":${tile(w, b.node)}"]
     if b.accepts_priority() { out.push("\"priority\":\"${b.priority.label()}\"") }
-    if b.dig.is_some() { out.push("\"gate\":${tile(w, w.flags[b.flag].node)}") }
+    if b.dig.is_some() || b.kind == .Harbour { out.push("\"gate\":${tile(w, w.flags[b.flag].node)}") }
     let is_linked = dist[b.flag] != sim.UNREACHABLE
     if !is_linked { out.push("\"connected\":false") }
     let (status, reason) = match b.state {
@@ -427,7 +441,7 @@ priv fn building(w: sim.World, i: u64, dist: [u32]) -> str {
 
 /// What a finished building is up to, and what it waits for.
 priv fn activity(w: sim.World, id: u32, b: sim.Building) -> (str, str) {
-    if b.kind.job() is .Warehouse | .WorksOffice | .Dig { return ("active", "") }
+    if b.kind.job() is .Warehouse | .WorksOffice | .Dig | .Harbour { return ("active", "") }
     if !b.staffed { return ("paused", if w.recruit_for(id).is_some() { "worker on the road" } else if b.kind.needs_tool() { "tools" } else { "worker" }) }
     let is_out = b.kind.job() is .Field { .. } && b.worker is .Some(n) && w.workers[n].state != .Inside
     if is_out || b.work_timer > 0 { return ("working", "") }

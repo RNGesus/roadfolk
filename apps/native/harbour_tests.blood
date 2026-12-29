@@ -1,0 +1,27 @@
+namespace native
+
+test "harbour: reward before tier three, palette unlock and shoreline gate preview" {
+    let g = game_of("--seed 2")
+    digs.show_stage(mut g.world, 2, 3)
+    let .Some(site) = g.world.dig_site(3212) else { fail NotFound {} }
+    assert describe(g, 3212).any({ line => line.contains("Light the beacon") && line.contains("harbours") })
+    g.run(.PostDig(site))
+    let locked = palette_layout(g)
+    for i in 0..locked.count { assert locked.tiles[i].kind != .Harbour }
+    let bill = sim.DigTier.of(3)
+    g.world.buildings[site].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+    g.step()
+    let n = spot(g, 4, { n => g.world.can_place(.Harbour, n) && g.world.building_gate(.Harbour, n) != g.world.map.neighbor(n, sim.SE) })
+    g.look_at(n)
+    press(mut g, .B)
+    let menu = palette_layout(g)
+    let at = for i in 0..menu.count { if menu.tiles[i].kind == .Harbour { break menu.tiles[i].rect.center() } } else { fail NotFound {} }
+    click_at(mut g, at, .Left)
+    assert g.tool == .Build(.Harbour)
+    let .Some(preview) = bake.footprint(g.world, .Harbour, n) else { fail NotFound {} }
+    assert preview.allowed && preview.nodes == [n] && preview.entrance.is_some()
+    click_node(mut g, n)
+    let b = g.world.buildings[g.world.buildings.len() - 1]
+    assert b.node == n && b.kind == .Harbour && g.tool == .Road
+    assert g.road_start == preview.entrance && g.road_start == .Some(g.world.flags[b.flag].node)
+}

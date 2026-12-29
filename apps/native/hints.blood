@@ -11,6 +11,12 @@ priv const SOY_PATCH: scene.Rgba = scene.Rgba { r: 192, g: 255, b: 84 }
 priv const PLENTY: u64 = 4000
 
 pub fn Frame.add_hints(mut f: Frame, g: Game) {
+    for r in g.world.roads {
+        if r.boat.is_none() { continue }
+        for n in r.path[1..r.path.len() - 1] {
+            f.shapes.push_ellipse(g.screen_of(n), 2.4 * f.view.z(), 1.4 * f.view.z(), if r.open() { PLAN } else { SPOT })
+        }
+    }
     match g.tool {
         .Inspect => {}
         .Flag => f.add_flag_spots(g)
@@ -144,10 +150,11 @@ priv fn Frame.add_road_plan(mut f: Frame, g: Game) {
     let z = f.view.z()
     let last = g.screen_of(from)
     if g.world.find_road_path(from, to) is .Some(path) {
+        let color = if g.world.map.terrain[path[0]] == .Water { scene.Rgba { r: 97, g: 235, b: 255 } } else { PLAN }
         for n in path {
             let next = g.screen_of(n)
-            f.shapes.push_line(last, next, 3.0 * z, PLAN)
-            f.shapes.push_ellipse(next, 1.5 * z, 1.5 * z, PLAN)
+            f.shapes.push_line(last, next, 3.0 * z, color)
+            f.shapes.push_ellipse(next, 1.5 * z, 1.5 * z, color)
             last = next
         }
     } else {

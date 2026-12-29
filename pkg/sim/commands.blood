@@ -104,6 +104,10 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
                 yard = spot
                 dig = .Some(Dig { ruin: node, tier: 1 })
             } else if !w.can_place(kind, node) {
+                if kind == .Harbour {
+                    if !w.harbours() { fail Refused { why: "Light the beacon at a harbour light first" } }
+                    fail Refused { why: "Choose level grass beside water with room for a flag" }
+                }
                 fail Refused {
                     why: match kind.size() {
                         .Mine => "Mines go on a free mountain spot"
@@ -184,7 +188,11 @@ priv fn add_road(mut w: World, move path: Vec<u32>, fa: u32, fb: u32) {
     w.flags[fa].roads.push(r)
     w.flags[fb].roads.push(r)
     w.roads.push(Road { path, ends: [fa, fb], carrier: 0, donkey: .None, load: 0 })
-    hire_carrier(mut w, r)
+    if w.map.terrain[w.roads[r].path[1]] == .Water {
+        w.roads[r].boat = .Some(Boat {})
+        w.roads[r].carrier = w.carriers.len().to_u32()
+        w.carriers.push(new_carrier(r, w.flags[fa].node, 0, false))
+    } else { hire_carrier(mut w, r) }
 }
 
 /// While a road is being split: no carrier yet.
@@ -267,6 +275,7 @@ priv fn release_carrier(mut w: World, ci: u32, f: u32) {
 /// stand once their current step is done. One stepping in at its building's door keeps going.
 priv fn reroute_recruits(mut w: World) {
     for i in 0..w.recruits.len() {
+        if w.crossing(w.recruits[i]).is_some() { continue }
         let b = w.recruits[i].building
         let node = w.buildings[b].node
         let route = w.road_route(w.recruits[i].walker.stop_node(), w.buildings[b].flag)

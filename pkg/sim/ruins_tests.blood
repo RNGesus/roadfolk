@@ -263,7 +263,7 @@ test "digs: a mid-dig save opens its portal and a saved cooldown expires on the 
 test "restoration: each saved tier keeps the same yard, delivery flag and completed repairs" {
     let w = World.new(7)
     let centres = [r.node for r in w.ruins.all()]
-    let ruin = centres[0]
+    let ruin = for r in w.ruins.all() { if r.kind == .HarbourLight { break r.node } } else { fail NotFound {} }
     assert !w.try_apply(.PlaceBuilding { kind: .DigSite, node: ruin })
     assert w.restoration_site(ruin) == (Restoration {}, .None)
     w.apply(.DiscoverRuin(ruin))?
@@ -275,7 +275,8 @@ test "restoration: each saved tier keeps the same yard, delivery flag and comple
     for tier in 1u8..=DIG_TIER_COUNT {
         if tier > 1 {
             assert !w.try_apply(.PostDig(id))
-            w.apply(.DiscoverRuin(centres[tier - 1]))?
+            let next = for n in centres { if !w.found.contains(n) { break n } } else { fail NotFound {} }
+            w.apply(.DiscoverRuin(next))?
             w.apply(.PostDig(id))?
         }
         let bill = DigTier.of(tier)
@@ -293,6 +294,7 @@ test "restoration: each saved tier keeps the same yard, delivery flag and comple
             assert saved.buildings[id].flag == flag && saved.flags[flag].node == gate
             assert saved.flags[flag].building == .Some(id)
             assert saved.portals().len() == (if finished > 0 { 2 } else { 0 })
+            assert saved.has_boat() == (finished > 0)
         }
     }
     assert !w.try_apply(.PostDig(id)) && w.buildings.len() == 2 && w.flags.len() == 2
@@ -309,7 +311,7 @@ test "restoration: real deliveries still reproduce all three pre-restoration sav
             assert old.restoration(ruin) == Restoration { finished: tier }
             let .Some(site) = old.dig_site(ruin) else { fail std.NotFound {} }
             assert old.buildings[site].node == 3622 && old.flags[old.buildings[site].flag].node == 3684
-            assert old.portals().len() == 2 && save_format_of(bytes) == .Some(1)
+            assert old.portals().len() == 2 && !old.has_boat() && save_format_of(bytes) == .Some(1)
             let w = World.new(7)
             for n in old.found { w.apply(.DiscoverRuin(n))? }
             w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
@@ -356,4 +358,32 @@ test "demolition: releasing a farmer's old planting target restores an arch over
     w.apply(.Demolish(farm))?
     assert !w.reserved[arch] && w.ruins.hq_arch() == .Some(arch) && w.map.road[arch].is_some()
     check_replay(w)?
+}
+
+test "personal boat: a real quay delivery grants the boat and both portals on completion" {
+    let w = World.new(2)
+    let quay: u32 = 3212
+    assert w.ruins.at(quay) is .Some(r) && r.kind == .HarbourLight
+    w.apply(.DiscoverRuin(quay))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: quay })?
+    let .Some(id) = w.dig_site(quay) else { fail NotFound {} }
+    let flag = w.buildings[id].flag
+    w.apply(.BuildRoad { from: w.flags[flag].node, to: w.flags[w.hq_flag()].node })?
+    while w.buildings[id].incoming.total() == 0 && w.tick < 1000 { w.tick() }
+    let resumed = World.from_bytes(w.to_bytes())?
+    assert resumed.buildings[id].incoming == w.buildings[id].incoming && w.buildings[id].incoming.total() > 0
+    assert resumed.reserved == w.reserved && same_ruins(resumed.ruins, w.ruins)
+    assert resumed.restoration_site(quay) == w.restoration_site(quay)
+    while !w.buildings[id].is_active() && w.tick < 4000 {
+        assert !w.has_boat() && !resumed.has_boat() && resumed.portals().is_empty()
+        w.tick()
+        resumed.tick()
+    }
+    assert w.has_boat() && resumed.has_boat()
+    assert w.to_bytes() == resumed.to_bytes() && w.checksum() == resumed.checksum()
+    assert w.portals() == [.Headquarters(w.buildings[w.hq].node), .Ruin(quay)]
+    let saved = World.from_bytes(w.to_bytes())?
+    assert saved.has_boat() && saved.portals() == w.portals()
+    saved.apply(.Travel { from: saved.portals()[0], to: .Ruin(quay) })?
+    assert saved.portal_cooldown == PORTAL_COOLDOWN && saved.has_boat()
 }

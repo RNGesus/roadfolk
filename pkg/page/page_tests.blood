@@ -43,3 +43,28 @@ test "files: only what the page announces, and saves apart from them" {
     assert key_of("$STORAGE/slot1.sav") == .Some("slot1.sav") && key_of("assets/wares.png").is_none()
     drop_files(files)
 }
+
+test "personal boat: agent snapshots distinguish sailing from walking and omit walking routes aboard" {
+    let w = sim.World.new(2)
+    digs.show_stage(mut w, 1, 3)
+    let regions = w.regions()
+    let positions = scene.node_positions(w.map)
+    let obstacles = walk.Obstacles.new(w)
+    let pos = walk.point(w.map, w.map.node(16, 6)).truncate()
+    let player = walk.Walk.new(walk.WalkPose { pos, focus: pos }, w.map, regions)
+    for aboard in [false, true] {
+        if aboard { assert player.use_boat(w, obstacles) }
+        let walker = Walker { walk: player.clone(), obstacles: obstacles.clone(), is_stepping: true }
+        let s = Sight { world: w, regions, node_pos: positions, view: scene.View { screen_w: 960.0, screen_h: 600.0 }, walker: .Some(move walker) }
+        let json = snapshot(s, false, .None, .None, { _ => .None }, { _ => false })
+        assert json.contains(r#""hasBoat":true"#)
+        assert json.contains(r#""walkGrid":"#) == !aboard
+        assert json.contains(r#""view":"#) == !aboard && json.contains(r#""near":"#) == !aboard
+        if aboard {
+            assert json.contains(r#""mode":"sail""#) && json.contains(r#""walking":false"#)
+        } else {
+            assert json.contains(r#""mode":"walk""#) && json.contains(r#""walking":true"#)
+            assert json.contains(r#""boatAction":"launch""#)
+        }
+    }
+}

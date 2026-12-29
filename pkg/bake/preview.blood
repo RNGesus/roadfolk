@@ -58,8 +58,7 @@ pub fn footprint(world: sim.World, kind: sim.BuildingKind, node: u32) -> Option<
     let size = kind.size()
     let nodes: Vec<u32> = [node]
     for n in world.footprint(size, node) { nodes.push(n) }
-    let entrance = world.map.neighbor(node, sim.SE)
-    if size == .Castle && entrance is .Some(front) { entrance = world.map.neighbor(front, sim.SE) }
+    let entrance = world.building_gate(kind, node)
     .Some(Footprint { nodes, entrance, allowed: world.can_place(kind, node) })
 }
 

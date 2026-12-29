@@ -240,7 +240,7 @@ priv fn auto_place_within(mut w: sim.World, kind: sim.BuildingKind, reach: u32, 
         if score_site(w, kind, n, d.to_i64()) is .Some(score) { candidates.push(Candidate { score, node: n }) }
     }
     for c in best_first(candidates, tries) {
-        if !site_reachable(mut w, kind.size(), c.node, false) || !w.try_apply(.PlaceBuilding { kind, node: c.node }) { continue }
+        if !site_reachable(mut w, kind, c.node, false) || !w.try_apply(.PlaceBuilding { kind, node: c.node }) { continue }
         let b = w.buildings.len() - 1
         let flag = w.buildings[b].flag
         if connect_flag(mut w, flag) { return .Some(b.to_u32()) }
@@ -327,7 +327,7 @@ priv fn place_disconnected_site(mut w: sim.World, kind: sim.BuildingKind) -> Opt
         candidates.push(Candidate { score: -off.abs() * 20 - d.to_i64() * 4, node: n })
     }
     for c in best_first(candidates) {
-        if !site_reachable(mut w, kind.size(), c.node, false) { continue }
+        if !site_reachable(mut w, kind, c.node, false) { continue }
         if w.try_apply(.PlaceBuilding { kind, node: c.node }) { return .Some(w.buildings.len().to_u32() - 1) }
     }
     .None
@@ -397,7 +397,7 @@ priv fn place_around_hub(mut w: sim.World, kind: sim.BuildingKind, at: HubSite) 
         if score_site(w, kind, n, dh.to_i64()) is .Some(score) { candidates.push(Candidate { score, node: n }) }
     }
     for c in best_first(candidates) {
-        if !site_reachable(mut w, kind.size(), c.node, true) || !w.try_apply(.PlaceBuilding { kind, node: c.node }) { continue }
+        if !site_reachable(mut w, kind, c.node, true) || !w.try_apply(.PlaceBuilding { kind, node: c.node }) { continue }
         let b = w.buildings.len() - 1
         let flag = w.buildings[b].flag
         if connect_behind_spine(mut w, flag, at, clear) { return .Some(b.to_u32()) }
@@ -469,8 +469,9 @@ priv fn segment_count(steps: u64) -> u64 { (steps + DEMO_SEGMENT - 1) / DEMO_SEG
 
 /// Could a road reach the flag of a building placed at `n`? (Forests and water block roads.) With
 /// `skip_hq`, from another flag than the headquarters' own.
-priv fn site_reachable(mut w: sim.World, size: sim.Size, n: u32, skip_hq: bool) -> bool {
-    let .Some(flag_node) = w.map.neighbor(n, sim.SE) else { return false }
+priv fn site_reachable(mut w: sim.World, kind: sim.BuildingKind, n: u32, skip_hq: bool) -> bool {
+    let size = kind.size()
+    let .Some(flag_node) = w.building_gate(kind, n) else { return false }
     let hq_flag = w.hq_flag()
     if w.flag_at(flag_node) is .Some(f) && !(skip_hq && f == hq_flag) && w.connected_to_hq(f) { return true }
     // Pretend the building is already there so the road can't route through its spot.

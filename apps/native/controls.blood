@@ -109,6 +109,7 @@ priv fn Game.press(mut g: Game, key: platform.Key) {
         .I => g.run(.Stock)
         .O => g.run(.Office)
         .F => g.run(.Walk)
+        .Q => use_boat(mut g)
         .R => g.run(.Regions)
         .Space => g.run(.Pause)
         .H => g.run(.Pin(g.world.buildings[g.world.hq].node))

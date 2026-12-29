@@ -36,6 +36,7 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
         .Headquarters => castle(hq_size == .Castle)
         .WorksOffice => works_office()
         .DigSite => restoration_icon()
+        .Harbour => harbour()
         .Mill => mill()
     }
     let size = if kind == .Headquarters { hq_size } else { kind.size() }
@@ -54,7 +55,7 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
 }
 
 /// Also the inspection sheet order. The mill is drawn live.
-pub const BAKE_ORDER: [sim.BuildingKind; 25] = [
+pub const BAKE_ORDER: [sim.BuildingKind; 26] = [
     .Bakery,
     .Forester,
     .Woodcutter,
@@ -80,6 +81,7 @@ pub const BAKE_ORDER: [sim.BuildingKind; 25] = [
     .Headquarters,
     .WorksOffice,
     .DigSite,
+    .Harbour,
 ]
 
 pub fn models(hq_size: sim.Size) -> Vec<(sim.BuildingKind, Model)> {

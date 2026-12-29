@@ -195,6 +195,7 @@ priv fn building_picture(kind: sim.BuildingKind) -> Picture {
         .Mint => .Mint
         .WorksOffice => .Storehouse
         .DigSite => .DigSite
+        .Harbour => .Fisher
     }
 }
 

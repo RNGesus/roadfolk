@@ -1,0 +1,71 @@
+namespace sim
+
+test "harbour: light the beacon, build at another lake and keep its flag through reload" {
+    let w = shipping_world()?
+    assert !w.harbours()
+    w.apply(.PostDig(1))?
+    assert w.water_routes() && !w.harbours()
+    let bill = DigTier.of(3)
+    w.buildings[1].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+    let old = World.from_bytes(w.to_bytes())?
+    w.tick()
+    assert w.harbours() && w.has_boat() && w.water_routes()
+    let water = [n for n in w.map.neighbors(3212).items() if w.map.terrain[n] == .Water]
+    assert !water.is_empty()
+    let lake = bfs(w.map, water, UNREACHABLE, .None) { n => w.map.terrain[n] == .Water }
+    let site = for n in 0..w.map.len() {
+        if !w.can_place(.Harbour, n) || w.map.dist(n, 400) != 1 { continue }
+        if w.map.neighbors(n).items().any({ m => lake.parent[m] != UNREACHABLE }) { continue }
+        break n
+    } else { fail NotFound {} }
+    assert !old.can_place(.Harbour, site) && !old.try_apply(.PlaceBuilding { kind: .Harbour, node: site })
+    old.tick()
+    assert old.to_bytes() == w.to_bytes() && old.harbours()
+    assert w.building_gate(.Harbour, site) == .Some(400)
+    let flags = w.flags.len()
+    w.apply(.PlaceBuilding { kind: .Harbour, node: site })?
+    w.apply(.SetPriority { building: 2, priority: .High })?
+    let flag = w.buildings[2].flag
+    assert w.flags.len() == flags && w.flags[flag].node == 400 && w.connected_to_hq(flag)
+    assert w.roads[1].boat.is_some() && w.dig_site(3212) == .Some(1)
+    for _ in 0..8 { w.tick() }
+    assert w.buildings[2].incoming.total() > 0
+    let mid = World.from_bytes(w.to_bytes())?
+    assert mid.buildings[2].priority == .High && mid.goods.vals.any({ g => g.boat_order == .Some(1) })
+    shipping_replay(w)?
+    for _ in 0..5000 { w.tick() }
+    let saved = World.from_bytes(w.to_bytes())?
+    let b = saved.buildings[2]
+    assert b.node == site && b.kind == .Harbour && b.flag == flag && b.staffed && b.is_active()
+    assert b.worker.is_none() && !b.wants_goods() && b.output.is_empty() && saved.recruits.is_empty()
+    assert saved.roads[1].open() && saved.harbours() && saved.portals() == w.portals()
+    saved.apply(.Demolish(site))?
+    assert saved.flags[flag].building.is_none() && saved.roads[1].open() && saved.harbours()
+    check_replay(saved)?
+}
+
+test "harbour: reject inland, wet, steep, occupied, reserved and inaccessible shores" {
+    let w = shipping_world()?
+    w.apply(.PostDig(1))?
+    w.buildings[1].state = .Active
+    let n = for n in 0..w.map.len() {
+        if w.can_place(.Harbour, n) && !w.map.neighbors(n).items().any({ m => w.flag_at(m).is_some() }) { break n }
+    } else { fail NotFound {} }
+    let inland = for m in 0..w.map.len() { if w.can_place(.Well, m) { break m } } else { fail NotFound {} }
+    for m in [inland, 0, 3212, 402, 400] {
+        assert !w.can_place(.Harbour, m) && !w.try_apply(.PlaceBuilding { kind: .Harbour, node: m })
+    }
+    assert !w.can_place(.Well, n)
+    w.reserved[n] = true
+    assert !w.can_place(.Harbour, n)
+    w.reserved[n] = false
+    w.map.object.set(n, .Tree(1))
+    assert !w.can_place(.Harbour, n)
+    w.map.object.set(n, .None)
+    w.map.height[n] += 5
+    assert !w.can_place(.Harbour, n)
+    w.map.height[n] -= 5
+    assert w.can_place(.Harbour, n)
+    for m in w.map.neighbors(n).items() { if w.map.terrain[m] != .Water { w.map.object.set(m, .Rock(5)) } }
+    assert !w.can_place(.Harbour, n) && w.building_gate(.Harbour, n).is_none()
+}

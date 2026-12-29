@@ -234,7 +234,7 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
     for d in scratch.ink { f.draws.push(d.clone()) }
 }
 
-priv fn actors(mut f: WalkFrame, s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose) {
+priv fn actors(mut f: WalkFrame, mut s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose) {
     let v = FolkView { eye: f.camera.eye, forward: pose.forward(), alpha: input.alpha, seconds: input.seconds,
         contact_alpha: input.contact_alpha, contact_size: input.contact_size }
     let people = folk(world, s.herd, v, { w => s.wares[w.idx()] }, { p => f.visible(p) })
@@ -246,6 +246,12 @@ priv fn actors(mut f: WalkFrame, s: WalkScene, world: sim.World, input: FrameInp
     let gaps = Mesh {}
     for p in people.gaps { gaps.patch(world.map, p, 0.55, 0.07, rgb(196, 186, 150)) }
     f.append(.Actors, move gaps)
+    for (stage, at, yaw) in people.boats {
+        let ids = s.models.ferry_mesh(stage)
+        let d = InstanceParams { pass: .Actors, mesh_id: ids.mesh, model: model_at(at, yaw), lighting: .Scenery }
+        f.draws.push(d.clone())
+        if ids.ink is .Some(ink) { f.draws.push(InstanceParams { mesh_id: ink, ink_hull: true, cull_face: .Front, ..d }) }
+    }
     for q in people.draws { f.sprite(.Actors, q) }
 }
 
@@ -292,7 +298,11 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     draw_ruins(mut f, world, mut s.models, input.seconds, mut scratch.dots, knob)
     landmarks(mut s.models, mut f, mut scratch.dots)
     draw_portals(mut f, world, mut s.models, mut scratch.dots, knob)
-    actors(mut f, s, world, input, pose)
+    actors(mut f, mut s, world, input, pose)
+    if pose.sailing {
+        let at = camera.eye.sub(math.Vec3.Z.scale(BOAT_EYE))
+        f.draws.push(InstanceParams { pass: .Actors, mesh_id: personal_boat(mut s.models), model: model_at(at, pose.yaw), lighting: .Scenery })
+    }
     placement(mut f, world, input.preview, mut s.models)
     draw_dots(mut f, mut scratch.dots)
     scratch.ink.clear()
