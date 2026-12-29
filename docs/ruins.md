@@ -818,6 +818,14 @@ low bank and press **Q** to go ashore. The same key works anywhere you have room
 or land. You can cross without flags, a route or a harbour. **F** returns you to the boat
 after checking the map, even if you pan away. Go ashore to find ruins or enter a portal.
 
+**Water routes.** Mend both pillars to connect shoreline flags with **2 Road**. The first flag
+receives four planks and builds the boat in 600 ticks. The route has the usual 40-step limit.
+Every intermediate tile must be open interior water. A blue preview marks a crossing, and the
+second shore needs only a flag. Each completed route has one boat. It takes one waiting settler
+before fetching another ware and finishes an existing load first. Donkeys stay on land.
+A cut releases outstanding orders, salvages unfinished supplies and carried cargo, and lets
+interrupted jobs request another worker with the recovered tools.
+
 **Portals.** Finishing the first stage lights the crystal in the ground beside the stonework
 and opens an upright oval above it. The first such repair anywhere opens the headquarters arch.
 Only the player travels. Carriers, goods and donkeys keep to the roads. The walk graph and

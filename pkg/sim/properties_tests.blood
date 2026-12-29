@@ -96,6 +96,9 @@ priv fn all_wares(w: World) -> Stock {
         if b.kind.needs_tool() && (b.staffed || w.recruit_for(i.to_u32()).is_some()) { total.gain(.Tools) }
     }
     for k in w.workers { if k.carrying is .Some(ware) { total.gain(ware) } }
+    for r in w.roads {
+        if r.boat is .Some(b) && !r.open() { for _ in 0..b.planks { total.gain(.Plank) } }
+    }
     for c in w.carriers { if c.donkey { total.gain(.Donkey) } }
     for g in w.goods.vals { total.gain(g.ware) }
     total
@@ -244,6 +247,7 @@ priv fn roads_agree(w: World) -> bool {
     let head: u64 = 0
     while head < queue.len() {
         for r in w.flags[queue[head]].roads {
+            if !w.roads[r].open() { continue }
             for f in w.roads[r].ends {
                 if !reached[f] {
                     reached[f] = true

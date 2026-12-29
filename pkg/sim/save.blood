@@ -20,6 +20,7 @@
 /// 4. Workers walking in to finished trade buildings (`World.recruits`), each as its building and
 ///    walker. A save without it has none; tools already on the road to, or in the stock of, an
 ///    unstaffed building still staff it on arrival, as they did before.
+/// 5. Transport boats under construction or in service and their outstanding plank orders.
 namespace sim
 
 /// Version of the encoding. Saves of any other version are refused.
@@ -197,6 +198,11 @@ priv fn write_carrier(mut out: Vec<u8>, c: Carrier) {
     put_walker(mut out, c.walker)
     put(mut out, c.idx)
     match c.job {
+        .Sail { end, passenger } => {
+            out.push(5)
+            put(mut out, end)
+            put_opt(mut out, passenger)
+        }
         .Joining => out.push(0)
         .Idle => out.push(1)
         .ToMiddle => out.push(2)
@@ -292,7 +298,8 @@ priv fn write_world(mut out: Vec<u8>, w: World) {
 priv fn write_sections(mut out: Vec<u8>, w: World) {
     let queues = w.flags.count({ f => !f.waiting.is_empty() })
     let digs = w.buildings.count({ b => b.dig is .Some(_) })
-    let recruiting = !w.recruits.is_empty()
+    let boats = w.roads.count({ road => road.boat.is_some() })
+    let recruiting = !w.recruits.is_empty() || boats > 0
     let cooling = w.portal_cooldown > 0 || recruiting
     let digging = !w.found.is_empty() || digs > 0 || cooling
     // Section 1: queues at full flags, as (flag, carriers in arrival order).
@@ -324,6 +331,19 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
         for k in w.recruits {
             put32(mut out, k.building)
             put_walker(mut out, k.walker)
+        }
+    }
+    if boats > 0 {
+        put(mut out, boats)
+        for i in 0..w.roads.len() {
+            let .Some(b) = w.roads[i].boat else { continue }
+            put(mut out, i)
+            put32(mut out, b.planks)
+            put32(mut out, b.progress)
+        }
+        put(mut out, w.goods.vals.count({ g => g.boat_order.is_some() }))
+        for i in 0..w.goods.len() {
+            if w.goods.vals[i].boat_order is .Some(road) { put(mut out, i); put32(mut out, road) }
         }
     }
 }
@@ -537,6 +557,7 @@ priv fn read_carrier(mut r: SaveReader) -> Carrier fails { LoadError } {
             .Fetch { end, good: r.num()? }
         }
         4 => .Deliver(r.end()?)
+        5 => .Sail { end: r.end()?, passenger: r.opt()? }
         _ => fail corrupt("carrier job")
     }
     let carrying = r.opt()?
@@ -713,7 +734,32 @@ priv fn read_sections(mut r: SaveReader, mut w: World) fails { LoadError } {
         let walker = r.walker()?
         w.recruits.push(Recruit { building, walker })
     }
-    if w.recruits.is_empty() { fail corrupt("recruits") }
+    if !r.more() {
+        if w.recruits.is_empty() { fail corrupt("recruits") }
+        return
+    }
+    // Section 5. Good slots refer to the ordered list just read.
+    let boats = r.count()?
+    if boats == 0 { fail corrupt("boats") }
+    for _ in 0..boats {
+        let i = r.num()?
+        let planks = r.num()?
+        let progress = r.num()?
+        if i >= w.roads.len() || w.roads[i].boat.is_some() || planks > BOAT_PLANKS ||
+            progress > BOAT_TICKS || (progress > 0 && planks < BOAT_PLANKS) { fail corrupt("boat") }
+        w.roads[i].boat = .Some(Boat { planks, progress })
+    }
+    let ordered = Vec.filled(w.roads.len(), 0u32)
+    for _ in 0..r.count()? {
+        let i = r.num()?
+        let road = r.num()?
+        if i >= w.goods.len() || road >= w.roads.len() || w.goods.vals[i].ware != .Plank ||
+            w.goods.vals[i].dest.is_some() || w.goods.vals[i].boat_order.is_some() { fail corrupt("boat order") }
+        let .Some(b) = w.roads[road].boat else { fail corrupt("boat order") }
+        if ordered[road] >= BOAT_PLANKS - b.planks { fail corrupt("boat order") }
+        ordered[road] += 1
+        w.goods.vals[i].boat_order = .Some(road)
+    }
 }
 
 // -------------------------------------------------------------- validation
@@ -791,9 +837,22 @@ priv fn validate_world(w: World) fails { LoadError } {
             located[i] = true
         }
     }
-    for r in w.roads {
+    for ri in 0..w.roads.len() {
+        let r = w.roads[ri]
         if r.path.len() < 2 || r.path.len() > ROAD_LIMIT + 1 || !all_below(r.path, nodes) || !all_below(r.ends, flags) { fail corrupt("road") }
         if r.carrier >= carriers || !opt_below(r.donkey, carriers) { fail corrupt("road") }
+        if r.boat.is_some() {
+            let c = w.carriers[r.carrier]
+            if r.path.len() < 3 || r.donkey.is_some() || c.donkey || c.road != ri || c.job is .Joining | .ToMiddle ||
+                (!r.open() && (c.job != .Idle || c.walker.is_moving())) { fail corrupt("boat crew") }
+            if r.path[0] != w.flags[r.ends[0]].node || r.path[r.path.len() - 1] != w.flags[r.ends[1]].node { fail corrupt("boat flags") }
+        }
+        for i in 1..r.path.len() - 1 {
+            let n = r.path[i]
+            if (w.map.terrain[n] == .Water) != r.boat.is_some() || (r.boat.is_some() && w.map.road[n] != .Some(ri.to_u32())) {
+                fail corrupt("road terrain")
+            }
+        }
     }
     if saved_total(w.produced) > MAX_SAVE_COUNT || saved_total(w.stored_now) > MAX_SAVE_COUNT { fail corrupt("stock") }
     for target in w.stock_target.n {
@@ -837,6 +896,17 @@ priv fn validate_world(w: World) fails { LoadError } {
         let b = w.buildings[k.building]
         if b.staffed || !b.kind.worker_walks_in() || called[k.building] { fail corrupt("recruit") }
         called[k.building] = true
+    }
+    for c in w.carriers {
+        let .Sail { passenger, .. } = c.job else { continue }
+        if w.roads[c.road].boat.is_none() { fail corrupt("boat trip") }
+        if passenger is .Some(b) {
+            let .Some(i) = w.recruit_for(b) else { fail corrupt("passenger") }
+            let k = w.recruits[i]
+            if w.crossing(k) != .Some(c.road) || !w.aboard(k) || k.walker.pos != c.walker.pos || k.walker.next != c.walker.next || k.walker.step != c.walker.step {
+                fail corrupt("passenger")
+            }
+        }
     }
     for g in w.goods.vals {
         if !opt_below(g.flag, flags) || !opt_below(g.dest, buildings) || !opt_below(g.next_road, roads) { fail corrupt("good") }

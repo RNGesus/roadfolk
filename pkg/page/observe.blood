@@ -356,6 +356,15 @@ priv fn push_roads(mut out: Vec<str>, s: Sight, dist: [u32], is_full: bool) {
     let cut_off: u64 = 0
     for d in dist { if d == sim.UNREACHABLE { cut_off += 1 } }
     let json = "\"segments\":${w.roads.len()},\"flags\":${w.flags.len()},\"disconnected\":$cut_off,\"start\":${tile_or_null(w, s.road_start)}"
+    let boats: Vec<str> = []
+    for r in w.roads {
+        let .Some(b) = r.boat else { continue }
+        let c = w.carriers[r.carrier]
+        let cargo = if c.carrying is .Some(id) { quoted(bare("${w.goods.vals[w.goods.pos(id)].ware}")) } else { "null" }
+        let passenger = if c.job is .Sail { passenger: .Some(i), .. } { tile(w, w.buildings[i].node) } else { "null" }
+        boats.push("{\"from\":${tile(w, r.path[0])},\"to\":${tile(w, r.path[r.path.len() - 1])},\"planks\":${b.planks},\"progress\":${b.progress},\"ready\":${r.open()},\"tile\":${tile(w, c.walker.pos)},\"cargo\":$cargo,\"passengerJob\":$passenger}")
+    }
+    if !boats.is_empty() { json.push(",\"boats\":${list(boats)}") }
     if is_full {
         let paths = ["{\"ends\":[${tile(w, w.flags[r.ends[0]].node)},${tile(w, w.flags[r.ends[1]].node)}],\"path\":${tiles(w, r.path)}}" for r in w.roads]
         json.push(",\"paths\":${list(paths)}")

@@ -66,10 +66,14 @@ priv fn demolish(mut w: World, target: Demolition) {
     // A surviving carrier may still have been fetching a cancelled order.
     // Leave it at the node it has reached, not its previous stop.
     for c in mut w.carriers {
-        let .Fetch { good, .. } = c.job else { continue }
+        let .Fetch { good, end } = c.job else { continue }
         let i = w.goods.pos(good)
         if w.goods.vals[i].next_road == .Some(c.road) { continue }
         w.goods.vals[i].reserved = false
+        if w.roads[c.road].boat.is_some() {
+            c.job = .Sail { end, passenger: .None }
+            continue
+        }
         c.idx = index_in(w.roads[c.road].path, c.walker.pos) ?? c.idx
         stop_walker(mut c.walker)
         c.job = .Idle
@@ -114,6 +118,11 @@ priv fn remove_building(mut w: World, id: u32) {
         let owner = after_removal(w.workers[i].building, id)
         w.workers[i].building = owner
         w.buildings[owner].worker = .Some(i.to_u32())
+    }
+    for c in mut w.carriers {
+        if c.job is .Sail { end, passenger: .Some(b) } {
+            c.job = .Sail { end, passenger: if b == id { .None } else { .Some(after_removal(b, id)) } }
+        }
     }
     w.recruits.retain { k => k.building != id }
     for k in mut w.recruits { k.building = after_removal(k.building, id) }
@@ -181,6 +190,9 @@ priv fn remove_roads(mut w: World, remove: Vec<u32>, depot: u32, removed_node: O
     let kept: Vec<Option<u32>> = []
     for r in move roads {
         if remove.contains(kept.len().to_u32()) {
+            if r.boat is .Some(b) && !r.open() {
+                for _ in 0..b.planks { w.buildings[depot].stock.gain(.Plank) }
+            }
             for n in r.path[1..r.path.len() - 1] { let _ = cut.insert(n) }
             kept.push(.None)
             continue
@@ -194,6 +206,10 @@ priv fn remove_roads(mut w: World, remove: Vec<u32>, depot: u32, removed_node: O
     for f in mut w.flags { remap_ids(mut f.roads, kept) }
     for g in mut w.goods.vals {
         if g.next_road is .Some(r) { g.next_road = kept[r] }
+        if g.boat_order is .Some(r) {
+            g.boat_order = kept[r]
+            if g.boat_order.is_none() { g.next_road = .None }
+        }
     }
     move_crew(mut w, kept, cut, depot)
     reroute_deliveries(mut w)
@@ -238,8 +254,18 @@ priv fn move_crew(mut w: World, roads: [Option<u32>], cut: Set<u32>, depot: u32)
     for f in mut w.flags { remap_ids(mut f.waiting, kept) }
     let recruits = std.mem.take(mut w.recruits)
     for k in move recruits {
-        if interrupted(mut k.walker, cut) {
+        if interrupted(mut k.walker, cut) || (w.map.terrain[k.walker.pos] == .Water && cut.contains(k.walker.pos)) {
             let b = w.buildings[k.building]
+            // Cancel a disrupted passage, including its last step off a removed route.
+            // A waiting recruit can still re-plan from the flag.
+            if w.map.terrain[k.walker.pos] == .Water || w.aboard(k) {
+                for c in mut w.carriers {
+                    if c.job is .Sail { end, passenger: .Some(id) } && id == k.building { c.job = .Sail { end, passenger: .None } }
+                }
+                if b.kind.needs_tool() { w.buildings[depot].stock.gain(.Tools) }
+                continue
+            }
+            if w.crossing(k).is_some() { stop_walker(mut k.walker) }
             let .Some(path) = w.road_route(k.walker.stop_node(), b.flag) else {
                 if b.kind.needs_tool() { w.buildings[depot].stock.gain(.Tools) }
                 continue
@@ -268,12 +294,12 @@ priv fn reroute_deliveries(mut w: World) {
 
 priv fn reroute_load(mut w: World, mut cache: RouteCache, i: u64, from: u32) {
     let g = w.goods.vals[i]
-    let .Some(d) = g.dest else { return }
-    let to = w.buildings[d].flag
+    let .Some(to) = destination(w, g) else { return }
     cache_routes(mut cache, w, to)
     if cache.tables[to].dist[from] == UNREACHABLE {
         withdraw(mut w, g)
         w.goods.vals[i].dest = .None
+        w.goods.vals[i].boat_order = .None
         w.goods.vals[i].next_road = .None
     } else if g.flag.is_some() && !g.reserved {
         // As in normal dispatch, honour a fetch already in progress.

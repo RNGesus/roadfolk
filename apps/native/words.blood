@@ -52,7 +52,8 @@ pub fn help_text(g: Game) -> str {
         .Road => if g.road_start.is_none() {
             "Click a flag to start a road, or drag from it"
         } else {
-            "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop"
+            if g.world.water_routes() { "Connect flags. Blue route builds a boat at the first flag for ${sim.BOAT_PLANKS} planks." }
+            else { "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop" }
         }
         .Build(.DigSite) => "Select a ruin you found on foot (${bill_text(price(.DigSite))}). Esc to cancel"
         .Build(kind) => {
@@ -74,7 +75,7 @@ priv fn removal_name(w: sim.World, target: sim.Demolition) -> str {
             let b = w.buildings[i]
             if b.is_active() { b.kind.name() } else { "${b.kind.name()} site" }
         }
-        .Road(_) => "road"
+        .Road(i) => if w.roads[i].boat.is_some() { "water route" } else { "road" }
         .Flag(f) => match w.flags[f].roads.len() {
             0 => "flag"
             1 => "flag and 1 road"
@@ -100,6 +101,9 @@ priv fn removal_text(g: Game, n: u32) -> Vec<str> {
             else { lines.push("Delivered materials return to storage.") }
         }
         .Road(r) => {
+            if w.roads[r].boat.is_some() {
+                lines.push(if w.roads[r].open() { "The transport boat will be lost." } else { "Delivered planks return to storage." })
+            }
             let ends = w.roads[r].ends
             let a = w.map.xy(w.flags[ends[0]].node)
             let b = w.map.xy(w.flags[ends[1]].node)
@@ -217,6 +221,7 @@ pub fn describe(g: Game, n: u32) -> Vec<str> {
         return [r.name.clone(), hint]
     }
     let lies = m.resource[n]
+    if m.road[n] is .Some(i) && g.world.roads[i].boat.is_some() { return ["Water route", boat_status(g.world, i)] }
     if m.terrain[n] == .Mountain {
         return [if lies.kind == .None { "Mountain: nothing left to mine" } else { "Mountain: ${deposit_name(lies.kind)} (${lies.amount} loads)" }]
     }
@@ -236,12 +241,28 @@ priv fn describe_flag(g: Game, id: u32) -> Vec<str> {
     let snap = g.metrics.flag_snapshot(g.world, id)
     let full = if snap.occupancy >= sim.FLAG_CAPACITY { " (full)" } else { "" }
     let out: Vec<str> = ["Flag", "Goods waiting: ${snap.occupancy}/${sim.FLAG_CAPACITY}$full", "Roads: ${g.world.flags[id].roads.len()}"]
+    for r in g.world.flags[id].roads {
+        if g.world.roads[r].boat.is_some() { out.push(boat_status(g.world, r)) }
+    }
     if snap.oldest_dwell_ticks > 0 { out.push("Oldest waiting: ${seconds(snap.oldest_dwell_ticks)}s (${snap.state.label()})") }
     if snap.blocked_carriers > 0 { out.push("Delayed: ${snap.blocked_carriers} carriers waiting to unload") }
     if snap.avg_dwell_ticks > 0.0 {
         out.push("Avg wait: ${tenths(snap.avg_dwell_ticks / sim.TICKS_PER_SECOND.to_f32())}s (peak ${seconds(snap.max_dwell_ticks)}s)")
     }
     out
+}
+
+priv fn boat_status(w: sim.World, r: u32) -> str {
+    let road = w.roads[r]
+    let .Some(b) = road.boat else { return "" }
+    if !road.open() {
+        let (x, y) = w.map.xy(road.path[0])
+        return "Boat at ($x,$y) - ${b.planks}/${sim.BOAT_PLANKS} planks, ${100 * b.progress / sim.BOAT_TICKS}% built"
+    }
+    let c = w.carriers[road.carrier]
+    if c.carrying is .Some(id) { return "Boat carrying ${w.goods.vals[w.goods.pos(id)].ware.unit()}" }
+    if c.job is .Sail { passenger: .Some(_), .. } { return "Boat carrying a settler" }
+    if c.walker.is_moving() { "Boat collecting a load" } else { "Boat ready" }
 }
 
 /// "Not connected to a storehouse!" and the like; `ware` is named unless empty.
@@ -288,6 +309,9 @@ priv fn describe_building(g: Game, id: u32) -> Vec<str> {
             .DigSite => {
                 if b.dig is .Some(dig) {
                     out.push("Stage complete. Portal open.")
+                    if w.ruins.at(dig.ruin) is .Some(ruin) && ruin.kind == .HarbourLight && dig.tier == 1 {
+                        out.push("Mend both pillars to unlock water routes")
+                    }
                     out.push(next_dig_text(g, dig))
                 }
                 if !g.world.connected_to_hq(b.flag) { out.push("Not connected to a storehouse!") }
@@ -425,7 +449,9 @@ pub fn counts_text(g: Game) -> str {
     let w = g.world
     let donkeys: u64 = 0
     for c in w.carriers { if c.donkey { donkeys += 1 } }
-    "carriers ${w.carriers.len() - donkeys}  donkeys $donkeys  goods on the road ${w.goods.len()}  game ${w.animals.len()}"
+    let boats = w.roads.count({ r => r.boat.is_some() })
+    let fleet = if boats > 0 { "  boats $boats" } else { "" }
+    "carriers ${w.carriers.len() - donkeys - boats}$fleet  donkeys $donkeys  goods on the road ${w.goods.len()}  game ${w.animals.len()}"
 }
 
 /// What the banner over the map says about the pinned node.

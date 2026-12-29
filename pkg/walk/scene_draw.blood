@@ -246,6 +246,7 @@ priv fn actors(mut f: WalkFrame, s: WalkScene, world: sim.World, input: FrameInp
     let gaps = Mesh {}
     for p in people.gaps { gaps.patch(world.map, p, 0.55, 0.07, rgb(196, 186, 150)) }
     f.append(.Actors, move gaps)
+    f.append(.Actors, move people.boats)
     for q in people.draws { f.sprite(.Actors, q) }
 }
 

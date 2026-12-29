@@ -239,6 +239,7 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
         if !view.sees(p.x, p.y, 20.0) { continue }
         let look = 20_000 + r.building
         let pose = walker_pose(r.walker, node_pos, alpha, look)
+        if w.crossing(r).is_some() { pose = (pose.0, STAND) }
         // A trade that needs a tool brings it along.
         let carrying: Option<sim.Ware> = if w.buildings[r.building].kind.needs_tool() { .Some(.Tools) } else { .None }
         out.push(DrawItem { kind: .Recruit, id: i.to_u32(), x: p.x, y: p.y, depth: p.y * z + 0.2, look, facing: pose.0, frame: pose.1, carrying })

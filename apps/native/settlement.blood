@@ -55,6 +55,23 @@ priv fn Frame.add_item(mut f: Frame, g: Game, art: Art, life: Life, item: scene.
         .Flag => f.add_flag(g, art, item.id, at, s)
         .Building => f.add_building(g, art, life, item, at, s)
         .Ruin => f.add_landmark(g, art, item.id, at, s)
+        .Carrier if g.world.roads[g.world.carriers[item.id].road].boat.is_some() => {
+            let r = g.world.roads[g.world.carriers[item.id].road]
+            // Simple hull or a stack of timber at the building flag.
+            let z = s.z
+            if r.open() {
+                f.shapes.push_ellipse(at, 11.0 * z, 5.0 * z, tint([76, 46, 26]))
+                f.shapes.push_ellipse(off(at, 0.0, -2.0 * z), 9.0 * z, 3.0 * z, tint([215, 155, 80]))
+            } else if r.boat is .Some(b) {
+                for i in 0..b.planks {
+                    f.shapes.push_rect(at.x + 3.0 * z, at.y - 2.5 * z * i.to_f32(), 9.0 * z, 2.0 * z, tint([222, 164, 87]))
+                }
+            }
+            f.sprites.take_shapes(mut f.shapes)
+            if item.carrying is .Some(w) && art.ware(w) is .Some(img) {
+                f.sprites.push_image(img, img.place_pixels(off(at, 0.0, -2.0 * z), z), scene.WHITE)
+            }
+        }
         .Animal | .Carrier | .Worker | .Recruit => if folk_of(art, g, item) is .Some(who) { f.add_folk(art, who, item.carrying, at, s) }
     }
 }

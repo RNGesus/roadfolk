@@ -168,6 +168,16 @@ from a clear, low shore and press **Q** when the launch prompt appears. Use **WA
 press **Q** to land. You can launch again at any suitable shore. Land to discover ruins or
 use a portal. **F** lets you check the map and return to your boat.
 
+**Mend both pillars** to unlock water routes. With **2 Road**, start at a shoreline flag
+connected to your stores, then select another shoreline flag or an open spot for one.
+A blue preview means a boat will serve the route. The tool chooses water when the crossing
+is shorter than the land route or no land route fits. A land path wins a tie.
+
+Carriers deliver **4 planks** to the first flag. After **30 seconds** of work the boat
+carries one ware or one settler per crossing at carrier speed. Inspect either flag or a
+route marker to check progress. Use **3 Remove** on a marker to dismantle the route.
+Unfinished boats return their planks. The personal boat travels independently.
+
 To check every side of the buildings as the walk draws them, run
 `target/release/roadfolk --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one
 PNG per building with four views round it (native only). The portraits show staffed buildings

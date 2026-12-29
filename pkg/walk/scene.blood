@@ -301,6 +301,7 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
     }
     while b.road < world.roads.len() {
         let r = world.roads[b.road]
+        if r.boat.is_some() { b.road += 1; continue }
         let n = r.path.len()
         while b.segment < 2 * n {
             let i = b.segment

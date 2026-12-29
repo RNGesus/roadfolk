@@ -1,0 +1,84 @@
+/// A water route shares the flag graph and the single-load carrier queue.
+/// Its first flag is the building site. Until completion neither shore can
+/// route through it, including the planks ordered for the boat itself.
+namespace sim
+
+pub const BOAT_PLANKS: u32 = 4
+pub const BOAT_TICKS: u32 = 30 * TICKS_PER_SECOND
+
+@derive(Copy, Eq)
+pub struct Boat {
+    pub planks: u32 = 0
+    pub progress: u32 = 0
+}
+
+pub fn Road.open(r: Road) -> bool {
+    if r.boat is .Some(b) { b.progress == BOAT_TICKS } else { true }
+}
+
+pub fn World.water_routes(w: World) -> bool { w.harbour_stage() >= 2 }
+
+priv fn water_path(w: World, from: u32, to: u32) -> Option<Vec<u32>> {
+    if !w.water_routes() { return .None }
+    let near = w.map.neighbors(from)
+    if !near.items().any({ n => w.map.terrain[n] == .Water }) { return .None }
+    let search = bfs(w.map, [from], ROAD_LIMIT, .Some(to)) { n =>
+        n == to || (w.map.terrain[n] == .Water && w.map.is_interior(n) && w.map.road[n].is_none() && !w.ruins.blocks_road(n))
+    }
+    path_from(search.parent, from, to)
+}
+
+/// Orders for a boat have no building. Count the actual promised loads so a
+/// cut or cancelled order immediately reopens the corresponding demand.
+priv fn supply_boats(mut w: World, cache: RouteCache, warehouses: [u32]) {
+    for ri in 0..w.roads.len() {
+        let .Some(boat) = w.roads[ri].boat else { continue }
+        if boat.planks == BOAT_PLANKS { continue }
+        let r = ri.to_u32()
+        let flag = w.roads[r].ends[0]
+        let ordered = w.goods.vals.count({ g => g.boat_order == .Some(r) }).to_u32()
+        for _ in boat.planks + ordered..BOAT_PLANKS {
+            let source = nearest_warehouse(w, warehouses, cache, flag) { x =>
+                w.buildings[x].stock.at(.Plank) > 0 && w.flags[w.buildings[x].flag].has_room()
+            }
+            let .Some(x) = source else { break }
+            let from = w.buildings[x].flag
+            w.buildings[x].stock.spend(.Plank)
+            spawn_good(mut w, .Plank, from, .None, .Some(r))
+        }
+    }
+}
+
+priv fn destination(w: World, g: Good) -> Option<u32> {
+    if g.boat_order is .Some(r) { return .Some(w.roads[r].ends[0]) }
+    if g.dest is .Some(b) { return .Some(w.buildings[b].flag) }
+    .None
+}
+
+/// A recruit stops at the boarding flag. During the crossing both walkers
+/// advance on the same ticks, including the step onto the opposite flag.
+pub fn World.crossing(w: World, k: Recruit) -> Option<u32> {
+    let n = if w.map.terrain[k.walker.pos] == .Water { k.walker.pos } else { k.walker.stop_node() }
+    if w.map.terrain[n] != .Water { return .None }
+    w.map.road[n]
+}
+
+pub fn World.aboard(w: World, k: Recruit) -> bool {
+    let .Some(r) = w.crossing(k) else { return false }
+    w.carriers[w.roads[r].carrier].job is .Sail { passenger: .Some(b), .. } && b == k.building
+}
+
+/// A free boat takes the first waiting recruit or sails empty to collect
+/// them. Passengers have priority over new fetches, never over a held load.
+priv fn board(mut w: World, ci: u32, r: u32, near: u64) -> bool {
+    for k in w.recruits {
+        if w.crossing(k) != .Some(r) { continue }
+        let pickup: u64 = if k.walker.pos == w.roads[r].path[0] { 0 } else { 1 }
+        let passenger: Option<u32> = if pickup == near { .Some(k.building) } else { .None }
+        let end = 1 - near
+        w.carriers[ci].job = .Sail { end, passenger }
+        carrier_walk_to(mut w, ci, end_index(end, w.roads[r].path.len()))
+        return true
+    }
+    false
+}

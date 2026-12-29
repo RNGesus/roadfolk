@@ -196,6 +196,7 @@ priv fn work_frame(pose: vox.Pose, id: u32, time: f32) -> u64 {
 }
 
 pub struct Folk {
+    pub boats: Mesh = Mesh {}
     pub draws: Vec<Billboard> = []
     pub contacts: Contacts
     /// A patch of bare ground at each construction slot still short of materials.
@@ -289,6 +290,31 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
     for i in 0..world.carriers.len() {
         let c = world.carriers[i]
         let load: Option<sim.Ware> = if c.carrying is .Some(id) { .Some(world.goods.vals[world.goods.pos(id)].ware) } else { .None }
+        let road = world.roads[c.road]
+        if road.boat is .Some(b) {
+            let a = actor(map, c.walker, i.to_u32(), v.forward, v.alpha)
+            if !visible(a.at) { continue }
+            if road.open() {
+                let side = perp(axis(a.yaw)).extend(0.0).scale(1.6)
+                let arm = axis(a.yaw).extend(0.0).scale(3.2)
+                let deck = a.at.add(math.Vec3.Z.scale(0.48))
+                let bow = deck.add(arm)
+                let stern = deck.sub(arm)
+                out.boats.face3([bow, deck.add(side), stern, deck.sub(side)], rgb(206, 145, 70), math.Vec3.Z)
+                for d in [side, side.neg()] {
+                    let low = deck.sub(math.Vec3.Z.scale(0.9))
+                    out.boats.face3([bow, deck.add(d), low.add(d), low.add(arm)], rgb(119, 72, 39))
+                    out.boats.face3([stern, deck.add(d), low.add(d), low.sub(arm)], rgb(119, 72, 39))
+                }
+                if load is .Some(kind) { out.draws.push(ware(kind).draw(kind, deck, v.right())) }
+            } else {
+                for j in 0..b.planks {
+                    let p = a.at.add(math.Vec3.new(2.5, 0.0, j.to_f32() * 0.38))
+                    out.draws.push(ware(.Plank).draw(.Plank, p, v.right()))
+                }
+            }
+            continue
+        }
         out.figure(world, v, c.walker, i.to_u32(), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible)
     }
     for i in 0..world.workers.len() {
@@ -308,6 +334,14 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
     for r in world.recruits {
         let kind = world.buildings[r.building].kind
         let load: Option<sim.Ware> = if kind.spec().tool { .Some(.Tools) } else { .None }
+        if world.crossing(r).is_some() {
+            let a = actor(map, r.walker, r.building, v.forward, v.alpha)
+            let at = if world.aboard(r) { a.at.add(math.Vec3.Z.scale(0.48)) } else { point(map, r.walker.pos) }
+            if !visible(at) { continue }
+            let cells = pixfolk.walk_cells(pixfolk.Trade.of(kind), RECRUIT_ID + r.building, a.direction, .Standing, false)
+            for quad in settler(cells, at, v.right(), pixfolk.worker_shirt(kind)) { out.draws.push(quad.clone()) }
+            continue
+        }
         out.figure(world, v, r.walker, RECRUIT_ID + r.building, pixfolk.Trade.of(kind), pixfolk.worker_shirt(kind), load, false, ware, visible)
     }
     for i in 0..world.animals.len() {
