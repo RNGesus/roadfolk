@@ -18,6 +18,10 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 
 **Limits.** Scouts are read/test-only and write scratch artifacts only; leave tracked files untouched. Patch workers get separate worktrees. No pushing, merging, or redelegating. Start with two concurrent workers max and one retry per task. Hand back if scope grows, a design choice is needed, or the same check fails twice.
 
+**Lead coordination.** Keep branch changes in the assigned worktree. If the root checkout is shared, use a dedicated worktree for branch work. Read-only checks can inspect a Git ref directly.
+Update only active worktrees in scope. Leave unrelated or inactive checkouts and local edits alone unless the user explicitly includes them. If scope is unclear, confirm it before moving a branch.
+Before asking the user, check the relevant child’s latest replies and pending questions. Carry an existing answer into the brief and ask again only if a new decision is needed.
+
 **Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. Use the [Native Blood checks](README.md#testing).
 
 ## Code Review Rules
@@ -65,7 +69,7 @@ Always split gameplay features from art so neither blocks the other, and track t
 - **Ship features with stand-in visuals.** Feature PRs (`feat/...`) define the contract (sim state, save format, footprints or kept tiles, placement, tests) using simple stand-in geometry or markers, and merge to `main` without waiting on art review.
 - **Art lands in its own thread and PR.** Each `art` sub-issue runs in its own thread and branch (`art/...`) and replaces the stand-in inside the feature's contract. Art PRs only touch art (models, sprites, shaders, effects, `assets/tune.txt`, concept shots) — never gameplay rules, sim state, or save format.
 - **Screenshots in art PRs.** Commit painting-vs-model lineup, gameplay and close-up shots under `docs/concepts/` and embed them in the PR body.
-- **Motion as MP4.** For anything that moves, record a short cropped MP4 in the running game. Make a GIF only on request.
+- **Motion as MP4.** For anything that moves, [record a short cropped MP4 in the running game](docs/art-review.md#record-motion-in-the-running-game). Make a GIF only on request.
 
 ## Tool-call habits
 
