@@ -45,17 +45,8 @@ and X11 headers on Linux. Use the default compiler and linker. Run `blood --vers
 `tools/sync-blood-skill.sh --strict` to check the pinned version and link its local skill.
 See the [migration report](docs/blood-migration-experiment.md).
 
-- **While editing:** run tests for the affected package or case (`blood test <package>` or `blood test <package> -k <case>`). Use `blood check` and `blood lint` as relevant. Don't run the full suite by default during iteration or in delegated work.
-- **Before handoff:** for changes to the native game or its tests, the lead runs `blood check`, `blood lint`, and the full debug and release suites once per branch on the final revision. Reuse passing full-suite results if nothing that affects them has changed. For docs-only changes, use docs checks instead. Keep the change-specific review checks above.
-- **One full suite at a time per machine:** on Linux, use this shared lock across worktrees under the same account. If agents use separate accounts, coordinate before starting a full run. Run debug and release in sequence under the lock:
-
-  ```sh
-  mkdir -p "$HOME/.cache/roadfolk" &&
-    flock -n "$HOME/.cache/roadfolk/blood-all-reaching.lock" \
-      sh -c 'blood test --all-reaching && blood test --all-reaching --release'
-  ```
-
-  If the lock is busy, keep working on focused checks and try again later. Don't bypass it or start alongside a full run already in progress without the lock.
+- **During development:** use targeted tests for the affected package or case (`blood test <package>` or `blood test <package> -k <case>`), including in delegated work. Use `blood check` and `blood lint` as relevant. Save full-suite runs for handoff.
+- **Before handoff:** for changes to the native game or its tests, the lead runs `blood check`, `blood lint`, `blood test --all-reaching`, and `blood test --all-reaching --release` on the final revision. Reuse passing full-suite results if nothing that affects them has changed. For docs-only changes, use docs checks instead. Keep the change-specific review checks above.
 - Start with `blood run native.main`. For captures, run `mkdir -p target/release` then
   `blood build native.main --release -o target/release/roadfolk`.
 - Use `tools/test-walk.sh` for scripted play and `tools/test-walk.sh --full DIR` for its PNGs.
