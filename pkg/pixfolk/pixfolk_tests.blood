@@ -2,6 +2,7 @@ namespace pixfolk
 
 test "animation and job selection" {
     assert Trade.of(.Farm) == .Farm
+    assert field_pose(.GatherSoybeans, false) == .Gather && field_pose(.Farm, false) == .Sow
     assert walker(STAND, false, .Farm).prims.len() > 0
     assert worker(.Chop, 0).prims.len() > 0
     assert deer(0, false, 1).prims.len() > 0
@@ -9,9 +10,9 @@ test "animation and job selection" {
 }
 
 /// FNV-1a over RGBA bytes, then opaque texel count. Reference values from
-/// the original Rust sprites, except for the ware strip updated for #66.
-/// Rows: eight outfits, counter, seven tools, seven animals, ware strip.
-priv const GOLDEN: [(u64, u64); 24] = [
+/// the original Rust sprites, except for the ware strip and the gatherer.
+/// Rows: eight outfits, counter, eight tools, seven animals, ware strip.
+priv const GOLDEN: [(u64, u64); 25] = [
     (0x4a1831e1880357a5, 51874),
     (0xac1d6ce7fc63d1d9, 50454),
     (0xcf9d8ee3baedb208, 55895),
@@ -28,6 +29,7 @@ priv const GOLDEN: [(u64, u64); 24] = [
     (0x81dcc33f59852180, 18315),
     (0xdea138e459ffb774, 17233),
     (0xae89ad00a5673814, 18527),
+    (0xce9e2655050ce11a, 21059),
     (0xa9fa82610ab7aa59, 9246),
     (0x9b0cc60c0883c72d, 10018),
     (0xf6956abfda8c1985, 6416),
@@ -35,7 +37,7 @@ priv const GOLDEN: [(u64, u64); 24] = [
     (0x77f7d671da3c4525, 1372),
     (0x0b40c198615f151d, 6160),
     (0x8d16caea3f4ca7ad, 2650),
-    (0xdc7276bae43a553b, 2796),
+    (0xd5ac7ce15f6a188b, 2846),
 ]
 
 @derive(Copy)
@@ -94,8 +96,8 @@ priv fn check_group(group: u64) {
             .Walker { outfit, .. } => outfit.index()
             .Counter { .. } => 8
             .Worker { pose, .. } => 9 + pose_index(pose)
-            .Animal { kind, .. } => 16 + kind.index()
-            .Ware(_) => 23
+            .Animal { kind, .. } => 17 + kind.index()
+            .Ware(_) => 24
         }
         if g == group { order.push(job) }
     }
@@ -125,14 +127,15 @@ test "Rust RGBA: fish" { check_group(12) }
 test "Rust RGBA: reap" { check_group(13) }
 test "Rust RGBA: sow" { check_group(14) }
 test "Rust RGBA: shoot" { check_group(15) }
-test "Rust RGBA: deer" { check_group(16) }
-test "Rust RGBA: stag" { check_group(17) }
-test "Rust RGBA: pack-donkey" { check_group(18) }
-test "Rust RGBA: pig" { check_group(19) }
-test "Rust RGBA: piglet" { check_group(20) }
-test "Rust RGBA: donkey" { check_group(21) }
-test "Rust RGBA: foal" { check_group(22) }
-test "RGBA: wares" { check_group(23) }
+test "RGBA: gather" { check_group(16) }
+test "Rust RGBA: deer" { check_group(17) }
+test "Rust RGBA: stag" { check_group(18) }
+test "Rust RGBA: pack-donkey" { check_group(19) }
+test "Rust RGBA: pig" { check_group(20) }
+test "Rust RGBA: piglet" { check_group(21) }
+test "Rust RGBA: donkey" { check_group(22) }
+test "Rust RGBA: foal" { check_group(23) }
+test "RGBA: wares" { check_group(24) }
 
 test "walk atlas positions and eye-level lighting" {
     assert ATLAS_WIDTH == 1856 && ATLAS_HEIGHT == 1536
@@ -144,7 +147,7 @@ test "walk atlas positions and eye-level lighting" {
 
 /// Each group hashes the shipped walk-settlers.png cells in column order.
 /// Within a column, read the three bodies followed by the shared shirt mask.
-priv const WALK_GOLDEN: [(u64, u64); 15] = [
+priv const WALK_GOLDEN: [(u64, u64); 16] = [
     (0x374213289c8d89ad, 48986),
     (0x2a28aac19761c0eb, 48116),
     (0x9e32ef59b191c19b, 51660),
@@ -160,6 +163,7 @@ priv const WALK_GOLDEN: [(u64, u64); 15] = [
     (0xe64d3760e191901f, 16652),
     (0xbff4a31d1177bcef, 15828),
     (0x29cfd1cc0db39001, 17632),
+    (0x0bb30d3c0c3e9b9e, 18915),
 ]
 
 priv fn check_walk(group: u64) {
@@ -202,6 +206,7 @@ test "Walk atlas: fish" { check_walk(11) }
 test "Walk atlas: reap" { check_walk(12) }
 test "Walk atlas: sow" { check_walk(13) }
 test "Walk atlas: shoot" { check_walk(14) }
+test "Walk atlas: gather" { check_walk(15) }
 
 test "phase, direction, tint and pack alignment" {
     assert facing([-1.0, -0.05]) == 1 && facing([0.0, -0.051]) == 3

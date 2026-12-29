@@ -7,7 +7,7 @@ priv const COUNTERS: u64 = FACINGS * 3
 pub const STARTUP_JOBS: u64 = OUTFIT_SLOTS + COUNTERS
 priv const WORK_START: u64 = 8 * OUTFIT_SLOTS + COUNTERS
 priv const WORK_SLOTS: u64 = FACINGS * vox.POSE_FRAMES
-priv const ANIMAL_START: u64 = WORK_START + 7 * WORK_SLOTS
+priv const ANIMAL_START: u64 = WORK_START + vox.POSES.len() * WORK_SLOTS
 priv const WARE_START: u64 = ANIMAL_START + FACINGS * (7 * vox.WALK_FRAMES + 2)
 pub const JOB_COUNT: u64 = WARE_START + sim.WARE_COUNT
 
@@ -99,7 +99,10 @@ pub fn jobs() -> Vec<BakeJob> {
     list
 }
 
-pub fn ware(w: sim.Ware) -> PixelImage { render(vox.ware(w.idx()), vox.WARE_DETAIL / 2.0) }
+pub fn ware(w: sim.Ware) -> PixelImage {
+    let grid = march_view(vox.ware(w.idx()), vox.WARE_DETAIL / 2.0, false)
+    shade_grid(grid, Palette { tofu: w == .TofuBlock }, .None)
+}
 
 /// Height of the last row meeting the walk shader's alpha threshold above the anchor.
 pub fn PixelImage.pack_lift(im: PixelImage) -> f32 {

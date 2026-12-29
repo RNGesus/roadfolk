@@ -65,7 +65,18 @@ pub fn App.new(args: contracts.Args, detected_scale: f32, with_menu: bool) -> Ap
 /// Goes on with the newest save. If that can't be loaded it's the start menu instead, and says why:
 /// with a new game the next autosave would replace the last one that's still good.
 priv fn App.resume(mut app: App) needs { SaveStore, Clock } {
-    if app.menu.slots.latest() is .Some(slot) { app.load(slot) } else { app.tell("There is no saved game to continue", 6.0) }
+    if app.menu.slots.latest() is .Some(slot) {
+        app.load(slot)
+    } else {
+        let reason = "There is no saved game to continue"
+        for i in 0..=shell.SLOTS {
+            if app.menu.slots.get(shell.Slot.at(i)).problem is .Some(why) {
+                reason = "Can't load: $why"
+                break
+            }
+        }
+        app.tell(reason, 6.0)
+    }
     if app.menu.session.is_some() { return }
     app.game.reset(shell.attract().world())
     app.game.view.zoom = app.menu.options.zoom
@@ -94,27 +105,42 @@ pub fn App.show(mut app: App, name: str) -> bool needs { Clock } { app.menu.show
 priv fn App.save(mut app: App, slot: shell.Slot, name: str) -> bool needs { SaveStore, Clock } {
     let v = app.game.view
     let .Some(meta) = app.menu.meta(app.game.world, name, Clock.unix_seconds(), shell.Camera { x: v.cam_x, y: v.cam_y, zoom: v.zoom }, app.game.speed) else { return false }
+    // Recheck the destination. Another window may have changed it since launch.
+    if SaveStore.read(slot.key()) is .Some(previous) && (try app.decode_slot(slot, previous)).is_err() { return false }
     let bytes = contracts.encode_save(meta, app.game.world)
     if (try SaveStore.write(slot.key(), bytes)) is .Err(_) { return false }
     app.menu.saved(slot, move meta)
     true
 }
 
+priv fn App.write_problem(app: App, slot: shell.Slot) -> str needs { SaveStore } {
+    if app.menu.slots.get(slot).problem is .Some(why) { return "${slot.label()} protected. $why" }
+    "can't write to ${SaveStore.place()}"
+}
+
 /// Keeps the game that is on in the autosave slot, if it may be saved at all.
 pub fn App.autosave(mut app: App) -> bool needs { SaveStore, Clock } {
     if !app.menu.can_save() { return false }
     let is_saved = app.save(.Auto, "")
-    if !is_saved { app.tell("Autosave failed: can't write to ${SaveStore.place()}", 6.0) }
+    if !is_saved { app.tell("Autosave failed: ${app.write_problem(.Auto)}", 6.0) }
     is_saved
 }
 
+/// A preview or load may be the first full read of a listed slot.
+priv fn App.decode_slot(mut app: App, slot: shell.Slot, bytes: [u8]) -> contracts.Save fails { sim.LoadError } {
+    try { contracts.decode_save(bytes)? } catch {
+        e => {
+            let info = shell.SlotInfo.read(slot, bytes)
+            info.problem = .Some(e.message())
+            app.menu.slots.set(move info)
+            fail e
+        }
+    }
+}
+
 pub fn App.load(mut app: App, slot: shell.Slot) needs { SaveStore, Clock } {
-    let save = try {
-        contracts.decode_save(SaveStore.read(slot.key()) ?? [])?
-    } catch {
-        sim.LoadError.NotASave => return app.refuse("Can't load: not a Roadfolk save")
-        sim.LoadError.Version { found } => return app.refuse("Can't load: ${sim.LoadError.Version(found).message()}")
-        sim.LoadError.Corrupt { .. } => return app.refuse("Can't load: the save is damaged")
+    let save = try { app.decode_slot(slot, SaveStore.read(slot.key()) ?? [])? } catch {
+        e => return app.refuse("Can't load: ${e.message()}")
     }
     if slot != .Auto { let _ = app.autosave() }
     let contracts.Save { meta, world } = move save
@@ -161,7 +187,7 @@ pub fn App.apply(mut app: App, move action: shell.Action) needs { SaveStore, Clo
             if app.save(slot, name) {
                 app.game.say("Saved \"$name\" in slot ${slot.index()}")
             } else {
-                app.refuse("Can't save: can't write to ${SaveStore.place()}")
+                app.refuse("Can't save: ${app.write_problem(slot)}")
             }
         }
         .Delete { slot } => if (try SaveStore.delete(slot.key())) is .Ok(_) { app.menu.deleted(slot) } else { app.refuse("Can't delete the file") }
@@ -314,7 +340,7 @@ priv fn App.make_preview(mut app: App) needs { SaveStore } {
         .Map { seed, size } => app.shown.charts.push(Chart.of(sim.World.with_size(seed, size)))
         .Current => app.shown.charts.push(Chart.of(app.game.world))
         .Saved { slot } => {
-            if (try contracts.decode_save(SaveStore.read(slot.key()) ?? [])) is .Ok(save) { app.shown.charts.push(Chart.of(save.world)) }
+            if (try app.decode_slot(slot, SaveStore.read(slot.key()) ?? [])) is .Ok(save) { app.shown.charts.push(Chart.of(save.world)) }
         }
         _ => {}
     }

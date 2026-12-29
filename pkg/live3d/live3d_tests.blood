@@ -563,9 +563,9 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[8].0 == .WildSoybeanGatherer
     rust_building(
         all[8].1,
-        (50421, 72927, (-6.8881454, -6.8862143, 0.0), (6.513063, 6.7182274, 12.573502)),
-        [(.Smoke, math.Vec3.new(-4.0, 1.6, 11.251707)), (.Glow, math.Vec3.new(3.5, -5.6, 4.6))],
-        .Some((math.Vec3.new(4.3, -5.6, 4.6), 0.8)),
+        (65252, 121662, (-7.0160522, -6.8881454, 0.0), (6.3435907, 5.62, 13.133999)),
+        [(.Smoke, math.Vec3.new(-1.9, -1.6, 13.14)), (.Glow, math.Vec3.new(3.24, -5.69, 5.0))],
+        .Some((math.Vec3.new(4.04, -5.69, 5.0), 0.8)),
     )
     assert all[8].1.poses.len() == 0
     assert all[9].0 == .Well
@@ -939,7 +939,7 @@ test "eye level animal sculpts match Rust including grazing antlers and pack rac
 test "trade clusters match the reference meshes in walk slot order" {
     let kinds: Vec<sim.BuildingKind> = [
         .Woodcutter, .Fisher, .Bakery, .Toolmaker, .Quarry, .Forester, .Sawmill, .Well, .Farm,
-        .Mill, .Brewery, .DonkeyBreeder,
+        .Mill, .Brewery, .DonkeyBreeder, .WildSoybeanGatherer, .SoybeanFarm, .TofuPress,
     ]
     let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 27] = [
         (3368, 4248, (-3.5832164, -1.8562503, -0.32), (3.6455278, 1.9817398, 3.7500002)),
@@ -973,7 +973,7 @@ test "trade clusters match the reference meshes in walk slot order" {
     let index: u64 = 0
     for kind in kinds {
         let slots = yard_clusters(kind)
-        assert slots.len() == (if kind is .Mill | .Brewery | .DonkeyBreeder { 1 } else { 3 })
+        assert slots.len() == (if index < expected.len() { 3 } else { 1 })
         for c in slots {
             assert c == CLUSTERS[index] && c.radius() > 0.0
             let (wear, radius, strength) = c.wear()
@@ -1399,4 +1399,17 @@ test "unknown ruin knobs have no effect" {
     assert ruin_knob("shrine", "vein.glow") == 0.0
     assert ruin_knob("watchtower", "vapour.glow") == 0.0
     assert ruin_knob("portal", "missing") == 0.0
+}
+
+test "the gatherer rack clears the track to the flag" {
+    let rail = Geo.new()
+    basket_rail(mut rail)
+    // The southeast flag is at 75 degrees in model space. Allow for both
+    // waves of edge wear on the walk's 0.83-unit half-width.
+    let normal = math.Vec2.new(-0.965926, 0.258819)
+    let nearest = std.f32.INFINITY
+    for v in rail.vertices {
+        if v.z < DOOR_H { nearest = nearest.min(math.Vec2.new(v.x, v.y).dot(normal)) }
+    }
+    assert nearest.is_finite() && nearest > 0.83 * (1.0 + 0.045 + 0.04)
 }

@@ -235,7 +235,9 @@ save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Opt
   **Copy** or `Ctrl+C` puts it on the clipboard, `Ctrl+V` pastes one, and **New seed** rolls another.
 - **Saves**: eight slots plus an autosave (every 2 minutes by default, set in Options, and when you load
   another game or quit). The load and save lists show name, seed, time played, buildings and a preview.
-  Delete asks twice. A save from an incompatible game version is listed but not loaded.
+  Delete asks twice. Roadfolk reads world formats 1 and 2 and writes format 2.
+  Incompatible slots stay visible and protected from overwrite, including the autosave.
+  See [save compatibility and recovery](docs/save-migrations.md).
 - **Options**: display scale and autosave interval, remembered between runs.
 - The Linux game uses `ROADFOLK_SAVE_DIR`, then `$XDG_DATA_HOME/roadfolk`, then
   `~/.local/share/roadfolk`. The [world format](pkg/sim/save.blood) is versioned and

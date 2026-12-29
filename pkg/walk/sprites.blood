@@ -179,7 +179,7 @@ pub fn work_spot(world: sim.World, i: u64) -> Option<(vox.Pose, math.Vec3, math.
     let side: f32 = if scene.hash01(i.to_u32().wrapping_mul(31).wrapping_add(target)) < 0.5 { -1.0 } else { 1.0 }
     let ripe = if map.at(target) is .Field(age) { age >= sim.GRAIN_RIPE } else { false }
     let pose = pixfolk.field_pose(task, ripe)
-    let d: f32 = match pose { .Chop => 7.0, .Pick => 9.0, .Dig => 5.0, .Reap => 8.0, .Sow => 4.0, .Shoot => 14.0, .Fish => 0.0 }
+    let d: f32 = match pose { .Chop => 7.0, .Pick => 9.0, .Dig => 5.0, .Reap => 8.0, .Sow | .Gather => 4.0, .Shoot => 14.0, .Fish => 0.0 }
     let at = tp.add(math.Vec2.new(side * d, -1.5).scale(SPRITE_SCALE))
     .Some((pose, grounded(map, at), math.Vec2.new(-side, 0.0)))
 }
@@ -190,7 +190,7 @@ priv fn work_frame(pose: vox.Pose, id: u32, time: f32) -> u64 {
         .Chop | .Pick | .Dig => [0u64, 0, 1, 2, 2, 1][k % 6]
         .Fish => [0u64, 0, 1, 1, 0, 2][k % 6]
         .Reap => [0u64, 1, 2, 2, 1, 0][k % 6]
-        .Sow => [0u64, 1, 2, 2][k % 4]
+        .Sow | .Gather => [0u64, 1, 2, 2][k % 4]
         .Shoot => [0u64, 1, 1, 1, 2, 2][k % 6]
     }
 }

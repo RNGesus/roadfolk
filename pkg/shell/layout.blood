@@ -219,10 +219,10 @@ priv fn slots_layout(mut l: Layout, m: Menu, screen: Screen, saving: bool) {
     let y = p.y + p.h - 70.0 * s
     let bw = 400.0 * s / 3.0
     if saving {
-        l.caption = if info.meta.is_some() { "In this slot now (saving replaces it)" } else { "Your game" }
+        l.caption = if info.problem.is_some() { "Protected slot" } else if info.meta.is_some() { "In this slot now (saving replaces it)" } else { "Your game" }
         l.field = .Some(rect(x, y - 70.0 * s, 420.0 * s, 40.0 * s))
         let label = if info.meta.is_some() { "Overwrite" } else { "Save" }
-        l.button(rect(x, y, bw * 2.0 + 10.0 * s, 44.0 * s), label, .Enter, m.saving, true)
+        l.button(rect(x, y, bw * 2.0 + 10.0 * s, 44.0 * s), label, .Enter, m.saving && info.problem.is_none(), true)
     } else {
         l.button(rect(x, y, bw, 44.0 * s), "Load", .Enter, info.loadable(), info.loadable())
         let label = if m.confirm_delete { "Really delete?" } else { "Delete" }

@@ -334,6 +334,7 @@ priv fn Menu.enter(mut m: Menu, page: Page) -> Action {
         .Save => {
             if m.session is .Some(s) && m.selected != .Auto {
                 if s.preview { m.error = .Some("Can't save: this is an art preview (--dig-stage)") }
+                else if m.slots.get(m.selected).problem is .Some(why) { m.error = .Some(why.clone()) }
                 else if m.saving {
                     let name = if m.name.text.trim().is_empty() { s.name.clone() } else { m.name.text.trim() }
                     return .Save { slot: m.selected, name }

@@ -54,7 +54,7 @@ pub struct Dig {
     pub tier: u8
 }
 
-/// Preference for the next unassigned inputs, in save order.
+/// Preference for the next unassigned inputs, from lowest to highest.
 @derive(Copy, Eq, Ord, Show, std.arena.Ordinal)
 pub enum Priority { Low, Normal, High }
 

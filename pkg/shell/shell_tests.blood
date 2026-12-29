@@ -29,7 +29,7 @@ test "slot order, names, damaged saves and selection" {
     slots.set(SlotInfo.read(.Auto, b"bad"))
     assert !slots.get(.Auto).loadable()
     assert slots.get(.Auto).lines(0.0).0 == "Autosave  ·  (unreadable)"
-    slots.set(SlotInfo.read(.Manual(2), b"RFSAVE1\nname=Mill\nsaved=50\n\0RFWORLD\x01\0\0\0"))
+    slots.set(SlotInfo.read(.Manual(2), contracts.encode_save(contracts.SaveMeta { name: "Mill", saved: 50.0 }, sim.World.new(7))))
     assert slots.latest() == .Some(.Manual(2))
     assert slots.save_target() == .Manual(1)
     for i in 1..=SLOTS {
@@ -38,7 +38,7 @@ test "slot order, names, damaged saves and selection" {
     assert slots.latest() == .Some(.Manual(7))
     assert slots.newest_first()[1] == .Manual(3)
     assert slots.save_target() == .Manual(4)
-    slots.set(SlotInfo.read(.Manual(7), b"RFSAVE1\nname=Old\nsaved=100\n\0RFWORLD\x02\0\0\0"))
+    slots.set(SlotInfo.read(.Manual(7), b"RFSAVE1\nname=New\nsaved=100\n\0RFWORLD\x03\0\0\0abcdefgh"))
     assert slots.latest() == .Some(.Manual(3))
 }
 
