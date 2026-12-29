@@ -13,7 +13,6 @@ Package {
         Dep { name: "contracts" }
         Dep { name: "shell" }
         Dep { name: "assets", caps: [.Fs] }
-        Dep { name: "platform", allow_ffi: true }
         Dep { name: "math", source: .Blood }
     ]
     // The programs that link this bring the linker's flags for wasm32: with them here, no native test

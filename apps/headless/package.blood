@@ -6,6 +6,5 @@ Package {
     caps: [.Fs, .Env, .Stdio, .Clock]
     deps: [
         Dep { name: "sim" }
-        Dep { name: "contracts" }
     ]
 }
