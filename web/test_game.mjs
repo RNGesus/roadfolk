@@ -12,6 +12,7 @@ import { mockGL } from "./mock_gl.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const AUTOSAVE = "roadfolk/autosave.sav";
+const ORIGINAL = readFileSync(join(root, "fixtures/saves/dig-economy-0c73355.sav"));
 
 // A window, a canvas and a server. `next()` gives the page one animation frame.
 async function openPage(search, { wasm, slots, served = {}, record, observe }) {
@@ -66,7 +67,7 @@ async function openPage(search, { wasm, slots, served = {}, record, observe }) {
 
 // Slots that nothing may change.
 function lockedSlots(what) {
-  const before = [[AUTOSAVE, "b2xk"], ["roadfolk/options.txt", "c2NhbGU9Mg=="]];
+  const before = [[AUTOSAVE, ORIGINAL.toString("base64")], ["roadfolk/options.txt", "c2NhbGU9Mg=="]];
   const slots = new Map(before);
   for (const name of ["set", "delete"]) slots[name] = key => assert.fail(what + " touched " + key);
   return { slots, check: () => assert.deepEqual([...slots], before) };
@@ -94,16 +95,50 @@ async function until(page, ok, seconds, what) {
 const cases = {
   // What the captures must not do, so that they can't pass by never saving anywhere.
   async play({ wasm }) {
-    const slots = new Map([[AUTOSAVE, "b2xk"]]);
+    const slots = new Map([[AUTOSAVE, ORIGINAL.toString("base64")]]);
     const { seen, record } = watchSheet();
     const page = await openPage("?seed=7", { wasm, slots, record });
     for (let i = 0; i < 3; i++) page.next();
     page.leave();
     assert.equal(seen.green, 0);
-    assert.notEqual(slots.get(AUTOSAVE), "b2xk");
+    assert.notEqual(slots.get(AUTOSAVE), ORIGINAL.toString("base64"));
+    const saved = Buffer.from(slots.get(AUTOSAVE), "base64");
+    assert.equal(saved.readUInt32LE(saved.indexOf(0) + 1 + "RFWORLD".length), 2);
     const [meta] = Buffer.from(slots.get(AUTOSAVE), "base64").toString("latin1").split("\0");
     assert.match(meta, /7/);
     return "?seed=7 autosaves when its page goes away";
+  },
+  async protectedSlots({ wasm }) {
+    const manual = "roadfolk/slot1.sav";
+    const original = ORIGINAL.toString("base64");
+    const damaged = ORIGINAL.subarray(0, -1).toString("base64");
+    const future = Buffer.from(ORIGINAL);
+    future.writeUInt32LE(3, future.indexOf(0) + 1 + "RFWORLD".length);
+    // The manual slot wins the timestamp tie. Failed Continue must leave the autosave alone.
+    const slots = new Map([[AUTOSAVE, original], [manual, damaged]]);
+    for (const search of ["?continue", "?seed=7&dig-stage=3,4"]) {
+      const page = await openPage(search, { wasm, slots });
+      page.next();
+      page.leave();
+      assert.equal(slots.get(AUTOSAVE), original);
+      assert.equal(slots.get(manual), damaged);
+    }
+    slots.set(manual, original);
+    const playing = await openPage("?continue", { wasm, slots });
+    playing.next();
+    // A newer tab replaces the autosave while this game is running.
+    slots.set(AUTOSAVE, future.toString("base64"));
+    playing.leave();
+    assert.equal(slots.get(AUTOSAVE), future.toString("base64"));
+    assert.equal(slots.get(manual), original);
+    slots.delete(AUTOSAVE);
+    const resumed = await openPage("?continue", { wasm, slots });
+    resumed.next();
+    resumed.leave();
+    const upgraded = Buffer.from(slots.get(AUTOSAVE), "base64");
+    assert.equal(upgraded.readUInt32LE(upgraded.indexOf(0) + 1 + "RFWORLD".length), 2);
+    assert.equal(slots.get(manual), original);
+    return "pagehide protects failed resumes, previews and newer autosaves, then saves a resumed v1 game as v2";
   },
   async sampling({ wasm }) {
     const { fieldSchedule } = await import("../tools/webgpu/sampling.js");
@@ -348,7 +383,7 @@ if (!isMainThread) {
         "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
     }
     const jobs = [
-      { name: "play" }, { name: "sampling" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
+      { name: "play" }, { name: "protectedSlots" }, { name: "sampling" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
       { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
       { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
       { name: "lineup", search: "?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress", wanted: ["forester", "farm", "brewery"] },

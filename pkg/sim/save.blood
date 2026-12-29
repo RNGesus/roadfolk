@@ -1,17 +1,10 @@
-/// Saving and loading a `World`: a compact binary encoding of the whole simulation state.
-/// The tofu economy reuses the food chain's original IDs and field widths. Only an
-/// unfinished hunt needs to be cancelled on load. A returning worker keeps the load.
+/// World saves have a 19-byte header (RFWORLD, little-endian u32 version, u64 FNV-1a
+/// of the body). Format 2 starts the body with three dictionaries of stable IDs.
+/// References are indices into the file's dictionaries. Integers use LEB128,
+/// signed values use zig-zag, and small fixed unions use explicit byte tags.
 ///
-/// Layout: the magic `RFWORLD`, the format version, an FNV-1a hash of the body, then the body.
-/// Integers are LEB128 varints (signed ones zig-zagged), so the mostly small numbers take a byte or
-/// two each. Enums are stored as their position in a fixed list; bump `SAVE_FORMAT` whenever a stored
-/// type or the order of `WARES` / `KINDS` changes, and old saves are refused cleanly instead of
-/// loading as garbage.
-///
-/// State added since format 1 goes in optional sections after the format-1 body, each written only
-/// when it holds something. A world without such state saves exactly as format 1 did, and a save that
-/// lacks a section loads with its default. A later section needs the ones before it, so they are
-/// written (empty if need be) whenever a later one is. Sections so far:
+/// Both readers share these optional trailing sections. Missing sections default to
+/// empty. A later section requires all preceding sections, even when empty.
 /// 1. Carriers queued at full flags (`Flag.waiting`).
 /// 2. Ruins found (`World.found`) and dig sites (`Building.dig`). Ruins themselves are derived on
 ///    load, so a found ruin or dig site whose ruin is no longer there is dropped.
@@ -22,8 +15,8 @@
 ///    unstaffed building still staff it on arrival, as they did before.
 namespace sim
 
-/// Version of the encoding. Saves of any other version are refused.
-pub const SAVE_FORMAT: u32 = 1
+/// Only the current writer and one previous reader. See docs/save-migrations.md.
+pub const SAVE_FORMAT: u32 = 2
 priv const SAVE_MAGIC: [u8; 7] = b"RFWORLD"
 /// Magic, format version and body hash.
 priv const SAVE_HEAD: u64 = 19
@@ -37,8 +30,8 @@ priv const MAX_SAVE_COUNT: u32 = std.u32.MAX / 2
 pub enum LoadError {
     /// Not a world save at all.
     NotASave
-    /// A save from another version of the game.
-    Version { found: u32 }
+    Newer { found: u32 }
+    Obsolete { found: u32 }
     /// Damaged or cut short.
     Corrupt { what: str }
 }
@@ -47,7 +40,8 @@ pub enum LoadError {
 pub fn LoadError.message(e: LoadError) -> str {
     match e {
         .NotASave => "not a Roadfolk save"
-        .Version(v) => "saved by another version of the game (format $v, this one reads $SAVE_FORMAT)"
+        .Newer(v) => "Format $v needs a newer Roadfolk."
+        .Obsolete(v) => "Format $v is too old. Resave with Roadfolk format ${v + 1}."
         .Corrupt(what) => "the save is damaged ($what)"
     }
 }
@@ -57,6 +51,9 @@ priv fn corrupt(what: str) -> LoadError { .Corrupt(what.clone()) }
 /// The whole simulation state as bytes (see the top of this file for the layout).
 pub fn World.to_bytes(w: World) -> Vec<u8> {
     let body: Vec<u8> = Vec.with_capacity(w.map.len().to_u64() * 7)
+    put_names(mut body, WARES, ware_id)
+    put_names(mut body, KINDS, kind_id)
+    put_names(mut body, DEPOSITS, deposit_id)
     write_world(mut body, w)
     let out: Vec<u8> = Vec.with_capacity(body.len() + SAVE_HEAD)
     out.push_bytes(SAVE_MAGIC)
@@ -77,14 +74,26 @@ priv fn word_le(bytes: [u8], from: u64, len: u64) -> u64 {
 /// The format version of a world save, without decoding it (`None` if it is not one).
 pub fn save_format_of(bytes: [u8]) -> Option<u32> { if has_save_head(bytes, 11) { .Some(word_le(bytes, 7, 4).to_u32()) } else { .None } }
 
+priv fn check_format(version: u32, current: u32) fails { LoadError } {
+    if version == 0 { fail corrupt("invalid format") }
+    if version > current { fail LoadError.Newer(version) }
+    if version < current - 1 { fail LoadError.Obsolete(version) }
+}
+
+/// The menu and the decoder use the same header and support window.
+pub fn save_version(bytes: [u8]) -> u32 fails { LoadError } {
+    let .Some(version) = save_format_of(bytes) else { fail LoadError.NotASave }
+    if bytes.len() < SAVE_HEAD { fail corrupt("cut short") }
+    check_format(version, SAVE_FORMAT)?
+    version
+}
+
 /// A world saved with `World.to_bytes`.
 pub fn World.from_bytes(bytes: [u8]) -> World fails { LoadError } {
-    if !has_save_head(bytes, SAVE_HEAD) { fail LoadError.NotASave }
-    let version = word_le(bytes, 7, 4).to_u32()
-    if version != SAVE_FORMAT { fail LoadError.Version(version) }
+    let version = save_version(bytes)?
     if fnv_bytes(bytes[SAVE_HEAD..]) != word_le(bytes, 11, 8) { fail corrupt("checksum mismatch") }
     let r = SaveReader { data: bytes, pos: SAVE_HEAD }
-    let w = read_world(mut r)?
+    let w = if version == 1 { read_v1(mut r)? } else { read_v2(mut r)? }
     if r.more() { fail corrupt("trailing bytes") }
     w.ruins = Ruins.from_loaded(w)
     // Found ruins and digs refer to ruins by centre node; drop those the map no longer has.
@@ -95,6 +104,147 @@ pub fn World.from_bytes(bytes: [u8]) -> World fails { LoadError } {
         if w.buildings[i].dig is .Some(d) && !centres.contains(d.ruin) { w.buildings[i].dig = .None }
     }
     w
+}
+
+/// Format 1 fixed the stock width and assigned these positions, including the
+/// former meat/pig and hunter/farm/slaughterhouse slots. Never use live tables here.
+priv fn read_v1(mut r: SaveReader) -> World fails { LoadError } {
+    r.wares = [
+        .Log, .Plank, .Stone, .Tools, .Grain, .Flour,
+        .Water, .Bread, .Fish, .TofuBlock, .Soybeans, .Beer,
+        .Coal, .IronOre, .Iron, .Gold, .Coin, .Sword,
+        .Shield, .Donkey,
+    ]
+    r.kinds = [
+        .Headquarters, .Storehouse, .Woodcutter, .Forester, .Quarry, .Sawmill,
+        .Fisher, .WildSoybeanGatherer, .Well, .Farm, .Mill, .Bakery,
+        .SoybeanFarm, .TofuPress, .Brewery, .DonkeyBreeder, .CoalMine, .IronMine,
+        .GoldMine, .GraniteMine, .IronSmelter, .Toolmaker, .Armory, .Mint,
+        .WorksOffice, .DigSite,
+    ]
+    r.deposits = [
+        .None, .Fish, .Coal, .Iron, .Gold, .Granite,
+    ]
+    r.legacy_hunts = true
+    let (w, hunts) = read_world(mut r)?
+    // Validate the old references before using them. An animal's location
+    // need not be a forage patch. Start the new worker at home, empty-handed.
+    for (i, prey) in hunts {
+        let k = w.workers[i]
+        if !w.animals.has(prey) { fail corrupt("prey") }
+        if k.kind != .WildSoybeanGatherer || !(k.state is .GoingOut | .Working) || k.carrying.is_some() { fail corrupt("hunt") }
+        let .Some(target) = k.target else { fail corrupt("hunt") }
+        let home = w.buildings[k.building].node
+        w.reserved[target] = false
+        w.workers[i].target = .None
+        w.workers[i].state = .Inside
+        w.workers[i].timer = 0
+        w.workers[i].walker = Walker.new(home)
+    }
+    w
+}
+
+priv fn read_v2(mut r: SaveReader) -> World fails { LoadError } {
+    r.wares = read_names(mut r, WARES, ware_id)?
+    r.kinds = read_names(mut r, KINDS, kind_id)?
+    r.deposits = read_names(mut r, DEPOSITS, deposit_id)?
+    let (w, _) = read_world(mut r)?
+    w
+}
+
+/// File IDs are independent of labels and enum spellings. Never recycle an ID.
+priv fn ware_id(value: Ware) -> str {
+    match value {
+        .Log => "log"
+        .Plank => "plank"
+        .Stone => "stone"
+        .Tools => "tools"
+        .Grain => "grain"
+        .Flour => "flour"
+        .Water => "water"
+        .Bread => "bread"
+        .Fish => "fish"
+        .TofuBlock => "tofu_block"
+        .Soybeans => "soybeans"
+        .Beer => "beer"
+        .Coal => "coal"
+        .IronOre => "iron_ore"
+        .Iron => "iron"
+        .Gold => "gold"
+        .Coin => "coin"
+        .Sword => "sword"
+        .Shield => "shield"
+        .Donkey => "donkey"
+    }
+}
+
+priv fn kind_id(value: BuildingKind) -> str {
+    match value {
+        .Headquarters => "headquarters"
+        .Storehouse => "storehouse"
+        .Woodcutter => "woodcutter"
+        .Forester => "forester"
+        .Quarry => "quarry"
+        .Sawmill => "sawmill"
+        .Fisher => "fisher"
+        .WildSoybeanGatherer => "wild_soybean_gatherer"
+        .Well => "well"
+        .Farm => "farm"
+        .Mill => "mill"
+        .Bakery => "bakery"
+        .SoybeanFarm => "soybean_farm"
+        .TofuPress => "tofu_press"
+        .Brewery => "brewery"
+        .DonkeyBreeder => "donkey_breeder"
+        .CoalMine => "coal_mine"
+        .IronMine => "iron_mine"
+        .GoldMine => "gold_mine"
+        .GraniteMine => "granite_mine"
+        .IronSmelter => "iron_smelter"
+        .Toolmaker => "toolmaker"
+        .Armory => "armory"
+        .Mint => "mint"
+        .WorksOffice => "works_office"
+        .DigSite => "dig_site"
+    }
+}
+
+priv fn deposit_id(value: Deposit) -> str {
+    match value {
+        .None => "none"
+        .Fish => "fish"
+        .Coal => "coal"
+        .Iron => "iron"
+        .Gold => "gold"
+        .Granite => "granite"
+    }
+}
+
+priv fn put_names<T: Copy>(mut out: Vec<u8>, values: [T], id: T -> str) {
+    put(mut out, values.len())
+    for value in values {
+        let name = id(value)
+        put(mut out, name.len())
+        out.push_bytes(std.bytes.of_str(name))
+    }
+}
+
+/// A complete permutation is required. Removing each ID on use rejects
+/// unknown and repeated names, even if the body never refers to them.
+priv fn read_names<T: Copy>(mut r: SaveReader, values: [T], id: T -> str) -> Vec<T> fails { LoadError } {
+    if r.count()? != values.len() { fail corrupt("table size") }
+    let available: std.Map<str, T> = std.Map.new()
+    for value in values { available.insert(id(value), value.clone()) }
+    let order: Vec<T> = []
+    for _ in 0..values.len() {
+        let size = r.count()?
+        if size > 64 { fail corrupt("identifier length") }
+        let .Ok(name) = try std.text.from_utf8_slice(r.data[r.pos..r.pos + size]) else { fail corrupt("identifier") }
+        r.pos += size
+        let .Some(value) = available.remove(name) else { fail corrupt("identifier") }
+        order.push(value)
+    }
+    order
 }
 
 // ----------------------------------------------------------------- writing
@@ -218,14 +368,18 @@ priv fn write_worker(mut out: Vec<u8>, k: Worker) {
     put32(mut out, k.building)
     put(mut out, k.kind.index())
     put_walker(mut out, k.walker)
-    out.push(k.state.index().to_u8())
+    out.push(match k.state {
+        .Inside => 0
+        .GoingOut => 1
+        .Working => 2
+        .Returning => 3
+    })
     put32(mut out, k.timer)
     put_opt(mut out, match k.carrying {
         .Some(ware) => .Some(ware.idx().to_u32())
         .None => .None
     })
     put_opt(mut out, k.target)
-    put_opt(mut out, .None) // Format 1 stored the ID of an animal being hunted here.
 }
 
 priv fn write_world(mut out: Vec<u8>, w: World) {
@@ -270,7 +424,6 @@ priv fn write_world(mut out: Vec<u8>, w: World) {
         let a = w.animals.vals[i]
         put32(mut out, w.animals.ids[i])
         put_walker(mut out, a.walker)
-        put_bool(mut out, false) // Formerly the hunted flag.
         put32(mut out, a.timer)
     }
     // Reserved nodes are few: store their indices.
@@ -333,6 +486,10 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
 priv struct SaveReader {
     data: [u8]
     pos: u64
+    wares: Vec<Ware> = []
+    kinds: Vec<BuildingKind> = []
+    deposits: Vec<Deposit> = []
+    legacy_hunts: bool = false
 }
 
 /// There are bytes left.
@@ -399,19 +556,22 @@ priv fn SaveReader.nums(mut r: SaveReader) -> Vec<u32> fails { LoadError } {
 
 priv fn SaveReader.stock(mut r: SaveReader) -> Stock fails { LoadError } {
     let s = NO_STOCK
-    for i in 0..WARE_COUNT { s.n[i] = r.num()? }
+    for i in 0..r.wares.len() {
+        let ware = r.wares[i]
+        s.put(ware, r.num()?)
+    }
     s
 }
 
-priv fn ware_at(i: u32) -> Ware fails { LoadError } {
-    if i >= WARE_COUNT { fail corrupt("ware") }
-    WARES[i]
+priv fn SaveReader.ware_at(r: SaveReader, i: u32) -> Ware fails { LoadError } {
+    if i >= r.wares.len() { fail corrupt("ware") }
+    r.wares[i]
 }
 
 priv fn SaveReader.kind(mut r: SaveReader) -> BuildingKind fails { LoadError } {
     let i = r.num()?
-    if i >= KIND_COUNT { fail corrupt("building kind") }
-    KINDS[i]
+    if i >= r.kinds.len() { fail corrupt("building kind") }
+    r.kinds[i]
 }
 
 /// A road end: 0 or 1.
@@ -439,7 +599,7 @@ priv const MAX_MAP_SIDE: u32 = 4096
 /// bound, the height differences and sums the game compares can't overflow.
 pub const MAX_HEIGHT: i64 = 4096
 
-/// Deposits in the order saves store them. Like `WARES` and `KINDS`, only append.
+/// Runtime order, like WARES and KINDS.
 pub const DEPOSITS: [Deposit; 6] = [.None, .Fish, .Coal, .Iron, .Gold, .Granite]
 
 priv fn read_map(mut r: SaveReader) -> Map fails { LoadError } {
@@ -447,8 +607,8 @@ priv fn read_map(mut r: SaveReader) -> Map fails { LoadError } {
     let h = r.num()?
     if w < MIN_MAP_SIDE || h < MIN_MAP_SIDE || w > MAX_MAP_SIDE || h > MAX_MAP_SIDE { fail corrupt("map size") }
     let n = (w * h).to_u64()
-    // Every node takes at least five bytes: refuse sizes the data cannot hold before allocating.
-    if n > r.data.len() - SAVE_HEAD { fail corrupt("map size") }
+    // Every node takes at least six bytes: refuse sizes the data cannot hold before allocating.
+    if n > (r.data.len() - r.pos) / 6 { fail corrupt("map size") }
     let height: Vec<i32> = Vec.with_capacity(n)
     let terrain: Vec<Terrain> = Vec.with_capacity(n)
     let cells: Vec<Object> = Vec.with_capacity(n)
@@ -478,8 +638,8 @@ priv fn read_map(mut r: SaveReader) -> Map fails { LoadError } {
         cells.push(object)
         road.push(r.opt()?)
         let kind = r.byte()?
-        if kind >= DEPOSITS.len() { fail corrupt("deposit") }
-        resource.push(Resource { kind: DEPOSITS[kind], amount: r.byte()? })
+        if kind >= r.deposits.len() { fail corrupt("deposit") }
+        resource.push(Resource { kind: r.deposits[kind], amount: r.byte()? })
     }
     Map { w, h, height, terrain, object: MapObjects.from_cells(cells), road, resource }
 }
@@ -499,7 +659,10 @@ priv fn read_building(mut r: SaveReader, tick: u64) -> Building fails { LoadErro
     let stock = r.stock()?
     let incoming = r.stock()?
     let output: Vec<Ware> = []
-    for _ in 0..r.count()? { output.push(ware_at(r.num()?)?) }
+    for _ in 0..r.count()? {
+        let index = r.num()?
+        output.push(r.ware_at(index)?)
+    }
     let staffed = r.flag()?
     let worker = r.opt()?
     let work_timer = r.counter()?
@@ -557,16 +720,17 @@ priv fn read_worker(mut r: SaveReader) -> (Worker, Option<u32>) fails { LoadErro
     }
     let timer = r.counter()?
     let carrying: Option<Ware> = match r.opt()? {
-        .Some(i) => .Some(ware_at(i)?)
+        .Some(i) => .Some(r.ware_at(i)?)
         .None => .None
     }
     let target = r.opt()?
-    let prey = r.opt()?
+    let prey: Option<u32> = if r.legacy_hunts { r.opt()? } else { .None }
     (Worker { building, kind, walker, state, timer, carrying, target }, prey)
 }
 
 priv fn read_good(mut r: SaveReader) -> Good fails { LoadError } {
-    let ware = ware_at(r.num()?)?
+    let index = r.num()?
+    let ware = r.ware_at(index)?
     let flag = r.opt()?
     let dest = r.opt()?
     let next_road = r.opt()?
@@ -574,7 +738,7 @@ priv fn read_good(mut r: SaveReader) -> Good fails { LoadError } {
     Good { ware, flag, dest, next_road, reserved }
 }
 
-priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
+priv fn read_world(mut r: SaveReader) -> (World, Vec<(u64, u32)>) fails { LoadError } {
     let seed = r.word()?
     let tick = r.word()?
     if tick > MAX_SAVE_TICK { fail corrupt("tick") }
@@ -619,7 +783,7 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
     for _ in 0..r.count()? {
         let id = r.num()?
         let walker = r.walker()?
-        let _ = r.flag()? // Release any animal held by an old hunt.
+        if r.legacy_hunts { let _ = r.flag()? } // Release any animal held by an old hunt.
         let timer = r.counter()?
         if animals.has(id) { fail corrupt("duplicate animal") }
         animals.insert(id, Animal { walker, timer })
@@ -662,21 +826,7 @@ priv fn read_world(mut r: SaveReader) -> World fails { LoadError } {
     }
     read_sections(mut r, mut w)?
     validate_world(w)?
-    // Validate the old references before using them. An animal's location
-    // need not be a forage patch. Start the new worker at home, empty-handed.
-    for (i, prey) in hunts {
-        let k = w.workers[i]
-        if !w.animals.has(prey) { fail corrupt("prey") }
-        if k.kind != .WildSoybeanGatherer || !(k.state is .GoingOut | .Working) || k.carrying.is_some() { fail corrupt("hunt") }
-        let .Some(target) = k.target else { fail corrupt("hunt") }
-        let home = w.buildings[k.building].node
-        w.reserved[target] = false
-        w.workers[i].target = .None
-        w.workers[i].state = .Inside
-        w.workers[i].timer = 0
-        w.workers[i].walker = Walker.new(home)
-    }
-    w
+    (w, hunts)
 }
 
 /// The optional sections, as far as the save has them.

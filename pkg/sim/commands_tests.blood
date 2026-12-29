@@ -81,18 +81,18 @@ priv fn donkeys(w: World) -> u64 { w.carriers.count({ c => c.donkey }) }
 
 test "random game: seed 4, a rich shortage town" {
     let end = random_game(4, .Shortage, true)
-    assert end.1 == "415a80da00df8c1e f2c9dd1e493a2d09"
+    assert end.1 == "415a80da00df8c1e e6b88187c2847362"
     assert donkeys(end.0) == 18 && end.0.portals().len() == 6
 }
 
 test "random game: seed 5, the demo economy" {
     let end = random_game(5, .Economy, false)
-    assert end.1 == "01d0fabb7b9713d9 e0bb581468b15b45"
+    assert end.1 == "01d0fabb7b9713d9 7d09ee0f6aaaba49"
 }
 
 test "random game: seed 8, a rich bottleneck town" {
     let end = random_game(8, .Bottleneck, true)
-    assert end.1 == "1233df348bacde8d bbc83622f16c9536"
+    assert end.1 == "1233df348bacde8d 49ded205c3333a1d"
     assert donkeys(end.0) == 18
 }
 

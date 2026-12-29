@@ -12,8 +12,10 @@
 # food-chain-c047070.rfworld: pre-#66 seed 7 on a 25-node side. Auto-place a pig farm,
 #   slaughterhouse, hunter and well in order, add 20 grain and 6 pigs at HQ, set meat and pig
 #   targets to 31 and 19 and play 953 ticks. save_tests.blood checks the migration directly.
+# tofu-v2.rfworld: format 2, the food-chain fixture 68 ticks later, as the first press finishes.
 dig-economy-0c73355.sav tick=7100 flags=22 roads=21 buildings=17 carriers=21 workers=7 after=300 checksum=21804a2ae6c87613
 jammed-flags-f240d52.rfworld tick=12000 flags=16 roads=12 buildings=16 carriers=12 workers=6 after=300 checksum=c9b95c161d8aa454
 tool-on-road-0c35669.rfworld tick=297 flags=7 roads=6 buildings=4 carriers=6 workers=1 after=300 checksum=26eb7bd2df592f00
 walk-in-072a6c2.rfworld tick=338 flags=6 roads=5 buildings=3 carriers=5 workers=0 after=300 checksum=2b4cf6c3589368ef
 food-chain-c047070.rfworld tick=953 flags=6 roads=5 buildings=5 carriers=5 workers=1 after=300 checksum=010879c26c60e9fa
+tofu-v2.rfworld tick=1021 flags=6 roads=5 buildings=5 carriers=5 workers=1 after=300 checksum=d32e76f1edf5b2d9

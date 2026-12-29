@@ -752,6 +752,10 @@ test "saves: Continue a format-1 slot and reload mid-repair without moving porta
         let app = App.new(args_of("--continue"), 1.0, true)
         assert app.menu.mode() == .Play && app.game.world.tick == 7100
         assert app.menu.slots.latest() == .Some(.Manual(3)) && SaveStore.read("autosave.sav").is_none()
+        assert app.show("load")
+        app.update(0.1, true)
+        assert app.chart().is_some() && app.menu.preview() is .Saved(.Manual(3))
+        app.load(.Manual(3))
         let shrine = app.game.world.map.node(45, 28)
         let uninterrupted = app.game.world.clone()
         let order = sim.Command.SetStockTarget { ware: .Bread, target: 19 }
@@ -782,6 +786,76 @@ test "saves: Continue a format-1 slot and reload mid-repair without moving porta
     }
 }
 
+test "saves: unsupported slots survive Continue, a stale menu, autosave, manual save and quit" {
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        let w = sim.World.new(7)
+        let good = contracts.encode_save(contracts.SaveMeta { name: "Original" }, w)
+        let future = good.clone()
+        future[future.len() - w.to_bytes().len() + 7] = 3
+        SaveStore.write("autosave.sav", future)?
+        let failed = App.new(args_of("--continue"), 1.0, true)
+        assert failed.menu.mode() == .Attract && failed.note.contains("newer")
+        assert failed.menu.slots.get(.Auto).lines(0.0).0.contains("Original")
+        assert failed.show("load") && failed.menu.preview() is .Message(reason) && reason.contains("Format 3")
+        assert failed.menu.apply(.Enter, 0.0) is .Stay
+        failed.apply(.Quit)
+        assert SaveStore.read("autosave.sav") == .Some(future.clone())
+
+        SaveStore.write("slot1.sav", good)?
+        let app = App.new(args_of("--continue"), 1.0, true)
+        assert app.menu.mode() == .Play && app.game.world.seed == 7
+        // Another window replaces the manual slot after this app listed it.
+        SaveStore.write("slot1.sav", future)?
+        let before = app.game.world.to_bytes()
+        app.load(.Manual(1))
+        assert app.game.world.to_bytes() == before && app.note.contains("newer")
+        app.apply(.Save { slot: .Manual(1), name: "Overwrite" })
+        assert app.show("save") && app.menu.selected == .Manual(2)
+        let _ = app.menu.apply(.Select(.Manual(1)), 1.0)
+        assert app.menu.apply(.Enter, 1.0) is .Stay
+        assert !app.autosave() && app.note.contains("protected")
+        app.apply(.Save { slot: .Manual(2), name: "Safe" })
+        assert contracts.decode_save(SaveStore.read("slot2.sav") ?? [])?.world.to_bytes() == before
+        app.apply(.Quit)
+        assert SaveStore.read("slot1.sav") == .Some(future.clone())
+        assert SaveStore.read("autosave.sav") == .Some(future)
+    }
+}
+
+test "saves: previews and failed loads leave the live world and both good slots intact" {
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        let good = contracts.encode_save(contracts.SaveMeta { name: "Original" }, sim.World.new(5))
+        SaveStore.write("autosave.sav", good)?
+        SaveStore.write("slot1.sav", good)?
+        let bad = sim.World.new(7)
+        bad.hq = std.u32.MAX
+        let invalid = contracts.encode_save(contracts.SaveMeta { name: "Broken", saved: 1.0 }, bad)
+        SaveStore.write("slot2.sav", invalid)?
+        let app = App.new(args_of("--seed 9"), 1.0, true)
+        let before = app.game.world.to_bytes()
+        assert app.show("load")
+        app.update(0.1, true)
+        assert app.chart().is_none() && app.menu.preview() is .Message(reason) && reason.contains("damaged")
+        app.load(.Manual(2))
+        assert app.game.world.to_bytes() == before && app.menu.mode() == .Frozen
+        assert SaveStore.read("autosave.sav") == .Some(good.clone())
+        let preview = app_of("--seed 7 --dig-stage 3,4")
+        assert !preview.menu.can_save() && !preview.autosave()
+        preview.apply(.Save { slot: .Manual(1), name: "Preview" })
+        preview.update(130.0, true)
+        preview.apply(.Quit)
+        assert SaveStore.read("slot1.sav") == .Some(good.clone())
+        assert SaveStore.read("autosave.sav") == .Some(good.clone())
+        assert SaveStore.read("slot2.sav") == .Some(invalid)
+        // Starting a real session clears the preview restriction.
+        preview.apply(.Start(shell.Launch.new("11", 64)))
+        assert preview.autosave()
+        let saved = SaveStore.read("autosave.sav") ?? []
+        assert saved != good && sim.save_version(contracts.world_bytes(saved))? == 2
+        assert contracts.decode_save(saved)?.world.seed == 11
+    }
+}
+
 test "menu: a save that can't be continued leaves the good autosave alone" {
     provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
         ClockHand.set(1_700_000_000_000_000_000)
@@ -800,10 +874,12 @@ test "menu: a save that can't be continued leaves the good autosave alone" {
 
         for line in ["--continue", "--continue --walk"] {
             let app = App.new(args_of(line), 1.0, true)
-            assert app.menu.slots.latest() == .Some(.Manual(3))
+            assert !app.menu.slots.get(.Manual(3)).loadable() && app.menu.slots.latest() == .Some(.Auto)
             assert app.set_scene(args_of(line))? == ()
             assert app.menu.mode() == .Attract && app.menu.page == .Some(.Main) && app.menu.session.is_none() && !app.menu.can_save()
             assert app.has_note() && app.note.starts_with("Can't load") && !app.game.on_foot && app.game.walk_due == 0
+            app.apply(.Save { slot: .Manual(3), name: "Failed" })
+            assert !app.autosave() && SaveStore.read("slot3.sav") == .Some(broken.clone())
             // Neither time nor leaving saves anything.
             for _ in 0..5 { app.update(100.0, true) }
             live(mut app, [.CloseRequested])
