@@ -17,7 +17,10 @@ This optional check runs only on the two offline catalogue pages of
 `verify`. It uses the hardware lock and the release game's existing
 baker. Use `--expect-gl` and `--expect-webgpu` to pin the adapters as in
 the [other comparisons](README.md#reproduce). The raw captures and extra
-GPU copies make these pages unsuitable for timing or memory estimates.
+GPU copies make these pages unsuitable for timing, memory or transfer
+estimates. For example, the extra 151 GPU readbacks appear in the runner's
+map and persistence-copy counters. Use an ordinary diagnostic run for
+transfer counts.
 
 The GL page records the second read of each pose, the part target, and
 identifies the pose by its final colour-sheet position. It keeps one
@@ -39,7 +42,7 @@ with open('target/overlap.jsonl') as source:
 for p in sorted(poses, key=lambda x: -x['coplanar']):
     if p['pairs']:
         pair = p['pairs'][0]
-        print(p['name'], p['changed'], p['coplanar'], pair['ids'], pair['bounds'])
+        print(p['name'], p['changed'], p['coplanar'], pair['ids'], pair['bounds'], pair['colour'])
 PY
 ```
 
@@ -60,6 +63,12 @@ PY
    and one example pair of zero-based triangle indices and model-space
    corners. IDs repeat after 255 parts, so a group can include more
    than one joint. Check the corners before editing a primitive.
+5. For **every** pair the runner measures the same rectangle in the two
+   unpadded colour sprites. `colour.peak` is the largest absolute RGB
+   channel change, `over8` counts pixels exceeding eight in any RGB
+   channel, and `alpha` counts changed alpha bytes. The boxes can
+   overlap, so adding them can double-count pixels. A low count can
+   still identify a visible joint.
 
 ## Reproduced examples
 
@@ -70,7 +79,14 @@ selected 7,081 samples in 57 poses of 33 models. This reproduces the
 original 84.4% figure before the separate [castle sill change](https://github.com/RNGesus/roadfolk/pull/190).
 Each pose counts separately. See the [complete pose table](overlap-poses.csv).
 
-The table uses pose 0. The final column counts sprite pixels in the
+The table uses pose 0. I inspected the Armory, Storehouse, Brewery, Tofu
+Press, Donkey Breeder, Farm, Soybean Farm, Iron Smelter and the older HQ.
+The castle has 925 candidates, the highest count in any single pose.
+Its sills have [their own review](https://github.com/RNGesus/roadfolk/pull/190).
+The numerical output covers the full set of poses. The visual assessment
+here is limited to the inspected examples.
+
+The final column counts sprite pixels in the
 largest pair's bounding box with an RGB difference above eight in at
 least one channel. It includes all differences in that rectangle, not
 just those caused by ink. Alpha matched throughout these six rectangles.
@@ -86,7 +102,10 @@ just those caused by ink. Alpha matched throughout these six rectangles.
 
 ![Six matched model crops with differences on thresholds, a fence corner and a window jamb](overlap-samples.png)
 
-Rows follow the table. The images show the GL and WebGPU colour sheets
+Rows follow the table. For this one-off illustration I exported the
+unpadded colour sprites during the atlas check. The runner reports the
+measurements directly without writing out each image. The crops show
+the GL and WebGPU colour sheets
 over the same background and the absolute RGB difference amplified six
 times. Each crop is 92 × 56 sprite pixels at 3×. Their top-left origins
 are (42, 178), (57, 175), (56, 160), (32, 148), (126, 209) and (230, 142).
@@ -101,7 +120,10 @@ are (42, 178), (57, 175), (56, 160), (32, 148), (126, 209) and (230, 142).
   post on the same footprint. These account for 525 of its 574 samples.
   At the front corner both posts have a face at x = 7.61. The Farm
   example in the table is a different contact. The window frame and
-  door jamb share part of their front at x = −3.28.
+  door jamb share part of their front at x = −3.28. The largest pair
+  by sample count need not have the largest colour difference. On the
+  same Farm pose, IDs 19 / 30 account for only 49 raw candidates but
+  27 pixels above eight and a peak of 107 in their box.
 - **Lower impact.** The Farm wheat fence also has a doubled post.
   Its 35 candidates (IDs 63 / 72) give at most seven levels of RGB
   difference in the box. At the Brewery, IDs 100 / 103 disagree on
@@ -111,3 +133,26 @@ are (42, 178), (57, 175), (56, 160), (32, 148), (126, 209) and (230, 142).
 The diagnostic leaves geometry fixes and their matched art reviews
 separate. It does not check map packing order or make a claim about
 which face should win on a different device.
+
+## Rebuild the pose table
+
+The table includes unaffected poses and the largest pair by raw sample
+count in each affected pose. For other pairs, see the JSONL output.
+
+```sh
+python3 -I - <<'PY'
+import csv, json
+with open('target/overlap.jsonl') as source:
+    poses = next(p['seams'] for p in map(json.loads, source)
+                 if p['mode'] == 'catalogue' and p['backend'] == 'webgpu')
+with open('target/overlap-poses.csv', 'w') as dest:
+    out = csv.writer(dest, lineterminator='\n')
+    out.writerow(['model', 'pose', 'width', 'height', 'id_changes', 'both_covered',
+                  'coplanar_candidates', 'largest_pair_samples', 'id_a', 'id_b',
+                  'left', 'top', 'right', 'bottom'])
+    for p in sorted(poses, key=lambda pose: pose['name']):
+        pair = p['pairs'][0] if p['pairs'] else {'samples': 0, 'ids': ['', ''], 'bounds': [''] * 4}
+        out.writerow([*p['name'].rsplit('/', 1), p['w'], p['h'], p['changed'], p['covered'],
+                      p['coplanar'], pair['samples'], *pair['ids'], *pair['bounds']])
+PY
+```

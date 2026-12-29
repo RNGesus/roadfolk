@@ -414,7 +414,8 @@ async function run() {
           finally { GPUBuffer.prototype.mapAsync = map; }
         };
       }
-      if (atlas) atlas = atlas(options, () => gl);
+      if (atlas) atlas = atlas(options, () => gl,
+        seams ? (before, after) => seams.measureSeams(report.seams, before, after) : undefined);
       if (seams) faces = seams.audit(options, () => report.prepare !== undefined);
     },
     open(e, id) {

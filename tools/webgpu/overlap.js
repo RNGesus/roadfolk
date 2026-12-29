@@ -95,3 +95,19 @@ export function inspect(mesh, gl, gpu, stride) {
   }
   return { changed, covered: points.length, coplanar, pairs: [...pairs.values()].sort((a, b) => b.samples - a.samples) };
 }
+
+// A raw disagreement can disappear in the final picture. Measure RGB
+// and alpha separately across its inclusive top-down sprite bounds.
+export function colourIn([left, top, right, bottom], width, gl, gpu) {
+  if (gl.length !== gpu.length || left < 0 || top < 0 || right >= width || (bottom + 1) * width * 4 > gl.length)
+    throw Error("Invalid seam crop");
+  let peak = 0, over8 = 0, alpha = 0;
+  for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+    const i = 4 * (y * width + x);
+    const d = Math.max(Math.abs(gl[i] - gpu[i]), Math.abs(gl[i + 1] - gpu[i + 1]), Math.abs(gl[i + 2] - gpu[i + 2]));
+    peak = Math.max(peak, d);
+    if (d > 8) over8++;
+    if (gl[i + 3] !== gpu[i + 3]) alpha++;
+  }
+  return { peak, over8, alpha };
+}

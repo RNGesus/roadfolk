@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inspect } from "./webgpu/overlap.js";
+import { inspect, colourIn } from "./webgpu/overlap.js";
 
 // A disputed sample at (1.5, 1.5) on an 8x8, bottom-up target. WebGPU's
 // row pitch is deliberately different from GL's. Each part is one face.
@@ -44,4 +44,15 @@ test("rejects silhouettes, shared edges, hidden surfaces and intersecting planes
   assert.equal(compare({ hidden: true }).coplanar, 0);
   assert.equal(compare({ dz: 3e-6 }).coplanar, 0);
   assert.equal(compare({ tilt: 0.1 }).coplanar, 0);
+});
+
+test("the final colour check includes both bounds and keeps alpha independent", () => {
+  const before = new Uint8Array(3 * 2 * 4);
+  const after = before.slice();
+  after.set([255, 0, 0, 255], 0);
+  after.set([8, 0, 8, 190], 4);
+  after.set([1, 21, 17, 0], 16);
+  assert.deepEqual(colourIn([1, 0, 1, 1], 3, before, after), { peak: 21, over8: 1, alpha: 1 });
+  assert.deepEqual(colourIn([2, 0, 2, 1], 3, before, after), { peak: 0, over8: 0, alpha: 0 });
+  assert.throws(() => colourIn([1, 0, 3, 1], 3, before, after), /crop/);
 });

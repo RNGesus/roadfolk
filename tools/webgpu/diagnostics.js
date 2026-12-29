@@ -1,5 +1,14 @@
 // Optional and untimed. Payloads and encoded copies, not bus traffic.
 // Instrument the browser APIs separately from the game's host calls.
+export function wrap(object, name, fn) {
+  const original = object[name];
+  object[name] = function(...args) {
+    const result = original.apply(this, args);
+    fn.call(this, result, ...args);
+    return result;
+  };
+}
+
 export function diagnostics(report) {
   const gpu = report.backend === "webgpu";
   const details = {};
@@ -10,14 +19,6 @@ export function diagnostics(report) {
     const item = phase[name] ??= { calls: 0, bytes: 0 };
     item.calls++;
     item.bytes += bytes;
-  }
-  function wrap(object, name, fn) {
-    const original = object[name];
-    object[name] = function(...args) {
-      const result = original.apply(this, args);
-      fn.call(this, result, ...args);
-      return result;
-    };
   }
   function pixels(size) {
     return 4 * (size[0] ?? size.width) * (size[1] ?? size.height);

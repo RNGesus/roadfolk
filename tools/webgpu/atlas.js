@@ -116,7 +116,7 @@ function diff(stats, a, b) {
   return large;
 }
 
-export function inspectAtlas({ platform, env }, getGL) {
+export function inspectAtlas({ platform, env }, getGL, onCompare) {
   const gpu = platform.device;
   const method = gpu ? "rf_wgpu_empty" : "rf_texture_create";
   const original = env[method];
@@ -168,6 +168,7 @@ export function inspectAtlas({ platform, env }, getGL) {
       if (over8) differences.push({ name, over8 });
       if (a.surface) diff(result.surface, a.surface, b.surface);
     }
+    onCompare?.(before, slots);
     result.largest = differences.sort((a, b) => b.over8 - a.over8).slice(0, 10);
     return result;
   };

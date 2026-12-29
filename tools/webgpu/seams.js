@@ -2,7 +2,8 @@
 // reuses the target. Leave the game and its renderer imports unchanged
 // outside the disposable diagnostic pages.
 import { placements } from "./atlas.js";
-import { inspect } from "./overlap.js";
+import { inspect, colourIn } from "./overlap.js";
+import { wrap } from "./diagnostics.js";
 
 // One GL read per record. The complete set can exceed the size limit
 // for a single IndexedDB value. The next navigation has a fresh device.
@@ -27,25 +28,16 @@ async function records(data) {
   }
 }
 
-function after(object, name, fn) {
-  const original = object[name];
-  object[name] = function(...args) {
-    const value = original.apply(this, args);
-    fn(value, ...args);
-    return value;
-  };
-}
-
 function glParts(env, mem, poses, active) {
   // shoot reads colour then parts. The full catalogue files every
   // completed pose once, in bake order, starting with the colour sheet.
   let read = 0, colour, filed = 0;
-  after(env, "rf_target_read_raw", (ok, id, x, y, w, h, p, n) => {
+  wrap(env, "rf_target_read_raw", (ok, id, x, y, w, h, p, n) => {
     if (!active()) return; // Exclude the still mill photographed on startup.
     if (!ok) throw Error("Failed raw bake read");
     if (++read % 2 === 0) poses.push({ w, h, bytes: mem.bytes(p, n).slice() });
   });
-  after(env, "rf_texture_update", (_, texture, x, y, w, h) => {
+  wrap(env, "rf_texture_update", (_, texture, x, y, w, h) => {
     if (!poses.length || w === 1) return;
     colour ??= texture;
     if (texture !== colour) return;
@@ -58,19 +50,19 @@ function glParts(env, mem, poses, active) {
 function gpuParts(env, mem, device, poses) {
   const targets = new Map(), pictures = new Map();
   let last, vertices, indices, matrix, pending;
-  after(device, "createTexture", texture => {
+  wrap(device, "createTexture", texture => {
     if (texture.format === "rgba8unorm" && texture.sampleCount === 1) last = texture;
   });
-  after(env, "rf_target_create", id => targets.set(id, last));
+  wrap(env, "rf_target_create", id => targets.set(id, last));
   // Each pose uploads a fresh indexed mesh. The final projection
   // belongs to the parts pass. Never keep a view into Wasm's heap.
-  after(env, "rf_vertices_create", (_, layout, stride, p, n) => {
+  wrap(env, "rf_vertices_create", (_, layout, stride, p, n) => {
     if (stride === 40) vertices = mem.bytes(p, n * stride).slice();
   });
-  after(env, "rf_indices_create", (_, p, n, wide) => {
+  wrap(env, "rf_indices_create", (_, p, n, wide) => {
     if (wide) indices = new Uint32Array(mem.bytes(p, n * 4).slice().buffer);
   });
-  after(env, "rf_uniform_floats", (_, loc, size, p, n) => {
+  wrap(env, "rf_uniform_floats", (_, loc, size, p, n) => {
     if (size === 16 && n === 16) matrix = mem.floats.slice(p >>> 2, (p >>> 2) + 16);
   });
 
@@ -98,7 +90,7 @@ function gpuParts(env, mem, device, poses) {
     vertices = indices = matrix = null;
     return id;
   };
-  after(env, "rf_wgpu_file", (_, id, c, s, x, y) => {
+  wrap(env, "rf_wgpu_file", (_, id, c, s, x, y) => {
     if (pictures.has(id)) pictures.get(id).at = [x, y].join("/");
   });
 }
@@ -136,4 +128,12 @@ export function audit({ env, mem, platform }, active) {
     }
     return rows;
   };
+}
+
+// Only the compare page has both sets of final, unpadded colour bytes.
+export function measureSeams(poses, before, after) {
+  for (const { name, w, pairs } of poses) {
+    const gl = before.get(name).colour, gpu = after.get(name).colour;
+    for (const pair of pairs) pair.colour = colourIn(pair.bounds, w, gl, gpu);
+  }
 }
