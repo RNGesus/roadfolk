@@ -42,6 +42,14 @@ executable again with the same directory for a warm measurement. Different build
 including GPU tests, replace each other's entries. Give each build its own
 directory when alternating binaries. Keep Mesa's shader cache fixed with
 `MESA_SHADER_CACHE_DIR`.
+
+For routine comparisons, build A and B at different paths and run each with
+`ROADFOLK_BIN=target/release/A tools/capture.py ...` or its B equivalent. The launcher
+sets `XDG_CACHE_HOME` only for the game, under this checkout's `target/capture-cache/`.
+It preserves an explicit Mesa directory or uses the original cache root for Mesa.
+Rebuilding at the same path reuses the directory and the game validates each entry.
+Remove `target/capture-cache/` when done to reclaim space. For controlled cold runs
+like the one below, launch the executable directly.
 Set `ROADFOLK_FIGURE_CACHE=0` and `ROADFOLK_MODEL_CACHE=0` to bypass both caches.
 
 To isolate the building cost, start with a private cache directory. Warm the

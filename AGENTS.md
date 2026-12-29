@@ -45,15 +45,14 @@ and X11 headers on Linux. Use the default compiler and linker. Run `blood --vers
 `tools/sync-blood-skill.sh --strict` to check the pinned version and link its local skill.
 See the [migration report](docs/blood-migration-experiment.md).
 
-- **During development:** use targeted tests for the affected package or case (`blood test <package>` or `blood test <package> -k <case>`), including in delegated work. Use `blood check` and `blood lint` as relevant. Save full-suite runs for handoff.
-- **Before handoff:** for changes to the native game or its tests, the lead runs `blood check`, `blood lint`, `blood test --all-reaching`, and `blood test --all-reaching --release` on the final revision. Reuse passing full-suite results if nothing that affects them has changed. For docs-only changes, use docs checks instead. Keep the change-specific review checks above.
+- **During development** run the affected case or package (`blood test <package> -k <case>` or `blood test <package>`), including in delegated work and reviews. Reserve full suites for handoff. Leave local verdict caching on unless measuring fresh execution or investigating the cache. Use `blood check` and `blood lint` as relevant. Investigate timeouts with the failing case first.
+- **On a busy machine** stagger heavy jobs within your team. Try `BLOOD_JOBS=3 blood test <package>` to reduce contention. Add `--slowest 5` to an already planned run to locate expensive tests.
+- **Before handoff** the lead runs `blood check`, `blood lint`, `blood test --all-reaching`, then `blood test --all-reaching --release` in sequence for native game or test changes. Share passing results for the final revision and reuse them while inputs and toolchain are unchanged. Keep the change-specific checks above. Use the relevant tool or docs checks for tooling-only or docs-only changes.
 - Start with `blood run native.main`. For captures, run `mkdir -p target/release` then
   `blood build native.main --release -o target/release/roadfolk`.
-- Use `tools/test-walk.sh` for scripted play and `tools/test-walk.sh --full DIR` for its PNGs.
-  Run `python3 -I tools/shots.py capture DIR` with an empty output directory.
-- Follow the [art review examples](README.md#game-views-and-art) for `tools/turntable.py`,
-  `--debug-parts` and `tools/variants.py`.
-- Run `python3 -I tools/web-dev.py` for the browser host (WebGPU with WebGL 2 fallback) or add `--once` to build `target/web/`.
+- Use `tools/test-walk.sh` for scripted play. Request `--full DIR` only for PNGs, or `python3 -I tools/shots.py capture DIR` for the reference set in an empty directory. These scripts and `tools/variants.py` build by default. Prefix with `ROADFOLK_BIN=target/release/roadfolk` only when you have already built those inputs.
+- After building, use `tools/capture.py` for individual captures. See the [art review examples](README.md#game-views-and-art) for `--debug-parts` and `tools/turntable.py`. Capture tools isolate image caches by worktree and binary path. Group views by build, use `--screenshot-count` for consecutive frames and try `tools/variants.py` with `--jobs 1` under load.
+- Keep one `python3 -I tools/web-dev.py` watcher per checkout during browser edits (WebGPU with WebGL 2 fallback). Host-only saves reuse Wasm. Use `--once` for an explicit build of `target/web/` and reuse that build for checks while inputs are unchanged.
 
 ## Context cost
 

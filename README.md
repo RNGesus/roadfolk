@@ -32,8 +32,10 @@ See the [migration report](docs/blood-migration-experiment.md) for the port and 
 ### Playing in the browser (live build)
 
 The browser build runs the same game in WebAssembly and renders on your machine's GPU.
-`tools/web-dev.py` builds it, serves it and rebuilds when Blood sources, manifests, browser files or assets change. Open pages reload after a successful build; a failed build shows the compiler error while
-the last good build keeps running.
+`tools/web-dev.py` builds it and serves it. After a successful build, edits confined to
+`web/*.html`, `web/*.js` and `web/gpu/` reload the host without recompiling or compressing Wasm.
+Blood, manifest and asset changes trigger a full build, except for live tuning.
+Open pages reload on success. A failed compile shows the error while the last good build keeps running.
 ```
 python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
 python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, another port
@@ -358,12 +360,15 @@ warehouse, works office, field worker, workshop, mine or restoration).
   `assets/buildings/sprites/illustrated/` serve as lineup references.
   The mill uses the same live tower, bearing, and sails on the map and in the walk (`pkg/live3d/mill.blood`).
 
-Run native review commands after building the release executable. Scroll a windowed
+Run native review commands after building the release executable. The `tools/capture.py`
+launcher runs that binary with a separate image cache for each worktree and resolved
+executable path under `target/capture-cache/`. It leaves Mesa's shader cache shared.
+Set `ROADFOLK_BIN` to select another executable. Scroll a windowed
 sheet with the wheel, arrow keys, W/S, Page Up/Down or Space. Use `--screenshot` for
 a fixed frame. For animals, add `--sculpts` to inspect the source meshes.
 
 ```sh
-game=target/release/roadfolk
+game=tools/capture.py
 "$game" --lineup --kinds Bakery,Well --zoom 4 --screenshot target/buildings.png
 "$game" --lineup --nature --zoom 2.8 --screenshot target/nature.png
 "$game" --lineup --animals --sculpts --screenshot target/animals.png
@@ -374,7 +379,7 @@ python3 -I tools/turntable.py Well target/spin --parts target/parts --out target
 "$game" --walk-lineup target/repairs --ruins watchtower --ruin-stages --size 2800x1280
 "$game" --walk-lineup target/crown --ruins watchtower --dig-stage 3,4 --ruin-variant 1 --turntable 12 --size 800x800
 python3 -I tools/turntable.py Watchtower target/crown --out target/crown.html
-python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
+ROADFOLK_BIN=target/release/roadfolk python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
 ```
 
 The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
@@ -467,7 +472,12 @@ Its tests run with `python3 -I tools/test_token_report.py`.
 
 ### Before/after screenshots
 
-On Linux, `python3 -I tools/shots.py capture DIR` builds once and renders the 1600×1000 reference set with seed 7 and UI scale 1:
+On Linux, `tools/shots.py capture`, `tools/variants.py` and `tools/test-walk.sh --full` use the same
+cache as `tools/capture.py`. Each builds once unless you set `ROADFOLK_BIN` to an existing executable.
+Use an absolute path or a checkout-relative path such as `./target/release/roadfolk`.
+Rebuild after source changes when using this override.
+
+`python3 -I tools/shots.py capture DIR` renders the 1600×1000 reference set with seed 7 and UI scale 1:
 
 - `demo.png`: settlement after 12,000 simulation ticks, zoom 2.8.
 - `buildings.png` and `nature.png`: overhead lineups at zoom 1.5 and 2.8 respectively.
