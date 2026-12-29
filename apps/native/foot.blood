@@ -1,5 +1,5 @@
-/// Walking through the settlement, as `Walk` in `crates/game/src/walk/mod.rs`: going on foot and back,
-/// what the player's hands do there, and portals. `pkg/walk` has the rules and the scene.
+/// Switching between map and first-person views, handling input on foot and using portals.
+/// `pkg/walk` owns the walking rules and scene.
 namespace native
 
 /// Nanoseconds a frame gives to a walk's scene. Only the loading panel moves meanwhile, so that is most

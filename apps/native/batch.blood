@@ -50,8 +50,8 @@ void main() {
 }
 "
 
-/// `weathered` is `SURFACE_FRAG` in `crates/game/src/shaders.rs`, laid over the picture right away
-/// instead of in a second draw: the result blends exactly like the two one after the other.
+/// `weathered` blends the surface layer into the building picture in the same shader pass.
+/// The result matches drawing the two layers in succession.
 priv const SHEET_MAIN: str = r"
 float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));

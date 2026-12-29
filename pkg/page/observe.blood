@@ -1,5 +1,5 @@
-/// The `?agent` observer, as `crates/game/src/web.rs` and `web/agent.rs`: the page's `window.roadfolk`
-/// can read what goes on, and ask for the world as a save. Nothing here ever changes the game.
+/// In `?agent` mode, the page can read game state and request a save through `window.roadfolk`.
+/// The observer leaves the game unchanged.
 namespace page
 
 /// What a frontend shows, for `Observer.watch`.

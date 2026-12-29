@@ -1,4 +1,4 @@
-/// Save files, byte for byte those of `crates/game/src/saves.rs`.
+/// Save files retain byte-for-byte compatibility with the original Rust game.
 ///
 /// A `.sav` is `RFSAVE1\n`, a few `key=value` lines about the game (name, when it was saved, seed,
 /// camera...), a zero byte, then the world as `sim.World.to_bytes` writes it. A `.rfworld` is just

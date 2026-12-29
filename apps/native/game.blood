@@ -1,6 +1,5 @@
-/// The running game apart from its pictures: the world, the camera, tools and panels, and what a click
-/// or button does to them, as `Game` in `crates/game/src/main.rs`. Nothing here draws or asks the
-/// outside for anything; walking is in `foot.blood`.
+/// The running settlement, camera, tools and panels, and how they respond to player input.
+/// Walking controls live in `foot.blood`. Drawing and I/O belong to the frontend.
 namespace native
 
 /// Real seconds count for at most this much, so a stall doesn't fast-forward the settlement.

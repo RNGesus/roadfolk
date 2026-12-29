@@ -1,5 +1,4 @@
-/// Everything that stands on the ground, where it is this frame and in which order to draw it, from
-/// `Game.draw`, `work_pose` and `illustrated_nature` in `crates/game/src/main.rs`.
+/// Positions, animation frames and drawing order for sprites on the map.
 ///
 /// Facings and frames are the ones `assets` takes: facing 0 lower right, 1 lower left, 2 upper left,
 /// 3 upper right; frames 0 to 3 walking, `STAND`, and `GRAZE` for deer.

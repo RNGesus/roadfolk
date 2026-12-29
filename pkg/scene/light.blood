@@ -1,4 +1,4 @@
-/// The time of day, from `crates/game/src/sunlight.rs`.
+/// Sun direction, daylight and shadow tint for the map at a given simulation tick.
 namespace scene
 
 /// Ticks from one noon to the next.

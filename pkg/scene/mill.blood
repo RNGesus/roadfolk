@@ -1,5 +1,4 @@
-/// The mill's sails: its illustration is a tower without them. From `Sails` in
-/// `crates/game/src/art.rs`.
+/// The mill's sails turn independently of the illustrated tower.
 namespace scene
 
 priv const CANVAS: Rgba = Rgba { r: 236, g: 224, b: 196, a: 237 }

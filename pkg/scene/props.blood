@@ -13,8 +13,8 @@ priv const SOIL_SHADE: Rgba = Rgba { r: 110, g: 83, b: 52 }
 /// A point `dx` right of and `up` above `foot`, in world pixels.
 priv fn above(foot: math.Vec2, z: f32, dx: f32, up: f32) -> math.Vec2 { math.Vec2 { x: foot.x + dx * z, y: foot.y - up * z } }
 
-/// A flag on its pole, as large as the Rust game's (`live3d/pennant.rs`) but simpler. `id` sets the
-/// pennants fluttering apart, `time` is in seconds.
+/// A flag on its pole. The flag's `id` offsets the flutter so nearby pennants move out of sync.
+/// `time` is in seconds.
 pub fn Mesh.push_flag(mut m: Mesh, foot: math.Vec2, z: f32, id: u32, time: f32) {
     m.push_ellipse(foot, 1.6 * z, 0.9 * z, SOCKET)
     m.push_quad(above(foot, z, -0.65, 0.0), above(foot, z, -0.65, 15.5), above(foot, z, 0.65, 15.5), above(foot, z, 0.65, 0.0), POLE_SHADE)
@@ -43,8 +43,8 @@ pub fn Mesh.push_flag_shadow(mut m: Mesh, foot: math.Vec2, z: f32, offset: math.
     m.push_triangle(tip, foot.add(offset.scale(9.0 * z)), foot.add(offset.scale(12.5 * z)).add(math.Vec2 { x: 8.0 * z, y: 0.0 }), WHITE)
 }
 
-/// A grain field on `node`, from bare soil to nearly ripe (`growth` from its `DrawItem`), as
-/// `draw_field` in `crates/game/src/main.rs`. Ripe ones have a picture, `assets.WHEAT`.
+/// Draw a grain field on `node` from bare soil to nearly ripe, using `growth` from its `DrawItem`.
+/// Ripe fields use `assets.WHEAT`.
 pub fn Mesh.push_field(mut m: Mesh, foot: math.Vec2, z: f32, growth: f32, node: u32, time: f32) {
     let left = above(foot, z, -11.0, 0.0)
     let right = above(foot, z, 11.0, 0.0)

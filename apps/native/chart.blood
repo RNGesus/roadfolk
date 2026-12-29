@@ -1,5 +1,5 @@
-/// A small map of a whole world, for the new-game page and the save slots: `crates/game/src/preview.rs`.
-/// The land is painted once, for a texture; roads and buildings go over it as shapes.
+/// A small map of the whole world for the new-game page and save slots.
+/// The land is painted once into a texture. Roads and buildings go over it as shapes.
 namespace native
 
 /// Rows of nodes are this far apart, in steps between nodes.

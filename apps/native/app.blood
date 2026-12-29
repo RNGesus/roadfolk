@@ -1,5 +1,5 @@
-/// The game and the menu around it, as `App` in `crates/game/src/menu.rs`: starting, loading and
-/// saving games, and options. `pkg/shell` holds the menu's rules and layout, `pages.blood` draws it.
+/// The game and its menus, including starting, loading and saving games and changing options.
+/// `pkg/shell` defines the menu rules and layout. `pages.blood` draws them.
 namespace native
 
 /// Seconds a typed seed must stand before its map is made.

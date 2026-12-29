@@ -1,5 +1,5 @@
-/// The illustrations in `assets/buildings/sprites/illustrated`, what each stands for, and where it goes
-/// on screen, as in `crates/game/src/art.rs`.
+/// The illustrations in `assets/buildings/sprites/illustrated`, what each stands for, and where
+/// it goes on screen.
 namespace assets
 
 pub const PICTURE_COUNT: u64 = 33
