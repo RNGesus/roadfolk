@@ -1,9 +1,8 @@
 // Plays the real nativeweb module through launch(), with a mock GL driver and a page that is only as
-// large as the host needs. ROADFOLK_WASM names a module that is already built. Otherwise this builds one.
+// large as the host needs. ROADFOLK_WASM overrides the shared release build.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
@@ -374,36 +373,30 @@ const cases = {
 if (!isMainThread) {
   parentPort.postMessage(await cases[workerData.name](workerData));
 } else {
-  const cwd = mkdtempSync(join(tmpdir(), "roadfolk-game-"));
-  try {
-    let wasm = process.env.ROADFOLK_WASM;
-    if (!wasm) {
-      wasm = join(cwd, "native.wasm");
-      execFileSync("blood", ["build", "nativeweb", "--target", "wasm32-unknown-unknown",
-        "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
-    }
-    const jobs = [
-      { name: "play" }, { name: "protectedSlots" }, { name: "sampling" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
-      { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
-      { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
-      { name: "lineup", search: "?lineup&kinds=Harbour&zoom=5", wanted: [] },
-      { name: "lineup", search: "?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress", wanted: ["wild_soybean_gatherer", "soybean_farm", "tofu_press"] },
-      { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
-      { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },
-      { name: "lineup", search: "?lineup&nature&zoom=2.8", wanted: ["oak", "pine", "stones", "wheat"] },
-      { name: "lineup", search: "?lineup&kinds=Well&screenshot=x", wanted: ["well"] },
-      { name: "capture", search: "?seed=7&screenshot=x" }, { name: "capture", search: "?seed=7&bench-frames=1" },
-    ];
-    const results = await Promise.allSettled(jobs.map(job => new Promise((resolve, reject) => {
-      const worker = new Worker(new URL(import.meta.url), { workerData: { ...job, wasm } });
-      worker.once("message", resolve);
-      worker.once("error", reject);
-      worker.once("exit", code => reject(new Error(`${job.search ?? job.name} ended with ${code}`)));
-    })));
-    for (const r of results) if (r.status === "fulfilled") console.log("PASS " + r.value);
-    const failed = results.filter(r => r.status === "rejected").map(r => r.reason);
-    if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, "game tests failed");
-  } finally {
-    rmSync(cwd, { force: true, recursive: true });
+  const wasm = process.env.ROADFOLK_WASM || join(root, "target/release/nativeweb.wasm");
+  if (!process.env.ROADFOLK_WASM) {
+    execFileSync(join(root, "tools/blood.py"), ["build", "nativeweb", "--target", "wasm32-unknown-unknown",
+      "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
   }
+  const jobs = [
+    { name: "play" }, { name: "protectedSlots" }, { name: "sampling" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
+    { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
+    { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
+    { name: "lineup", search: "?lineup&kinds=Harbour&zoom=5", wanted: [] },
+    { name: "lineup", search: "?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress", wanted: ["wild_soybean_gatherer", "soybean_farm", "tofu_press"] },
+    { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
+    { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },
+    { name: "lineup", search: "?lineup&nature&zoom=2.8", wanted: ["oak", "pine", "stones", "wheat"] },
+    { name: "lineup", search: "?lineup&kinds=Well&screenshot=x", wanted: ["well"] },
+    { name: "capture", search: "?seed=7&screenshot=x" }, { name: "capture", search: "?seed=7&bench-frames=1" },
+  ];
+  const results = await Promise.allSettled(jobs.map(job => new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { ...job, wasm } });
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", code => reject(new Error(`${job.search ?? job.name} ended with ${code}`)));
+  })));
+  for (const r of results) if (r.status === "fulfilled") console.log("PASS " + r.value);
+  const failed = results.filter(r => r.status === "rejected").map(r => r.reason);
+  if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, "game tests failed");
 }

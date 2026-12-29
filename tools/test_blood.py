@@ -19,7 +19,11 @@ class BloodLauncherTest(unittest.TestCase):
             main(cmd)
             main([*cmd[:-1], str(Path(root) / cmd[-1])])
             self.assertEqual(release.call_count, 2)
-            release.assert_called_with("example.admin.main", "admin")
+            release.assert_called_with("example.admin.main", "admin", wasm=False)
+            wasm = ["build", "nativeweb", "--target", "wasm32-unknown-unknown", "--emit", "cdylib",
+                    "--release", "-o", "target/release/nativeweb.wasm"]
+            main(wasm)
+            release.assert_called_with("nativeweb", "nativeweb.wasm", wasm=True)
             execute.assert_not_called()
             for other in ([*cmd, "--symbols"], [*cmd[:-1], "target/custom"],
                           ["build", "nativeweb", "--target", "wasm32-unknown-unknown", *cmd[2:]]):
@@ -28,7 +32,9 @@ class BloodLauncherTest(unittest.TestCase):
             os.environ["CI"] = "true"
             main(cmd)
             execute.assert_called_with("blood", ["blood", *cmd])
-            self.assertEqual(release.call_count, 2)
+            main(wasm)
+            execute.assert_called_with("blood", ["blood", *wasm])
+            self.assertEqual(release.call_count, 3)
 
     def launch(self, *args, load=6, cpus=12, **environment):
         with (patch.dict(os.environ, environment, clear=True),

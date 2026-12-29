@@ -120,9 +120,9 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - if: matrix.check == 'web'
-        run: node web/test_abi.mjs
-      - if: matrix.check == 'web'
         run: python3 -I tools/web-dev.py --once
+      - if: matrix.check == 'web'
+        run: ROADFOLK_WASM="$PWD/target/web/native.wasm" node web/test_abi.mjs
       - if: matrix.check == 'web'
         name: Verify packaged web build
         shell: bash

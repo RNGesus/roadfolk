@@ -7,11 +7,10 @@ import os
 from pathlib import Path
 import runpy
 import shutil
-import subprocess
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 web_dev = runpy.run_path(str(Path(__file__).with_name("web-dev.py")))
 Builds = web_dev["Builds"]
@@ -218,11 +217,9 @@ class WasmBuildTest(unittest.TestCase):
             (repo / paintings / "well.png").write_bytes(b"painting")
             new_raw = b"\x00asm new build" * 50
 
-            def compile_wasm(cmd, **kwargs):
-                self.assertEqual(cmd[:-1], [repo / "tools/blood.py", "build", "nativeweb", "--target",
-                                "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o"])
-                Path(cmd[-1]).write_bytes(new_raw)
-                return subprocess.CompletedProcess(cmd, 0, "", "")
+            module = tmp / "nativeweb.wasm"
+            module.write_bytes(new_raw)
+            compiler = Mock(return_value=module)
 
             out = tmp / "out"
             out.mkdir()
@@ -230,11 +227,12 @@ class WasmBuildTest(unittest.TestCase):
             (out / "native.wasm").write_bytes(old_raw)
             (out / "native.wasm.gz").write_bytes(old_gz)
             globals_ = Builds.build.__globals__
-            with patch.dict(globals_, OUT=out, ROOT=repo):
+            with patch.dict(globals_, OUT=out, ROOT=repo, release=compiler):
                 builds = Builds()
-                with patch("subprocess.run") as run:
-                    run.return_value = subprocess.CompletedProcess([], 1, "", "error: nope")
-                    self.assertFalse(builds.build())
+                compiler.side_effect = RuntimeError("error: nope")
+                self.assertFalse(builds.build())
+                compiler.assert_called_once_with("nativeweb", "nativeweb.wasm", wasm=True)
+                compiler.side_effect = None
                 self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
                 self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
                 self.assertFalse(builds.state["ok"])
@@ -243,16 +241,12 @@ class WasmBuildTest(unittest.TestCase):
                     raise OSError("disk full")
 
                 with patch.dict(globals_, write_gzip=fail_gzip):
-                    with patch("subprocess.run") as run:
-                        run.side_effect = compile_wasm
-                        self.assertFalse(builds.build())
+                    self.assertFalse(builds.build())
                 self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
                 self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
                 self.assertFalse(builds.state["ok"])
 
-                with patch("subprocess.run") as run:
-                    run.side_effect = compile_wasm
-                    self.assertTrue(builds.build())
+                self.assertTrue(builds.build())
                 self.assertEqual((out / "gpu" / "test.wgsl").read_text(), "shader")
                 self.assertEqual((out / "gpu" / "LICENSE").read_text(), "notice")
                 version = (out / "gpu-version.js").read_text()
@@ -291,21 +285,18 @@ class HostRefreshTest(unittest.TestCase):
         files = patch.dict(self.globals, OUT=self.out, ROOT=self.repo)
         self.addCleanup(files.stop)
         files.start()
-        compiler = patch("subprocess.run", side_effect=self.compile)
-        self.addCleanup(compiler.stop)
-        self.compiler = compiler.start()
+        self.module = tmp / "nativeweb.wasm"
+        self.module.write_bytes(b"built wasm")
+        self.compiler = Mock(return_value=self.module)
+        self.globals["release"] = self.compiler
         self.builds = Builds(watch=True)
         self.host = self.repo / "web" / "host.js"
 
-    def compile(self, cmd, **kwargs):
-        Path(cmd[-1]).write_bytes(b"built wasm")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    def publish(self, *changed, compile=True):
+    def publish(self, *changed, check_release=True):
         self.compiler.reset_mock()
         old_id = self.builds.state["id"]
         self.assertTrue(self.builds.build(changed))
-        self.assertEqual(self.compiler.call_count, int(compile))
+        self.assertEqual(self.compiler.call_count, int(check_release))
         state = json.loads((self.out / "build.json").read_text())
         self.assertNotEqual(old_id, state["id"])
         self.assertTrue(state["ok"])
@@ -327,17 +318,17 @@ class HostRefreshTest(unittest.TestCase):
         shader = self.layout.with_name("extra.wgsl")
         shader.write_text("shader")
         with patch.dict(self.globals, write_gzip=lambda *_: self.fail("unexpected gzip")):
-            self.publish(page, self.host, self.layout, shader, compile=False)
+            self.publish(page, self.host, self.layout, shader, check_release=False)
             for path in (page, self.host, self.layout, shader):
                 dest = self.out / path.relative_to(self.repo / "web")
                 self.assertEqual(dest.read_bytes(), path.read_bytes())
             self.assertNotEqual(before, version.read_text())
             shader.unlink()
-            self.publish(shader, compile=False)
+            self.publish(shader, check_release=False)
             self.assertFalse((self.out / "gpu/extra.wgsl").exists())
         self.assertEqual(self.modules(), modules)
 
-    def test_startup_once_mixed_or_unknown_changes_and_missing_outputs_rebuild(self):
+    def test_startup_mixed_or_unknown_changes_and_missing_outputs_check_release(self):
         self.publish(self.host)  # Existing files alone cannot prime the watcher.
         for path in ("assets/icon.svg", "pkg/sim/world.blood", "workspace.blood",
                      "package.blood", "package.lock", "web/probe.blood", "web/sub/page.html"):
@@ -351,14 +342,62 @@ class HostRefreshTest(unittest.TestCase):
         self.publish()
         self.publish(self.host)
 
-    def test_errors_keep_last_good_module_and_require_a_full_rebuild(self):
+    def test_restart_once_and_asset_saves_reuse_module_and_gzip(self):
+        old = self.repo / "assets/old/file.txt"
+        old.parent.mkdir()
+        old.write_text("obsolete")
+        self.publish()
+        self.assertTrue((self.out / "assets/old/file.txt").is_file())
+        old.unlink()
+        old.parent.rmdir()
+        self.layout.unlink()
+        paths = [self.out / name for name in ("native.wasm", "native.wasm.gz")]
+        before = [p.stat().st_ctime_ns for p in paths]
+        icon = self.repo / "assets/icon.svg"
+        icon.write_text("changed")
+        self.host.write_text("also changed")
+        with patch.dict(self.globals, write_gzip=lambda *_: self.fail("unexpected compression")):
+            self.publish(icon)
+            self.builds = Builds()
+            self.publish()
+            self.builds = Builds(watch=True)
+            self.publish()
+        self.assertEqual([p.stat().st_ctime_ns for p in paths], before)
+        self.assertEqual((self.out / "icon.svg").read_text(), "changed")
+        self.assertEqual((self.out / "assets/icon.svg").read_text(), "changed")
+        self.assertEqual((self.out / "host.js").read_text(), "also changed")
+        self.assertFalse((self.out / "assets/old").exists())
+        self.assertFalse((self.out / "gpu/layout.js").exists())
+        self.assertFalse(list(self.out.glob("*.sha256")))
+
+    def test_repair_damaged_outputs_and_recompress_new_module(self):
+        self.publish()
+        raw, gz = self.out / "native.wasm", self.out / "native.wasm.gz"
+        original = self.modules()
+        raw_time = raw.stat().st_ctime_ns
+        gz.write_bytes(gzip.compress(b"another build"))
+        self.publish(self.host)
+        self.assertEqual(raw.stat().st_ctime_ns, raw_time)
+        self.assertEqual(self.modules(), original)
+        gzip_time = gz.stat().st_ctime_ns
+        raw.write_bytes(b"other wasm")
+        self.publish(self.host)
+        self.assertEqual(gz.stat().st_ctime_ns, gzip_time)
+        self.assertEqual(self.modules(), original)
+        self.module.write_bytes(b"new wasm")
+        self.publish(self.repo / "apps/nativeweb/nativeweb.blood")
+        self.assertEqual(raw.read_bytes(), b"new wasm")
+        self.assertEqual(gzip.decompress(gz.read_bytes()), b"new wasm")
+
+    def test_errors_keep_last_good_module_and_require_a_release_check(self):
         self.publish()
         modules = self.modules()
         for failure in ("compile", "publish"):
             good_id = self.builds.state["id"]
             if failure == "compile":
-                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "broken")):
-                    self.assertFalse(self.builds.build({self.repo / "package.lock"}))
+                self.compiler.side_effect = RuntimeError("broken")
+                self.assertFalse(self.builds.build({self.repo / "package.lock"}))
+                self.compiler.side_effect = None
             else:
                 with patch.object(Builds, "publish_host_files", side_effect=OSError("broken")):
                     self.assertFalse(self.builds.build({self.host}))
@@ -367,7 +406,7 @@ class HostRefreshTest(unittest.TestCase):
             self.assertFalse(self.builds.state["ok"])
             self.assertIn("broken", self.builds.state["error"])
             self.publish(self.host)
-            self.publish(self.host, compile=False)
+            self.publish(self.host, check_release=False)
 
 
 class WatchedFilesTest(unittest.TestCase):

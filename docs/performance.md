@@ -58,7 +58,7 @@ These are medians of three timed runs after one warm-up, including process start
 and file I/O. CPU includes user and system time across child processes. Single pairs
 used the prebuilt binary. The first release build took 3.07 seconds with an existing
 Blood object cache. At the time, the default directory command included one warm
-build check. It now uses the [native release cache](../README.md#native-release-builds).
+build check. It now uses the [native release cache](../README.md#release-builds).
 
 To reproduce, use the [reference captures](../README.md#beforeafter-screenshots)
 and replace only `demo.png` in the second directory with frame 11 instead of frame 10.
@@ -90,6 +90,20 @@ directory. Run `target/release/pixels DIR` on each directory, adding `--ground`
 only for the probes. For the baseline, use `git show 03b0b885:tools/webgpu/pixels.py >target/pixels-old.py`
 and run `python3 -I target/pixels-old.py` with the same arguments. We used Blood
 0.0.26 and Python 3.13.5. Only the historical baseline requires Pillow (11.1.0 in this run).
+
+## Unchanged Wasm builds
+
+On this checkout, `python3 -I tools/web-dev.py --once` took 2,007 ms elapsed
+and 2,542 ms of CPU time at `9595ee08`. With [release reuse](../README.md#release-builds)
+it took 104 ms elapsed and 100 ms of CPU time. These are medians of three
+unchanged runs after one warm-up per version with Blood 0.0.26. The timing
+includes Python startup, child processes and site publishing. Both the raw
+module and gzip file were byte-identical across versions.
+
+To recheck, time the command with `/usr/bin/time` and add user and system time
+for CPU cost. Leave the source, compiler and outputs unchanged between runs.
+The build ID updates on each publish. The two module files keep their timestamps
+on a cache hit.
 
 ## Simulation
 

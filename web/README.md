@@ -145,11 +145,13 @@ No map state, atlas coordinates, live mills or world-specific ruins are stored.
 
 ## Verification
 
-Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.26. It copies the
+Run `node web/test_abi.mjs` with Node 22.7+, Python 3.10+ and Blood 0.0.26. It copies the
 platform and sim packages into a temporary workspace, builds the probe, checks all
 imports against the Blood declarations, matches the native subset to the C implementation, and exercises
 the real Wasm module with a mock GL driver. The test removes its workspace on exit.
-`web/test_game.mjs`, which it runs last, plays the whole game the same way: captures and
+`web/test_game.mjs`, which it runs last, uses the same cached release module as
+`tools/web-dev.py`. Set `ROADFOLK_WASM` to test a specific build instead.
+CI builds once and passes the published module to the tests. Captures and
 benchmarks must leave `localStorage` alone, `?lineup` must show the comparison sheet with its
 paintings, and `?tune` must reach a running game and that sheet's digs.
 

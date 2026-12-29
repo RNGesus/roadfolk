@@ -28,9 +28,11 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from blood import release
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
-TARGET = "wasm32-unknown-unknown"
 WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.blood", "package.lock")]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"
@@ -84,6 +86,27 @@ def write_gzip(source, destination):
             shutil.copyfileobj(src, gz)
 
 
+def module_times():
+    """Detect replacement, removal or damage between live host-only saves."""
+    try:
+        return tuple((OUT / name).stat().st_ctime_ns for name in ("native.wasm", "native.wasm.gz"))
+    except FileNotFoundError:
+        return None
+
+
+def publish_tree(source, destination, *, exclude=()):
+    """Keep generated asset and GPU directories in sync across branch switches."""
+    shutil.copytree(source, destination, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*exclude))
+    for path in sorted(destination.rglob("*"), reverse=True):
+        relative = path.relative_to(destination)
+        if (source / relative).exists() and not any(part in exclude for part in relative.parts):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink()
+
+
 def gpu_version(directory):
     """Fingerprint every JS module, including layouts outside exported functions."""
     digest = hashlib.sha256()
@@ -97,6 +120,7 @@ class Builds:
 
     def __init__(self, watch=False):
         self.state = {"watch": watch, "id": None, "ok": False, "building": False, "error": None}
+        self.module_times = None
         OUT.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
@@ -105,14 +129,13 @@ class Builds:
             if src.suffix in (".html", ".js"):
                 shutil.copyfile(src, OUT / src.name)
         gpu = ROOT / "web" / "gpu"
-        shutil.copytree(gpu, OUT / "gpu", dirs_exist_ok=True)
+        publish_tree(gpu, OUT / "gpu")
         (OUT / "gpu-version.js").write_text(gpu_version(gpu))
 
     @staticmethod
     def publish_files():
         Builds.publish_host_files()
-        shutil.copytree(ROOT / "assets", OUT / "assets", dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("gen", "tune.txt.tmp"))
+        publish_tree(ROOT / "assets", OUT / "assets", exclude=("gen", "tune.txt.tmp"))
         shutil.copyfile(ROOT / "assets" / "icon.svg", OUT / "icon.svg")
 
     def write_state(self, **change):
@@ -124,7 +147,7 @@ class Builds:
     def build(self, changed=()):
         host_only = (self.state["watch"] and self.state["ok"] and changed
                      and all(host_path(p) for p in changed)
-                     and (OUT / "native.wasm").is_file() and (OUT / "native.wasm.gz").is_file())
+                     and self.module_times and self.module_times == module_times())
         self.write_state(building=True)
         try:
             if host_only:
@@ -141,6 +164,8 @@ class Builds:
             self.write_state(building=False, ok=False, error=error)
             return False
 
+        if not host_only:
+            self.module_times = module_times()
         previous = int(self.state["id"] or 0)
         build_id = str(max(int(time.time() * 1000), previous + 1))
         self.write_state(id=build_id, building=False, ok=True, error=None)
@@ -151,34 +176,47 @@ class Builds:
     def build_wasm(self):
         log("building…")
         t0 = time.time()
-        # Build beside the published file. Only replace it when compression also succeeded.
-        wasm_tmp = OUT / "native.wasm.tmp"
-        gz_tmp = OUT / "native.wasm.gz.tmp"
-        cmd = [ROOT / "tools/blood.py", "build", "nativeweb", "--target", TARGET, "--emit", "cdylib",
-               "--release", "-o", str(wasm_tmp)]
-        run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-        took = time.time() - t0
-        if run.returncode != 0:
-            wasm_tmp.unlink(missing_ok=True)
-            error = errors_of(run.stderr or run.stdout)
-            first = next((line for line in error.splitlines() if line.strip()), "unknown error")
-            log(f"build failed after {took:.1f}s: {first}")
+        try:
+            module = release("nativeweb", "nativeweb.wasm", wasm=True)
+        except RuntimeError as exc:
+            error = errors_of(str(exc))
+            log(f"build failed after {time.time() - t0:.1f}s: {error}")
             self.write_state(building=False, ok=False, error=error)
             return False
+
+        raw, gz = OUT / "native.wasm", OUT / "native.wasm.gz"
+        # Keep cache metadata outside the served site. A matching pair needs
+        # neither compression nor replacement, even after a watcher restart.
+        stamp = OUT.parent / "web-wasm.sha256"
+        data = module.read_bytes()
+        digest = hashlib.sha256(data).digest()
+        raw_ok = raw.is_file() and raw.read_bytes() == data
+        gzip_ok = (gz.is_file() and stamp.is_file()
+                   and stamp.read_bytes() == digest + hashlib.sha256(gz.read_bytes()).digest())
+
+        wasm_tmp = OUT / "native.wasm.tmp"
+        gz_tmp = OUT / "native.wasm.gz.tmp"
         try:
-            write_gzip(wasm_tmp, gz_tmp)
+            if not raw_ok:
+                wasm_tmp.write_bytes(data)
+            if not gzip_ok:
+                write_gzip(raw if raw_ok else wasm_tmp, gz_tmp)
+                digest += hashlib.sha256(gz_tmp.read_bytes()).digest()
             self.publish_files()
             # Never serve stale gzip with a newer raw module, even if the second
             # rename fails. Requests during the switch can use the raw module.
-            (OUT / "native.wasm.gz").unlink(missing_ok=True)
-            wasm_tmp.replace(OUT / "native.wasm")
-            gz_tmp.replace(OUT / "native.wasm.gz")
+            if not raw_ok:
+                if not gzip_ok:
+                    gz.unlink(missing_ok=True)
+                wasm_tmp.replace(raw)
+            if not gzip_ok:
+                gz_tmp.replace(gz)
+                stamp.write_bytes(digest)
         finally:
             wasm_tmp.unlink(missing_ok=True)
             gz_tmp.unlink(missing_ok=True)
-        took = time.time() - t0
-        size = (OUT / "native.wasm").stat().st_size / 1e6
-        log(f"built in {took:.1f}s ({size:.1f} MB); open pages reload")
+        status = "reused Wasm and gzip" if raw_ok and gzip_ok else "published Wasm"
+        log(f"{status} in {time.time() - t0:.1f}s ({len(data) / 1e6:.1f} MB); open pages reload")
         return True
 
 

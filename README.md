@@ -31,9 +31,11 @@ See the [migration report](docs/blood-migration-experiment.md) for the port and 
 ### Playing in the browser (live build)
 
 The browser build runs the same game in WebAssembly and renders on your machine's GPU.
-`tools/web-dev.py` builds it and serves it. After a successful build, edits confined to
-`web/*.html`, `web/*.js` and `web/gpu/` reload the host without recompiling or compressing Wasm.
-Blood, manifest and asset changes trigger a full build, except for live tuning.
+`tools/web-dev.py` builds it and serves it. The watcher and `--once` reuse the
+verified Wasm module and gzip file across runs. Changes to the browser host or
+runtime assets republish those files without recompiling the game. Live tuning
+still updates in place. Changes to the game's source, dependencies or toolchain
+trigger a rebuild.
 Open pages reload on success. A failed compile shows the error while the last good build keeps running.
 ```
 python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
@@ -390,7 +392,7 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
 
-## Native release builds
+## Release builds
 
 From the checkout root, use this command form for a native workspace executable.
 New tools need no cache registration. Give each output its own name.
@@ -400,10 +402,18 @@ tools/blood.py build headless.main --release -o target/release/rf-headless
 target/release/rf-headless --help
 ```
 
+The standard browser target uses the same cache. To prepare just the module
+without publishing a site, use the following command.
+
+```sh
+tools/blood.py build nativeweb --target wasm32-unknown-unknown --emit cdylib --release -o target/release/nativeweb.wasm
+```
+
 In Python tools that already put the checkout's `tools/` directory on the
 import path, use `from blood import release` and call
-`exe = release("headless.main", "rf-headless")` once before the batch.
-It returns an absolute path.
+`release("headless.main", "rf-headless")` or
+`release("nativeweb", "nativeweb.wasm", wasm=True)` once before the batch.
+Each returns an absolute path.
 
 On a cache miss the launcher asks Blood for the entry package's dependencies.
 It records the local packages and hashes of the inputs and executable in
@@ -412,7 +422,7 @@ local C sources and headers, manifests, lockfile, compiler settings and binary.
 Game assets load at runtime. Editing them or a separate tool doesn't rebuild the game.
 Explicit binary overrides skip validation.
 
-CI, WebAssembly, other output locations and custom build flags go directly to Blood.
+CI, other targets, other output locations and custom build flags bypass the cache.
 Use `blood build` directly after changing system headers or libraries, or for tools
 with build inputs outside their packages. Delete the matching build record to
 force the launcher to run Blood again.
@@ -511,7 +521,7 @@ Its tests run with `python3 -I tools/test_token_report.py`.
 ### Before/after screenshots
 
 On Linux, `tools/shots.py capture`, `tools/variants.py` and `tools/test-walk.sh --full` use the same
-cache as `tools/capture.py`. They reuse the [native release build](#native-release-builds) automatically.
+cache as `tools/capture.py`. They reuse the [native release build](#release-builds) automatically.
 Set `ROADFOLK_BIN` to select an existing executable instead.
 Use an absolute path or a checkout-relative path such as `./target/release/roadfolk`.
 Rebuild after source changes when using this override.

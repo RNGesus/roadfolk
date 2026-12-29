@@ -1,4 +1,4 @@
-"""Freshness checks for native workspace executables built through tools/blood.py."""
+"""Freshness checks for workspace release builds made through tools/blood.py."""
 
 import hashlib
 import json
@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 
@@ -45,7 +44,10 @@ def fingerprint(root, command, dirs, env):
     settings = {k: v for k, v in env.items() if (k.startswith("BLOOD_") and k != "BLOOD_JOBS")
                 or k in ("CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT")}
     digest.update(json.dumps([command, dirs, settings, os.uname().machine], sort_keys=True).encode())
-    for tool in (env.get("BLOOD_CC") or "clang", env.get("BLOOD_LD") or "ld.lld"):
+    linker = env.get("BLOOD_LD") or "ld.lld"
+    if "wasm32-unknown-unknown" in command:
+        linker = env.get("BLOOD_WASM_LD") or "wasm-ld"
+    for tool in (env.get("BLOOD_CC") or "clang", linker):
         if path := shutil.which(tool):
             exe = Path(path).resolve()
             digest.update(f"{exe}:{exe.stat().st_ctime_ns}\0".encode())
@@ -65,8 +67,17 @@ def fingerprint(root, command, dirs, env):
     return digest.hexdigest()
 
 
+def valid_output(path, command):
+    if not path.is_file():
+        return False
+    if "wasm32-unknown-unknown" in command:
+        with path.open("rb") as module:
+            return module.read(8) == b"\0asm\x01\0\0\0"
+    return os.access(path, os.X_OK)
+
+
 def current(root, exe, stamp, command, env):
-    if not exe.is_file() or not os.access(exe, os.X_OK) or not stamp.is_file():
+    if not valid_output(exe, command) or not stamp.is_file():
         return False
     try:
         record = json.loads(stamp.read_bytes())
@@ -79,10 +90,10 @@ def current(root, exe, stamp, command, env):
         return False
 
 
-def ensure(root, entry, name, env, *, reuse):
+def ensure(root, entry, name, env, *, reuse, flags=()):
     exe = root / "target/release" / name
     stamp = exe.with_name(name + ".build.json")
-    command = ["blood", "build", entry, "--release"]
+    command = ["blood", "build", entry, *flags, "--release"]
     if reuse and current(root, exe, stamp, command, env):
         return exe
 
@@ -94,9 +105,9 @@ def ensure(root, entry, name, env, *, reuse):
     # cannot validate a different executable. No machine-wide build lock.
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         candidate = Path(tmp) / name
-        build = subprocess.run([*command, "-o", candidate], cwd=root, env=env, stdout=sys.stderr)
-        if build.returncode or not candidate.is_file() or not os.access(candidate, os.X_OK):
-            raise RuntimeError(f"Could not build {entry}")
+        build = subprocess.run([*command, "-o", candidate], cwd=root, env=env, capture_output=True, text=True)
+        if build.returncode or not valid_output(candidate, command):
+            raise RuntimeError(f"Could not build {entry}\n{build.stderr or build.stdout or ''}".strip())
         if dirs:
             if inputs != fingerprint(root, command, dirs, env):
                 raise RuntimeError(f"{entry} inputs changed during the build")

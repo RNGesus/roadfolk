@@ -1,8 +1,10 @@
 #!/usr/bin/env -S python3 -I
-"""Run Blood with local worker limits and reuse verified native release binaries."""
+"""Run Blood with local worker limits and reuse verified release builds."""
 
 import os
 import sys
+
+WASM_FLAGS = ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"]
 
 
 def limit_workers(env):
@@ -23,14 +25,15 @@ def is_local():
 
 def main(args):
     if is_local():
-        # Only the standard native build from this checkout. Other options,
+        # Only standard release builds from this checkout. Other options,
         # targets, working directories and output paths go straight to Blood.
-        if len(args) == 5 and args[0] == "build" and args[2:4] == ["--release", "-o"]:
+        if (len(args) >= 5 and args[0] == "build" and args[-3:-1] == ["--release", "-o"]
+                and args[2:-3] in ([], WASM_FLAGS)):
             root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-            out = os.path.abspath(args[4])
+            out = os.path.abspath(args[-1])
             if (os.getcwd() == root and os.path.dirname(out) == os.path.join(root, "target/release")
                     and all(part.isidentifier() for part in args[1].split("."))):
-                release(args[1], os.path.basename(out))
+                release(args[1], os.path.basename(out), wasm=bool(args[2:-3]))
                 return
         limit_workers(os.environ)
         if args[:1] == ["test"] and os.environ.get("BLOOD_NO_VERDICT_CACHE") == "1":
@@ -41,7 +44,7 @@ def main(args):
 
 
 # Keep imports for the build cache off the startup path of every test, check and lint.
-def release(entry, name):
+def release(entry, name, *, wasm=False):
     """Ensure target/release/NAME is current and return its absolute path."""
     from pathlib import Path
     if not name or name in (".", "..") or Path(name).name != name:
@@ -52,7 +55,7 @@ def release(entry, name):
     reuse = is_local()
     if reuse:
         limit_workers(env)
-    return ensure(root, entry, name, env, reuse=reuse)
+    return ensure(root, entry, name, env, reuse=reuse, flags=WASM_FLAGS if wasm else [])
 
 
 if __name__ == "__main__":

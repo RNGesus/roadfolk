@@ -1,4 +1,4 @@
-"""Native release cache tests use a fake compiler and a temporary workspace."""
+"""Release cache tests use a fake compiler and a temporary workspace."""
 
 import json
 import os
@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 
 ensure = runpy.run_path(str(Path(__file__).with_name("release_cache.py")))["ensure"]
+WASM = ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"]
+WASM_HEADER = b"\0asm\x01\0\0\0"
 
 
 class ReleaseCacheTest(unittest.TestCase):
@@ -45,11 +47,14 @@ class ReleaseCacheTest(unittest.TestCase):
                 source = {"kind": "workspace", "path": path}
             return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(dict(source=source, deps=deps)))
         self.assertEqual(cmd[1], "build")
-        self.assertEqual(cmd[3:5], ["--release", "-o"])
+        self.assertEqual(cmd[-3:-1], ["--release", "-o"])
         self.builds += 1
         output = Path(cmd[-1])
-        output.write_text(f"build {self.builds}")
-        output.chmod(0o755)
+        if cmd[3:-3] == WASM:
+            output.write_bytes(WASM_HEADER + str(self.builds).encode())
+        else:
+            output.write_text(f"build {self.builds}")
+            output.chmod(0o755)
         if self.source.read_text() == "editing":
             self.source.write_text("updated during build")
         return subprocess.CompletedProcess(cmd, int(self.source.read_text() == "broken"))
@@ -62,6 +67,28 @@ class ReleaseCacheTest(unittest.TestCase):
         (self.root / "web.js").write_text("changed")
         self.assertEqual(self.tool(), exe)
         self.assertEqual(self.builds, 1)
+
+    def test_wasm_target_linker_and_module_contents(self):
+        def wasm():
+            return ensure(self.root, "pngdiff", "example", self.env, flags=WASM, reuse=True)
+
+        self.tool("pngdiff", "example")
+        module = wasm()
+        self.assertEqual(module.read_bytes(), WASM_HEADER + b"2")
+        self.assertEqual(wasm(), module)  # No native execute bit required.
+        self.assertEqual(self.builds, 2)
+        module.write_bytes(WASM_HEADER + b"damaged")
+        wasm()
+        self.assertEqual(self.builds, 3)
+        linker = self.root / "wasm-ld"
+        linker.touch()
+        linker.chmod(0o755)
+        self.env["BLOOD_WASM_LD"] = str(linker)
+        wasm()
+        linker.rename(self.root / "old-linker")
+        wasm()
+        self.assertEqual(self.builds, 5)
+        self.assertEqual(self.tool("pngdiff", "example").read_text(), "build 6")
 
     def test_content_changes_file_set_and_toolchain_invalidate(self):
         self.tool()
