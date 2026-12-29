@@ -174,9 +174,9 @@ series are preserved with the raw evidence and excluded from the medians.
 
 ## Scope and evidence
 
-- The full offline catalogue contains 95 models and 151 poses. The
-  separate staged map workload bakes 93 models with 149 poses and
-  prepares 536 figure jobs. Just 101 model poses go on that map's sheets.
+- The recorded offline catalogue contained 95 models and 151 poses. The
+  separate staged map workload baked 93 models with 149 poses and
+  prepared 536 figure jobs. Just 101 model poses went on that map's sheets.
   The pen animals use Blood figures during play.
 - Matched static views cover the map at different zooms, noon and night
   lighting, the palette, stock panel, menu, mills, animals, debug parts,
@@ -291,8 +291,9 @@ Normal players use their browser's own support.
   navigation-through-completion times.
 - Play uses seed 7, a 64² economy after 12,000 ticks, and a 1280×720 canvas
   at device scale 1. First and ready are navigation to the first returned
-  game frame and to the frame that submitted all 93 models and 536 figure
-  jobs. Walk also requires the first-person scene. The loading gaps start
+  game frame and to the frame that submitted all models and figure jobs.
+  The current runner checks for 94 models and 548 figure jobs. Walk also
+  requires the first-person scene. The loading gaps start
   after the first frame and include the last loading frame. Allow three
   seconds to settle, then keep 300 consecutive frame-return gaps. Each
   percentile uses nearest rank within its page. Report the median of page
