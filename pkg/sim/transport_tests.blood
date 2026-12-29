@@ -1,0 +1,18 @@
+namespace sim
+
+test "a blocked flag gives older promises a turn without starving storage" {
+    let w = woodcutter_road()?
+    // Model loads converging at the junction in a different order than
+    // they were produced. Construction still counts as a request.
+    let first = w.next_good
+    spawn_good(mut w, .Plank, 0, .Some(1))
+    spawn_good(mut w, .Water, 0, .Some(w.hq))
+    spawn_good(mut w, .Plank, 0, .Some(1))
+    w.goods.vals[w.goods.pos(first + 1)].next_road = .Some(0)
+    w.flags[0].goods.swap(0, 1)
+    assert good_for_road(w, 0, 0) == .Some(first + 1)
+    w.flags[0].waiting.push(0)
+    assert good_for_road(w, 0, 0) == .Some(first)
+    w.goods.vals[w.goods.pos(first)].reserved = true
+    assert good_for_road(w, 0, 0) == .Some(first + 1)
+}

@@ -183,7 +183,12 @@ priv fn buttons(g: native.Game) -> Vec<(page.Button, math.Vec2)> {
             if native.stepped_target(target, 1).is_some() { out.push((.MoreStock(row.ware), row.more.center())) }
         }
     }
-    if native.site_layout(g) is .Some(panel) && panel.post is .Some(r) { out.push((.PostDig, r.center())) }
+    if native.site_layout(g) is .Some(panel) {
+        if panel.post is .Some(r) { out.push((.PostDig, r.center())) }
+        if panel.priority.is_some() {
+            for level in sim.PRIORITIES { out.push((.Priority(level), panel.choice(level, g.view.ui).center())) }
+        }
+    }
     out
 }
 

@@ -191,7 +191,7 @@ priv fn spot(g: Game, far: u32, ok: u32 -> bool) -> u32 {
 test "report: an hour of the economy matches the simulation checkpoint" {
     let out = ""
     contracts.write_report(args_of("--headless --seed 7 --map-size 64 --minutes 60"), { => 0 }, { s => out.push(s) })
-    assert out.trim().ends_with("checksum f9e80f890bdb3f51")
+    assert out.trim().ends_with("checksum 21178d7dd043a14b")
 }
 
 test "time: frames of a sixtieth add up to twenty ticks a second" {
@@ -1462,7 +1462,7 @@ test "pictures: models and figures only, from a folder without a single painting
         // The reference tick needs 100 updates, but only the last needs drawing.
         for _ in 0..99 { app.update(CAPTURE_STEP, false) }
         st.play(mut app, CAPTURE_STEP, .Offline)?
-        assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "bc135b2ed53795ad"
+        assert app.game.world.tick == 12033 && sim.hex16(app.game.world.checksum()) == "9dcedb2a7cd881d8"
         let plain = picture_of_next(mut st, mut app)?
         let map = shades(plain, 1600, 44, 970)
         assert map.green > 300_000 && map.blue > 30_000 && map.orange > 30_000 && map.black < 100
@@ -2500,5 +2500,38 @@ test "demolition: a click on the visible roof selects the building above its gro
         assert app.game.world.map.at(site) == .None && app.game.pick(roof) != .Some(site)
         st.ctx.check()?
         st.ctx.close()
+    }
+}
+
+test "player: inspect delivery priority on a construction site and a working consumer" {
+    for warmup in [0u64, 3000] {
+        let g = game_of("--demo --seed 7 --warmup $warmup")
+        let id = for i in 0..g.world.buildings.len() {
+            if g.world.buildings[i].kind == .Bakery { break i.to_u32() }
+        } else { 0 }
+        assert id != 0 && g.world.buildings[id].is_active() == (warmup > 0)
+        let node = g.world.buildings[id].node
+        g.look_at(node)
+        g.settle()
+        click_node(mut g, node)
+        assert g.site_open == .Some(id)
+        let .Some(panel) = site_layout(g) else { fail std.NotFound {} }
+        assert panel.priority == .Some(.Normal)
+        for level in [sim.Priority.High, .Low, .Normal] {
+            let at = panel.choice(level, g.view.ui).center()
+            assert is_over_hud(g, at) && hud_hit(g, at, false) == .Some(.Priority(level))
+            click_at(mut g, at, .Left)
+            assert g.world.buildings[id].priority == level
+            assert site_layout(g) is .Some(p) && p.priority == .Some(level)
+        }
+        let at = panel.choice(.High, g.view.ui).center()
+        act(mut g, [
+            .MouseDown { button: .Left, x: at.x, y: at.y }, .Focus(false), .Focus(true),
+            .KeyDown { key: .Escape, repeat: false }, .KeyUp(.Escape),
+            .MouseUp { button: .Left, x: at.x, y: at.y },
+        ])
+        assert g.site_open.is_none() && g.world.buildings[id].priority == .High
+        click_node(mut g, node)
+        assert g.site_open == .Some(id)
     }
 }

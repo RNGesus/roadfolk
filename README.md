@@ -276,8 +276,15 @@ warehouse, works office, field worker, workshop, mine or restoration).
   tools to workers. Storehouses, the Works Office and restoration yards need no one to walk in: they are staffed
   the moment they are finished ([clip: a quarry worker leaves the headquarters](docs/concepts/workers/walk-in.mp4)).
 - **Mines** eat one food (fish, a tofu block or bread) per cycle and dig the deposit within two nodes until it runs out.
-- **Warehouses.** The headquarters and storehouses hand out wares nearest-first and take in whatever no one
-  needs. Producers pause once the warehouses together hold their product's stock target, 16 unless you change it.
+- **Delivery priority.** Inspect a construction site or a building that uses inputs and choose
+  **Low**, **Normal** or **High**. The choice applies to future orders for all its materials.
+  Goods already promised stay on their way. When work finishes the building starts at Normal.
+  A request passed over repeatedly gets a turn even against High priority.
+- **Warehouses.** A building draws from the nearest connected warehouse that can supply it.
+  At equal priority, loose goods prefer nearby requests and warehouse handouts follow building order.
+  At a junction where carriers are waiting to unload, an older requested load can go ahead of newer
+  surplus headed for storage on the same road. Warehouses take in whatever no one needs.
+  Producers pause once the warehouses together hold their product's stock target, 16 unless you change it.
   Set it per ware in the stock panel, from 0 (stop making it) to 99, with **-** and **+** (Shift for steps of 10);
   turn on **Keep all** to remove the limit across the settlement, and off again to go back to 16. Logs, planks and
   stones are always unlimited.

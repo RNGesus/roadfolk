@@ -26,8 +26,8 @@ test "report: a jammed town" {
            1m        9        0        4        0        0           0        0        0        0        0        0        0       19     15
            2m       30       19       21        0        0           0        0        0        0        0        0        0       19     37
            3m       48       35       38        0        4           0        1        0        0        0        0        0       19     62
-        transport: 140 delivered (62 in flight) | transit avg 19.0s p50 15.2s p95 40.9s max 64.4s (5.85x free-flow) | flag dwell avg 4.9s p95 24.4s max 54.0s | blocked 396.7s
-        bottlenecks: worst flag #3@(30,31) 54.0s max (8/8) | worst road #0 load 890 (5 steps) | sites: 0 disconnected, 3 stock-starved, 3 delayed
+        transport: 140 delivered (62 in flight) | transit avg 19.0s p50 15.3s p95 43.9s max 64.4s (5.84x free-flow) | flag dwell avg 4.9s p95 24.4s max 59.1s | blocked 392.0s
+        bottlenecks: worst flag #3@(30,31) 59.1s max (8/8) | worst road #0 load 890 (5 steps) | sites: 0 disconnected, 3 stock-starved, 2 delayed
 
         """
 }
