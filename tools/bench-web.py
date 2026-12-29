@@ -6,6 +6,7 @@ and prints a JSON line per scene. No live server or saved browser profile needed
 """
 
 import argparse
+import fcntl
 import json
 from pathlib import Path
 import runpy
@@ -78,18 +79,21 @@ def main():
 
     web = runpy.run_path(str(Path(__file__).with_name("web-dev.py")))
     path = web["OUT"] / "build.json"
-    state = json.loads(path.read_text()) if path.is_file() else {}
-    if not state.get("ok") or not state.get("id") or state.get("building"):
-        parser.error("build the game first with python3 -I tools/web-dev.py --once")
-    with web["DevServer"](("127.0.0.1", 0)) as server:
-        server.daemon_threads = False  # Drain outstanding requests after closing the browser.
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
-        thread.start()
-        try:
-            benchmark(f"http://127.0.0.1:{server.server_port}", args.runs, path, state)
-        finally:
-            server.shutdown()
-            thread.join()
+    # Wait for the other browser runner before pinning this run's build.
+    with open("/tmp/roadfolk-browser-perf.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(path.read_text()) if path.is_file() else {}
+        if not state.get("ok") or not state.get("id") or state.get("building"):
+            parser.error("build the game first with python3 -I tools/web-dev.py --once")
+        with web["DevServer"](("127.0.0.1", 0)) as server:
+            server.daemon_threads = False  # Drain outstanding requests after closing the browser.
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+            thread.start()
+            try:
+                benchmark(f"http://127.0.0.1:{server.server_port}", args.runs, path, state)
+            finally:
+                server.shutdown()
+                thread.join()
 
 
 if __name__ == "__main__":
