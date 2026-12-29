@@ -118,9 +118,11 @@ priv fn box_distance(p: math.Vec2, center: math.Vec2) -> f32 {
 }
 
 /// Positive penetration permits escape if a new obstacle appears around the walker.
-pub fn Obstacles.obstruction(o: Obstacles, map: sim.Map, p: math.Vec2) -> f32 {
+pub fn Obstacles.obstruction(o: Obstacles, map: sim.Map, p: math.Vec2, sailing: bool = false) -> f32 {
     let .Some((n, _)) = surface(map, p) else { return 1000000.0 }
-    if !map.is_interior(n) || map.terrain[n] == .Water || water(map, p).is_some() { return 1000000.0 }
+    if !map.is_interior(n) { return 1000000.0 }
+    if sailing { return boat_depth(o, map, p, n) }
+    if map.terrain[n] == .Water || water(map, p).is_some() { return 1000000.0 }
     solid_depth(o, map, p, n, BODY * 0.5)
 }
 
@@ -143,12 +145,13 @@ priv fn solid_depth(o: Obstacles, map: sim.Map, p: math.Vec2, n: u32, radius: f3
     depth
 }
 
-pub fn Obstacles.slide(o: Obstacles, map: sim.Map, start: math.Vec2, delta: math.Vec2) -> math.Vec2 {
+pub fn Obstacles.slide(o: Obstacles, map: sim.Map, start: math.Vec2, delta: math.Vec2, sailing: bool = false) -> math.Vec2 {
+    if delta == math.Vec2.ZERO { return start }
     let pos = start
-    let here = o.obstruction(map, pos)
+    let here = o.obstruction(map, pos, sailing)
     for step in [math.Vec2.new(delta.x, 0.0), math.Vec2.new(0.0, delta.y)] {
         let p = pos.add(step)
-        let there = o.obstruction(map, p)
+        let there = o.obstruction(map, p, sailing)
         if there <= 0.0 || (there < here && there < 100000.0) {
             pos = p
             here = there
@@ -304,7 +307,7 @@ pub fn Walk.enter(world: sim.World, regions: sim.Regions, o: Obstacles, position
 pub fn Walk.show_found(mut walk: Walk, node: u32) { walk.found = .Some(Found.new(node)) }
 
 pub fn WalkPose.move_by(mut p: WalkPose, map: sim.Map, o: Obstacles, delta: math.Vec2) {
-    p.pos = if p.sailing { sail(o, map, p.pos, delta) } else { o.slide(map, p.pos, delta) }
+    p.pos = o.slide(map, p.pos, delta, p.sailing)
 }
 
 /// Handle a pointer event without advancing time. Return true when the

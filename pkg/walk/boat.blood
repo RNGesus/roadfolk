@@ -6,23 +6,12 @@ priv const HULL: f32 = 3.5
 priv const MAX_BANK: f32 = 2.6 // Two terrain height units above the lake.
 
 /// Use the drawn waterline, which can fall on either side of the nearest tile boundary.
-priv fn Obstacles.afloat(o: Obstacles, map: sim.Map, p: math.Vec2) -> bool {
-    let .Some((n, _)) = surface(map, p) else { return false }
-    if !map.is_interior(n) || water(map, p).is_none() || solid_depth(o, map, p, n, HULL) > 0.0 { return false }
+priv fn boat_depth(o: Obstacles, map: sim.Map, p: math.Vec2, n: u32) -> f32 {
+    if water(map, p).is_none() { return 1000000.0 }
     for i in 0..8 {
-        if water(map, p.add(axis(i.to_f32() * std.f32.TAU / 8.0).scale(HULL))).is_none() { return false }
+        if water(map, p.add(axis(i.to_f32() * std.f32.TAU / 8.0).scale(HULL))).is_none() { return 1000000.0 }
     }
-    true
-}
-
-priv fn sail(o: Obstacles, map: sim.Map, start: math.Vec2, delta: math.Vec2) -> math.Vec2 {
-    if delta == math.Vec2.ZERO { return start }
-    let pos = start
-    for step in [math.Vec2.new(delta.x, 0.0), math.Vec2.new(0.0, delta.y)] {
-        let next = pos.add(step)
-        if o.afloat(map, next) { pos = next }
-    }
-    pos
+    solid_depth(o, map, p, n, HULL)
 }
 
 /// Look up to one step ahead. Cross just one waterline, without skipping over
@@ -47,7 +36,7 @@ pub fn Walk.boat_target(w: Walk, world: sim.World, o: Obstacles) -> Option<math.
             if p.sailing { continue }
             let .Some(height) = bank else { return .None }
             if height - h > MAX_BANK { return .None }
-            if o.afloat(map, at) { return .Some(at) }
+            if boat_depth(o, map, at, n) <= 0.0 { return .Some(at) }
         } else if map.terrain[n] != .Water {
             bank = if map.at(n) == .None { .Some(z) } else { .None }
             if p.sailing {

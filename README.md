@@ -4,7 +4,7 @@
 
 A small Settlers-like proof of concept: flags, roads, one carrier per road (plus a donkey when it gets busy),
 goods routed over the flag graph to the nearest consumer or warehouse, construction sites requesting materials,
-and 26 data-driven building kinds (24 placeable, plus headquarters and restoration yards) covering the wood/stone, food, mining and metal chains.
+and 27 data-driven building kinds (25 placeable, plus headquarters and restoration yards) covering the wood/stone, food, mining and metal chains.
 
 ## Getting started on Linux
 
@@ -177,6 +177,11 @@ Carriers deliver **4 planks** to the first flag. After **30 seconds** of work th
 carries one ware or one settler per crossing at carrier speed. Inspect either flag or a
 route marker to check progress. Use **3 Remove** on a marker to dismantle the route.
 Unfinished boats return their planks. The personal boat travels independently.
+
+**Light the beacon** to unlock **Harbour** under **B Build → Logistics**. A Harbour costs
+**3 planks and 2 stone**. Place it on clear, low grass beside any lake. The preview shows the
+delivery flag, which can be on any dry side. Connect it to supply construction. Harbours have
+no projects yet. Water routes work before and after the beacon is lit.
 
 To check every side of the buildings as the walk draws them, run
 `target/release/roadfolk --walk-lineup target/walk-lineup [--kinds Mill,Bakery]`. It writes one

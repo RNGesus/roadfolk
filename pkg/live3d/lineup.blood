@@ -73,7 +73,7 @@ pub fn lineup(screen: math.Vec2, zoom: f32, only: [sim.BuildingKind], scroll: f3
         }
         let phase = display_phase(kind, seconds * 3.6)
         for painted in [true, false] {
-            if painted && kind == .DigSite { continue }
+            if painted && kind is .DigSite | .Harbour { continue }
             let label = if painted { "painted" } else { "live" }
             sheet.cells.push(LineupCell {
                 label: "$kind $label", node, scale: zoom,

@@ -36,6 +36,7 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
         .Headquarters => castle(hq_size == .Castle)
         .WorksOffice => works_office()
         .DigSite => restoration_icon()
+        .Harbour => harbour_stand_in()
         .Mill => mill()
     }
     let size = if kind == .Headquarters { hq_size } else { kind.size() }
@@ -53,7 +54,7 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
 }
 
 /// Also the inspection sheet order. The mill is drawn live.
-pub const BAKE_ORDER: [sim.BuildingKind; 25] = [
+pub const BAKE_ORDER: [sim.BuildingKind; 26] = [
     .Bakery,
     .Forester,
     .Woodcutter,
@@ -79,6 +80,7 @@ pub const BAKE_ORDER: [sim.BuildingKind; 25] = [
     .Headquarters,
     .WorksOffice,
     .DigSite,
+    .Harbour,
 ]
 
 pub fn models(hq_size: sim.Size) -> Vec<(sim.BuildingKind, Model)> {
@@ -147,4 +149,17 @@ pub fn animal_model(index: u64) -> Option<Model> {
         geo: herd_pose(1, donkey, young, facing),
         poses: [herd_pose(0, donkey, young, facing), herd_pose(2, donkey, young, facing)],
     })
+}
+
+/// Open timber shelter on the single dry Harbour tile until its art pass.
+priv fn harbour_stand_in() -> Model {
+    let g = Geo.new()
+    block(mut g, .Plank, 1.0, math.Vec3.new(-5.0, -4.5, 0.0), math.Vec3.new(5.0, 4.5, 0.85), 0.1)
+    for x in [-4.0f32, 4.0] {
+        for y in [-3.5f32, 3.5] {
+            block(mut g, .Oak, 1.0, math.Vec3.new(x - 0.45, y - 0.45, 0.8), math.Vec3.new(x + 0.45, y + 0.45, 6.0), 0.08)
+        }
+    }
+    block(mut g, .Slate, 1.0, math.Vec3.new(-5.5, -5.0, 5.9), math.Vec3.new(5.5, 5.0, 6.8), 0.12)
+    Model { geo: g }
 }

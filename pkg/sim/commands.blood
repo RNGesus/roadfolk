@@ -98,6 +98,10 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
                 yard = spot
                 dig = .Some(Dig { ruin: node, tier: 1 })
             } else if !w.can_place(kind, node) {
+                if kind == .Harbour {
+                    if !w.harbours() { fail Refused { why: "Light the beacon at a harbour light first" } }
+                    fail Refused { why: "Choose level grass beside water with room for a flag" }
+                }
                 fail Refused {
                     why: match kind.size() {
                         .Mine => "Mines go on a free mountain spot"

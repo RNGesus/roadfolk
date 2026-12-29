@@ -589,6 +589,7 @@ pub fn World.max_size_at(w: World, n: u32) -> Option<Size> {
 
 pub fn World.can_place(w: World, kind: BuildingKind, n: u32) -> bool {
     if kind == .DigSite { return w.dig_spot(n).is_some() }
+    if kind == .Harbour { return harbour_gate(w, n).is_some() }
     w.size_fits(kind.size(), n)
 }
 
@@ -1035,9 +1036,10 @@ priv fn is_ruin_gate(w: World, r: Ruin, site: u32, n: u32) -> bool {
 
 priv fn bit(on: bool) -> u64 { if on { 1 } else { 0 } }
 
-/// Preview and construction share the same delivery point. Prefer a connected flag or road, then the
-/// shrine entrance, then a short approach from the network.
+/// Preview and construction share the same delivery point. Harbours and restoration
+/// yards can use any side. Other buildings face southeast.
 pub fn World.building_gate(w: World, kind: BuildingKind, centre: u32) -> Option<u32> {
+    if kind == .Harbour { return harbour_gate(w, centre) }
     if kind != .DigSite { return entrance(w, kind.size(), centre) }
     let .Some(site) = w.dig_spot(centre) else { return .None }
     let .Some(r) = w.ruins.at(centre) else { return .None }

@@ -351,6 +351,7 @@ if (!isMainThread) {
       { name: "play" }, { name: "sampling" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
       { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
       { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
+      { name: "lineup", search: "?lineup&kinds=Harbour&zoom=5", wanted: [] },
       { name: "lineup", search: "?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress", wanted: ["forester", "farm", "brewery"] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery", "well"] },
       { name: "lineup", search: "?lineup&kinds=Bakery,Well&zoom=6", wanted: ["bakery"], missing: ["well"] },

@@ -4,7 +4,7 @@ test "economy: enum tables list every variant in order" {
     for i in 0..WARE_COUNT { assert WARES[i].idx() == i }
     for i in 0..KIND_COUNT { assert KINDS[i].index() == i }
     assert Ware.Donkey.idx() + 1 == WARE_COUNT
-    assert BuildingKind.DigSite.index() + 1 == KIND_COUNT
+    assert KINDS[25] == .DigSite && BuildingKind.Harbour.index() + 1 == KIND_COUNT
     // The positions of the two food-chain wares and their buildings in format 1.
     assert WARES[9] == .TofuBlock && WARES[10] == .Soybeans
     assert KINDS[7] == .WildSoybeanGatherer && KINDS[12] == .SoybeanFarm && KINDS[13] == .TofuPress

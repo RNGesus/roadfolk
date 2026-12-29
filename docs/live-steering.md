@@ -212,7 +212,7 @@ ab press Space
 state paused --wait '!state.paused'
 ```
 
-Stop if a check fails; read `hover`, `hoverReason`, `panel` and `tool` before retrying. A dig reports its ruin's delivery flag as `gate` on both the walk site and the placed building. Other new buildings in the palette use the southeast neighbour `[col + (row % 2), row + 1]`. Placement on an existing connected flag needs no road. Otherwise click an existing linked flag to finish, or a legal intermediate tile to extend and check the new `roads.start`. `2` selects the road tool manually; click a flag to start. `1` places flags, including splits on roads. A connected site still needs deliveries and time. For bread, connect a Farm → Mill and a Well to supply the Bakery. Output can pause at a stock target; check `buildings` as well as cumulative production.
+Stop if a check fails; read `hover`, `hoverReason`, `panel` and `tool` before retrying. A dig or Harbour reports its delivery flag as `gate` on both the walk site and the placed building. Other new buildings in the palette use the southeast neighbour `[col + (row % 2), row + 1]`. Placement on an existing connected flag needs no road. Otherwise click an existing linked flag to finish, or a legal intermediate tile to extend and check the new `roads.start`. `2` selects the road tool manually; click a flag to start. `1` places flags, including splits on roads. A connected site still needs deliveries and time. For bread, connect a Farm → Mill and a Well to supply the Bakery. Output can pause at a stock target; check `buildings` as well as cumulative production.
 
 ## Worked example: walk, then look up
 

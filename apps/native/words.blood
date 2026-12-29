@@ -61,6 +61,7 @@ pub fn help_text(g: Game) -> str {
                 .Mine => if g.on_foot { "on a mountain" } else { "on a mountain; the dots show what lies underneath" }
                 .Large | .Castle => "where there is room for a large building"
                 .Medium => "where there is room for a medium building"
+                .Small if kind == .Harbour => "on low grass by water with a dry flag site"
                 .Small if kind == .WildSoybeanGatherer => if g.on_foot { "near open grass beside mature trees" } else { "near green dots marking wild soybeans" }
                 .Small => "on a free spot"
             }
@@ -162,6 +163,7 @@ pub fn kind_info(kind: sim.BuildingKind) -> Vec<str> {
         })
         .Mine { deposit, .. } => out.push("Digs ${deposit_name(deposit)} within ${sim.MINE_RADIUS} steps")
         .Warehouse => if kind == .Storehouse { out.push("Stores wares closer to where they are needed") }
+        .Harbour => out.push("Build on a level shore. No projects available yet.")
         .WorksOffice => out.push("Visit to view settlement supply issues and road bottlenecks")
         .Dig | .Produce { .. } => {}
     }
@@ -309,8 +311,10 @@ priv fn describe_building(g: Game, id: u32) -> Vec<str> {
             .DigSite => {
                 if b.dig is .Some(dig) {
                     out.push("Stage complete. Portal open.")
-                    if w.ruins.at(dig.ruin) is .Some(ruin) && ruin.kind == .HarbourLight && dig.tier == 1 {
-                        out.push("Mend both pillars to unlock water routes")
+                    if w.ruins.at(dig.ruin) is .Some(ruin) && ruin.kind == .HarbourLight {
+                        if dig.tier == 1 { out.push("Mend both pillars to unlock water routes") }
+                        if dig.tier == 2 { out.push("Light the beacon to build harbours on any suitable shore") }
+                        if dig.tier == 3 { out.push("Harbours unlocked in Logistics") }
                     }
                     out.push(next_dig_text(g, dig))
                 }
@@ -321,6 +325,7 @@ priv fn describe_building(g: Game, id: u32) -> Vec<str> {
                 out.push("Click for the settlement overview")
                 out.push("Issues: ${g.overview.issues.len()}, transit avg ${tenths(s.avg_transit_secs)}s, flag wait max ${tenths(s.max_flag_dwell_secs)}s")
             }
+            .Harbour => out.push("No harbour projects available yet")
             .Headquarters | .Storehouse => out.push("Stores ${b.stock.total()} wares")
             _ => push_work(g, id, mut out)
         }

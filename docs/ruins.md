@@ -826,6 +826,13 @@ before fetching another ware and finishes an existing load first. Donkeys stay o
 A cut releases outstanding orders, salvages unfinished supplies and carried cargo, and lets
 interrupted jobs request another worker with the recovered tools.
 
+**Harbours.** Light the beacon to unlock the Harbour in Logistics. Each is a separate small
+building on one unoccupied grass tile next to playable water. No neighbouring building or
+height difference over two is allowed. The water stays free. The gate uses an adjacent
+unclaimed flag if present. Otherwise it checks dry flag sites clockwise from southeast.
+The construction bill is three planks and two stone. Once built, a Harbour has no projects,
+recruit or production cycle. Removing one leaves its flag and water routes in service.
+
 **Portals.** Finishing the first stage lights the crystal in the ground beside the stonework
 and opens an upright oval above it. The first such repair anywhere opens the headquarters arch.
 Only the player travels. Carriers, goods and donkeys keep to the roads. The walk graph and

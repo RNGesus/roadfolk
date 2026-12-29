@@ -82,3 +82,26 @@ priv fn board(mut w: World, ci: u32, r: u32, near: u64) -> bool {
     }
     false
 }
+
+pub fn World.harbours(w: World) -> bool { w.harbour_stage() >= 3 }
+
+/// One dry building tile, no water reserved. Use an existing unclaimed
+/// flag on any side first. Otherwise try the usual SE exit and turn clockwise.
+priv fn harbour_gate(w: World, n: u32) -> Option<u32> {
+    let m = w.map
+    if n >= m.len() || m.terrain[n] != .Grass || !node_free(w, n) { return .None }
+    let shore = false
+    let gate: Option<u32> = .None
+    let free: Option<u32> = .None
+    for i in 0..6 {
+        let .Some(nb) = m.neighbor(n, (SE + i) % 6) else { return .None }
+        if (m.height[nb] - m.height[n]).abs() > 2 || m.at(nb) is .Building(_) { return .None }
+        if m.terrain[nb] == .Water {
+            if m.is_interior(nb) && !w.ruins.blocks_road(nb) { shore = true }
+        } else if m.at(nb) is .Flag(f) {
+            if gate.is_none() && w.flags[f].building.is_none() { gate = .Some(nb) }
+        } else if free.is_none() && w.can_place_flag(nb) { free = .Some(nb) }
+    }
+    if !shore || !w.harbours() { return .None }
+    if gate.is_some() { gate } else { free }
+}
