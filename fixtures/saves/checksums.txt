@@ -1,4 +1,4 @@
-# Checked by pkg/sim/save_tests.blood: every file here loads with these counts and, after `after` ticks,
+# Checked by pkg/contracts/contracts_tests.blood: every file here loads with these counts and, after `after` ticks,
 # reaches this World.checksum. The demo slot includes a hunter, now a soybean gatherer.
 #
 # dig-economy-0c73355.sav: a save slot of the demo economy with two ruins found, a dig site past

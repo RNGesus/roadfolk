@@ -729,6 +729,59 @@ test "menu: pages, starting a demo, saving, loading and deleting" {
     }
 }
 
+priv fn compare_dig_games(a: sim.World, b: sim.World) {
+    assert a.checksum() == b.checksum() && a.to_bytes() == b.to_bytes()
+    assert a.portals() == b.portals() && a.ruins.hq_arch() == b.ruins.hq_arch()
+    assert a.ruins.all().len() == b.ruins.all().len()
+    for i in 0..a.ruins.all().len() {
+        let x = a.ruins.all()[i]
+        let y = b.ruins.all()[i]
+        assert x.kind == y.kind && x.node == y.node && x.arch == y.arch && x.footprint == y.footprint
+    }
+    assert a.reserved == b.reserved && a.goods.ids == b.goods.ids && a.goods.vals == b.goods.vals
+    for i in 0..a.buildings.len() {
+        assert a.buildings[i].incoming == b.buildings[i].incoming
+        assert a.buildings[i].completed_at == b.buildings[i].completed_at
+    }
+}
+
+test "saves: Continue a format-1 slot and reload mid-repair without moving portals or losing deliveries" {
+    provide { std.sys.Host, Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        let original = std.sys.Fs.read("fixtures/saves/dig-economy-0c73355.sav")?
+        SaveStore.write("slot3.sav", original)?
+        let app = App.new(args_of("--continue"), 1.0, true)
+        assert app.menu.mode() == .Play && app.game.world.tick == 7100
+        assert app.menu.slots.latest() == .Some(.Manual(3)) && SaveStore.read("autosave.sav").is_none()
+        let shrine = app.game.world.map.node(45, 28)
+        let uninterrupted = app.game.world.clone()
+        let order = sim.Command.SetStockTarget { ware: .Bread, target: 19 }
+        uninterrupted.apply(order)?
+        app.game.world.apply(order)?
+        for _ in 0..50 {
+            uninterrupted.tick()
+            app.game.world.tick()
+        }
+        assert uninterrupted.restoration(shrine).working && uninterrupted.portals().len() == 2
+        assert uninterrupted.reserved.contains(true) && uninterrupted.goods.vals.any({ g => g.dest.is_some() })
+        app.apply(.Save { slot: .Manual(1), name: "Mid-repair" })
+        assert SaveStore.read("slot1.sav").is_some()
+        app.game.world.tick() // A failed load must not pass the comparison.
+        app.load(.Manual(1))
+        compare_dig_games(uninterrupted, app.game.world)
+        let keep = sim.Command.KeepAll { ware: .Bread, on: true }
+        uninterrupted.apply(keep)?
+        app.game.world.apply(keep)?
+        for _ in 0..1800 {
+            uninterrupted.tick()
+            app.game.world.tick()
+        }
+        compare_dig_games(uninterrupted, app.game.world)
+        assert app.game.world.restoration(shrine) == sim.Restoration { finished: 2 }
+        assert app.game.world.portal_cooldown == 0
+        assert SaveStore.read("slot3.sav") == .Some(original)
+    }
+}
+
 test "menu: a save that can't be continued leaves the good autosave alone" {
     provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
         ClockHand.set(1_700_000_000_000_000_000)
