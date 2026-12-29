@@ -47,8 +47,8 @@ steady CPU samples and `trace_cells` for 1.4%.
 
 ## WebGPU work
 
-I enabled `timestamp-query` on the same hardware adapter for an untimed
-diagnostic run. For each frame I summed the end minus start timestamps of
+I enabled `timestamp-query` on the same hardware adapter for a separate
+diagnostic run of the original Wasm (`702f3f974f10`). For each frame I summed the end minus start timestamps of
 the render passes. These times exclude CPU preparation, queue waits before
 the passes, transfers outside the passes, and presentation. Resolving the
 queries added 32 bytes of diagnostic readback per steady frame. The normal
@@ -70,8 +70,9 @@ draw passes.
 
 ## Upload calls and GL timers
 
-On a separate cold launch per view and renderer I timed the browser
-calls that take vertex and index data. For GL these were `bufferData`
+I timed the browser calls that take vertex and index data on separate
+cold launches of the original Wasm (`702f3f974f10`), one per view and
+renderer. For GL these were `bufferData`
 with a payload and `bufferSubData`. For WebGPU they were `writeBuffer`
 on vertex and index buffers. This is wall time inside the API calls,
 including any synchronous stalls. It excludes mesh construction, staging
@@ -94,7 +95,7 @@ small relative to a frame. The first upload at HQ is substantial, yet
 it cannot account for most of the wait to enter first person.
 
 On the same GL pages I used `EXT_disjoint_timer_query_webgl2` from the
-first indexed draw through the end of the frame. The GPU clock did not
+first `gl.drawElements` call through the end of the frame. The GPU clock did not
 report a disjoint event. I used the 299 available steady results for each
 scene. The final query on each page was still pending at collection.
 
@@ -160,7 +161,7 @@ two observed counts.
 | HQ | warm | GL | 10.46 → 8.87 | 35.5 → 37.4 | 869.5 → 861.2 | 17.6 → 17.7 | 23.5 → 18.8 | 1 → 1 |
 | HQ | warm | WebGPU | 10.28 → 8.71 | 36.7 → 45.4 | 856.5 → 840.8 | 17.2 → 17.2 | 20.6 → 17.8 | 2.5 → 1 |
 | Forest | cold | GL | 9.63 → 8.08 | 40.9 → 42.0 | 199.0 → 197.4 | 17.4 → 17.4 | 18.3 → 22.6 | 0 → 0 |
-| Forest | cold | WebGPU | 9.49 → 7.97 | 37.1 → 39.3 | 291.2 → 289.5 | 17.2 → 17.2 | 17.5 → 17.6 | 0 → 0 |
+| Forest | cold | WebGPU | 9.49 → 7.97 | 37.1 → 39.3 | 291.2 → 289.5 | 17.2 → 17.2 | 17.6 → 17.6 | 0 → 0 |
 | Forest | warm | GL | 9.64 → 8.06 | 32.3 → 34.9 | 189.1 → 190.1 | 17.4 → 17.4 | 17.9 → 17.9 | 0 → 0 |
 | Forest | warm | WebGPU | 9.53 → 7.96 | 32.8 → 37.8 | 171.4 → 153.9 | 17.2 → 17.1 | 18.7 → 17.6 | 0 → 0 |
 | Moving | cold | GL | 10.39 → 8.82 | 43.0 → 43.5 | 870.8 → 859.2 | 17.4 → 17.9 | 18.5 → 23.0 | 1 → 1 |
@@ -185,8 +186,9 @@ Steady p95 moved by at most half a millisecond. **Cold GL steady p99
 rose in every view**, from 18.1 to 20.8 ms at HQ, 18.3 to 22.6 ms in the
 forest and 18.5 to 23.0 ms in motion. The forest and moving increases
 occurred in both measured rounds. Cold WebGPU p99 fell at HQ and in
-motion, and rose 0.1 ms in the forest. With two measured rounds, the data support a faster first view
-but no general claim about better steady frame pacing.
+motion and stayed at 17.55 ms in the forest. With two measured rounds,
+the data support a faster first view but no general claim about better
+steady frame pacing.
 
 ## Image and movement checks
 
