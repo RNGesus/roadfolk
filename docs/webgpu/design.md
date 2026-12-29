@@ -109,12 +109,11 @@ shared memory or busy polling is required.
 - **Cache history.** A skipped bake can leave differently sized targets
   in the rig and change interpolation in a later soil picture. WebGPU
   allocates the exact required dimensions for each job and reuses an
-  exact fit. The staged renderer files each newly completed prefix in
-  order. This prevents a different set of cache hits within a 20 ms
-  slice from changing the shelf positions or the point of repack.
-  Capture mode keeps the existing whole-batch packing. The separate
-  [WebGL scheduling issue](https://github.com/RNGesus/roadfolk/issues/191)
-  remains open.
+  exact fit. All renderers now file each completed model before advancing
+  the staged queue. This keeps the same shelf positions and repack points
+  even when more jobs fit into a frame. Captures and full repacks still
+  sort the complete batch by height with landmarks last.
+  See the [WebGL scheduling regression](verification.md#staged-map-sampling).
 - **Depth and materials.** Keep the painted material, coverage and
   depth rules. Coplanar parts can still exchange a few pixels and
   change ink lines. [Castle sill work](https://github.com/RNGesus/roadfolk/pull/190)

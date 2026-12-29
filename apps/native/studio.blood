@@ -428,11 +428,12 @@ pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: s
     st.bake_figures(ctx, mut art, size)?
     let completed = st.bank.progress().0
     while platform.now_ns() < until && st.step_models(mut ctx, 1)? {
-        // A cache hit can complete many more models in a slice. File each
-        // completed prefix in order on WebGPU so the same model triggers a
-        // repack and the same texels meet at every mip level on a warm load.
-        if ctx.webgpu && st.bank.progress().0 != completed {
-            completed = st.bank.progress().0
+        // A slice can finish several models. Pack each completed prefix
+        // before taking another step so the same model triggers a repack
+        // and the same texels meet at every mip level on every renderer.
+        let ready = st.bank.progress().0
+        if ready != completed {
+            completed = ready
             st.file_models(ctx, mut art, w)?
         }
     }

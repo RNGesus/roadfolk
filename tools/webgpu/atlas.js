@@ -3,7 +3,7 @@
 const gutter = 8;
 function check(condition, message) { if (!condition) throw Error(message); }
 
-function placements(e, id) {
+export function placements(e, id) {
   const capacity = 128 * 1024;
   const p = e.blood_alloc(capacity, 16) >>> 0;
   const n = e.roadfolk_placements(id, p, capacity);
@@ -45,23 +45,27 @@ async function gpuPixels(device, texture, width, height, result, checkMips) {
   const data = staging.getMappedRange();
   if (checkMips) {
     result.levels = levels;
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-    result.hashes.push(Array.from(digest, b => b.toString(16).padStart(2, "0")).join(""));
+    result.hashes.push(await hash(data));
   }
   const pixels = new Uint32Array(data.slice(0, width * height * 4));
   staging.destroy();
   return pixels;
 }
 
-function glPixels(gl, texture, width, height) {
+function glPixels(gl, texture, width, height, level = 0) {
   const fbo = gl.createFramebuffer();
   const data = new Uint8Array(width * height * 4);
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+  gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level);
   gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
   gl.deleteFramebuffer(fbo);
   check(gl.getError() === 0, "Invalid GL atlas read");
   return new Uint32Array(data.buffer);
+}
+
+async function hash(data) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
 }
 
 function unpack(src, width, height, { x, y, w, h }) {
@@ -121,7 +125,7 @@ export function inspectAtlas({ platform, env }, getGL) {
   const method = gpu ? "rf_wgpu_empty" : "rf_texture_create";
   const original = env[method];
   const sheets = [];
-  let last;
+  let last, created = 0;
   if (gpu) {
     const create = gpu.createTexture;
     gpu.createTexture = function(desc) { return last = create.call(this, desc); };
@@ -131,6 +135,7 @@ export function inspectAtlas({ platform, env }, getGL) {
     const [filter, mips] = args.slice(-3);
     if (args[0] === 4096 && filter === 1 && mips) {
       const gl = getGL();
+      created++;
       sheets.push(gpu ? last : gl.getParameter(gl.TEXTURE_BINDING_2D));
       if (sheets.length > 2) sheets.shift();
     }
@@ -148,6 +153,26 @@ export function inspectAtlas({ platform, env }, getGL) {
         slot[name] = unpack(data, width, height, slot);
         result.checked += (slot.w + 2 * gutter) * (slot.h + 2 * gutter);
       }
+    }
+    if (action === "sampling") {
+      check(!gpu && created > 2, "Expected a staged GL repack");
+      result.repacks = created / 2 - 1;
+      result.slots = Object.fromEntries(slots);
+      for (const slot of slots.values()) {
+        slot.colour = await hash(slot.colour);
+        if (slot.surface) slot.surface = await hash(slot.surface);
+      }
+      result.mips = [];
+      for (const sheet of sheets) {
+        const hashes = [];
+        for (let level = 1; level <= Math.floor(Math.log2(Math.max(width, height))); level++) {
+          const pixels = glPixels(getGL(), sheet, Math.max(1, width >> level), Math.max(1, height >> level), level);
+          result.captureBytes += pixels.byteLength;
+          hashes.push(await hash(pixels));
+        }
+        result.mips.push(hashes);
+      }
+      return result;
     }
     if (action === "record") {
       await reference({ slots, hashes: result.hashes });

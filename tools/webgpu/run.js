@@ -11,13 +11,14 @@ const batch = mode === "catalogue";
 const motion = mode === "motion";
 const capture = mode === "capture" || motion;
 const staged = mode === "staged";
+const sampling = mode === "sampling";
 const smoke = mode === "input";
 const interrupt = mode === "interrupt" || mode === "loss-picking";
 const autosave = "roadfolk/autosave.sav";
 let priorSave, held = false;
 const fault = ["loss", "loss-quota", "unsupported", "fallback"].includes(mode);
 const verify = query.get("verify");
-const diagnostic = query.has("diagnose") || !!verify;
+const diagnostic = query.has("diagnose") || !!verify || sampling;
 if (motion) globalThis.film = [];
 const canvas = document.querySelector("canvas");
 const status = document.querySelector("#status");
@@ -131,7 +132,7 @@ const repair = scene === "repair" && motion, zooming = scene === "zoom" && motio
 const world = interrupt || loss ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" :
   (saved ? "?continue" : "?demo&seed=7&warmup=12000&zoom=2.8") + play[scene];
 const search = mode === "recover" ? localStorage.getItem("recovery-test") :
-  world + "&backend=" + backend + (staged || smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+  world + "&backend=" + backend + (sampling || staged || smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
 const isWalk = ["walk", "forest", "tower", "side", "traverse", "nightwalk", "noonwalk"].includes(scene);
 // The static scenes measure animation with a stationary camera. The
@@ -145,7 +146,7 @@ function travel(index) {
   }
 }
 let last, settled, frame = 0, ptr, inspect, atlas, readAtlas;
-let clockStart, lastClock, captureClock;
+let clockStart, lastClock, captureClock, fieldSchedule, schedule;
 async function catalogue(e, id) {
   const setup = now();
   const planned = e.roadfolk_catalogue(id, 1);
@@ -285,6 +286,16 @@ function sample(e, id) {
   }
   if (smoke && report.ready) return;
   counters = counts(e, id, ptr);
+  if (sampling) {
+    schedule.next();
+    if (!counters.wanted || counters.models !== counters.wanted || counters.figures !== counters.jobs) return;
+    const { tick, mode, camera } = window.roadfolk.state();
+    require(mode === "map" && tick === 12000 && camera && counters.models === 93 && counters.figures === 536,
+      "Wrong sampling workload");
+    Object.assign(report, schedule.finish(), { view: { tick, mode, camera } });
+    done().catch(fail);
+    return false;
+  }
   if (counters.foot && !report.walk) report.walk = t;
   if (!report.ready) {
     if (last) loading.push(t - last);
@@ -358,8 +369,12 @@ async function run() {
       write.call(this, key, value);
     };
   }
-  if (verify) atlas = (await import("./atlas.js")).inspectAtlas;
-  if (diagnostic) inspect = (await import("./diagnostics.js")).diagnostics(report);
+  if (sampling) {
+    require(backend === "webgl2" && cache === "off", "Sampling needs cold WebGL 2");
+    ({ fieldSchedule } = await import("./sampling.js"));
+  }
+  if (verify || sampling) atlas = (await import("./atlas.js")).inspectAtlas;
+  if (diagnostic && !sampling) inspect = (await import("./diagnostics.js")).diagnostics(report);
   const { launch } = await import("../../web/host.js");
   await launch(canvas, status, search, {
     setup(options) {
@@ -369,6 +384,7 @@ async function run() {
         const now = options.env.rf_now_ns;
         options.env.rf_now_ns = () => lastClock = captureClock ?? now();
       }
+      if (sampling) schedule = fieldSchedule(options.env, query.get("schedule"));
       trackStorage(options.bakes);
       inspect?.setup(options);
       if (repair && platform.device) {
@@ -417,7 +433,8 @@ async function run() {
     open(e, id) {
       report.driver = identity(platform, mode === "fallback" ? "webgl2" : backend);
       report.open = now();
-      if (atlas) readAtlas = () => atlas(e, id, verify);
+      if (atlas) readAtlas = () => atlas(e, id, sampling ? "sampling" : verify);
+      if (sampling) schedule.next();
       require(canvas.width === 1280 && canvas.height === 720, "Different framebuffer");
       if (batch) return catalogue(e, id);
       // Session.open / finish_open records its origin on the final clock
