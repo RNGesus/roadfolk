@@ -72,8 +72,8 @@ export function validateImports(module, env) {
   return imports;
 }
 
-export function trapRecord(e) {
-  const p = e.__blood_last_trap_ptr() >>> 0;
+export function trapRecord(e, offset = e.__blood_last_trap_ptr()) {
+  const p = offset >>> 0;
   const view = new DataView(e.memory.buffer, p, 16);
   const kind = view.getUint32(0, true), expr = view.getUint32(4, true);
   const ptr = view.getUint32(8, true), len = view.getUint32(12, true);
@@ -173,42 +173,60 @@ export async function renderer(backend, canvas, mem, stop) {
   return createPlatform(canvas, mem);
 }
 
-function showError(status, error, backend, search, saved) {
+// A seed or warmup starts a new world. Only retry it if startup failed
+// or the game made no save attempt (for example a comparison sheet).
+export function recoveryLink(search, outcome) {
+  const launch = new URLSearchParams(search);
+  const params = outcome === "retry" ? launch : new URLSearchParams();
+  params.set("backend", "webgl2");
+  if (outcome !== "retry" && launch.has("agent")) params.set("agent", "");
+  switch (outcome) {
+    case "retry":
+      return { href: "?" + params, label: "Restart with WebGL 2" };
+    case "saved":
+      params.set("continue", "");
+      return { href: "?" + params, label: "Continue with WebGL 2" };
+    case "failed":
+      return { href: "?" + params, label: "Open the WebGL 2 menu", warning: "Autosave failed." };
+    case "interrupted":
+      params.set("menu", "load");
+      return { href: "?" + params, label: "Load a save with WebGL 2", warning: "Changes since the last save may be lost." };
+    default:
+      throw Error("Unknown recovery outcome " + outcome);
+  }
+}
+
+function showError(status, error, backend, search, outcome) {
   status.textContent = error.message;
   status.hidden = false;
   if (backend !== "webgl2" && status.ownerDocument) {
+    const { href, label, warning } = recoveryLink(search, outcome);
     const link = status.ownerDocument.createElement("a");
-    // Replaying the original seed, demo or warmup after a successful
-    // quit would start over and could replace the recovered game.
-    const params = new URLSearchParams(saved === undefined ? search : "");
-    params.set("backend", "webgl2");
-    if (saved !== undefined && new URLSearchParams(search).has("agent")) params.set("agent", "");
-    if (saved) params.set("continue", "");
-    if (saved === false) status.append(" Autosave failed.");
-    link.href = "?" + params;
-    link.textContent = saved ? "Continue with WebGL 2" :
-      saved === false ? "Open the WebGL 2 menu" : "Restart with WebGL 2";
+    if (warning) status.append(" " + warning);
+    link.href = href;
+    link.textContent = label;
     status.append(" ", link);
   }
   console.error(error);
 }
 
-export async function launch(canvas, status, search, observe) {
+export async function launch(canvas, status, search, observe, prepare = renderer) {
   const { agent, argv, tune, backend } = options(search);
   const load = async name => [name, await fetchBytes(new URL(name, assetRoot))];
   // The sheet says so itself if it has to do without a painting.
   const tryLoad = name => load(name).catch(error => { console.warn(error.message); return [name, []]; });
-  let e, id, raf, platform, quitOnLoss, autosaved, stopped = false;
+  let e, trapPtr, id, raf, platform, quitOnLoss, autosaved, stopped = false;
   const controller = new AbortController();
   const { signal } = controller;
   const mem = memoryAccess(() => e.memory);
 
   // Don't mix hot-edited tuning, review sheets or debug colours with play.
   const params = new URLSearchParams(search);
-  const staged = !tune && !["lineup", "debug-parts", "screenshot", "bench-frames"].some(k => params.has(k));
+  const capture = ["lineup", "screenshot", "bench-frames"].some(k => params.has(k));
+  const staged = !tune && !capture && !params.has("debug-parts");
   const bakes = staged ? bakeCache(signal) : null;
 
-  function stop(error, saved) {
+  function stop(error, outcome = quitOnLoss && !capture ? "interrupted" : "retry") {
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(raf);
@@ -221,11 +239,11 @@ export async function launch(canvas, status, search, observe) {
     } finally {
       platform?.env.rf_close();
     }
-    if (error && typeof e?.__blood_last_trap_ptr === "function" && e.memory instanceof WebAssembly.Memory) {
-      const { kind, expr, fn } = trapRecord(e);
+    if (error && trapPtr !== undefined && e.memory instanceof WebAssembly.Memory) {
+      const { kind, expr, fn } = trapRecord(e, trapPtr);
       if (kind) error = new Error("Blood trap " + kind + " in " + fn + " at expression " + expr, { cause: error });
     }
-    if (error) showError(status, error, platform?.backend ?? backend, search, saved);
+    if (error) showError(status, error, platform?.backend ?? backend, search, outcome);
     else {
       status.textContent = "Roadfolk closed";
       status.hidden = false;
@@ -243,7 +261,7 @@ export async function launch(canvas, status, search, observe) {
       autosaved = false;
       console.error("Could not save before closing WebGPU", cause);
     }
-    stop(error, autosaved);
+    stop(error, autosaved === undefined ? "retry" : autosaved ? "saved" : "failed");
   }
   function size() {
     const dpi = window.devicePixelRatio || 1;
@@ -253,7 +271,7 @@ export async function launch(canvas, status, search, observe) {
   // Loading WGSL and preparing the device do not depend on the Wasm
   // module. If an asset fails first, also close a late device.
   async function prepareRenderer() {
-    platform = await renderer(backend, canvas, mem, deviceFailed);
+    platform = await prepare(backend, canvas, mem, deviceFailed);
     if (stopped) platform.env.rf_close();
   }
   try {
@@ -272,6 +290,9 @@ export async function launch(canvas, status, search, observe) {
     const imports = validateImports(module, env);
     observe?.setup?.({ platform, env, bakes, wasm, files, mem });
     e = (await WebAssembly.instantiate(module, { env })).exports;
+    // Blood keeps the trap record at a fixed offset. Read the offset while
+    // calls are safe, then use the current memory buffer even after a trap.
+    trapPtr = e.__blood_last_trap_ptr?.();
     // Polling frontends already receive the same input via platform.Context.
     const poll = imports.some(i => i.name === "rf_poll_events");
     if (!poll && e.roadfolk_event?.length !== 5) throw new Error("Expected roadfolk_event(id, kind, code, x, y) or rf_poll_events");

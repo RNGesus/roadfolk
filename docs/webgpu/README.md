@@ -28,7 +28,9 @@ Press **F** to walk or add `&walk`. The default matches `?backend=auto`.
 Append `&backend=webgpu` to require WebGPU or `&backend=webgl2` for the control.
 Check `document.querySelector("canvas").dataset.backend` in the browser console.
 On device loss the page offers to continue a successful autosave on
-WebGL 2. If the save failed, the link opens the menu.
+WebGL 2. If the save failed, the link opens the menu. A synchronous
+rendering failure during play offers the Load menu so the player can
+choose an earlier save without replaying the launch seed.
 
 The same Blood simulation, saves, assets and release Wasm drive both
 renderers. One WebGPU device bakes, files and samples the colour and
@@ -241,6 +243,15 @@ Normal players use their browser's own support.
   canvases and OffscreenCanvas before the host loads. A hidden tab,
   unidentified/software adapter, changed device, unexpected context,
   extra GPU device, silent fallback or wrong work count invalidates the run.
+- The `interrupt` suite first opens the published index under `target/web/`.
+  It uses an agent-browser init script to record canvas requests, hold a
+  device until an essential image fails, simulate a full store and throw a
+  synchronous render error. It clicks the actual recovery links and checks
+  the new page’s game state. It hides the WebGPU API before launch to
+  test strict startup and automatic fallback. These rows have
+  `"suite": "packaged"` in the output. The browser checks need hardware.
+  The CI command `node web/test_abi.mjs` uses a polling
+  Wasm probe and a mock device for the host’s failure paths.
 - Round zero warms the browser, compiler and driver caches. It stays in
   the page data and is excluded from all medians. The four main rounds
   alternate the leading backend for each scene. The targeted check uses

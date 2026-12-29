@@ -118,6 +118,33 @@ def fingerprint():
                 wasm=hashlib.sha256((WEB / "native.wasm").read_bytes()).hexdigest())
 
 
+def packaged(origin, browser, args, build):
+    """Run the actual index on the disposable interrupt suite origin."""
+    def verify(mode, backend):
+        browser("wait", "--fn", "!!window.checkPackaged", "--timeout", "30000")
+        result = browser("eval", f"checkPackaged('{mode}', '{backend}')")["result"]
+        if build != fingerprint():
+            raise RuntimeError("The web build changed during the comparison")
+        expect = args.expect_webgpu if backend == "webgpu" else args.expect_gl
+        if mode != "disabled" and expect and expect.lower() not in json.dumps(result["driver"]).lower():
+            raise RuntimeError(f"Unverified hardware: {result['driver']}")
+        print(json.dumps({**build, "suite": "packaged", **result}), flush=True)
+
+    for mode, requested in [
+        ("default", ""), ("auto", "auto"), ("control", "webgl2"), ("missing", "webgpu"),
+        ("loss", "webgpu"), ("quota", "webgpu"), ("trap", "webgpu"),
+        ("disabled", "webgpu"), ("fallback", ""), ("fallback-auto", "auto"),
+    ]:
+        query = "?seed=7&warmup=120&agent" + ("&backend=" + requested if requested else "")
+        browser("open", f"{origin}/target/web/{query}#{mode}")
+        verify(mode, "webgl2" if mode == "control" or mode.startswith("fallback") else "webgpu")
+        if mode in ("loss", "quota", "trap"):
+            browser("click", "#status a")
+            browser("wait", "--url", "**/target/web/?backend=webgl2*")
+            verify(mode + "-return", "webgl2")
+        browser("open", "about:blank")
+
+
 def bench(origin, args):
     session = "roadfolk-gpu-" + secrets.token_hex(6)
     identity, views = {}, {}
@@ -131,8 +158,11 @@ def bench(origin, args):
         return json.loads(run.stdout)["data"]
 
     try:
-        browser("--args", FLAGS, "--idle-timeout", "6m", "open", "about:blank")
+        init = ["--init-script", str(HERE / "packaged.js")] if args.suite == "interrupt" else []
+        browser("--args", FLAGS, *init, "--idle-timeout", "6m", "open", "about:blank")
         browser("set", "viewport", "1280", "720")
+        if args.suite == "interrupt":
+            packaged(origin, browser, args, build)
         if args.save:
             # This is the disposable runner origin. A capture has read-only
             # access to the slot through the normal page interface.
