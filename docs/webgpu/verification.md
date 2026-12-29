@@ -135,6 +135,9 @@ from the steady pacing test.
 
 ### Walking profile
 
+The [entry and frame profile](walking.md) separates scene construction,
+visible yards, mesh preparation and render-pass timings for #196.
+
 Before grouping uploads, a diagnostic pass at HQ showed roughly 93 pairs
 of vertex and index writes per frame. The forest had 13. Only two
 successive solid draws per frame at HQ and eight in the forest repeated
