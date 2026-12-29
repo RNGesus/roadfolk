@@ -155,6 +155,8 @@ series are preserved with the raw evidence and excluded from the medians.
   choice for the three sky cells.
 - [#198](https://github.com/RNGesus/roadfolk/issues/198) covers ground
   shading, silhouette thresholds and the remaining local differences.
+  See the [ground probes and pointer checks](ground-and-picking.md) for
+  the recorded poses, screen positions and matched motion crops.
   [Castle sills](https://github.com/RNGesus/roadfolk/pull/190),
   [WebGL scheduling](https://github.com/RNGesus/roadfolk/issues/191)
   and [overlapping faces](https://github.com/RNGesus/roadfolk/issues/192)

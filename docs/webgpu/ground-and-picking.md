@@ -19,6 +19,7 @@ python3 -I tools/webgpu/run.py verify >target/edges.jsonl
 python3 -I tools/webgpu/run.py captures --output target/ground \
   --scenes animals walk forest lattice-animals noise-animals \
   lattice-walk noise-walk lattice-forest noise-forest picks
+python3 -I tools/webgpu/pixels.py target/ground --ground
 python3 -I tools/webgpu/run.py motion --scenes traverse --output target/motion
 python3 -I tools/webgpu/pixels.py target/motion
 ```
@@ -45,17 +46,41 @@ into `0.88 + 0.16 × coarse + 0.10 × fine` after dividing each by 255
 predicts a 15% drop. This supports the [fractional wrap explanation](design.md#why-the-pictures-match-as-closely-as-they-do).
 It does not identify a particular compiler instruction.
 
-In the animal view, 4,689 pixels had matching cell coordinates and a
-hash difference of at least 250 in both probes. All were in that cell.
-Of those, 714 differed by more than eight in a channel in the normal
-frame. Neither the HQ nor the forest walk had that near-full-range
-hash difference. The ordinary frames had 1,246, 1,111 and 78 pixels
-over eight respectively, including differences outside the ground.
+The counting script selects pixels whose colours changed in both noise
+probes, whose encoded cell coordinates match across drivers, and whose
+hash bytes match between the two probes on each driver. This filters
+out unchanged materials and many blended edges. It cannot identify
+every ground fragment. In the HQ and forest walks 90.5% and 85.4% of
+selected pixels respectively reached a coordinate channel limit, so
+the encoded positions there cannot identify a unique cell.
 
-An experiment using a fused multiply-add for the fractional scaling
-produced byte-identical WebGPU images for the lineup and the three
-noise views. Changing the shared paint function would also affect the
-models and mills. The shipped materials are unchanged.
+| View | Selected pixels | Lower-corner hash difference ≥250 | Coarse noise difference >30 | Fine noise difference ≥250 |
+| --- | ---: | ---: | ---: | ---: |
+| Animal lineup | 155,095 | 4,689 | 2,453 | 1 |
+| HQ walk | 142,172 | 0 | 0 | 2 |
+| Forest walk | 282,970 | 0 | 0 | 0 |
+
+All 4,689 large lower-corner differences in the animal lineup were at
+(−1, −1). Interpolation also uses the other corners. The 2,453 pixels
+with a coarse difference above 30 span four cells, with 1,705 in
+(−1, −1), 392 in (−2, −1), 256 in (−1, −2) and 100 in (−2, −2).
+They include 1,151 of the 1,246 pixels whose ordinary colour differs
+by more than eight in a channel.
+
+The HQ walk has a smaller **fine-noise** patch. At (438, 678), the two
+noise captures read (138, 183, 253) and (138, 183, 2). The ordinary RGB
+changed from (143, 133, 50) to (129, 121, 44). Within x = 424–453 and
+y = 670–685 inclusive, 56 pixels differed by more than eight in fine
+noise, while coarse noise stayed within one. Seven pixels differed by
+more than eight in ordinary colour, with a maximum difference of 14.
+The probes do not identify the specific fine-grid corner responsible.
+
+As a separate one-off test I changed the walk shader in the diagnostic
+page to use `fma(q, vec3f(17.0), -floor(q) * 17.0)` in place of
+`fract(q) * 17.0`, where `q = input * 0.3183099 + 0.1`. The WebGPU
+lineup and three noise captures were byte-identical to their originals.
+Changing the shared paint function would also affect the models and
+mills. The shipped materials are unchanged.
 
 ## Pointer hits
 
@@ -79,8 +104,9 @@ In 41 cases the alpha moved from 143 to 127, in 35 from 127 to 143,
 in two from 127 to 159 and in one from 159 to 127. Moving the universal
 threshold would affect both directions and unrelated sprites.
 
-For the seed 7 economy at tick 12,000 I projected the changed texels
-through the actual map quads. I sent mouse movements at integer pixels
+In a separate one-off check of the seed 7 economy at tick 12,000, I
+projected the changed texels through the actual map quads. I sent
+mouse movements at [30 recorded integer pixels](edge-points.csv)
 inside those texels with the removal tool active. The paired launches
 had identical camera, tick and quad coordinates. The hovered tile differed
 at 3 of 12 tested points at 2.8×, 4 of 9 at 3.1× and 4 of 9 at 3.5×.
@@ -109,12 +135,12 @@ samples, the differences trace the underside of a turret roof and
 small spots on the edges of the flames. The roof outline against
 the sky and the overall position of the fire stayed aligned.
 
-![Animal ground, turret eave and fireplace in GL, WebGPU and amplified RGB difference](edge-samples.png)
+![Animal ground, HQ grass, turret eave and fireplace in GL, WebGPU and amplified RGB difference](edge-samples.png)
 
 Each row contains a 156 × 94 crop, shown at 2×. Left to right are GL,
 WebGPU and the absolute RGB difference amplified eightfold. Crop origins
-are (991, 351) on the animal lineup, (85, 245) in walking frame 160
-and (1129, 499) in frame 10. The three crops contained 222, 84 and 168
-pixels over eight respectively. Geometry overlaps and map sprite
+are (991, 351) on the animal lineup, (359, 623) on the HQ walk,
+(85, 245) in moving frame 160 and (1124, 499) in frame 10. The crops
+contained 222, 7, 84 and 168 pixels over eight respectively. Geometry overlaps and map sprite
 placement are tracked separately in [#192](https://github.com/RNGesus/roadfolk/issues/192)
 and [#191](https://github.com/RNGesus/roadfolk/issues/191).
