@@ -1,4 +1,4 @@
-// Run from any directory with Node 22.7+ and Blood 0.0.25.
+// Run from any directory with Node 22.7+ and Blood 0.0.26.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,7 +23,7 @@ function build() {
     }
     cpSync(join(root, "package.lock"), join(cwd, "package.lock"));
     writeFileSync(join(cwd, "workspace.blood"), `Workspace {
-      toolchain: "0.0.25"
+      toolchain: "0.0.26"
       members: ["platform", "sim", "probe"]
     }`);
     // layout_stride is private and currently has no public caller.

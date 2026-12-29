@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
 TARGET = "wasm32-unknown-unknown"
-WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.lock")]
+WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.blood", "package.lock")]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"
 VARIANTS = ROOT / "target" / "tune-variants"

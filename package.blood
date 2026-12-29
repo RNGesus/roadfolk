@@ -1,0 +1,6 @@
+/// nativeweb depends on native, so the workspace must name the desktop program root.
+Package {
+    name: "roadfolk"
+    entry: "native.main"
+    caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+}

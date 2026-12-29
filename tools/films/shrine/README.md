@@ -33,4 +33,4 @@ Bloodshot uses its own materials, ray-traced light, diffuse probes, contact shad
 
 ## Capture inputs
 
-The source under `export/` rebuilds the mesh from Roadfolk. Rerun `export/regenerate.sh` after model changes with the absolute path to the Roadfolk root. It uses a temporary copy of the game so it can expose the private shrine_approach mesh locally. This step uses Blood 0.0.25, Python, NumPy and SciPy. The script outputs shrine.bin and mineral.rgba next to this README. No additional image assets or network calls are required for an already provisioned studio.
+The source under `export/` rebuilds the mesh from Roadfolk. Rerun `export/regenerate.sh` after model changes with the absolute path to the Roadfolk root. It uses a temporary copy of the game so it can expose the private shrine_approach mesh locally. This step uses Blood 0.0.26, Python, NumPy and SciPy. The script outputs shrine.bin and mineral.rgba next to this README. No additional image assets or network calls are required for an already provisioned studio.

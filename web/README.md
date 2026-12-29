@@ -2,7 +2,7 @@
 
 From the repository root, run `python3 -I tools/web-dev.py` and open the printed URL.
 Try `/?demo=economy&walk=1`. The launcher watches `pkg/`, `apps/`, `web/`, `assets/`,
-`workspace.blood` and `package.lock`. It publishes `native.wasm` with a gzip sidecar
+`workspace.blood`, `package.blood` and `package.lock`. It publishes `native.wasm` with a gzip sidecar
 and updates `build.json` for reloads. A failed compile preserves the previous module.
 The private tuning link opens `/tune.html`. The server also serves the page at `/tune`
 and reads `assets/tune.txt` directly. A game opened with `?tune` fetches that file twice a second
@@ -45,7 +45,7 @@ including when serving the checkout at `/web/`.
 
 ## Frontend contract
 
-Use Blood 0.0.25 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
+Use Blood 0.0.26 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
 package needs `common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }`
 in its FFI manifest. The only permitted imports are the functions implemented by
 the platform and browser bridge in module `env`. The host uses exported `memory`,
@@ -145,7 +145,7 @@ No map state, atlas coordinates, live mills or world-specific ruins are stored.
 
 ## Verification
 
-Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.25. It copies the
+Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.26. It copies the
 platform and sim packages into a temporary workspace, builds the probe, checks all
 imports against the Blood declarations, matches the native subset to the C implementation, and exercises
 the real Wasm module with a mock GL driver. The test removes its workspace on exit.
