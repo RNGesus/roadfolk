@@ -219,7 +219,7 @@ class WasmBuildTest(unittest.TestCase):
             new_raw = b"\x00asm new build" * 50
 
             def compile_wasm(cmd, **kwargs):
-                self.assertEqual(cmd[:-1], ["blood", "build", "nativeweb", "--target",
+                self.assertEqual(cmd[:-1], [repo / "tools/blood.py", "build", "nativeweb", "--target",
                                 "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o"])
                 Path(cmd[-1]).write_bytes(new_raw)
                 return subprocess.CompletedProcess(cmd, 0, "", "")

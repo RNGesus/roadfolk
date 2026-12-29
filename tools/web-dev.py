@@ -154,7 +154,7 @@ class Builds:
         # Build beside the published file. Only replace it when compression also succeeded.
         wasm_tmp = OUT / "native.wasm.tmp"
         gz_tmp = OUT / "native.wasm.gz.tmp"
-        cmd = ["blood", "build", "nativeweb", "--target", TARGET, "--emit", "cdylib",
+        cmd = [ROOT / "tools/blood.py", "build", "nativeweb", "--target", TARGET, "--emit", "cdylib",
                "--release", "-o", str(wasm_tmp)]
         run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
         took = time.time() - t0

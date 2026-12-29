@@ -38,6 +38,29 @@ test("cache overrides affect the relevant test invocation", () => {
   ]) assert.equal(lintAgentCommands(command), undefined, command);
 });
 
+test("tools/blood.py test launcher follows full-suite and verdict-cache rules", () => {
+  for (const command of [
+    "tools/blood.py test", "tools/blood.py test .", "./tools/blood.py test --all-reaching",
+    "/opt/roadfolk/tools/blood.py test --release", "python3 -I tools/blood.py test --all-reaching",
+    "python3 -I ./tools/blood.py test pkg",
+    "time python3 -I tools/blood.py test --timeout 120 --skip-tag gpu",
+  ]) assert.match(lintAgentCommands(command), /package/, command);
+  for (const command of [
+    "BLOOD_NO_VERDICT_CACHE=1 tools/blood.py test -k smoke",
+    "export BLOOD_NO_VERDICT_CACHE=1; python3 -I tools/blood.py test sim",
+    "BLOOD_NO_VERDICT_CACHE='1' ./tools/blood.py test --tag gpu",
+  ]) assert.match(lintAgentCommands(command), /caching/, command);
+  for (const command of [
+    "tools/blood.py test -k smoke", "./tools/blood.py test pkg/sim",
+    "python3 -I tools/blood.py test --tag gpu",
+    "python3 -I /opt/roadfolk/tools/blood.py test --all-reaching --list",
+    "tools/blood.py test --help", "tools/blood.py build native.main --release",
+    "echo 'tools/blood.py test --all-reaching'",
+    "BLOOD_NO_VERDICT_CACHE=0 python3 -I tools/blood.py test -k smoke",
+    "tools/myblood.py test .", "tools/blood.pyc test .",
+  ]) assert.equal(lintAgentCommands(command), undefined, command);
+});
+
 test("inspection, quoted text and filtered runs remain available", () => {
   for (const command of [
     "blood test --all-reaching --list", "blood test --help", "blood test --failed",

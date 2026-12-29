@@ -59,7 +59,7 @@ class CaptureToolsTest(unittest.TestCase):
         release = self.checkout / "target/release/roadfolk"
         with patch.dict(os.environ, self.env, clear=True), patch("subprocess.run") as run:
             self.assertEqual(tool["capture_binary"](build=True), release)
-            run.assert_called_once_with(["blood", "build", "native.main", "--release", "-o", release],
+            run.assert_called_once_with([self.checkout / "tools/blood.py", "build", "native.main", "--release", "-o", release],
                                         cwd=self.checkout, check=True)
             self.assertNotIn("XDG_CACHE_HOME", os.environ)
             os.environ["ROADFOLK_BIN"] = "bin/other"

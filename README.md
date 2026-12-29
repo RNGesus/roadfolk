@@ -15,10 +15,10 @@ without compiler or linker overrides. Run from the checkout root so the game fin
 
 ```sh
 blood --version
-blood check
-blood run native.main
+tools/blood.py check
+tools/blood.py run native.main
 mkdir -p target/release
-blood build native.main --release -o target/release/roadfolk
+tools/blood.py build native.main --release -o target/release/roadfolk
 target/release/roadfolk --demo --seed 7
 target/release/roadfolk --headless --seed 7 --minutes 60
 target/release/roadfolk --help
@@ -401,9 +401,17 @@ are not read by the game. The illustrated paintings in `sprites/illustrated/` an
 
 ## Testing
 
+The local `tools/blood.py` launcher passes arguments to the installed Blood CLI.
+At startup it limits Blood to three workers (or fewer if fewer CPUs are available)
+when the one-minute load average reaches half the CPU count available to the process.
+Otherwise Blood chooses its usual parallelism. An explicit `BLOOD_JOBS` takes precedence.
+This applies per invocation, without a shared lock. Local tests ignore an inherited
+`BLOOD_NO_VERDICT_CACHE=1` and print a reminder. Use `blood` directly for fresh
+measurements. The launcher preserves CI settings.
+
 While editing, start with the affected package or case, for example
-`blood test pkg/walk -k "economy 64"`. For a wider local check, run
-`blood test --all-reaching --skip-tag slow`. Use `--tag slow` to run only the slow
+`tools/blood.py test pkg/walk -k "economy 64"`. For a wider local check, run
+`tools/blood.py test --all-reaching --skip-tag slow`. Use `--tag slow` to run only the slow
 tests. Both selections include GPU tests. Run a relevant slow case directly even
 if you skip the rest.
 
@@ -415,13 +423,14 @@ Run these from the checkout root with access to a hardware EGL device. The defau
 debug and optimized suites both include GPU readback and the full model bank.
 
 ```sh
-blood check
-blood test --all-reaching
-blood test --all-reaching --release
-blood lint
+tools/blood.py check
+tools/blood.py lint
+tools/blood.py test --all-reaching
+tools/blood.py test --all-reaching --release
 tools/test-walk.sh
-tools/test-walk.sh --full target/walk-test
-python3 -I tools/shots.py capture target/reference
+# Optional PNGs using the same build, before editing any inputs
+ROADFOLK_BIN=target/release/roadfolk tools/test-walk.sh --full target/walk-test
+ROADFOLK_BIN=target/release/roadfolk python3 -I tools/shots.py capture target/reference
 python3 -I tools/web-dev.py --once
 python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
@@ -469,7 +478,7 @@ headquarters, `portal-home.png` (looking at the headquarters' arch), `portal-hom
 `portal-home-close.png`, `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`,
 `portal-ruin-wide.png`, `portal-ruin-close.png`, `portal-ruin-menu.png` and `portal.png`.
 
-Run `blood test -k 'personal boat'` for the reward, shore, input and steering checks. To try the
+Run `tools/blood.py test -k 'personal boat'` for the reward, shore, input and steering checks. To try the
 crossing in a preview with the first repairs complete, run
 `target/release/roadfolk --seed 2 --walk --look-at 17,6 --circle -90,1 --look-up -5 --dig-stage 1,4`.
 Press **Q**, hold **W** across the water, then press **Q** at the far bank and keep walking.

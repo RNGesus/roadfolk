@@ -21,7 +21,7 @@ fi
 if [[ -z ${ROADFOLK_BIN:-} ]]; then
     ROADFOLK_BIN=target/release/roadfolk
     mkdir -p target/release
-    blood build native.main --release -o "$ROADFOLK_BIN"
+    tools/blood.py build native.main --release -o "$ROADFOLK_BIN"
 fi
 
 scenario() {

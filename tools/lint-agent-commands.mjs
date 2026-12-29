@@ -55,7 +55,7 @@ export function lintAgentCommands(source) {
   let bypass = false;
   for (const words of commands(source)) {
     if (words[0] === "unset" && words.includes("BLOOD_NO_VERDICT_CACHE")) bypass = false;
-    const index = words.findIndex((word, i) => /(?:^|\/)blood$/.test(word) && words[i + 1] === "test");
+    const index = words.findIndex((word, i) => /(?:^|\/)blood(?:\.py)?$/.test(word) && words[i + 1] === "test");
     const prefix = index < 0 ? words : words.slice(0, index);
     const setting = prefix.findLast(word => word.startsWith("BLOOD_NO_VERDICT_CACHE="));
     const uncached = setting ? setting === "BLOOD_NO_VERDICT_CACHE=1" : bypass;

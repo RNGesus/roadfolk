@@ -24,7 +24,7 @@ def capture_binary(*, build):
         return Path(found).absolute()
     if build:
         RELEASE.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["blood", "build", "native.main", "--release", "-o", RELEASE],
+        subprocess.run([ROOT / "tools/blood.py", "build", "native.main", "--release", "-o", RELEASE],
                        cwd=ROOT, check=True)
     return RELEASE
 
