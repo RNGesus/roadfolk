@@ -310,12 +310,15 @@ test "voxel rays step in both directions across rows, planes and bitset words" {
 test "shared corners keep the sky directions used by either face" {
     let a = scene.SceneLitVertex { x: 1.5, y: 1.5, z: 1.5, nx: 0.1, nz: 1.0 }
     let b = scene.SceneLitVertex { nx: -0.1, ..a }
+    // A vertex without a normal uses +Z for the sky weights.
+    let c = scene.SceneLitVertex { x: 2.5, y: 1.5, z: 1.5 }
     let grid = Grid { lo: math.Vec3.ZERO, cell: 1.0, reach: 10.0, size: [4, 4, 4], solid: [0] }
-    let t = trace_mesh(move grid, Mesh { vertices: [a, b] }, [], false)
-    t.sky = [math.Vec3.X, math.Vec3.X.scale(-1.0), math.Vec3.Y]
+    let t = trace_mesh(move grid, Mesh { vertices: [a, b, c] }, [], false)
+    t.sky = [math.Vec3.X, math.Vec3.X.scale(-1.0), math.Vec3.Z]
     let geo = live3d.Geo.new()
     while !step_scenery(mut t, geo, 1) {}
-    assert t.corners.len() == 1
+    assert t.corners.len() == 2
     let mesh = Trace.finish(move t)
     assert mesh.vertices[0].a == 255 && mesh.vertices[1].a == 255
+    assert mesh.vertices[2].a == 255
 }
