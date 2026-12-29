@@ -118,13 +118,14 @@ priv fn traffic(seed: u64, demo: bool, stress: bool) fails { sim.Refused } {
         assert done[1] >= 340 && done[4] >= 340 && waits[1] + waits[4] < 500
     } else if stress {
         // Seed 7 FIFO: 14 bread, 219 requests, 4209 ticks worst promise.
-        // Seed 12 FIFO: 8151 idle ticks with supply, 3956 worst storage wait.
+        // Seed 12 FIFO: the mill took all the grain (48 bread, no beer).
         assert full < 140000 && blocked < 107000
         if seed == 7 {
             assert w.produced.at(.Bread) >= 15 && count >= 220 && longest < 3500
             assert delay < 600 * count && done[w.hq] >= 300 && storage < 8200
         } else {
-            assert waits[12] < 8151 && storage < 3956 && w.produced.at(.Bread) >= 48
+            assert storage < 3956 && longest < 1499
+            assert w.produced.at(.Beer) > 0 && w.produced.at(.Bread) + w.produced.at(.Beer) >= 48
         }
     }
 }

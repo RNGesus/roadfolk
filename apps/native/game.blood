@@ -44,6 +44,7 @@ pub enum Action {
     Pin(u32)
     ClearPin
     CloseSite
+    Priority(sim.Priority)
     /// Post the next dig at a dig site, a building id.
     PostDig(u32)
 }
@@ -132,7 +133,7 @@ pub struct Game {
     pub palette_open: bool = false
     pub stock_open: bool = false
     pub office_open: bool = false
-    /// The dig site whose panel is open, a building id.
+    /// The building whose panel is open, a building id.
     pub site_open: Option<u32> = .None
     /// The player asked for the menu.
     pub wants_menu: bool = false
@@ -518,6 +519,9 @@ pub fn Game.run(mut g: Game, action: Action) {
             }
         }
         .ClearPin => { g.pinned = .None }
+        .Priority(priority) => if g.site_open is .Some(building) {
+            let _ = g.order(.SetPriority { building, priority })
+        }
         .CloseSite => { g.site_open = .None }
         .PostDig(site) => { let _ = g.order(.PostDig(site)) }
     }
@@ -602,10 +606,10 @@ priv fn Game.inspect(mut g: Game, n: u32) {
     if is_active && kind.is_warehouse() {
         g.close_panels()
         g.stock_open = true
-    } else if kind == .DigSite {
+    } else if kind == .DigSite || g.world.buildings[b].accepts_priority() {
         g.close_panels()
         g.site_open = .Some(b)
-    } else if kind == .WorksOffice {
-        if !is_active { g.say("The Works office is still under construction.") } else if !g.office_open { g.run(.Office) }
+    } else if kind == .WorksOffice && !g.office_open {
+        g.run(.Office)
     }
 }

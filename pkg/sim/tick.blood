@@ -29,6 +29,8 @@ priv fn update_building(mut w: World, b: u64) {
         // A trade's worker walks in (see `send_recruits`); a storehouse, the Works Office and a dig
         // site (each tier) are staffed now.
         w.buildings[b].state = .Active
+        w.buildings[b].priority = .Normal
+        w.buildings[b].missed = NO_STOCK
         w.buildings[b].completed_at = w.tick
         if !w.buildings[b].kind.worker_walks_in() { staff(mut w, b) }
         return
@@ -590,14 +592,14 @@ priv fn dispatch(mut w: World) {
         let flag = w.buildings[b].flag
         for ware in WARES {
             while w.buildings[b].demand(ware) > 0 {
-                let source = nearest_warehouse(w, warehouses, cache, flag) { x =>
-                    w.buildings[x].stock.at(ware) > 0 && w.flags[w.buildings[x].flag].has_room()
-                }
-                let .Some(x) = source else { break }
+                let .Some(source) = stocked_source(w, warehouses, cache, flag, ware) else { break }
+                let routes = cache.tables[w.buildings[source].flag]
+                let .Some(to) = assign_request(mut w, ware, routes.dist, true) else { break }
+                // A higher-ranked request may be closer to another warehouse.
+                let x = if to == b { source } else { stocked_source(w, warehouses, cache, w.buildings[to].flag, ware) ?? source }
                 w.buildings[x].stock.spend(ware)
-                w.buildings[b].incoming.gain(ware)
                 let wf = w.buildings[x].flag
-                spawn_good(mut w, ware, wf, .Some(b))
+                spawn_good(mut w, ware, wf, .Some(to))
             }
         }
     }
@@ -624,8 +626,7 @@ priv fn dispatch_goods(mut w: World, mut cache: RouteCache, warehouses: [u32]) {
         }
         if flexible {
             cache_routes(mut cache, w, f)
-            if nearest_consumer(w, ware, cache.tables[f].dist) is .Some(b) {
-                w.buildings[b].incoming.gain(ware)
+            if assign_request(mut w, ware, cache.tables[f].dist, false) is .Some(b) {
                 dest = .Some(b)
             } else if dest is .None {
                 let nearest = UNREACHABLE
@@ -651,16 +652,42 @@ priv fn dispatch_goods(mut w: World, mut cache: RouteCache, warehouses: [u32]) {
     }
 }
 
-/// The nearest building that asks for `ware`, the first of equals.
-priv fn nearest_consumer(w: World, ware: Ware, dist: [u32]) -> Option<u32> {
+priv fn stocked_source(w: World, warehouses: [u32], cache: RouteCache, flag: u32, ware: Ware) -> Option<u32> {
+    nearest_warehouse(w, warehouses, cache, flag) { x =>
+        w.buildings[x].stock.at(ware) > 0 && w.flags[w.buildings[x].flag].has_room()
+    }
+}
+
+/// After losing 16 loads (four typical input buffers), the longest-skipped request wins
+/// regardless of priority. Only reachable requests compete. Preserve ties
+/// by distance then building order for loose goods, building order for stock.
+priv fn assign_request(mut w: World, ware: Ware, dist: [u32], stored: bool) -> Option<u32> {
     let best: Option<u32> = .None
-    let nearest = UNREACHABLE
-    for b in 0..w.buildings.len() {
-        let d = dist[w.buildings[b].flag]
-        if d < nearest && w.buildings[b].demand(ware) > 0 {
-            best = .Some(b.to_u32())
-            nearest = d
+    let rank = (0u32, Priority.Low, 0u32)
+    for i in 0..w.buildings.len() {
+        let d = dist[w.buildings[i].flag]
+        if d == UNREACHABLE || w.buildings[i].demand(ware) == 0 { continue }
+        let missed = w.buildings[i].missed.at(ware)
+        let overdue = if missed >= 16 { missed } else { 0 }
+        let key = (overdue, w.buildings[i].priority, if stored { 0 } else { UNREACHABLE - d })
+        if best.is_none() || key > rank {
+            rank = key
+            best = .Some(i.to_u32())
         }
+    }
+    if best is .Some(b) {
+        // At equal priority a site ahead in warehouse order has a finite bill.
+        // New sites join behind us. A workshop can keep asking forever.
+        for i in 0..w.buildings.len() {
+            if i == b || dist[w.buildings[i].flag] == UNREACHABLE { continue }
+            if stored && !w.buildings[b].is_active() && w.buildings[b].priority == w.buildings[i].priority { continue }
+            if w.buildings[i].demand(ware) > 0 {
+                let missed = w.buildings[i].missed.at(ware)
+                w.buildings[i].missed.put(ware, missed.saturating_add(1))
+            }
+        }
+        w.buildings[b].missed.put(ware, 0)
+        w.buildings[b].incoming.gain(ware)
     }
     best
 }
