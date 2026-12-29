@@ -1,0 +1,145 @@
+namespace sim
+
+/// Put the toolmaker first in warehouse order. No iron, so it holds
+/// delivered planks until the test spends them.
+priv fn plank_contest(site: bool) -> World fails { NotFound } {
+    let w = World.new(7)
+    for i in 1..=2u32 {
+        let kind: BuildingKind = if site && i == 2 { .Bakery } else { .Toolmaker }
+        let .Some(b) = sim.scenario.auto_place(mut w, kind) else { fail NotFound {} }
+        assert b == i
+        if kind == .Toolmaker {
+            w.buildings[b].state = .Active
+            w.buildings[b].staffed = true
+        }
+    }
+    w.buildings[w.hq].stock = Stock.of([(.Plank, 1)])
+    w
+}
+
+test "priority: the last warehouse plank, in-flight changes and cancellation" {
+    let w = plank_contest(true)?
+    assert !w.try_apply(.SetPriority { building: 0, priority: .High })
+    assert !w.try_apply(.SetPriority { building: 3, priority: .High })
+    let normal = w.clone()
+    dispatch(mut normal)
+    assert normal.buildings[1].incoming.at(.Plank) == 1
+    w.apply(.SetPriority { building: 2, priority: .High })?
+    for _ in 0..4 { w.tick() }
+    assert w.buildings[2].incoming.at(.Plank) == 1 && w.stored().at(.Plank) == 0
+    for _ in 0..100 {
+        w.tick()
+        if w.carriers.any({ c => c.carrying.is_some() }) { break }
+    }
+    assert w.carriers.any({ c => c.carrying.is_some() })
+    w.apply(.SetPriority { building: 2, priority: .Low })?
+    w.apply(.SetPriority { building: 1, priority: .High })?
+    let cancelled = w.clone()
+    cancelled.apply(.Demolish(w.buildings[2].node))?
+    for _ in 0..400 {
+        w.tick()
+        cancelled.tick()
+    }
+    assert w.buildings[2].state is .Construction { delivered, .. } && delivered.at(.Plank) == 1
+    assert w.buildings[1].stock.at(.Plank) == 0 && goods_agree(w)
+    assert cancelled.buildings[1].stock.at(.Plank) == 1 && goods_agree(cancelled)
+    assert cancelled.buildings[1].priority == .High
+}
+
+test "priority: loose and storage-bound goods prefer a distant site, then stop at cost" {
+    let w = plank_contest(true)?
+    w.buildings[w.hq].stock = NO_STOCK
+    let flag = w.buildings[1].flag
+    for _ in 0..3 { spawn_good(mut w, .Plank, flag, .None) }
+    w.goods.vals[0].dest = .Some(w.hq)
+    let normal = w.clone()
+    dispatch(mut normal)
+    assert normal.buildings[1].stock.at(.Plank) == 3
+    w.apply(.SetPriority { building: 2, priority: .High })?
+    dispatch(mut w)
+    assert w.goods.vals[0].dest == .Some(2) && w.buildings[2].incoming.at(.Plank) == 2
+    assert w.buildings[1].stock.at(.Plank) == 1 && goods_agree(w)
+    w.buildings[w.hq].stock = Stock.of([(.Stone, 2), (.Tools, 1)])
+    for _ in 0..600 { w.tick() }
+    assert w.buildings[2].is_active() && w.buildings[2].priority == .Normal
+}
+
+test "priority: sustained scarcity shares warehouse and loose loads even on equal ties" {
+    for stored in [true, false] {
+        for level in [Priority.Normal, .High] {
+            let w = plank_contest(false)?
+            if level == .High { w.apply(.SetPriority { building: 1, priority: .Low })? }
+            w.apply(.SetPriority { building: 2, priority: level })?
+            w.buildings[w.hq].stock = NO_STOCK
+            let won = [0u32, 0, 0]
+            for offered in 0..68 {
+                if offered == 15 { w = World.from_bytes(w.to_bytes())? }
+                if stored { w.buildings[w.hq].stock.gain(.Plank) }
+                else { spawn_good(mut w, .Plank, w.buildings[1].flag, .None) }
+                dispatch(mut w)
+                // Finish one shipment before offering the next plank.
+                for _ in 0..300 {
+                    if w.goods.len() == 0 { break }
+                    w.tick()
+                }
+                assert w.goods.len() == 0 && goods_agree(w)
+                for b in 1..=2u32 {
+                    won[b] += w.buildings[b].stock.at(.Plank)
+                    w.buildings[b].stock = NO_STOCK
+                }
+            }
+            assert won[1] + won[2] == 68 && won[1] >= 4 && won[2] >= 4
+            if level == .High { assert won[2] > won[1] } else { assert won[1] > won[2] }
+        }
+    }
+}
+
+priv fn same_dispatch(a: World, b: World) {
+    assert a.checksum() == b.checksum() && a.to_bytes() == b.to_bytes()
+    assert a.reserved == b.reserved && a.goods.vals == b.goods.vals
+    assert same_ruins(a.ruins, b.ruins) && a.portals() == b.portals()
+    assert goods_agree(a) && goods_agree(b)
+    for i in 0..a.buildings.len() { assert a.buildings[i].incoming == b.buildings[i].incoming }
+}
+
+test "priority: replay through a reserved pickup and an outstanding request" {
+    let a = plank_contest(true)?
+    let b = plank_contest(true)?
+    let original = a.checksum()
+    let rush: Command = .SetPriority { building: 2, priority: .High }
+    a.apply(rush)?
+    b.apply(rush)?
+    assert original != a.checksum()
+    for _ in 0..100 {
+        if a.goods.vals.any({ g => g.reserved }) { break }
+        a.tick()
+        b.tick()
+    }
+    assert a.goods.vals.any({ g => g.reserved }) && a.buildings[2].incoming.at(.Plank) == 1
+    b = World.from_bytes(b.to_bytes())?
+    same_dispatch(a, b)
+    let change: Command = .SetPriority { building: 2, priority: .Low }
+    a.apply(change)?
+    b.apply(change)?
+    for _ in 0..400 {
+        a.tick()
+        b.tick()
+    }
+    same_dispatch(a, b)
+}
+
+test "priority: distinguish empty sites and reject invalid saved levels" {
+    let a = plank_contest(true)?
+    a.buildings[1].state = NEW_SITE
+    a.buildings[1].staffed = false
+    let b = a.clone()
+    a.apply(.SetPriority { building: 1, priority: .Low })?
+    b.apply(.SetPriority { building: 2, priority: .Low })?
+    assert a.checksum() != b.checksum()
+    let bytes = a.to_bytes()
+    let body = bytes.view_of()[SAVE_HEAD..].to_vec()
+    // The final record ends with the level and twenty empty counters.
+    let at = body.len() - WARE_COUNT - 1
+    body[at] = 3
+    assert refusal(signed(body)) == "the save is damaged (priority)"
+}

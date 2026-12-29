@@ -258,7 +258,7 @@ pub fn OfficePanel.row(p: OfficePanel, i: u64, s: f32) -> Rect {
     Rect { x: p.rect.x + 12.0 * s, y: p.rect.y + (OFFICE_HEAD + i.to_f32() * OFFICE_ROW) * s, w: p.rect.w - 24.0 * s, h: (OFFICE_ROW - 6.0) * s }
 }
 
-// --------------------------------------------------------------- dig site
+// ----------------------------------------------------- building inspector
 
 @derive(Copy)
 pub struct SitePanel {
@@ -266,6 +266,12 @@ pub struct SitePanel {
     pub close: Rect
     /// The button for the next dig, once it can be posted.
     pub post: Option<Rect> = .None
+    pub priority: Option<sim.Priority> = .None
+}
+
+pub fn SitePanel.choice(p: SitePanel, level: sim.Priority, s: f32) -> Rect {
+    let x = p.rect.right() - (12.0 + (3.0 - level.index().to_f32()) * 64.0) * s
+    Rect { x, y: p.rect.bottom() - 38.0 * s, w: 60.0 * s, h: 28.0 * s }
 }
 
 /// The next dig at a finished site, if it may be posted.
@@ -278,20 +284,23 @@ pub fn postable_dig(g: Game, site: u32) -> Option<u8> {
     } catch { sim.Refused { .. } => .None }
 }
 
-/// The panel of the open dig site, as large as `Words.site` needs.
+/// The panel of the selected building, as large as `Words.site` needs.
 pub fn site_layout(g: Game) -> Option<SitePanel> {
-    if g.site_open.is_none() || g.words.site.is_empty() { return .None }
+    let .Some(site) = g.site_open else { return .None }
+    if g.words.site.is_empty() { return .None }
+    let b = g.world.buildings[site]
+    let priority: Option<sim.Priority> = if b.accepts_priority() { .Some(b.priority) } else { .None }
     let s = g.view.ui
     let lines = g.words.site.view_of()
     let close_w = text_width("Close", s) + 20.0 * s
-    let w = 280.0 * s
+    let w = if priority.is_some() { 296.0 * s } else { 280.0 * s }
     for i in 0..lines.len() { w = std.f32.max(w, text_width(lines[i], s) + (if i == 0 { close_w + 36.0 * s } else { 24.0 * s })) }
     w = std.f32.min(w, g.view.screen_w - 16.0 * s)
-    let h = (18.0 + lines.len().to_f32() * 22.0 + (if g.words.post.is_some() { 38.0 } else { 0.0 })) * s
+    let h = (18.0 + lines.len().to_f32() * 22.0 + (if g.words.post.is_some() || priority.is_some() { 38.0 } else { 0.0 })) * s
     let r = Rect { x: g.view.screen_w - w - 8.0 * s, y: scene.TOP_BAR * s + 8.0 * s, w, h }
     let post: Option<Rect> = .None
     if g.words.post is .Some(label) { post = .Some(Rect { x: r.x + 12.0 * s, y: r.bottom() - 38.0 * s, w: text_width(label, s) + 32.0 * s, h: 28.0 * s }) }
-    .Some(SitePanel { rect: r, close: Rect { x: r.right() - close_w - 6.0 * s, y: r.y + 6.0 * s, w: close_w, h: 26.0 * s }, post })
+    .Some(SitePanel { rect: r, close: Rect { x: r.right() - close_w - 6.0 * s, y: r.y + 6.0 * s, w: close_w, h: 26.0 * s }, post, priority })
 }
 
 // -------------------------------------------------------------------- pin
@@ -354,6 +363,9 @@ pub fn hud_hit(g: Game, m: math.Vec2, big: bool) -> Option<Action> {
     }
     if site_layout(g) is .Some(p) && p.rect.has(m) {
         if p.close.has(m) { return .Some(.CloseSite) }
+        if p.priority.is_some() {
+            for level in sim.PRIORITIES { if p.choice(level, s).has(m) { return .Some(.Priority(level)) } }
+        }
         if p.post is .Some(b) && g.site_open is .Some(site) && b.has(m) { return .Some(.PostDig(site)) }
         return .None
     }

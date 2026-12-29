@@ -51,9 +51,15 @@ pub enum Cluster {
     FarmSheaves
     FarmBales
     FarmGrain
+    Millstones
+    BreweryWashStand
+    DonkeyHarnessRack
+    GathererSortingBench
+    SoybeanWateringCan
+    TofuClothRack
 }
 
-pub const CLUSTERS: [Cluster; 27] = [
+pub const CLUSTERS: [Cluster; 33] = [
     Cluster.WoodcutterFirewoodRack,
     Cluster.WoodcutterSawhorse,
     Cluster.WoodcutterStumps,
@@ -81,6 +87,12 @@ pub const CLUSTERS: [Cluster; 27] = [
     Cluster.FarmSheaves,
     Cluster.FarmBales,
     Cluster.FarmGrain,
+    Cluster.Millstones,
+    Cluster.BreweryWashStand,
+    Cluster.DonkeyHarnessRack,
+    Cluster.GathererSortingBench,
+    Cluster.SoybeanWateringCan,
+    Cluster.TofuClothRack,
 ]
 
 /// Horizontal bounding radius (walk/model units) used for dynamic clearance around roads,
@@ -114,6 +126,12 @@ pub fn Cluster.radius(this: Cluster) -> f32 {
         Cluster.FarmSheaves => 3.45
         Cluster.FarmBales => 3.55
         Cluster.FarmGrain => 2.80
+        Cluster.Millstones => 3.65
+        Cluster.BreweryWashStand => 3.10
+        Cluster.DonkeyHarnessRack => 3.45
+        Cluster.GathererSortingBench => 3.10
+        Cluster.SoybeanWateringCan => 3.55
+        Cluster.TofuClothRack => 3.65
     }
 }
 
@@ -147,6 +165,12 @@ pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
         Cluster.FarmSheaves => (Wear.Earth, 4.20, 0.80)
         Cluster.FarmBales => (Wear.Earth, 4.30, 0.72)
         Cluster.FarmGrain => (Wear.Earth, 3.55, 0.75)
+        Cluster.Millstones => (Wear.StoneDust, 3.9, 0.79)
+        Cluster.BreweryWashStand => (Wear.Earth, 3.55, 0.78)
+        Cluster.DonkeyHarnessRack => (Wear.Earth, 3.8, 0.75)
+        Cluster.GathererSortingBench => (Wear.Earth, 3.40, 0.75)
+        Cluster.SoybeanWateringCan => (Wear.Earth, 3.70, 0.78)
+        Cluster.TofuClothRack => (Wear.Earth, 3.95, 0.74)
     }
 }
 
@@ -180,6 +204,12 @@ pub fn Cluster.build(this: Cluster) -> Geo {
         Cluster.FarmSheaves => farm_sheaves()
         Cluster.FarmBales => farm_bales()
         Cluster.FarmGrain => farm_grain()
+        Cluster.Millstones => millstones()
+        Cluster.BreweryWashStand => brewery_wash_stand()
+        Cluster.DonkeyHarnessRack => donkey_harness_rack()
+        Cluster.GathererSortingBench => gatherer_sorting_bench()
+        Cluster.SoybeanWateringCan => soybean_watering_can()
+        Cluster.TofuClothRack => tofu_cloth_rack()
     }
 }
 
@@ -997,3 +1027,304 @@ priv fn sawmill_blade_stand_at(entry: (f32, f32), pitch: f32, i: u64) -> math.Ve
 priv fn pail_bail(angle: f32, at: math.Vec3) -> math.Vec3 { at.add(math.Vec3.new(0.52 * angle.cos(), 0.0, 0.74 + 0.66 * angle.sin())) }
 
 priv fn harvest_basket_radius(t: f32, r: f32) -> f32 { r * (0.72 + 0.27 * t + 0.08 * (std.f32.PI * t).sin()) }
+
+// The furrows start beyond the eye and widen to the rim. Cut both faces so
+// the dress also catches the light on the approach from behind the mill.
+priv fn millstone(mut g: Geo, c: math.Vec3, axis: math.Vec3, r: f32, half: f32) {
+    g.next_part()
+    let pitch = std.f32.TAU / 8.0
+    let turns = [0.0f32, 0.095, 0.35, 0.65, 0.905]
+    let prev: Vec<math.Vec3> = []
+    for i in 0..=40 {
+        let angle = pitch * ((i / 5).to_f32() + turns[i % 5])
+        let out = math.Vec3.X.scale(angle.cos()).add(axis.cross(math.Vec3.X).scale(angle.sin()))
+        let cut: f32 = if i % 5 == 0 { 0.14 } else { 0.0 }
+        let section = [
+            (0.22 * r, -half + 0.08), (0.27 * r, -half), (0.38 * r, -half),
+            (r - 0.10, -half + cut), (r, -half + cut + 0.10),
+            (r, half - cut - 0.10), (r - 0.10, half - cut),
+            (0.38 * r, half), (0.27 * r, half), (0.22 * r, half - 0.08),
+        ]
+        let row: Vec<math.Vec3> = [c.add(out.scale(radius)).add(axis.scale(z)) for (radius, z) in section]
+        if i > 0 { stone_slice(mut g, prev, row, i % 5) }
+        prev = move row
+    }
+}
+
+priv fn stone_slice(mut g: Geo, a: [math.Vec3], b: [math.Vec3], step: u64) {
+    for j in 0..a.len() {
+        let k = (j + 1) % a.len()
+        let shade: f32 = if k == 0 { 0.55 } else if (j == 2 || j == 6) && step <= 1 {
+            if step == 0 { 0.81 } else { 1.44 }
+        } else if j == 4 { 1.13 } else { 1.37 }
+        quad(mut g, .Granite, shade, [a[j], b[j], b[k], a[k]])
+    }
+}
+
+priv fn millstones() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x621)
+    for s in [-1.0f32, 1.0] {
+        let x = -1.39 + 1.19 * s
+        cuboid(mut g, .Plank, 0.86, math.Vec3.new(x - 0.32, -0.75, YARDS_FOOT), math.Vec3.X.scale(0.64),
+            math.Vec3.Y.scale(1.50), math.Vec3.new(0.37 * s, 0.0, 1.06), 0.075)
+    }
+    millstone(mut g, math.Vec3.new(-1.39, 0.0, 1.72), math.Vec3.Y.neg(), 1.74, 0.48)
+    millstone(mut g, math.Vec3.new(1.92, -0.28, 0.37), math.Vec3.Z, 1.39, 0.50)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.38, -1.02), math.Vec2.new(2.15, -1.64)])
+    g
+}
+
+priv fn brewery_wash_stand() -> Geo {
+    let g = Geo.new()
+    for s in [-1.0f32, 1.0] {
+        let x = s * 1.18
+        for end in [-1.0f32, 1.0] {
+            let foot = math.Vec3.new(s * 1.43, 0.32 + end * 1.43, YARDS_FOOT)
+            let top = math.Vec3.new(x, 0.32 + end * 0.73, 2.57)
+            cuboid(mut g, .Plank, 0.88, foot.sub(math.Vec3.new(0.23, 0.23, 0.0)), math.Vec3.X.scale(0.46), math.Vec3.Y.scale(0.46), top.sub(foot), 0.05)
+        }
+        block(mut g, .Oak, 1.15, math.Vec3.new(x - 0.26, -0.85, 2.06), math.Vec3.new(x + 0.26, 1.50, 2.51), 0.05)
+        block(mut g, .Oak, 1.1, math.Vec3.new(s * 1.40 - 0.18, -1.07, 0.35), math.Vec3.new(s * 1.40 + 0.18, 1.71, 0.64), 0.04)
+    }
+    for y in [-0.45f32, 1.04] {
+        let z = 1.50 + y * 0.21
+        block(mut g, .Oak, 1.0, math.Vec3.new(-1.38, y - 0.17, z - 0.31), math.Vec3.new(1.38, y + 0.17, z + 0.11), 0.04)
+    }
+    let rng = Rng.new(0x622)
+    for x in [-1.18f32, 1.18] {
+        rod(mut g, .Iron, .Steel, 0.92, math.Vec3.new(x, -0.83, 2.28), math.Vec3.new(x, -0.93, 2.28), 0.10, 8)
+    }
+    // A hollow cask with the head removed. Its mouth drains over the basin.
+    let mouth = math.Vec3.new(0.0, -0.94, 2.38)
+    let axis = unit3(math.Vec3.new(0.0, 1.0, 0.21))
+    lathe(mut g, .Bark, 0.47, mouth, axis, [(0.0, 2.40), (0.78, 2.40), (0.85, 1.20), (0.76, 0.0)], 24)
+    let stave: [(f32, f32); 8] = [
+        (0.76, 0.0), (0.79, -0.05), (0.96, -0.05), (1.01, 0.02),
+        (1.13, 0.62), (1.18, 1.25), (1.13, 1.88), (1.0, 2.50),
+    ]
+    let pitch = std.f32.TAU / 12.0
+    for i in 0..12 {
+        let a = i.to_f32() * pitch
+        lathe_arc(mut g, .Bark, 0.80, mouth, axis, stave, 1, a, a + 0.035)
+        lathe_arc(mut g, .Plank, jitter(mut rng, 0.09), mouth, axis, stave, 2, a + 0.035, a + pitch)
+    }
+    disc(mut g, .Oak, 1.12, mouth.add(axis.scale(2.50)), axis, 1.0, 24)
+    for (z, r) in [(0.15f32, 1.05f32), (0.66, 1.14), (1.91, 1.14), (2.38, 1.04)] {
+        lathe(mut g, .Iron, 1.14, mouth.add(axis.scale(z)), axis, [(r - 0.04, -0.10), (r + 0.045, -0.07), (r + 0.045, 0.07), (r - 0.04, 0.10)], 24)
+    }
+    let at = math.Vec3.new(0.04, -1.60, -0.12)
+    lathe(mut g, .Copper, 1.04, at, math.Vec3.Z, [
+        (0.95, 0.0), (1.12, 0.22), (1.20, 0.67), (1.27, 0.72), (1.28, 0.80), (1.22, 0.85), (1.12, 0.80), (1.08, 0.58),
+    ], 24)
+    lathe(mut g, .Copper, 1.56, at, math.Vec3.Z, [(1.26, 0.72), (1.30, 0.77), (1.28, 0.83), (1.21, 0.86)], 24)
+    disc(mut g, .Water, 1.62, at.add(math.Vec3.Z.scale(0.65)), math.Vec3.Z, 1.10, 24)
+    // Bound rushes, flared where they meet the ground.
+    let foot = math.Vec3.new(-2.31, -0.73, -0.08)
+    let handle = unit3(math.Vec3.new(0.31, 0.08, 1.0))
+    rod(mut g, .Plank, .Endgrain, 1.22, foot.add(handle.scale(0.72)), foot.add(handle.scale(3.96)), 0.105, 8)
+    for i in 0..10 {
+        let a = i.to_f32() * std.f32.TAU / 10.0
+        let toe = foot.add(math.Vec3.new(0.37 * a.cos(), 0.28 * a.sin(), 0.0))
+        rod(mut g, .Hay, .Hay, jitter(mut rng, 0.16) * 0.91, toe, foot.add(handle.scale(0.98)), 0.135, 6)
+    }
+    for (z, r) in [(0.55f32, 0.32f32), (0.86, 0.21)] {
+        rod(mut g, .DarkWood, .Oak, 1.0, foot.add(handle.scale(z)), foot.add(handle.scale(z + 0.08)), r, 12)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(1.72, -0.94), math.Vec2.new(-1.78, 0.14)])
+    g
+}
+
+priv fn tack_loop(mut g: Geo, x: f32, y: f32, wide: f32, thick: f32, mat: Mat) {
+    let path: Vec<Section> = []
+    for i in 0..=24 {
+        let a = std.f32.TAU * i.to_f32() / 24.0
+        let drop = 1.0 - a.cos()
+        let front = if mat == .Sack { y - 0.065 * drop } else { y }
+        let centre = math.Vec3.new(x + wide * a.sin() * (0.50 + 0.50 * drop), front, 3.69 - 1.39 * drop)
+        let pad = thick * (0.63 + 0.42 * drop)
+        path.push(Section { centre, roll: 0.0, half: math.Vec2.new(pad, pad), cut: pad * 0.52 })
+    }
+    twisted_bevel_sweep(mut g, mat, 1.0, math.Vec3.Y, path)
+}
+
+priv fn donkey_harness_rack() -> Geo {
+    let g = Geo.new()
+    g.finer(math.Vec3.ZERO, 1.19, { g => harness_frame(mut g) })
+    let rng = Rng.new(0x623)
+    tuft_ring(mut g, mut rng, [math.Vec2.new(2.39, 0.61), math.Vec2.new(-2.14, -0.41)])
+    g
+}
+
+priv fn harness_frame(mut g: Geo) {
+    for x in [-2.23f32, 2.23] {
+        for end in [-1.0f32, 1.0] {
+            strut(mut g, .Plank, math.Vec3.new(x + 0.15, end * 0.98, 0.14), math.Vec3.new(x + 0.15, 0.14, 1.02), math.Vec3.X, 0.40)
+        }
+        block(mut g, .Oak, 1.12, math.Vec3.new(x - 0.265, -0.04, YARDS_FOOT), math.Vec3.new(x + 0.265, 0.49, 4.12), 0.045)
+        block(mut g, .Plank, 0.9, math.Vec3.new(x - 0.25, -1.03, YARDS_FOOT), math.Vec3.new(x + 0.25, 1.03, 0.32), 0.05)
+    }
+    block(mut g, .Plank, 0.92, math.Vec3.new(-2.78, -0.32, 3.42), math.Vec3.new(2.78, 0.08, 3.87), 0.05)
+    for x in [-1.14f32, 0.36] {
+        rod(mut g, .Oak, .Oak, 1.1, math.Vec3.new(x, 0.0, 3.45), math.Vec3.new(x, -0.91, 3.45), 0.13, 8)
+    }
+    // Pale padding and russet leather, with a square buckle on either cheek.
+    tack_loop(mut g, -1.14, -0.55, 0.58, 0.27, .Bark)
+    tack_loop(mut g, -1.14, -0.72, 0.45, 0.135, .Sack)
+    block(mut g, .Bark, 1.05, math.Vec3.new(-1.28, -0.99, 3.28), math.Vec3.new(-1.00, -0.39, 3.94), 0.065)
+    for z in [3.36f32, 3.72] {
+        block(mut g, .Gold, 1.1, math.Vec3.new(-1.32, -1.02, z), math.Vec3.new(-0.96, -0.93, z + 0.085), 0.02)
+    }
+    for x in [-1.77f32, -0.51] {
+        block(mut g, .Gold, 1.12, math.Vec3.new(x - 0.145, -0.93, 1.64), math.Vec3.new(x + 0.145, -0.74, 2.07), 0.035)
+        block(mut g, .Bark, 0.76, math.Vec3.new(x - 0.075, -0.95, 1.73), math.Vec3.new(x + 0.075, -0.92, 1.98), 0.01)
+    }
+    tack_loop(mut g, 0.36, -0.48, 0.32, 0.08, .DarkWood)
+    // A knotted lead crosses the reins, with the loose end below the loop.
+    let lead: Vec<Section> = []
+    for (x, z) in [(0.23f32, 3.51f32), (0.31, 3.68), (0.46, 3.65), (0.57, 3.36), (0.49, 2.76), (0.09, 1.57), (0.05, 1.16), (0.28, 1.02), (0.48, 1.18), (0.59, 1.82)] {
+        lead.push(Section { centre: math.Vec3.new(x, -0.65, z), roll: 0.0, half: math.Vec2.new(0.05, 0.062), cut: 0.025 })
+    }
+    twisted_bevel_sweep(mut g, .Plank, 0.94, math.Vec3.Y, lead)
+    let knot = math.Vec3.new(0.55, -0.62, 1.63)
+    rod(mut g, .Bark, .Bark, 1.1, knot, math.Vec3.new(0.69, -0.72, 0.57), 0.09, 8)
+    ball(mut g, .Plank, 0.90, knot, 0.16, 1.17)
+    rod(mut g, .Gold, .Gold, 1.0, math.Vec3.new(0.66, -0.70, 0.68), math.Vec3.new(0.68, -0.72, 0.61), 0.11, 8)
+    let fold: Vec<Section> = []
+    for (y, z) in [(-0.56f32, 1.99f32), (-0.47, 2.94), (-0.45, 3.78), (-0.38, 3.94), (-0.25, 4.00), (0.03, 4.00), (0.16, 3.94), (0.23, 3.78), (0.28, 2.72), (0.38, 1.66)] {
+        fold.push(Section { centre: math.Vec3.new(1.53, y, z), roll: 0.0, half: math.Vec2.new(0.51, 0.10), cut: 0.04 })
+    }
+    twisted_bevel_sweep(mut g, .Red, 0.81, math.Vec3.X, fold)
+    for x in [1.10f32, 1.96] {
+        let stripe = fold.clone()
+        for sec in mut stripe {
+            sec.centre.x = x
+            sec.half = math.Vec2.new(0.032, 0.109)
+            sec.cut = 0.012
+        }
+        twisted_bevel_sweep(mut g, .Sack, 1.10, math.Vec3.X, stripe)
+    }
+    block(mut g, .Sack, 1.10, math.Vec3.new(1.09, -0.67, 2.11), math.Vec3.new(1.97, -0.63, 2.18), 0.01)
+}
+
+// ------------------------------------------------------------------ Soybeans and tofu
+priv fn gatherer_sorting_bench() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x50B1)
+    bench(mut g, mut rng, math.Vec3.new(0.0, 0.0, YARDS_FOOT), math.Vec3.X, 4.9, 2.2, 2.03)
+    let basket = math.Vec3.new(1.09, 0.0, 1.71)
+    g.finer(basket, 0.83, { g => tofu_beans(mut g, basket) })
+
+    // Five willow uprights rise through the last course of the unfinished basket.
+    let base = math.Vec3.new(-1.25, 0.0, 1.71)
+    harvest_basket(mut g, base, 0.93, 0.85)
+    for i in 0..5 {
+        let a = 0.38 + i.to_f32() * std.f32.TAU / 5.0
+        let d = math.Vec3.new(a.cos(), a.sin(), 0.0)
+        let foot = base.add(d.scale(0.74)).add(math.Vec3.Z.scale(0.70))
+        let tip = base.add(d.scale(1.09)).add(math.Vec3.Z.scale(rng.range(1.89, 2.32)))
+        rod(mut g, .Wicker, .Endgrain, 1.28, foot, tip, 0.088, 7)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.23, -0.45), math.Vec2.new(1.94, 0.51)])
+    g
+}
+
+priv fn soybean_watering_can() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x50B2)
+    barrel(mut g, mut rng, math.Vec3.new(-1.63, 0.15, -0.21), 1.32, 3.28, .Water)
+    bench(mut g, mut rng, math.Vec3.new(0.95, 0.0, YARDS_FOOT), math.Vec3.X, 2.38, 2.04, 1.48)
+    let pot = math.Vec3.new(0.89, 0.0, 1.16)
+    lathe(mut g, .Copper, 1.1, pot, math.Vec3.Z, [
+        (0.0, 0.0), (0.75, 0.0), (0.86, 0.08), (0.88, 0.18), (0.79, 1.13),
+        (0.70, 1.27), (0.54, 1.32), (0.47, 1.29), (0.47, 1.13),
+    ], 16)
+    disc(mut g, .Interior, 0.53, pot.add(math.Vec3.Z.scale(1.14)), math.Vec3.Z, 0.48, 16)
+    lathe(mut g, .Copper, 1.42, pot, math.Vec3.Z, [(0.84, 0.08), (0.9, 0.11), (0.9, 0.19), (0.86, 0.22)], 16)
+    let arch: Vec<math.Vec3> = generate_range(0, 13, { i =>
+        let a = i.to_f32() * std.f32.PI / 12.0
+        pot.add(math.Vec3.new(0.76 * a.cos(), 0.0, 0.98 + 1.18 * a.sin()))
+    })
+    tube(mut g, .Copper, 1.25, arch, (0.115, 0.115), 1.0, 8)
+
+    // Turn the rose out towards the path so the holes show from the front.
+    let root = pot.add(math.Vec3.new(0.65, -0.13, 0.38))
+    let out = unit3(math.Vec3.new(0.78, -0.56, 0.74))
+    let rose = root.add(out.scale(1.85))
+    tube(mut g, .Copper, 1.15, [root, root.add(math.Vec3.new(0.47, -0.17, 0.21)), rose], (0.27, 0.13), 1.0, 10)
+    lathe(mut g, .Gold, 0.94, rose, out, [(0.13, -0.12), (0.41, 0.12), (0.46, 0.19), (0.45, 0.26), (0.38, 0.29), (0.0, 0.29)], 14)
+    let u = unit3(math.Vec3.Z.cross(out))
+    let v = out.cross(u)
+    for d in [math.Vec3.ZERO, u, v, u.neg(), v.neg()] {
+        disc(mut g, .DarkWood, 0.69, rose.add(out.scale(0.30)).add(d.scale(0.245)), out, 0.073, 7)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.51, -0.79), math.Vec2.new(2.49, 0.34)])
+    g
+}
+
+priv fn tofu_cloth_rack() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x50B3)
+    for x in [-2.4f32, 2.4] {
+        block(mut g, .Oak, 1.0, math.Vec3.new(x - 0.34, -0.51, YARDS_FOOT), math.Vec3.new(x + 0.34, 1.23, 0.38), 0.07)
+        block(mut g, .Plank, 0.86, math.Vec3.new(x - 0.22, 0.14, 0.31), math.Vec3.new(x + 0.22, 0.58, 4.86), 0.05)
+        block(mut g, .Wicker, 0.95, math.Vec3.new(x - 0.30, 0.06, 4.72), math.Vec3.new(x + 0.30, 0.66, 5.19), 0.13)
+    }
+    rod(mut g, .Oak, .Endgrain, 1.1, math.Vec3.new(-2.72, 0.36, 4.46), math.Vec3.new(2.72, 0.36, 4.46), 0.19, 10)
+    drying_linen(mut g, -1.02, 0.99, 1.48)
+    drying_linen(mut g, 1.12, 0.82, 2.25)
+
+    // Open frames, stacked on their edges with the upper one turned a little.
+    for (yaw, z) in [(0.24f32, -0.18f32), (-0.08, 0.43)] {
+        let c = math.Vec3.new(-0.2, -1.05, z)
+        for i in 0..4 {
+            let a = yaw + i.to_f32() * std.f32.PI * 0.5
+            let side = math.Vec3.new(a.cos(), a.sin(), 0.0)
+            let f = Frame.new(c, math.Vec3.Z.cross(side), side)
+            f.boxed(mut g, .Plank, jitter(mut rng, 0.09), (-1.20, 0.93), (0.0, 0.61), (0.93, 1.20), 0.045)
+        }
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.72, 0.09), math.Vec2.new(2.74, -0.58)])
+    g
+}
+
+// Trace a continuous fold from the front hem, over the rail, down to the
+// shorter back hem. The blue bands follow the same waves as the linen.
+priv fn drying_linen(mut g: Geo, x: f32, half: f32, bottom: f32) {
+    g.next_part()
+    let prev: Vec<math.Vec3> = []
+    for i in 0..=16 {
+        let t = (i.to_f32() - 8.0) / 8.0
+        let u = x + t * half
+        let fold = (t * 6.3 + x).sin()
+        let hem = bottom + 0.12 * t * t + 0.045 * fold
+        let front = 0.01 + 0.086 * fold
+        let back = 0.72 - 0.066 * fold
+        let row: Vec<math.Vec3> = [math.Vec3.new(u, y, z) for (y, z) in [
+            (front, hem), (front, hem + 0.23), (front, hem + 0.46),
+            (0.08 + 0.045 * fold, 3.73), (0.11, 4.47), (0.19, 4.65), (0.36, 4.72),
+            (0.53, 4.65), (0.61, 4.47), (0.65 - 0.04 * fold, 3.72),
+            (back, hem + 0.82), (back, hem + 0.59), (back, hem + 0.36),
+        ]]
+        // Close the edges and hems around a recessed lining.
+        let n = row.len()
+        for j in 0..n {
+            let k = n - 1 - j
+            let tangent = row[std.num.min(k + 1, n - 1)].sub(row[k.saturating_sub(1)])
+            row.push(row[k].add(unit3(tangent.cross(math.Vec3.X)).scale(0.055)))
+        }
+        for j in 0..row.len() {
+            let k = (j + 1) % row.len()
+            let band = std.num.min(j, 2 * n - 1 - k)
+            let stripe = band == 1 || band == 10
+            if i > 0 {
+                quad(mut g, if stripe { .Water } else { .Bone }, if j < n { 1.03 } else { 0.85 }, [prev[j], row[j], row[k], prev[k]])
+            }
+            if (i == 0 || i == 16) && j + 1 < n {
+                let edge = [row[j], row[k], row[2 * n - 1 - k], row[2 * n - 1 - j]]
+                face_to(mut g, if stripe { .Water } else { .Bone }, 0.95, math.Vec3.X.scale(t), edge)
+            }
+        }
+        prev = move row
+    }
+}

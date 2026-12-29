@@ -24,11 +24,14 @@ test "harbour: light the beacon, build at another lake and keep its flag through
     assert w.building_gate(.Harbour, site) == .Some(400)
     let flags = w.flags.len()
     w.apply(.PlaceBuilding { kind: .Harbour, node: site })?
+    w.apply(.SetPriority { building: 2, priority: .High })?
     let flag = w.buildings[2].flag
     assert w.flags.len() == flags && w.flags[flag].node == 400 && w.connected_to_hq(flag)
     assert w.roads[1].boat.is_some() && w.dig_site(3212) == .Some(1)
     for _ in 0..8 { w.tick() }
     assert w.buildings[2].incoming.total() > 0
+    let mid = World.from_bytes(w.to_bytes())?
+    assert mid.buildings[2].priority == .High && mid.goods.vals.any({ g => g.boat_order == .Some(1) })
     shipping_replay(w)?
     for _ in 0..5000 { w.tick() }
     let saved = World.from_bytes(w.to_bytes())?

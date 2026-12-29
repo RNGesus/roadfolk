@@ -62,7 +62,7 @@ export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
   }
   function view(sample) {
     const copy = structuredClone(sample);
-    for (const name of ["keepAllTargets", "stockDownTargets", "stockUpTargets", "buildTargets"]) {
+    for (const name of ["keepAllTargets", "stockDownTargets", "stockUpTargets", "buildTargets", "priorityTargets"]) {
       const targets = copy?.[name];
       if (!targets) continue;
       for (const [k, pos] of Object.entries(targets)) {
@@ -126,7 +126,7 @@ export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
       try {
         const data = win.localStorage.getItem(key(p, n));
         if (data !== null) found = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-      } catch { /* A missing or unreadable slot is empty. */ }
+      } catch { found = new Uint8Array(); } // An unreadable slot is occupied. Only null means empty.
       return found?.length ?? -1;
     },
     rf_web_storage_take(p, cap) {

@@ -15,6 +15,7 @@ priv const RIM: [f32; 3] = [255.0, 248.0, 212.0]
 
 @derive(Copy)
 priv struct Palette {
+    tofu: bool = false
     skin: [u8; 3] = [250, 174, 112]
     hair: [u8; 3] = [106, 60, 32]
     accent: [u8; 3] = [196, 54, 44]
@@ -86,6 +87,11 @@ priv fn band_of(light: f32) -> u64 {
 }
 
 priv fn shade(paint: vox.Paint, band: u64, p: Palette) -> [u8; 3] {
+    // Warm bounce from the tray keeps the shadow side distinct from grey stone.
+    if p.tofu && paint.mat == .Plaster {
+        let ivory: [[u8; 3]; 4] = [[192, 148, 108], [220, 180, 136], [244, 216, 172], [252, 248, 204]]
+        return ivory[band]
+    }
     let (brightness, shift, sat, mix) = BANDS[band]
     let sleeve = paint.mat == .Shirt && paint.tone == .Some(SLEEVE)
     let k = if sleeve { brightness } else { brightness * tone_factor(paint) }

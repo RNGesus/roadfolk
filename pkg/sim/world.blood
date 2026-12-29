@@ -54,7 +54,24 @@ pub struct Dig {
     pub tier: u8
 }
 
+/// Preference for the next unassigned inputs, from lowest to highest.
+@derive(Copy, Eq, Ord, Show, std.arena.Ordinal)
+pub enum Priority { Low, Normal, High }
+
+pub const PRIORITIES: [Priority; 3] = [.Low, .Normal, .High]
+
+pub fn Priority.label(p: Priority) -> str {
+    match p {
+        .Low => "Low"
+        .Normal => "Normal"
+        .High => "High"
+    }
+}
+
 pub struct Building {
+    pub priority: Priority = .Normal
+    /// Eligible assignments lost since the last win, independently per ware.
+    priv missed: Stock = NO_STOCK
     pub kind: BuildingKind
     pub node: u32
     /// Delivery destination. All three dig tiers use the same flag at the ruin.
@@ -298,6 +315,12 @@ priv fn stock_sum(s: Stock, wares: Wares) -> u32 {
     for w in wares.items() { have += s.at(w) }
     have
 }
+
+pub fn Building.accepts_priority(b: Building) -> bool {
+    !b.is_active() || b.kind.inputs() != NO_INPUTS
+}
+
+priv fn has_dispatch_state(b: Building) -> bool { b.priority != .Normal || b.missed != NO_STOCK }
 
 /// Outstanding request for `w` that nobody is delivering yet.
 pub fn Building.demand(b: Building, w: Ware) -> u32 {
@@ -1138,6 +1161,11 @@ pub fn World.checksum(w: World) -> u64 {
         h.add(b.output.len())
         h.add(b.work_timer.to_u64())
         h.add(bit(b.staffed))
+        if has_dispatch_state(b) {
+            // A Low setting among empty construction sites must not hash as padding.
+            h.add(b.priority.index() + 1)
+            for n in b.missed.n { h.add(n.to_u64()) }
+        }
     }
     for r in w.roads {
         h.add(r.load.to_u64())

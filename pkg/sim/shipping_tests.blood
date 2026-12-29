@@ -170,3 +170,16 @@ test "shipping: donkey dispatch skips a nearer warehouse across the lake" {
     for _ in 0..400 { w.tick() }
     assert w.carriers[d].job == .Idle && w.carriers[d].road == road
 }
+
+test "shipping: blocked flags treat boat planks as requested loads" {
+    let w = shipping_world()?
+    let flag = w.hq_flag()
+    let order = w.next_good
+    spawn_good(mut w, .Plank, flag, .None, .Some(1))
+    spawn_good(mut w, .Water, flag, .Some(w.hq))
+    w.goods.vals[w.goods.pos(order + 1)].next_road = .Some(0)
+    w.flags[flag].goods.swap(0, 1)
+    assert good_for_road(w, flag, 0) == .Some(order + 1)
+    w.flags[flag].waiting.push(0)
+    assert good_for_road(w, flag, 0) == .Some(order)
+}

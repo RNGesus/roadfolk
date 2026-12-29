@@ -22,7 +22,7 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 Update only active worktrees in scope. Leave unrelated or inactive checkouts and local edits alone unless the user explicitly includes them. If scope is unclear, confirm it before moving a branch.
 Before asking the user, check the relevant child’s latest replies and pending questions. Carry an existing answer into the brief and ask again only if a new decision is needed.
 
-**Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. Use the [Native Blood checks](README.md#testing).
+**Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the focused acceptance check. For full Blood suites, follow the handoff policy below.
 
 ## Code Review Rules
 
@@ -45,7 +45,8 @@ and X11 headers on Linux. Use the default compiler and linker. Run `blood --vers
 `tools/sync-blood-skill.sh --strict` to check the pinned version and link its local skill.
 See the [migration report](docs/blood-migration-experiment.md).
 
-- Run `blood check`, `blood test --all-reaching`, `blood test --all-reaching --release` and `blood lint`.
+- **During development:** use targeted tests for the affected package or case (`blood test <package>` or `blood test <package> -k <case>`), including in delegated work. Use `blood check` and `blood lint` as relevant. Save full-suite runs for handoff.
+- **Before handoff:** for changes to the native game or its tests, the lead runs `blood check`, `blood lint`, `blood test --all-reaching`, and `blood test --all-reaching --release` on the final revision. Reuse passing full-suite results if nothing that affects them has changed. For docs-only changes, use docs checks instead. Keep the change-specific review checks above.
 - Start with `blood run native.main`. For captures, run `mkdir -p target/release` then
   `blood build native.main --release -o target/release/roadfolk`.
 - Use `tools/test-walk.sh` for scripted play and `tools/test-walk.sh --full DIR` for its PNGs.

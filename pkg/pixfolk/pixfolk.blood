@@ -69,7 +69,7 @@ pub fn Trade.from_pose(pose: vox.Pose) -> Trade {
         .Pick => .Quarry
         .Dig => .Forester
         .Fish => .Fisher
-        .Reap | .Sow => .Farm
+        .Reap | .Sow | .Gather => .Farm
         .Shoot => .Hunter
     }
 }
@@ -99,7 +99,7 @@ pub fn field_pose(task: sim.FieldTask, ripe: bool) -> vox.Pose {
         .PlantTree => .Dig
         .Quarry => .Pick
         .Fish => .Fish
-        .GatherSoybeans => .Sow
+        .GatherSoybeans => .Gather
         .Farm => if ripe { .Reap } else { .Sow }
     }
 }

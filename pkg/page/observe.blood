@@ -41,6 +41,7 @@ pub enum Button {
     MoreStock(sim.Ware)
     Build(sim.BuildingKind)
     PostDig
+    Priority(sim.Priority)
 }
 
 /// What the observer keeps between frames.
@@ -390,6 +391,7 @@ priv fn push_stock(mut out: Vec<str>, w: sim.World) {
 
 /// Where to click in the open panels. The travel menu's rows come from the walk itself.
 priv fn push_buttons(mut out: Vec<str>, s: Sight) {
+    let priority: Vec<str> = []
     let keep: Vec<str> = []
     let less: Vec<str> = []
     let more: Vec<str> = []
@@ -400,9 +402,11 @@ priv fn push_buttons(mut out: Vec<str>, s: Sight) {
             .LessStock(ware) => less.push("\"${bare("$ware")}\":${point(at)}")
             .MoreStock(ware) => more.push("\"${bare("$ware")}\":${point(at)}")
             .Build(kind) => build.push("\"${bare("$kind")}\":${point(at)}")
+            .Priority(level) => priority.push("\"${level.label()}\":${point(at)}")
             .PostDig => out.push("\"postDigTarget\":${point(at)}")
         }
     }
+    if !priority.is_empty() { out.push("\"priorityTargets\":${object(priority)}") }
     if !keep.is_empty() { out.push("\"keepAllTargets\":${object(keep)},\"stockDownTargets\":${object(less)},\"stockUpTargets\":${object(more)}") }
     if !build.is_empty() && s.walker.is_some() { out.push("\"buildTargets\":${object(build)}") }
     if s.walker is .Some(w) && w.walk.travel_targets_json(s.world, w.obstacles, screen(s), s.view.ui) is .Some(json) { out.push(json) }
@@ -411,6 +415,7 @@ priv fn push_buttons(mut out: Vec<str>, s: Sight) {
 priv fn building(w: sim.World, i: u64, dist: [u32]) -> str {
     let b: view sim.Building = w.buildings[i]
     let out: Vec<str> = ["\"kind\":\"${bare("${b.kind}")}\",\"tile\":${tile(w, b.node)}"]
+    if b.accepts_priority() { out.push("\"priority\":\"${b.priority.label()}\"") }
     if b.dig.is_some() || b.kind == .Harbour { out.push("\"gate\":${tile(w, w.flags[b.flag].node)}") }
     let is_linked = dist[b.flag] != sim.UNREACHABLE
     if !is_linked { out.push("\"connected\":false") }

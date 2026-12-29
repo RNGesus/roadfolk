@@ -43,6 +43,14 @@ The [Hunter gameplay view](batch-2/hunter-gameplay.png) shows the flag approach.
 
 The [detail sheet](batch-2/yard-details.png) puts the paintover beside matching views before and after the changes to the saw, cuts, wheat and barrels. Both game columns use the same lighting and cameras. The middle column shows the models from `b9880df`. The Well and Forester now share a tapered pail with a curved iron handle. The [Brewery comparison](batch-2/brewery-casks.png) shows how the shared barrel finish looks on horizontal casks, with the previous model on the left.
 
+## Third batch
+
+[Issue 62](https://github.com/RNGesus/roadfolk/issues/62) adds one work area apiece to three trades. The Mill has two spare stones, one upright on chocks so its dressing is visible. An open cask drains over the Brewery’s copper wash basin. The Donkey Breeder hangs a padded collar, reins and blanket outside the paddock. Each group can be left out when the ground is crowded.
+
+The [lineup](batch-3/yard-lineup.png) pairs the paintover on the left with the native model on the right. The [approaches](batch-3/yard-gameplay.png), [close-ups](batch-3/yard-close.png) and [paddock clip](batch-3/paddock.mp4) use the same [seed 7 village](batch-3/prompts.md). The props are static. The clip shows the existing herd and flag beside the rack.
+
+[Issue 177](https://github.com/RNGesus/roadfolk/issues/177) covers the soybean farm and tofu press in place of the Pig Farm and Slaughterhouse, along with the wild soybean gatherer that replaced the Hunter.
+
 ## Placement adjustments
 
 The current captures show the Fisher oars leaning against the mooring post, the Toolmaker bench and timber turned apart, and the Quarry work areas spread out along the approach. The Woodcutter and Bakery layouts are unchanged.
