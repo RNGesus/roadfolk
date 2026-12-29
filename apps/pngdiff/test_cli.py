@@ -1,16 +1,15 @@
-"""Run with python3 -I tools/test_pngdiff.py."""
+"""Black-box checks for the native comparison CLI and screenshot directory runner."""
 
+import os
 from pathlib import Path
 import struct
 import subprocess
-import sys
 import tempfile
 import unittest
 import zlib
 
-TOOLS = Path(__file__).resolve().parent
-sys.path.insert(0, str(TOOLS))
-import pngdiff
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "tools"
 
 
 def png(rows, channels, filters=None):
@@ -38,6 +37,18 @@ def png(rows, channels, filters=None):
 
 
 class PngDiffTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.exe = ROOT / "target/release/pngdiff"
+        cls.exe.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([TOOLS / "blood.py", "build", "pngdiff.main", "--release", "-o", cls.exe],
+                       cwd=ROOT, check=True)
+
+    def compare(self, code, *options):
+        result = subprocess.run([self.exe, self.base, self.new, *options], capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result)
+        return result
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -52,33 +63,50 @@ class PngDiffTest(unittest.TestCase):
                   for row in rows]
         self.base.write_bytes(png(rows, 3, range(5)))
         self.new.write_bytes(png(opaque, 4, reversed(range(5))))
-        self.assertEqual(pngdiff.decode(self.base.read_bytes()), (4, 5, opaque))
-        self.assertEqual(pngdiff.compare(self.base, self.new, self.overlay).changed, 0)
+        result = self.compare(0, "--out", self.overlay)
+        self.assertEqual(result.stdout.strip(), "0/20 pixels differ (0.0000%), PSNR inf, bbox -")
         self.assertFalse(self.overlay.exists())
 
     def test_alpha_rgb_and_overlay(self):
         pixel = b"\x06\x09\x0c\xff"
         self.base.write_bytes(png([pixel * 2, pixel * 2], 4))
         self.new.write_bytes(png([pixel + b"\x06\x09\x0c\xf5", b"\x0a\x09\x0c\xff" + pixel], 4))
-        diff = pngdiff.compare(self.base, self.new, self.overlay)
-        self.assertEqual((diff.changed, diff.percent, diff.squared_error, diff.bbox), (2, 50, 116, (0, 0, 1, 1)))
-        self.assertIn("39.5 dB", str(diff))
-        _, _, rows = pngdiff.decode(self.overlay.read_bytes())
-        dim = b"\x02\x03\x04\xff"
-        self.assertEqual(rows, [dim + pngdiff.HIGHLIGHT, pngdiff.HIGHLIGHT + dim])
-        with self.assertRaisesRegex(ValueError, "must not overwrite"):
-            pngdiff.compare(self.base, self.new, self.new)
+        out = self.root / "sub dir" / "overlay.png"
+        result = self.compare(1, "--out", out)
+        self.assertEqual(result.stdout.strip(), "2/4 pixels differ (50.0000%), PSNR 39.5 dB, bbox (0, 0, 1, 1)")
+        dim, highlight = b"\x02\x03\x04\xff", b"\xff\x20\xa0\xff"
+        self.base.write_bytes(png([dim + highlight, highlight + dim], 4))
+        self.new = out
+        self.compare(0)
 
     def test_threshold_cli(self):
         self.base.write_bytes(png([b"\xff" * 6], 3))
         self.new.write_bytes(png([b"\xff" * 3 + b"\0" * 3], 3))
-        command = [sys.executable, "-I", TOOLS / "pngdiff.py", self.base, self.new]
-        failed = subprocess.run(command, capture_output=True, text=True)
-        self.assertEqual(failed.returncode, 1, failed.stderr)
-        self.assertEqual(len(failed.stdout.splitlines()), 1)
-        allowed = subprocess.run(command + ["--threshold", "50", "--out", self.overlay], capture_output=True)
-        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        result = self.compare(1, "--threshold", "49.99")
+        self.assertIn("bbox (1, 0, 1, 0)", result.stdout)
+        self.compare(0, "--threshold", "50", "--out", self.overlay)
         self.assertTrue(self.overlay.exists())
+        for bad in ("-1", "101", "NaN", "inf", "text"):
+            self.compare(2, "--threshold", bad)
+
+    def test_display_rounds_ties_to_even_but_threshold_uses_the_exact_percentage(self):
+        self.base.write_bytes(png([b"\0" * (128 * 3)], 3))
+        self.new.write_bytes(png([b"\xff" * (61 * 3) + b"\0" * (67 * 3)], 3))
+        result = self.compare(1, "--threshold", "47.6562")
+        self.assertIn("61/128 pixels differ (47.6562%)", result.stdout)
+        self.compare(0, "--threshold=47.65625")
+
+    def test_protect_inputs_even_through_links(self):
+        white, black = png([b"\xff" * 3], 3), png([b"\0" * 3], 3)
+        self.base.write_bytes(white)
+        self.new.write_bytes(black)
+        hard = self.root / "hard"
+        hard.hardlink_to(self.base)
+        self.overlay.symlink_to(self.new)
+        for out in (self.base, self.new, hard, self.overlay, self.root / "missing/../base.png"):
+            self.assertIn("must not overwrite", self.compare(2, "--out", out).stderr)
+        self.assertEqual(self.base.read_bytes(), white)
+        self.assertEqual(self.new.read_bytes(), black)
 
     def test_suite_reports_missing_and_changed_shots(self):
         base, new, out = (self.root / name for name in ("base", "new", "diffs"))
@@ -92,22 +120,29 @@ class PngDiffTest(unittest.TestCase):
         (new / "walk" / "changed.png").write_bytes(black)
         (base / "missing.png").write_bytes(white)
         result = subprocess.run([TOOLS / "shots.sh", "compare", base, new, "--out", out],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, env={**os.environ, "PNGDIFF_BIN": str(self.exe)})
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 3)
         self.assertIn("missing.png: missing from NEW", result.stdout)
         self.assertEqual(list(out.rglob("*.png")), [out / "walk" / "changed.png"])
 
+        (new / "same.png").write_bytes(b"damaged")
+        result = subprocess.run([TOOLS / "shots.sh", "compare", base, new],
+                                capture_output=True, text=True, env={**os.environ, "PNGDIFF_BIN": str(self.exe)})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("same.png:", result.stdout)
+
     def test_sizes_and_malformed_png(self):
         valid = png([b"\xff" * 6], 3)
-        for data in (valid[:-1], valid[:-1] + bytes([valid[-1] ^ 1]), b"not PNG"):
+        broken_chunk = struct.pack(">I", 1) + b"tEXtX" + bytes(4)
+        for data in (valid[:-1], valid[:-1] + bytes([valid[-1] ^ 1]), b"not PNG", valid + b"x",
+                     valid[:33] + broken_chunk + valid[33:]):
             self.base.write_bytes(data)
-            with self.assertRaises(ValueError):
-                pngdiff.compare(self.base, self.base)
+            self.new.write_bytes(data)
+            self.compare(2)
         self.base.write_bytes(valid)
         self.new.write_bytes(png([b"\xff" * 3], 3))
-        with self.assertRaisesRegex(ValueError, "sizes differ"):
-            pngdiff.compare(self.base, self.new)
+        self.assertIn("sizes differ", self.compare(2).stderr)
 
 
 if __name__ == "__main__":

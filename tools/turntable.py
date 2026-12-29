@@ -7,12 +7,36 @@ import json
 from pathlib import Path
 import re
 import secrets
-import sys
+import struct
+import zlib
 
-# Use the same PNG checks as the reference screenshot tool, without decoding pixels.
 TOOLS = Path(__file__).resolve().parent
-sys.path.insert(0, str(TOOLS))
-import pngdiff
+SIGNATURE = b"\x89PNG\r\n\x1a\n"
+HEADER = struct.Struct(">IIBBBBB")
+CHUNK = struct.Struct(">I4s")
+U32 = struct.Struct(">I")
+
+
+def chunks(data):
+    """Yield PNG chunks, validating container framing and CRCs without decoding pixels."""
+    if not data.startswith(SIGNATURE):
+        raise ValueError("not a PNG")
+    pos = len(SIGNATURE)
+    while pos + 12 <= len(data):
+        size, kind = CHUNK.unpack_from(data, pos)
+        end = pos + CHUNK.size + size
+        if end + U32.size > len(data):
+            break
+        body = memoryview(data)[pos + CHUNK.size:end]
+        if zlib.crc32(body, zlib.crc32(kind)) != U32.unpack_from(data, end)[0]:
+            raise ValueError(f"bad {kind!r} checksum")
+        pos = end + U32.size
+        if kind == b"IEND":
+            if size or pos != len(data):
+                raise ValueError("invalid IEND")
+            return
+        yield kind, body
+    raise ValueError("truncated PNG or missing IEND")
 
 
 def frames(directory, kind):
@@ -52,14 +76,17 @@ def pack(kind, directories, out, blind=False, parts=None):
         for path in group:
             data = path.read_bytes()
             try:
-                chunks = pngdiff.chunks(data)
-                header, fields = next(chunks, (None, None))
-                if header != b"IHDR" or len(fields) != pngdiff.HEADER.size:
+                stream = chunks(data)
+                header, fields = next(stream, (None, None))
+                if header != b"IHDR" or len(fields) != HEADER.size:
                     raise ValueError("missing or malformed PNG header")
-                dimensions = pngdiff.HEADER.unpack(fields)[:2]
+                width, height = HEADER.unpack(fields)[:2]
+                if not width or not height:
+                    raise ValueError(f"invalid PNG dimensions ({width}x{height})")
+                dimensions = width, height
                 # Check through IEND. A capture interrupted mid-frame can still
                 # have a valid header and the right number of files.
-                for _ in chunks:
+                for _ in stream:
                     pass
             except ValueError as error:
                 raise ValueError(f"{path}: {error}") from error

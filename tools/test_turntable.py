@@ -3,14 +3,27 @@
 from pathlib import Path
 import base64
 import json
+import struct
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import turntable
-from test_pngdiff import png
+
+
+def png(rows, channels):
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+    w = len(rows[0]) // channels
+    ihdr = struct.pack(">IIBBBBB", w, len(rows), 8, 6 if channels == 4 else 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + row for row in rows)
+    compressed = zlib.compress(raw)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", compressed[:5])
+            + chunk(b"IDAT", compressed[5:]) + chunk(b"IEND", b""))
 
 
 class TurntableTest(unittest.TestCase):
@@ -78,6 +91,16 @@ class TurntableTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, last.name):
             turntable.pack("IronMine", [directory], self.out)
         self.assertEqual(self.out.read_bytes(), previous)
+
+    def test_corrupt_crc_is_rejected(self):
+        directory = self.capture("crc")
+        last = directory / "ironmine-004-003.png"
+        data = bytearray(last.read_bytes())
+        data[-1] ^= 0xFF
+        last.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, f"{last.name}: bad"):
+            turntable.pack("IronMine", [directory], self.out)
+        self.assertFalse(self.out.exists())
 
 
 if __name__ == "__main__":

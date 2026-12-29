@@ -1,6 +1,7 @@
 """Capture or compare Roadfolk's reference screenshots on Linux."""
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,13 +9,12 @@ import sys
 # -I ignores the script directory; import our checked-in helpers.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from capture import ROOT, capture_binary, capture_env
-import pngdiff
 
 KINDS = ("Mill", "Bakery", "Well")
 WALK_STAGES = ("placement", "route", "construction", "wildlife", "stock", "stock-map")
 
 
-def run(argv, env):
+def run(argv, env=None):
     cmd = subprocess.run(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace")
     if cmd.returncode:
@@ -69,6 +69,12 @@ def compare(base, new, out):
     before, after = pngs(base), pngs(new)
     if not (before | after):
         raise ValueError("no PNGs to compare")
+    # Build once for the whole directory. An explicit path reuses a known build.
+    exe = os.environ.get("PNGDIFF_BIN")
+    if not exe:
+        exe = ROOT / "target/release/pngdiff"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        run([ROOT / "tools/blood.py", "build", "pngdiff.main", "--release", "-o", exe])
     status = 0
     for shot in sorted(before | after):
         if shot not in before or shot not in after:
@@ -76,14 +82,17 @@ def compare(base, new, out):
             print(f"{shot}: missing from {side}")
             status = max(status, 1)
             continue
-        try:
-            diff = pngdiff.compare(base / shot, new / shot, out / shot if out is not None else None)
-        except (OSError, ValueError) as error:
-            print(f"{shot}: {error}")
-            status = 2
+        command = [exe]
+        if out is not None:
+            command.extend(["--out", out / shot])
+        command.extend(["--", base / shot, new / shot])
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode in (0, 1):
+            print(f"{shot}: {result.stdout.strip()}")
+            status = max(status, result.returncode)
         else:
-            print(f"{shot}: {diff}")
-            status = max(status, int(diff.changed != 0))
+            print(f"{shot}: {result.stderr.strip() or 'pngdiff failed'}")
+            status = 2
     return status
 
 

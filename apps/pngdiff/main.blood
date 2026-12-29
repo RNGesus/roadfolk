@@ -1,0 +1,124 @@
+namespace pngdiff
+
+@derive(cli.Command)
+@cli.Command(name: "pngdiff", about: "Compare two 8-bit RGB or RGBA screenshots, including alpha.")
+pub struct Args {
+    @cli.Command(positional: true)
+    base: str
+    @cli.Command(positional: true)
+    new: str
+    @cli.Command(help: "Write a highlighted PNG only when pixels differ")
+    out: Option<str>
+    @cli.Command(default: "0", help: "Maximum percentage of differing pixels (0 to 100)")
+    threshold: f64
+}
+
+priv struct Problem { why: str }
+
+priv fn prepare_output(out: str, base: str, next: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    // Creating the parent can make "new-dir/../base.png" alias an existing input.
+    if (try std.path.parent(out)) is .Ok(dir) && !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    if !std.sys.Fs.exists(out)? { return }
+    let id = std.sys.Fs.stat(std.sys.Fs.resolve(out)?)?.file_id()
+    for path in [base.clone(), next.clone()] {
+        if id == std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.file_id() {
+            fail Problem { why: "diff output must not overwrite an input image" }
+        }
+    }
+}
+
+/// Keep the screenshot format narrow. The decoder checks critical chunk CRCs;
+/// also reject damaged ancillary chunks and colour keys that would change alpha.
+priv fn decode(data: [u8]) -> image.Image fails { image.Error } {
+    if data.len() < 33 || data[24] != 8 || (data[25] != 2 && data[25] != 6) || data[28] != 0 {
+        fail image.Error.Unsupported
+    }
+    let at: u64 = 33
+    while at < data.len() {
+        let chunk = image.png_chunk(data, at)?
+        if data[at + 4..at + 8].eq(b"tRNS") { fail image.Error.Unsupported }
+        if data[at + 4] & 32 != 0 { chunk.check_crc(data)? }
+        at += 12 + std.bytes.load_u32_be(data, at).to_u64()
+    }
+    image.png_decode(data, image.Caps { max_pixels: 40_000_000 }, .Libpng)?
+}
+
+priv fn read_image(data: [u8], path: str) -> image.Image fails { Problem } {
+    decode(data) catch { e => fail Problem { why: "$path: invalid or unsupported PNG ($e)" } }
+}
+
+/// After the comparison the second frame can double as the overlay buffer.
+priv fn squared_error(a: [u8], mut b: [u8], overlay: bool) -> u64 {
+    let sum: u64 = 0
+    for i in 0..a.len() / 4 {
+        let p = i * 4
+        let changed = std.bytes.load_u32_le(a, p) != std.bytes.load_u32_le(b, p)
+        if changed {
+            for j in p..p + 4 {
+                let delta = a[j].to_i32() - b[j].to_i32()
+                sum += (delta * delta).to_u64()
+            }
+        }
+        if overlay {
+            b[p] = if changed { 255 } else { b[p] / 3 }
+            b[p + 1] = if changed { 32 } else { b[p + 1] / 3 }
+            b[p + 2] = if changed { 160 } else { b[p + 2] / 3 }
+            b[p + 3] = 255
+        }
+    }
+    sum
+}
+
+priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError, image.Error } {
+    if !(args.threshold >= 0.0 && args.threshold <= 100.0) {
+        fail Problem { why: "--threshold must be between 0 and 100" }
+    }
+    let a = std.sys.Fs.read(args.base)?
+    let b = std.sys.Fs.read(args.new)?
+    let before = read_image(a, args.base)?
+    let total = before.w.to_u64() * before.h.to_u64()
+    if a == b {
+        std.sys.Stdio.write_out("0/$total pixels differ (0.0000%), PSNR inf, bbox -\n")?
+        return 0
+    }
+    let after = read_image(b, args.new)?
+    if before.w != after.w || before.h != after.h {
+        fail Problem { why: "sizes differ: ${before.w}x${before.h} vs ${after.w}x${after.h}" }
+    }
+    let report = image.diff(before, after, image.DiffOptions.exact())?
+    let percent = 100.0 * report.mismatched.to_f64() / total.to_f64()
+    let psnr = "inf"
+    let bbox = "-"
+    if report.dirty is .Some(rect) {
+        let error = squared_error(before.pixels, mut after.pixels, args.out.is_some())
+        let mse = error.to_f64() / (4.0 * total.to_f64())
+        psnr = std.text.fmt_f64_fixed_ties_even(10.0 * std.f64.log10(65025.0 / mse), 1)
+        psnr.push(" dB")
+        bbox = "(${rect.x}, ${rect.y}, ${rect.x + rect.w - 1}, ${rect.y + rect.h - 1})"
+        if args.out is .Some(path) {
+            prepare_output(path, args.base, args.new)?
+            std.sys.Fs.write_atomic(path, image.png_encode(after)?)?
+        }
+    }
+    let pct = std.text.fmt_f64_fixed_ties_even(percent, 4)
+    std.sys.Stdio.write_out("${report.mismatched}/$total pixels differ ($pct%), PSNR $psnr, bbox $bbox\n")?
+    if percent > args.threshold { 1 } else { 0 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = cli.parse<Args>(std.os.args())?
+            run(args)?
+        } catch {
+            cli.Usage { message, code, .. } => {
+                if code == 0 { std.sys.Stdio.write_out(message) ?? () }
+                else { std.sys.Stdio.eprintln(message) }
+                code
+            }
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { std.sys.Stdio.eprintln("pngdiff: image processing failed"); 2 }
+            Problem { why } => { std.sys.Stdio.eprintln("pngdiff: $why"); 2 }
+            std.sys.IoError { path, kind, .. } => { std.sys.Stdio.eprintln("pngdiff: $path: $kind"); 2 }
+        }
+    }
+}

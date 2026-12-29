@@ -1,5 +1,0 @@
-[tools]
-# Needed by mise's pypi backend to install Python CLIs.
-uv = "latest"
-# Background removal for generated sprite art (tools/sprites). CPU build; models download on first use.
-"pypi:rembg" = { version = "2.0.93", extras = "cpu,cli" }

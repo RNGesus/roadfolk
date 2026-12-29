@@ -391,14 +391,6 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
 
-### Offline FLUX tools
-
-`tools/sprites/` made the old painted set, which is no longer shipped. The offline generator,
-manifest, reference image, picker and variant metadata are kept for possible future art work;
-rembg is an optional matte tool for that pipeline. Picker exports to `assets/buildings/sprites/`
-are not read by the game. The illustrated paintings in `sprites/illustrated/` and the windmill sailcloth in
-`mill3d/` are separate runtime assets.
-
 ## Testing
 
 The local `tools/blood.py` launcher passes arguments to the installed Blood CLI.
@@ -432,6 +424,7 @@ tools/test-walk.sh
 ROADFOLK_BIN=target/release/roadfolk tools/test-walk.sh --full target/walk-test
 ROADFOLK_BIN=target/release/roadfolk python3 -I tools/shots.py capture target/reference
 python3 -I tools/web-dev.py --once
+python3 -I apps/pngdiff/test_cli.py
 python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
@@ -511,11 +504,30 @@ To compare captures from two revisions, run the following command.
 python3 -I tools/shots.py compare target/before target/after --out target/diffs
 ```
 
-`compare` prints the changed-pixel count and percentage, PSNR, and bounding box per shot, and
-exits nonzero on any difference or missing shot. `--out` highlights differences in magenta on
-otherwise dimmed copies; it only writes overlays for changed images of equal size. For one pair,
-run `python3 -I tools/pngdiff.py BASE.png NEW.png [--out DIFF.png] [--threshold PERCENT]`.
-The threshold is the maximum allowed percentage of changed pixels (default: 0).
+`compare` builds the [Blood comparison tool](apps/pngdiff/main.blood) once per directory
+comparison and reports missing files and pixel differences by relative path. For one pair,
+run the tool directly.
+
+```sh
+tools/blood.py run pngdiff.main --release -- BASE.png NEW.png --out DIFF.png --threshold 0
+```
+
+Use non-interlaced 8-bit RGB or RGBA PNGs up to 40 million pixels. The report
+counts changed pixels including alpha, gives the percentage and PSNR, and lists
+the inclusive bounding box (left, top, right, bottom). Optional `--out` marks changed
+pixels in magenta on a dimmed copy of the new image. Equal images produce no overlay.
+Exit 0 means the changed percentage is within `--threshold` (default 0), 1 means it
+exceeds the threshold, and 2 means invalid input or an error.
+
+For [repeated comparisons](docs/performance.md#png-comparison), reuse a release build
+until the source, dependencies or compiler change.
+
+```sh
+mkdir -p target/release
+tools/blood.py build pngdiff.main --release -o target/release/pngdiff
+target/release/pngdiff BASE.png NEW.png
+PNGDIFF_BIN=target/release/pngdiff tools/shots.sh compare target/before target/after
+```
 
 ## Not in the POC yet
 Ideas and planned features are [GitHub issues](https://github.com/RNGesus/roadfolk/issues), not documents in the repo.

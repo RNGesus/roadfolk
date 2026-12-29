@@ -10,6 +10,7 @@ on:
       - '!tools/**/*.mjs'
       - '!tools/**/*.py'
       - 'tools/web-dev.py'
+      - 'tools/shots.py'
   push:
     branches: [main]
     paths: *build-inputs
@@ -145,6 +146,8 @@ jobs:
       - *fetch
       - *build-key
       - *restore-objs
+      - name: Test native PNG comparisons and screenshot directories
+        run: python3 -I apps/pngdiff/test_cli.py
       - name: Build the game
         run: |
           mkdir -p target/release

@@ -74,7 +74,7 @@ out=$(mktemp -d)
     --screenshot-frame 10 --screenshot "$out/found.png"
 "$bin" --seed 7 --size 1280x1240 --look-at 36,55 --zoom 3.45 \
     --screenshot-frame 10 --dig-stage 3,4 --screenshot "$out/restored.png"
-python3 -I tools/pngdiff.py "$out/found.png" "$out/restored.png" \
+tools/blood.py run pngdiff.main --release -- "$out/found.png" "$out/restored.png" \
     --out "$out/changes.png" --threshold 100
 ```
 

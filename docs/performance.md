@@ -38,6 +38,32 @@ BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_TIMEOUT_MS=300000 /usr/bin/time xvfb-run -a 
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_TIMEOUT_MS=300000 /usr/bin/time xvfb-run -a blood test --all-reaching --release --slowest 1000
 ```
 
+## PNG comparison
+
+The release build of `pngdiff.main` and the Python tool from `c68e8ac7` produced
+the same reports, exit codes and decoded overlay pixels. The native encoder can
+omit the redundant alpha channel on an opaque overlay. Compare the decoded pixels
+when checking parity.
+
+| Workload | Python wall | Blood wall | Python CPU | Blood CPU |
+|---|---:|---:|---:|---:|
+| Identical demo files | 55 ms | 16 ms | 54 ms | 15 ms |
+| Adjacent demo frames | 1,909 ms | 29 ms | 1,906 ms | 28 ms |
+| Demo vs. building lineup | 1,782 ms | 30 ms | 1,779 ms | 29 ms |
+| Adjacent frames with overlay | 1,930 ms | 68 ms | 1,921 ms | 68 ms |
+| 13-file directory, one changed, with overlay | 2,062 ms | 277 ms | 2,061 ms | 278 ms |
+| Same directories with `PNGDIFF_BIN` set | 2,062 ms | 234 ms | 2,061 ms | 235 ms |
+
+These are medians of three timed runs after one warm-up, including process startup
+and file I/O. CPU includes user and system time across child processes. Single pairs
+used the prebuilt binary. The first release build took 3.07 seconds with an existing
+Blood object cache. The default directory command includes one warm build check.
+
+To reproduce, use the [reference captures](../README.md#beforeafter-screenshots)
+and replace only `demo.png` in the second directory with frame 11 instead of frame 10.
+Both frames used seed 7, 12,000 warmup ticks, 1600×1000, UI scale 1 and zoom 2.8.
+They differed at 25,506 pixels. The lineup comparison changed every pixel.
+
 ## Simulation
 
 ```sh
@@ -118,7 +144,7 @@ target/release/roadfolk --demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8
   --size 1600x1000 --screenshot-frame 100 --screenshot target/map.png
 ```
 
-Use `tools/pngdiff.py` on the two captures, and `tools/test-walk.sh` for camera changes,
+Use `tools/blood.py run pngdiff.main --release -- BASE NEW` on the two captures, and `tools/test-walk.sh` for camera changes,
 construction and travel. For CPU profiling, time terrain projection, road preparation (not
 drawing), and sprite-list assembly through sorting separately with `Clock.now_ns()`.
 Discard the first 20 frames. On the same host, the median times over 80 stationary frames
