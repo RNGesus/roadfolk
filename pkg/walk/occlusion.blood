@@ -177,25 +177,36 @@ priv fn trace_cells(grid: Grid, bits: [u64], p: math.Vec3, dir: math.Vec3, reach
     let y = ray_axis(rel.y / grid.cell, dir.y)
     let z = ray_axis(rel.z / grid.cell, dir.z)
     let size = grid.size
+    if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return std.f32.MAX }
+    // Only the crossed axis can leave the grid. Advance the bit index
+    // by its signed stride instead of flattening all three axes again.
+    let index = (z.at * size[1] + y.at) * size[0] + x.at
+    let row = y.step * size[0]
+    let plane = z.step * size[0] * size[1]
     let distance: f32 = 0.0
     loop {
-        if x.at < 0 || x.at >= size[0] || y.at < 0 || y.at >= size[1] || z.at < 0 || z.at >= size[2] { return std.f32.MAX }
-        let k = ((z.at * size[1] + y.at) * size[0] + x.at).to_u64()
+        let k = index.to_u64()
         if ((bits[k >> 6] >> (k & 63)) & 1) != 0 { return distance }
         if x.next < y.next && x.next < z.next {
             if x.next > reach { return std.f32.MAX }
             distance = x.next
             x.at += x.step
+            if x.at < 0 || x.at >= size[0] { return std.f32.MAX }
+            index += x.step
             x.next += x.delta
         } else if y.next < z.next {
             if y.next > reach { return std.f32.MAX }
             distance = y.next
             y.at += y.step
+            if y.at < 0 || y.at >= size[1] { return std.f32.MAX }
+            index += row
             y.next += y.delta
         } else {
             if z.next > reach { return std.f32.MAX }
             distance = z.next
             z.at += z.step
+            if z.at < 0 || z.at >= size[2] { return std.f32.MAX }
+            index += plane
             z.next += z.delta
         }
     }
@@ -205,9 +216,12 @@ priv fn Grid.open(grid: Grid, p: math.Vec3, dir: math.Vec3) -> bool {
     first_solid(grid, p, dir, grid.reach) == std.f32.MAX
 }
 
-priv fn Grid.mask(grid: Grid, origin: math.Vec3, dirs: [math.Vec3]) -> u32 {
+priv fn Grid.mask(grid: Grid, origin: math.Vec3, dirs: [math.Vec3], wanted: u32 = std.u32.MAX) -> u32 {
     let mask: u32 = 0
-    for i in 0..dirs.len() { if grid.open(origin, dirs[i]) { mask |= 1u32 << i.to_u32() } }
+    for i in 0..dirs.len() {
+        let bit = 1u32 << i.to_u32()
+        if (wanted & bit) != 0 && grid.open(origin, dirs[i]) { mask |= bit }
+    }
     mask
 }
 
@@ -215,6 +229,7 @@ priv fn Grid.mask(grid: Grid, origin: math.Vec3, dirs: [math.Vec3]) -> u32 {
 priv struct Corner {
     position: math.Vec3
     normal: math.Vec3 = math.Vec3.ZERO
+    sky_rays: u32 = 0
     visibility: Option<(u32, u32)> = .None
 }
 
@@ -258,8 +273,16 @@ priv fn Trace.group(mut t: Trace, v: scene.SceneLitVertex) {
         t.keys.insert(key, id)
         t.corners.push(Corner { position: live3d.position(v) })
     }
-    let n = t.corners[id].normal
-    t.corners[id].normal = n.add(live3d.unit3(live3d.normal(v)))
+    let n = live3d.unit3(live3d.normal(v))
+    t.corners[id].normal = t.corners[id].normal.add(n)
+    // Only positive weights contribute to sky_fraction. A corner groups
+    // similar normals, so take their union before tracing any of them.
+    let face = if n == math.Vec3.ZERO { math.Vec3.Z } else { n }
+    let rays = t.corners[id].sky_rays
+    for j in 0..t.sky.len() {
+        if face.dot(t.sky[j]) > 0.0 { rays |= 1u32 << j.to_u32() }
+    }
+    t.corners[id].sky_rays = rays
     t.ids.push(id)
 }
 
@@ -317,7 +340,8 @@ priv fn Trace.light(mut t: Trace, i: u64) {
         let dir = unit_or(t.corners[id].normal, math.Vec3.Z)
         let origin = t.corners[id].position.add(ray_offset(dir, t.grid.cell))
         let sun = if t.grid.wood.is_empty() { t.grid.mask(origin, t.suns) } else { tree_sun(t.grid, origin, t.suns) }
-        t.corners[id].visibility = .Some((t.grid.mask(origin, t.sky), sun))
+        let sky = t.grid.mask(origin, t.sky, t.corners[id].sky_rays)
+        t.corners[id].visibility = .Some((sky, sun))
     }
     let (sky, sun) = t.corners[id].visibility ?? (0, 0)
     let n = unit_or(live3d.normal(t.mesh.vertices[i]), math.Vec3.Z)

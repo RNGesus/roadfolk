@@ -285,3 +285,40 @@ test "tree light filters through the green oak core and stops at wood" {
         assert tree_sun(t.grid, math.Vec3.new(0.0, 0.0, 1.1), ray) == 2
     }
 }
+
+test "voxel rays step in both directions across rows, planes and bitset words" {
+    // Cell (1,2,4) in a 3x5x7 grid is bit 67.
+    let g = Grid { lo: math.Vec3.ZERO, cell: 1.0, reach: 10.0, size: [3, 5, 7], solid: [0, 8] }
+    let centre = math.Vec3.new(1.5, 2.5, 4.5)
+    for axis in [math.Vec3.X, math.Vec3.Y, math.Vec3.Z] {
+        for sign in [-1.0f32, 1.0] {
+            let d = axis.scale(sign)
+            let at = centre.sub(d)
+            assert first_solid(g, at, d, 0.5) == 0.5
+            assert first_solid(g, at, d, 0.49) == std.f32.MAX
+            assert first_solid(g, at, d.scale(-1.0), 10.0) == std.f32.MAX
+        }
+    }
+    assert first_solid(g, centre, math.Vec3.X, 0.0) == 0.0
+    // An X step must not wrap into the next row.
+    assert first_solid(g, math.Vec3.new(2.5, 1.5, 4.5), math.Vec3.X, 10.0) == std.f32.MAX
+    // At a corner tie, visit (0,1,4), bit 63, before advancing Y or X.
+    g.solid = [1u64 << 63, 0]
+    assert first_solid(g, math.Vec3.new(0.5, 1.5, 3.5), math.Vec3.ONE, 0.5) == 0.5
+}
+
+test "shared corners keep the sky directions used by either face" {
+    let a = scene.SceneLitVertex { x: 1.5, y: 1.5, z: 1.5, nx: 0.1, nz: 1.0 }
+    let b = scene.SceneLitVertex { nx: -0.1, ..a }
+    // A vertex without a normal uses +Z for the sky weights.
+    let c = scene.SceneLitVertex { x: 2.5, y: 1.5, z: 1.5 }
+    let grid = Grid { lo: math.Vec3.ZERO, cell: 1.0, reach: 10.0, size: [4, 4, 4], solid: [0] }
+    let t = trace_mesh(move grid, Mesh { vertices: [a, b, c] }, [], false)
+    t.sky = [math.Vec3.X, math.Vec3.X.scale(-1.0), math.Vec3.Z]
+    let geo = live3d.Geo.new()
+    while !step_scenery(mut t, geo, 1) {}
+    assert t.corners.len() == 2
+    let mesh = Trace.finish(move t)
+    assert mesh.vertices[0].a == 255 && mesh.vertices[1].a == 255
+    assert mesh.vertices[2].a == 255
+}
