@@ -39,13 +39,20 @@ class BrowserLock(unittest.TestCase):
                     attempted.set()
                     return handle
 
-                def browser(*params):
-                    if entry == "benchmark":
-                        self.assertEqual(params[-1]["id"], "rebuilt")
-                    first = not entered.is_set()
-                    entered.set()
+                def assert_locked(*_):
                     with lock.open("a") as probe, self.assertRaises(BlockingIOError):
                         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                context = server.return_value
+                context.__enter__.return_value.shutdown.side_effect = assert_locked
+                context.__exit__.side_effect = assert_locked
+
+                def browser(*params):
+                    first = not entered.is_set()
+                    entered.set()
+                    assert_locked()
+                    if entry == "benchmark":
+                        self.assertEqual(params[-1]["id"], "rebuilt")
                     if first:
                         raise RuntimeError("browser failed")
 
@@ -80,6 +87,8 @@ class BrowserLock(unittest.TestCase):
                         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     # A second launch starts with a free lock and exits normally.
                     start().result(timeout=3)
+                    self.assertEqual(context.__enter__.return_value.shutdown.call_count, 2)
+                    self.assertEqual(context.__exit__.call_count, 2)
                     with lock.open("a") as probe:
                         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
