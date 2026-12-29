@@ -31,7 +31,8 @@ indexed mesh and the projection used by the baker. The comparison pairs
 the two sets by model key and pose, checking dimensions. Neither the
 shipped game nor its shaders contain an audit path.
 
-To list the most affected poses and the largest group in each, run
+To list the largest group in each pose and flag any other group whose
+rectangle has more changed RGB pixels above eight levels, run
 
 ```sh
 python3 -I - <<'PY'
@@ -43,6 +44,9 @@ for p in sorted(poses, key=lambda x: -x['coplanar']):
     if p['pairs']:
         pair = p['pairs'][0]
         print(p['name'], p['changed'], p['coplanar'], pair['ids'], pair['bounds'], pair['colour'])
+        visible = max(p['pairs'], key=lambda q: q['colour']['over8'])
+        if visible is not pair:
+            print('    Most pixels over 8', visible['ids'], visible['bounds'], visible['colour'])
 PY
 ```
 
