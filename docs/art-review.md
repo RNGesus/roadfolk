@@ -157,6 +157,23 @@ at frame 479, after the location sign has cleared. You can save 2–600 consecut
 to keep the moving parts and nearby stone in frame. Commit the cropped MP4 with the
 review shots. Leave the source frames under `target/`.
 
+For hardware encoding on Linux, choose a VAAPI render node you can access that supports
+H.264 encoding. Replace `/dev/dri/renderD128` with that device. The crop and frame rate
+conversion happen before upload. If the encoder or device is unavailable, use the
+`libx264` command above.
+
+```sh
+ffmpeg -vaapi_device /dev/dri/renderD128 -framerate 60 -start_number 1 \
+    -i target/motion/tower-%06d.png \
+    -vf 'crop=680:840:300:60,fps=30,format=nv12,hwupload' -c:v h264_vaapi -qp 16 \
+    -movflags +faststart -an target/motion/tower-vaapi.mp4
+ffprobe -v error -count_frames -show_entries \
+    stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames,duration \
+    target/motion/tower-vaapi.mp4
+```
+
+Expect one H.264 video stream at 680×840, with 60 frames at 30 fps over two seconds and no audio.
+
 ## 4. Tune live
 
 Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live in `assets/tune.txt`, not in
@@ -184,14 +201,17 @@ reads the file only when asked to, and then again whenever it changes:
 
 ## 5. The independent check
 
-Before the user sees a stage, a reviewer who didn't build it checks it:
+Use a fresh, independent reviewer for each round. For 3D modelling and shading changes,
+follow the [`art_review` rule in AGENTS.md](../AGENTS.md#roadfolk-agent-routing).
+Use Claude Opus 5.6 (`claude-opus-5-6`) at high effort and keep the review read-only.
+If Opus is unavailable, tell the user and leave the review pending.
 
-- **Different eyes:** a different model and provider from the modeller (Codex/GPT reviews Claude's work, and the
-  other way round), started fresh each round. Don't reuse a reviewer that has already accepted the work.
-- **Medium effort:** run blind reviews at `medium`, whichever model reviews.
-- **Only pictures and the rubric:** the target (concept or paintover) and the render at the same camera, labelled A
-  and B in a random order. Don't send the modeller's description of what it did or how close it is.
-- **Differences first:** the reviewer lists every difference it sees between A and B, then scores the rubric.
+- Give the reviewer only the pictures and the rubric. Match the camera for the target
+  (concept or paintover) and render. Include matched before-and-after views at gameplay
+  scale and close up, from several angles where applicable.
+- Randomise the A/B labels. Leave out the modeller’s account of the change and how close it is.
+- Ask for differences first, with specific examples of changes to the painted style,
+  silhouette, highlights and shadows. Then score the rubric.
 
 | # | Rubric item | Score 1–5 |
 |---|---|---|
@@ -225,7 +245,8 @@ reviewer's verdict attached. **Never call a stage matching or done when the revi
 
 The watchtower's 2026-12-04 round (commits `54a915c`–`5a8bc50`) was the first that a blind reviewer preferred on
 every part. Earlier rounds plateaued: crown, shaft and base each ran four or five rounds of geometry nudges and all
-failed. These are the roles and habits behind that round. They apply to every model, not only the watchtower.
+failed. For new reviews, follow [section 5](#5-the-independent-check) and the
+[current `art_review` rule](../AGENTS.md#roadfolk-agent-routing).
 
 **What helped:**
 - **Material and light, not more shape nudges.** The big step came from the surface: a weathered stone grain, light
@@ -240,25 +261,18 @@ failed. These are the roles and habits behind that round. They apply to every mo
 - **A blind review against the last pushed state.** It caught where the round made things worse (parapet, vein,
   door frame, path), so the round wasn't taken as a win wholesale.
 
-**Roles:**
+### Historical staffing and usage
 
-| Role | Who | Does |
+The watchtower team divided the work as follows.
+
+| Role | Who | Responsibilities in that round |
 |---|---|---|
 | Modeller | Codex GPT-6.2 Astra, xhigh | Art changes only: geometry, materials, shaders, effects |
-| Reviewer | Claude Opus, medium, fresh each round | Blind A/B review per §5 |
+| Reviewer | Claude Opus, medium, fresh each round | Blind A/B review |
 | Coordinator | Claude (the main thread) | Baseline renders, review sheets, briefs, docs, tests, lint, commits, pushes, tooling |
 
-The reviewer only has to be a different provider from the modeller (§5). With Codex modelling, an Opus review is
-enough. Codex reviewers are only needed when Claude models.
-
-**Making OpenAI usage last.** One watchtower round cost about 21% of the weekly ChatGPT Plus allowance. Two starts
-hit the 5-hour cap within about 25 minutes each.
-- No Codex reviews while Codex models; Opus reviews.
-- The coordinator does everything that isn't art: renders the before state, builds sheets, keeps docs in step, runs
-  tests and lint, commits. The modeller gets a fixed render script and the review sheets with problems marked.
-- Render only the model being worked on, not every model in its lineup.
-- A tight brief: the top problems first, with image locations and a direction for the fix, and a render budget
-  ("stop after about N renders and report").
-- One task per round. Resume it only when a usage cap stops it.
-- Check usage before each round (see the delegation notes). Try `high` instead of `xhigh` only if usage gets tight,
-  since the modeller's judgement is what made the round work.
+The team used a different provider for review. One watchtower round cost about 21% of the
+weekly ChatGPT Plus allowance. Two starts hit the five-hour cap within about 25 minutes each.
+To conserve that budget, the team recommended a fixed render script, a short brief with
+image locations, and a render budget for just the model under review. The advice at the
+time was to reserve modelling effort for one round per task and resume after a usage cap.
