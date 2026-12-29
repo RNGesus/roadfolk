@@ -37,6 +37,20 @@ Other GPU users, background builds, shader caches and the observer can all affec
 | `fps`, `p95Ms` | Completed game callbacks per second and the 95th percentile of gaps between them. GPU work can finish asynchronously, so these describe application pacing. |
 | `fromTick`, `toTick` | The game's latest observed tick at each end of the window. |
 
+## Reviewing performance changes
+
+- Match the scene, hardware, cache state and per-frame work budget. If scheduling
+  changes, report it so a larger batch isn't mistaken for a faster renderer.
+- Measure the path used in play, including any readbacks and uploads. Say whether
+  timing ends at callback return, submission or GPU completion. Compare images
+  separately so capturing them doesn't change the timings.
+- For startup claims, separate the first frame, all art ready, gaps during loading
+  and steady play. The fixed windows above don't tell you when loading ends.
+  See the [two-renderer startup measurements](webgpu/README.md#live-startup).
+- For cache changes, compare cold and warm runs. Also check a hit followed by a
+  miss and a run without storage. Verify which jobs actually baked or hit the
+  cache; a fresh navigation alone doesn't establish a cold start.
+
 ## Check hardware acceleration
 
 On the Radeon host, look for `radeonsi` in Chromium's `renderer`. The runner rejects missing
