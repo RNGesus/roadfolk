@@ -1,4 +1,4 @@
-/// Save files retain byte-for-byte compatibility with the original Rust game.
+/// Slots retain the original Rust game's metadata wrapper.
 ///
 /// A `.sav` is `RFSAVE1\n`, a few `key=value` lines about the game (name, when it was saved, seed,
 /// camera...), a zero byte, then the world as `sim.World.to_bytes` writes it. A `.rfworld` is just
@@ -124,6 +124,11 @@ priv fn world_start(bytes: [u8]) -> Option<u64> {
         if bytes[i] == 0 { return .Some(i) }
     }
     .None
+}
+
+/// World payload of a slot, or the bare export itself.
+pub fn world_bytes(bytes: [u8]) -> [u8] {
+    if world_start(bytes) is .Some(zero) { bytes[zero + 1..] } else { bytes }
 }
 
 /// The description of a `.sav`, without decoding its world. `None` if it isn't one.

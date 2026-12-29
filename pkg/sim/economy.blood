@@ -29,8 +29,7 @@ pub enum Ware {
 
 pub const WARE_COUNT: u64 = 20
 
-/// Saves store wares by position: only append. The former meat and pig slots
-/// now hold tofu blocks and soybeans, including stock targets and shipments.
+/// Runtime order, also used for Stock.
 pub const WARES: [Ware; 20] = [
     .Log,
     .Plank,
@@ -307,8 +306,7 @@ pub enum BuildingKind {
 
 pub const KIND_COUNT: u64 = 26
 
-/// Saves store kinds by position: only append. The gatherer, soybean farm and
-/// press retain the hunter, pig farm and slaughterhouse slots and footprints.
+/// Runtime order, also used for SPECS.
 pub const KINDS: [BuildingKind; 26] = [
     .Headquarters,
     .Storehouse,

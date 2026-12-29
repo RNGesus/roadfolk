@@ -1,5 +1,5 @@
-/// Saves from format 1 (`fixtures/saves`) load here and play on to the recorded
-/// checksums. Damaged saves are refused.
+/// Historical migrations, dictionary remapping and damaged saves. The contracts
+/// suite replays every fixture through the slot or export reader.
 namespace sim
 
 priv const FIXTURES: str = "fixtures/saves"
@@ -13,30 +13,8 @@ priv fn world_part(bytes: [u8]) -> [u8] {
     bytes[at + 1..]
 }
 
-/// Loads `name`, plays 300 ticks and compares it with its line in `checksums.txt`.
-priv fn check_fixture(name: str) needs { std.sys.Fs } fails { LoadError, std.sys.IoError, Malformed } {
-    let file = std.sys.Fs.read("$FIXTURES/$name")?
-    let w = World.from_bytes(world_part(file))?
-    let bytes = w.to_bytes()
-    let again = World.from_bytes(bytes)?
-    assert again.checksum() == w.checksum()
-    assert again.to_bytes() == bytes
-    let line = "$name tick=${w.tick} flags=${w.flags.len()} roads=${w.roads.len()} buildings=${w.buildings.len()}"
-    line.push(" carriers=${w.carriers.len()} workers=${w.workers.len()}")
-    for _ in 0..300u64 { w.tick() }
-    line.push(" after=300 checksum=${hex16(w.checksum())}")
-    let expected = ""
-    for l in std.sys.Fs.read_text("$FIXTURES/checksums.txt")?.lines() {
-        if l.starts_with("$name ") { expected = l.trim() }
-    }
-    assert line == expected
-}
-
-test "fixture: a slot with queues, digs and a portal cooldown" { provide { std.sys.Host } { check_fixture("dig-economy-0c73355.sav")? } }
-
 test "fixture: a hunt, live workshops and grain on the road become a working tofu chain" {
     provide { std.sys.Host } {
-        check_fixture("food-chain-c047070.rfworld")?
         let file = std.sys.Fs.read("$FIXTURES/food-chain-c047070.rfworld")?
         let w = World.from_bytes(file)?
         assert w.tick == 953 && w.buildings[1].kind == .SoybeanFarm && w.buildings[2].kind == .TofuPress
@@ -62,27 +40,40 @@ test "fixture: a hunt, live workshops and grain on the road become a working tof
     }
 }
 
-test "saves: a hunter already carrying food finishes the trip as a gatherer" {
-    let w = World.new(7)
-    let .Some(id) = sim.scenario.auto_place(mut w, .WildSoybeanGatherer) else { fail NotFound {} }
-    let home = w.buildings[id].node
-    w.buildings[id].state = .Active
-    staff(mut w, id.to_u64())
-    // At the last step of the old trip, prey and target have both been cleared.
-    // The carrying slot still holds the old food ID, now a tofu block.
-    w.workers[0].state = .Returning
-    w.workers[0].carrying = .Some(WARES[9])
-    w.workers[0].walker = Walker.new(w.flags[w.buildings[id].flag].node)
-    set_path(mut w.workers[0].walker, [home])
-    let loaded = World.from_bytes(w.to_bytes())?
-    assert loaded.workers[0].state == .Returning && loaded.workers[0].carrying == .Some(.TofuBlock)
-    for _ in 0..=STEP_TICKS {
-        loaded.tick()
-        if loaded.workers[0].state == .Inside { break }
+test "saves: invalid format-1 references fail before migrating the hunt" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("$FIXTURES/food-chain-c047070.rfworld")?
+        // The fixed fixture has one hunter. Its record starts at byte 4440.
+        // Building, kind, carried ware (plus one) and prey (plus one).
+        for (at, invalid, why) in [(4440u64, 99u8, "worker"), (4441, 26, "building kind"), (4456, 21, "ware"), (4459, 127, "prey")] {
+            let body = file.view_of()[SAVE_HEAD..].to_vec()
+            body[at - SAVE_HEAD] = invalid
+            assert refusal(signed(body, 1)) == "the save is damaged ($why)"
+        }
     }
-    assert loaded.buildings[id].output == [.TofuBlock] && loaded.produced.at(.TofuBlock) == 1
-    assert loaded.produced.at(.Soybeans) == 0 && loaded.workers[0].carrying.is_none()
-    check_replay(loaded)?
+}
+
+test "saves: a format-1 hunter already carrying meat delivers one tofu block" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("$FIXTURES/hunter-return-c047070.rfworld")?
+        assert save_format_of(file) == .Some(1)
+        let w = World.from_bytes(file)?
+        let home = w.workers[0].building
+        assert w.workers[0].kind == .WildSoybeanGatherer && w.workers[0].state == .Returning
+        assert w.workers[0].carrying == .Some(.TofuBlock) && w.workers[0].target.is_none()
+        assert w.buildings[home].output.is_empty() && w.produced.at(.TofuBlock) == 6
+
+        // Save again on the last step home. Both paths must deliver the same load.
+        let reloaded = World.from_bytes(w.to_bytes())?
+        for _ in 0..STEP_TICKS {
+            w.tick()
+            reloaded.tick()
+        }
+        assert w.workers[0].state == .Inside && w.workers[0].carrying.is_none()
+        assert w.buildings[home].output == [.TofuBlock] && w.produced.at(.TofuBlock) == 7
+        assert w.produced.at(.Soybeans) == 0 && w.to_bytes() == reloaded.to_bytes()
+        check_replay(w)?
+    }
 }
 
 test "restoration: a Rust save finishes its second repair on the original road" {
@@ -110,12 +101,6 @@ test "restoration: a Rust save finishes its second repair on the original road" 
     }
 }
 
-test "fixture: carriers at full flags, from before queues" { provide { std.sys.Host } { check_fixture("jammed-flags-f240d52.rfworld")? } }
-
-test "fixture: a tool on the road, from before workers walked in" { provide { std.sys.Host } { check_fixture("tool-on-road-0c35669.rfworld")? } }
-
-test "fixture: a worker walking in" { provide { std.sys.Host } { check_fixture("walk-in-072a6c2.rfworld")? } }
-
 /// Why `bytes` don't load ("" if they do).
 priv fn refusal(bytes: [u8]) -> str {
     try {
@@ -127,10 +112,10 @@ priv fn refusal(bytes: [u8]) -> str {
 }
 
 /// `body` behind a head that vouches for it.
-priv fn signed(body: [u8]) -> Vec<u8> {
+priv fn signed(body: [u8], version: u32 = SAVE_FORMAT) -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_bytes(SAVE_MAGIC)
-    out.push_u32_le(SAVE_FORMAT)
+    out.push_u32_le(version)
     out.push_u64_le(fnv_bytes(body))
     out.push_bytes(body)
     out
@@ -138,18 +123,102 @@ priv fn signed(body: [u8]) -> Vec<u8> {
 
 test "saves: anything else than a whole save of this format is refused" {
     let good = World.new(3).to_bytes()
-    assert refusal(good) == "" && save_format_of(good) == .Some(1)
+    assert refusal(good) == "" && save_format_of(good) == .Some(2)
     assert refusal(b"") == "not a Roadfolk save" && save_format_of(b"RFWORLD") is .None
-    assert refusal(good[0..18]) == "not a Roadfolk save"
+    assert refusal(good[0..18]) == "the save is damaged (cut short)"
     let later = good.clone()
-    later[7] = 2
-    assert refusal(later) == "saved by another version of the game (format 2, this one reads 1)"
+    later[7] = 3
+    assert refusal(later) == "Format 3 needs a newer Roadfolk."
     let flipped = good.clone()
     flipped[1000] ^= 1
     assert refusal(flipped) == "the save is damaged (checksum mismatch)"
     let longer = good.view_of()[SAVE_HEAD..].to_vec()
     longer.push(1)
     assert refusal(signed(longer)) == "the save is damaged (list length)"
+}
+
+test "saves: the support window moves by one and never advertises a format zero" {
+    assert (try check_format(0, 2)) is .Err(LoadError.Corrupt(_))
+    assert (try check_format(1, 2)).is_ok() && (try check_format(2, 2)).is_ok()
+    assert (try check_format(3, 2)) is .Err(LoadError.Newer(3))
+    // No format has expired yet. Exercise the policy at the next bump.
+    let .Err(error) = try check_format(1, 3) else { fail NotFound {} }
+    assert error == LoadError.Obsolete(1) && error.message().contains("Resave with Roadfolk format 2")
+    assert (try check_format(2, 3)).is_ok() && (try check_format(3, 3)).is_ok()
+}
+
+/// Counts and lengths in today's dictionaries are single-byte varints.
+priv fn after_names(bytes: [u8]) -> u64 {
+    let pos = SAVE_HEAD
+    for _ in 0..3 {
+        let n = bytes[pos]
+        pos += 1
+        for _ in 0..n { pos += 1 + bytes[pos].to_u64() }
+    }
+    pos
+}
+
+test "saves: changing only file IDs remaps every use of their indices" {
+    let w = World.new(7)
+    nearby_worker(mut w, .Quarry, stone_ring(w)?)?
+    w.workers[0].carrying = .Some(.Grain)
+    w.buildings[1].output = [.Grain]
+    w.buildings[1].stock.put(.Grain, 3)
+    w.buildings[1].incoming.put(.Grain, 4)
+    w.produced.put(.Grain, 5)
+    w.stock_target.put(.Grain, 6)
+    w.stored_now.put(.Grain, 7)
+    let .Some(site) = sim.scenario.auto_place(mut w, .Well) else { fail NotFound {} }
+    w.buildings[site].state = .Construction { delivered: Stock.of([(.Grain, 8)]), progress: 0 }
+    w.buildings[site].priority = .High
+    w.buildings[site].missed.put(.Grain, 9)
+    spawn_good(mut w, .Grain, w.hq_flag(), .None)
+    w.map.resource[0] = Resource { kind: .Coal, amount: 9 }
+    let bytes = w.to_bytes()
+    let start = after_names(bytes)
+    let wares = WARES[..].to_vec()
+    let kinds = KINDS[..].to_vec()
+    let deposits = DEPOSITS[..].to_vec()
+    wares.swap(Ware.Grain.idx(), Ware.Flour.idx())
+    kinds.swap(BuildingKind.Quarry.index(), BuildingKind.Fisher.index())
+    deposits.swap(Deposit.Coal.index(), Deposit.Gold.index())
+    let body: Vec<u8> = []
+    put_names(mut body, wares, ware_id)
+    put_names(mut body, kinds, kind_id)
+    put_names(mut body, deposits, deposit_id)
+    body.push_bytes(bytes.view_of()[start..])
+    let loaded = World.from_bytes(signed(body))?
+    assert loaded.workers[0].kind == .Fisher && loaded.buildings[1].kind == .Fisher
+    assert loaded.workers[0].carrying == .Some(.Flour) && loaded.buildings[1].output == [.Flour]
+    assert loaded.buildings[1].stock.at(.Flour) == 3 && loaded.buildings[1].incoming.at(.Flour) == 4
+    assert loaded.produced.at(.Flour) == 5 && loaded.stock_target.at(.Flour) == 6 && loaded.stored_now.at(.Flour) == 7
+    assert loaded.buildings[site].state is .Construction { delivered, .. } && delivered.at(.Flour) == 8
+    assert loaded.buildings[site].priority == .High && loaded.buildings[site].missed.at(.Flour) == 9
+    assert loaded.goods.vals[0].ware == .Flour && loaded.map.resource[0].kind == .Gold
+    assert World.from_bytes(loaded.to_bytes())?.to_bytes() == loaded.to_bytes()
+}
+
+test "saves: dictionary size, unknown IDs, duplicates, malformed text and invalid indices" {
+    let w = World.new(7)
+    let bytes = w.to_bytes()
+    let start = after_names(bytes)
+    let names = std.text.from_utf8_slice(bytes.view_of()[SAVE_HEAD..start])?
+    for bad in [names.replace("grain", "flour"), names.replace("quarry", "fisher"), names.replace("granite", "unknown")] {
+        let body = std.bytes.of_str(bad)
+        body.push_bytes(bytes.view_of()[start..])
+        assert refusal(signed(body)) == "the save is damaged (identifier)"
+    }
+    for (offset, value) in [(0u64, 19u8), (0, 21), (1, 0), (1, 65), (2, 255)] {
+        let body = bytes.view_of()[SAVE_HEAD..].to_vec()
+        body[offset] = value
+        assert refusal(signed(body)) != ""
+    }
+    // A reference beyond the last deposit must fail even with a valid hash.
+    w.map.resource[0].kind = if w.map.resource[0].kind == .Fish { Deposit.None } else { Deposit.Fish }
+    let fish = w.to_bytes()
+    let at = start
+    while bytes[at] == fish[at] { at += 1 }
+    assert refusal(replace_word(bytes, at, DEPOSITS.len())) == "the save is damaged (deposit)"
 }
 
 test "saves: a cut or altered body with a valid hash fails cleanly instead of trapping" {
@@ -282,7 +351,7 @@ test "saves: refuse maps too small to regenerate and oversized maps" {
     let w = World.with_size(7, 25)
     let bytes = w.to_bytes()
     assert refusal(bytes) == ""
-    let start = SAVE_HEAD
+    let start = after_names(bytes)
     for _ in 0..3 { start = after_word(bytes, start) } // seed, tick, RNG
     for at in [start, start + 1] {
         for side in [24u64, 4097u64] {
@@ -305,7 +374,7 @@ test "saves: heights at either bound load and heights beyond them are refused" {
 
 test "saves: heights beyond any i32 are refused before narrowing" {
     let bytes = World.new(7).to_bytes()
-    let start = SAVE_HEAD
+    let start = after_names(bytes)
     for _ in 0..5 { start = after_word(bytes, start) } // seed, tick, RNG, width, height
     for height in [std.i64.MIN, std.i64.MAX, std.i32.MIN.to_i64() - 1, std.i32.MAX.to_i64() + 1] {
         let zigzag = ((height << 1) ^ (height >> 63)).to_u64()

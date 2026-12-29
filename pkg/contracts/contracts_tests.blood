@@ -152,14 +152,37 @@ test "saves: a bare world loads, and anything else is refused" {
     assert parse_meta("name=Old town\nseed=5\n").map_w == 64
 }
 
-test "saves: format-1 fixture saves load" {
+/// Check both directions so a typo, an unrecorded fixture or a deleted file fails the suite.
+test "saves: every fixture loads, round trips and plays on for 300 ticks" {
     provide { std.sys.Host } {
         let dir = "fixtures/saves"
-        let sav = decode_save(std.sys.Fs.read("$dir/dig-economy-0c73355.sav")?)?
-        assert sav.meta.tick == sav.world.tick && sav.meta.buildings == sav.world.buildings.len()
-        assert sav.meta.seed == sav.world.seed && sav.meta.map_w == sav.world.map.w
-        let raw = decode_save(std.sys.Fs.read("$dir/walk-in-072a6c2.rfworld")?)?
-        assert raw.meta.tick == raw.world.tick && raw.world.buildings.len() > 0
+        let expected: Map<str, str> = Map.new()
+        for line in std.sys.Fs.read_text("$dir/checksums.txt")?.lines() {
+            if line.is_empty() || line.starts_with("#") { continue }
+            let .Some(pair) = split_pair(line, " ") else { fail std.NotFound {} }
+            assert !expected.contains(pair.0)
+            expected.insert(pair.0.clone(), line.clone())
+        }
+        assert !expected.is_empty()
+        for file in std.sys.Fs.list(dir)? {
+            let name = file.name
+            if name == "checksums.txt" { continue }
+            assert name.ends_with(".rfworld") || name.ends_with(".sav")
+            let bytes = std.sys.Fs.read("$dir/$name")?
+            assert peek_save(bytes).is_some() == name.ends_with(".sav")
+            let Save { meta, world: w } = decode_save(bytes)?
+            assert meta.tick == w.tick && meta.buildings == w.buildings.len()
+            assert meta.seed == w.seed && meta.map_w == w.map.w && meta.map_h == w.map.h
+            let current = w.to_bytes()
+            let again = sim.World.from_bytes(current)?
+            assert again.checksum() == w.checksum() && again.to_bytes() == current
+            let line = "$name tick=${w.tick} flags=${w.flags.len()} roads=${w.roads.len()} buildings=${w.buildings.len()}"
+            line.push(" carriers=${w.carriers.len()} workers=${w.workers.len()}")
+            for _ in 0..300u64 { w.tick() }
+            line.push(" after=300 checksum=${sim.hex16(w.checksum())}")
+            assert expected.remove(name) == .Some(line)
+        }
+        assert expected.is_empty()
     }
 }
 

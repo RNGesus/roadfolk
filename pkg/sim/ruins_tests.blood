@@ -72,7 +72,8 @@ test "restoration access: a project saved on an island retains its actual yard a
         assert w.ruins.at(885) is .Some(r) && r.kind == .StoneRing && r.node == 885
         assert w.restoration(885) == Restoration { working: true }
         assert w.buildings[id].node == 949 && w.flags[w.buildings[id].flag].node == 1076
-        assert w.to_bytes() == bytes
+        assert save_format_of(bytes) == .Some(1)
+        check_replay(w)?
     }
 }
 
@@ -308,7 +309,7 @@ test "restoration: real deliveries still reproduce all three pre-restoration sav
             assert old.restoration(ruin) == Restoration { finished: tier }
             let .Some(site) = old.dig_site(ruin) else { fail std.NotFound {} }
             assert old.buildings[site].node == 3622 && old.flags[old.buildings[site].flag].node == 3684
-            assert old.portals().len() == 2 && old.to_bytes() == bytes
+            assert old.portals().len() == 2 && save_format_of(bytes) == .Some(1)
             let w = World.new(7)
             for n in old.found { w.apply(.DiscoverRuin(n))? }
             w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
@@ -331,7 +332,7 @@ test "restoration: real deliveries still reproduce all three pre-restoration sav
                 assert w.restoration(ruin) == Restoration { finished: step }
                 assert w.buildings[site].flag == flag && w.connected_to_hq(flag)
             }
-            assert w.to_bytes() == bytes
+            assert w.to_bytes() == old.to_bytes() && w.checksum() == old.checksum()
         }
     }
 }

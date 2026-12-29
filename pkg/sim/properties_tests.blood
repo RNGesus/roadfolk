@@ -394,12 +394,17 @@ test "a loaded world plays on like the saved one" (seed: u64) {
 test "a damaged save never panics" (seed: u64) {
     let saves: Vec<Vec<u8>> = []
     provide { std.sys.Host } {
-        for name in ["jammed-flags-f240d52.rfworld", "tool-on-road-0c35669.rfworld", "walk-in-072a6c2.rfworld", "dig-economy-0c73355.sav"] {
+        // A stable order keeps replay tokens independent of directory iteration.
+        let names = [entry.name.clone() for entry in std.sys.Fs.list(FIXTURES)? if entry.name != "checksums.txt"]
+        names.sort()
+        for name in names {
             let file = std.sys.Fs.read("$FIXTURES/$name")?
-            saves.push(World.from_bytes(world_part(file))?.to_bytes())
+            let original = world_part(file)
+            saves.push(original.to_vec())
+            if save_format_of(original) != .Some(SAVE_FORMAT) {
+                saves.push(World.from_bytes(original)?.to_bytes())
+            }
         }
-        // Keep the original hunt references so mutations also reach the migration.
-        saves.push(std.sys.Fs.read("$FIXTURES/food-chain-c047070.rfworld")?)
     }
     saves.push(World.new(7).to_bytes())
     verify.property(verify.TrialOptions { name: "damaged saves", seed, trials: 8 }) { mut t =>
@@ -415,7 +420,7 @@ test "a damaged save never panics" (seed: u64) {
             body.truncate(cut)
         }
         // Re-sign so the corruption reaches the reader and validator.
-        if (try World.from_bytes(signed(body))) is .Ok(w) {
+        if (try World.from_bytes(signed(body, save_format_of(saves[fixture]) ?? 0))) is .Ok(w) {
             if (try World.from_bytes(w.to_bytes())).is_err() { return false }
             for _ in 0..20 { w.tick() }
         }

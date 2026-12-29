@@ -22,19 +22,19 @@ pub struct SlotInfo {
 
 pub fn SlotInfo.loadable(info: SlotInfo) -> bool { info.meta.is_some() && info.problem.is_none() }
 
-/// Only inspect the save description and world format. Full decoding is deferred to load.
+/// Wrapped slots can be listed from the header. Bare worlds need decoding for their metadata.
 pub fn SlotInfo.read(slot: Slot, bytes: [u8]) -> SlotInfo {
-    let .Some(meta) = contracts.peek_save(bytes) else {
-        return SlotInfo { slot, meta: .Some(contracts.SaveMeta { name: "(unreadable)" }), problem: .Some("not a Roadfolk save") }
+    if contracts.peek_save(bytes) is .Some(meta) {
+        let problem: Option<str> = match try sim.save_version(contracts.world_bytes(bytes)) {
+            .Ok(_) => .None
+            .Err(e) => .Some(e.message())
+        }
+        return SlotInfo { slot, meta: .Some(meta), problem }
     }
-    let offset: u64 = 0
-    while offset < bytes.len() && bytes[offset] != 0 { offset += 1 }
-    let problem: Option<str> = match sim.save_format_of(bytes[offset + 1..]) {
-        .Some(v) if v == sim.SAVE_FORMAT => .None
-        .Some(v) => .Some(sim.LoadError.Version(v).message())
-        .None => .Some("the save is damaged")
+    match try contracts.decode_save(bytes) {
+        .Ok(save) => SlotInfo { slot, meta: .Some(save.meta) }
+        .Err(e) => SlotInfo { slot, meta: .Some(contracts.SaveMeta { name: "(unreadable)" }), problem: .Some(e.message()) }
     }
-    SlotInfo { slot, meta: .Some(meta), problem }
 }
 
 pub fn ago(saved: f64, now: f64) -> str {
@@ -90,10 +90,12 @@ pub fn SlotIndex.latest(slots: SlotIndex) -> Option<Slot> { slots.newest_first()
 
 /// Prefer the first empty manual slot, then the oldest (first on a tie).
 pub fn SlotIndex.save_target(slots: SlotIndex) -> Slot {
-    let oldest: u64 = 1
+    let oldest: u64 = 0
     for i in 1..=SLOTS {
         if slots.entries[i].meta.is_none() { return Slot.at(i) }
-        if timestamp(slots.entries[i]) < timestamp(slots.entries[oldest]) { oldest = i }
+        if slots.entries[i].problem.is_some() { continue }
+        if oldest == 0 || timestamp(slots.entries[i]) < timestamp(slots.entries[oldest]) { oldest = i }
     }
-    Slot.at(oldest)
+    // With no writable target, show the first problem and disable Save.
+    Slot.at(std.num.max(oldest, 1))
 }
