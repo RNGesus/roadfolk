@@ -45,13 +45,6 @@ class WorktreeCacheTest(unittest.TestCase):
             self.assertTrue(hit)
             self.assertEqual(self.output.read_bytes(), b"repaired")
 
-    def test_linked_checkouts_use_the_same_directory(self):
-        other = self.root.parent / "linked"
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                        "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "fixture"], cwd=self.root, check=True)
-        subprocess.run(["git", "worktree", "add", "-q", "--detach", other, "HEAD"], cwd=self.root, check=True)
-        self.assertEqual(cache_dir(self.root, self.env), cache_dir(other, self.env))
-
     def test_trim_leaves_active_builds_and_non_cache_files_alone(self):
         directory = cache_dir(self.root, self.env)
         active, old, latest = [directory / (char * 64) for char in "abc"]

@@ -55,48 +55,35 @@ class CaptureToolsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return [json.loads(line) for line in self.record_path.read_text().splitlines()]
 
-    def test_build_uses_original_environment_and_explicit_binary_skips_it(self):
-        tool = runpy.run_path(str(self.checkout / "tools" / "capture.py"))
-        release = self.checkout / "target/release/roadfolk"
-        run = Mock(return_value=release)
-        with patch.dict(os.environ, self.env, clear=True), patch.dict(tool["capture_binary"].__globals__, release=run):
-            self.assertEqual(tool["capture_binary"](), release)
-            run.assert_called_once_with("native.main", "roadfolk")
+    def test_default_game_build_uses_original_environment(self):
+        capture_binary = runpy.run_path(str(TOOLS / "capture.py"))["capture_binary"]
+        release = Mock(return_value=self.checkout / "target/release/roadfolk")
+        with patch.dict(os.environ, self.env, clear=True), patch.dict(capture_binary.__globals__, release=release):
+            self.assertEqual(capture_binary(), release.return_value)
+            release.assert_called_once_with("native.main", "roadfolk")
             self.assertNotIn("XDG_CACHE_HOME", os.environ)
-            os.environ["ROADFOLK_BIN"] = "bin/other"
-            self.assertEqual(tool["capture_binary"](), self.checkout / "bin/other")
-            run.assert_called_once()
 
-    def test_prebuilt_and_override_forward_arguments_from_checkout_root(self):
-        prebuilt = self.fake_game("target/release/roadfolk")
-        args = ["--walk-test", "--seed", "7", "--screenshot", "shot name.png"]
-        [record] = self.run_tool("capture.py", *args, ROADFOLK_BIN=str(prebuilt))
-        self.assertEqual(record["argv"], [str(prebuilt), *args])
-        self.assertEqual(record["cwd"], str(self.checkout))
-        self.assertEqual(record["mesa"], str(self.root / ".cache"))
-
-        custom = self.fake_game("bin/custom-game")
-        [record] = self.run_tool("capture.py", "--dig-test", ROADFOLK_BIN="bin/custom-game")
-        self.assertEqual(record["argv"], [str(custom), "--dig-test"])
-
-    def test_cache_is_stable_per_resolved_binary_and_preserves_mesa_choice(self):
+    def test_binary_override_forwards_arguments_and_isolates_local_caches(self):
+        # The fixture omits the build helper, so any attempt to build fails.
         first = self.fake_game("bin/first")
-        self.fake_game("bin/second")
+        second = self.fake_game("bin/second")
         alias = self.root / "first-link"
         alias.symlink_to(first)
+        args = ["--walk-test", "--seed", "7", "--screenshot", "shot name.png"]
+        [original] = self.run_tool("capture.py", *args, ROADFOLK_BIN=str(first))
+        self.assertEqual(original["argv"], [str(first), *args])
+        self.assertEqual(original["cwd"], str(self.checkout))
+        self.assertEqual(original["mesa"], str(self.root / ".cache"))
+        self.assertTrue(Path(original["xdg"]).is_relative_to(self.checkout / "target/capture-cache"))
+
         self.env["XDG_CACHE_HOME"] = "/original/xdg"
-
-        def capture(path, **env):
-            [record] = self.run_tool("capture.py", "--walk-test", ROADFOLK_BIN=path, **env)
-            self.assertEqual(record["mesa"], env.get("MESA_SHADER_CACHE_DIR", "/original/xdg"))
-            cache = Path(record["xdg"])
-            self.assertTrue(cache.is_relative_to(self.checkout / "target" / "capture-cache"))
-            return cache
-
-        cache = capture("bin/first")
-        self.assertNotEqual(capture("bin/second"), cache)
-        self.assertEqual(capture(alias), cache)
-        self.assertEqual(capture("bin/first", MESA_SHADER_CACHE_DIR="/explicit/mesa"), cache)
+        [other] = self.run_tool("capture.py", "--dig-test", ROADFOLK_BIN="bin/second")
+        self.assertEqual(other["argv"], [str(second), "--dig-test"])
+        self.assertEqual(other["mesa"], "/original/xdg")
+        self.assertNotEqual(other["xdg"], original["xdg"])
+        [linked] = self.run_tool("capture.py", ROADFOLK_BIN=alias, MESA_SHADER_CACHE_DIR="/explicit/mesa")
+        self.assertEqual(linked["mesa"], "/explicit/mesa")
+        self.assertEqual(linked["xdg"], original["xdg"])
 
     def test_linked_checkouts_share_only_matching_game_bytes(self):
         def git(*args):
@@ -194,14 +181,15 @@ class CaptureToolsTest(unittest.TestCase):
     def test_walk_full_uses_capture_cache_and_plain_keeps_original_environment(self):
         self.fake_game("bin/game")
         self.env.update(ROADFOLK_BIN="bin/game", XDG_CACHE_HOME="/original/xdg")
-        [capture] = self.run_tool("capture.py", "--walk-test")
         scenarios = [("--walk-test", "settlement"), ("--dig-test", "dig"), ("--portal-test", "portal")]
         output = self.root / "shots"
         full = self.run_tool("test-walk.sh", "--full", output)
         plain = self.run_tool("test-walk.sh")
+        cache = full[0]["xdg"]
+        self.assertTrue(Path(cache).is_relative_to(self.checkout / "target/capture-cache"))
         for (flag, name), shot, fast in zip(scenarios, full, plain, strict=True):
             self.assertEqual(shot["argv"][1:], [flag, "--seed", "7", "--screenshot", str(output / f"{name}.png")])
-            self.assertEqual(shot["xdg"], capture["xdg"])
+            self.assertEqual(shot["xdg"], cache)
             self.assertEqual(fast["argv"][1:], [flag, "--seed", "7"])
             self.assertEqual(fast["xdg"], "/original/xdg")
             self.assertIsNone(fast["mesa"])

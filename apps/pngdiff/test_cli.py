@@ -90,22 +90,16 @@ class PngDiffTest(unittest.TestCase):
         self.new = out
         self.compare(0)
 
-    def test_threshold_cli(self):
-        self.base.write_bytes(png([b"\xff" * 6], 3))
-        self.new.write_bytes(png([b"\xff" * 3 + b"\0" * 3], 3))
-        result = self.compare(1, "--threshold", "49.99")
-        self.assertIn("bbox (1, 0, 1, 0)", result.stdout)
-        self.compare(0, "--threshold", "50", "--out", self.overlay)
+    def test_threshold_uses_exact_percentage_even_when_display_rounds_down(self):
+        self.base.write_bytes(png([b"\0" * (128 * 3)], 3))
+        self.new.write_bytes(png([b"\0" * (67 * 3) + b"\xff" * (61 * 3)], 3))
+        result = self.compare(1, "--threshold", "47.6562")
+        self.assertIn("61/128 pixels differ (47.6562%)", result.stdout)
+        self.assertIn("bbox (67, 0, 127, 0)", result.stdout)
+        self.compare(0, "--threshold=47.65625", "--out", self.overlay)
         self.assertTrue(self.overlay.exists())
         for bad in ("-1", "101", "NaN", "inf", "text"):
             self.compare(2, "--threshold", bad)
-
-    def test_display_rounds_ties_to_even_but_threshold_uses_the_exact_percentage(self):
-        self.base.write_bytes(png([b"\0" * (128 * 3)], 3))
-        self.new.write_bytes(png([b"\xff" * (61 * 3) + b"\0" * (67 * 3)], 3))
-        result = self.compare(1, "--threshold", "47.6562")
-        self.assertIn("61/128 pixels differ (47.6562%)", result.stdout)
-        self.compare(0, "--threshold=47.65625")
 
     def test_protect_inputs_even_through_links(self):
         white, black = png([b"\xff" * 3], 3), png([b"\0" * 3], 3)

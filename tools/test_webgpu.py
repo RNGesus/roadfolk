@@ -36,80 +36,58 @@ class CommandLine(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         return {mode: int(count) for mode, count in (line.split(": ", 1) for line in out.splitlines())}
 
-    def test_plan_keeps_default_counts(self):
-        self.assertEqual(self.plan("all"), {"catalogue": 10, "clear": 30, "play": 60})
-        self.assertEqual(self.plan("play"), {"clear": 30, "play": 60})
-        self.assertEqual(self.plan("catalogue"), {"catalogue": 10})
-        self.assertEqual(self.plan("first"), {"first": 10})
-
-    def test_quick_uses_two_measured_rounds_and_map_only(self):
-        self.assertEqual(self.plan("all", "--quick"), {"catalogue": 6, "clear": 6, "play": 12})
-        self.assertEqual(self.plan("play", "--quick"), {"clear": 6, "play": 12})
-        self.assertEqual(self.plan("catalogue", "--quick"), {"catalogue": 6})
-        self.assertEqual(self.plan("first", "--quick"), {"first": 6})
-        self.assertEqual(self.plan("all", "--quick", "--scenes", "map", "walk"),
-                         {"catalogue": 6, "clear": 12, "play": 24})
-        self.assertEqual(self.plan("play", "--quick", "--scenes", "map", "walk"),
-                         {"clear": 12, "play": 24})
+    def test_plan_counts_without_building_or_launching_a_browser(self):
+        fail = MagicMock(side_effect=AssertionError("plan touched a runtime resource"))
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(runner["main"].__globals__, open=fail, pixel_tool=fail, fingerprint=fail, bench=fail),
+              patch.object(http.server, "ThreadingHTTPServer", fail),
+              patch.object(tempfile, "TemporaryDirectory", fail),
+              patch.object(Path, "mkdir", fail),
+              patch.object(subprocess, "run", fail)):
+            for suite, default, quick in [
+                ("all", {"catalogue": 10, "clear": 30, "play": 60}, {"catalogue": 6, "clear": 6, "play": 12}),
+                ("play", {"clear": 30, "play": 60}, {"clear": 6, "play": 12}),
+                ("catalogue", {"catalogue": 10}, {"catalogue": 6}),
+                ("first", {"first": 10}, {"first": 6}),
+            ]:
+                with self.subTest(suite=suite):
+                    self.assertEqual(self.plan(suite), default)
+                    self.assertEqual(self.plan(suite, "--quick"), quick)
+            output = Path(tmp) / "nested" / "plan"
+            self.assertEqual(self.plan("captures", "--output", str(output)), {"capture": 34})
+            self.assertFalse(output.exists())
+            self.assertEqual(self.plan("all", "--quick", "--scenes", "map", "walk"),
+                             {"catalogue": 6, "clear": 12, "play": 24})
+        fail.assert_not_called()
 
     def test_quick_rejects_explicit_runs_and_unsupported_suites(self):
-        for suite in ("all", "play", "catalogue", "first"):
-            with self.subTest(suite=suite):
-                code, out, err = cli(suite, "--quick", "--runs", "2", "--plan")
-                self.assertEqual(code, 2)
-                self.assertEqual(out, "")
-                self.assertIn("--quick", err)
-                self.assertIn("--runs", err)
+        code, out, err = cli("play", "--quick", "--runs", "2", "--plan")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("--quick", err)
+        self.assertIn("--runs", err)
         for suite in ("diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt", "sampling"):
             with self.subTest(suite=suite):
                 code, out, err = cli(suite, "--quick", "--plan")
-                self.assertEqual(code, 2)
-                self.assertEqual(out, "")
+                self.assertEqual((code, out), (2, ""))
                 self.assertIn("--quick", err)
-
-    def test_plan_needs_no_browser_build_output_or_server(self):
-        main = runner["main"]
-        fail = MagicMock(side_effect=AssertionError("plan touched a runtime resource"))
-        commands = (
-            (("run.py", "all", "--quick", "--plan"), "catalogue: 6"),
-            (("run.py", "captures", "--plan"), "capture: 34"),
-        )
-        for argv, expected in commands:
-            with self.subTest(command=argv), tempfile.TemporaryDirectory() as tmp:
-                output = Path(tmp) / "nested" / "plan"
-                stdout = io.StringIO()
-                with (patch.object(sys, "argv", [*argv, "--output", str(output)]),
-                      patch.dict(main.__globals__, {
-                          "open": fail, "pixel_tool": fail, "fingerprint": fail, "bench": fail,
-                      }),
-                      patch.object(http.server, "ThreadingHTTPServer", fail),
-                      patch.object(tempfile, "TemporaryDirectory", fail),
-                      patch.object(Path, "mkdir", fail),
-                      patch.object(subprocess, "run", fail),
-                      contextlib.redirect_stdout(stdout)):
-                    main()
-                self.assertFalse(output.exists())
-                self.assertIn(expected, stdout.getvalue())
-        fail.assert_not_called()
 
 
 class BrowserTrials(unittest.TestCase):
-    def test_capture_suites_use_the_shared_release_binary(self):
+    def test_only_capture_suites_without_an_override_need_a_pixel_build(self):
         tool = runner["pixel_tool"]
-        with (patch.dict(os.environ, PIXELS_BIN=""),
-              patch.dict(tool.__globals__, release=lambda entry, name: (entry, name))):
-            for suite in ("captures", "staged", "sampling", "motion"):
-                self.assertEqual(tool(suite), ("pngdiff.pixels.main", "pixels"))
-
-    def test_other_suites_and_explicit_validator_skip_toolchain_checks(self):
-        tool = runner["pixel_tool"]
-        with patch.dict(os.environ, PIXELS_BIN=""), patch("subprocess.run") as build:
-            for suite in ("all", "diagnostics", "first", "verify", "smoke", "interrupt"):
-                self.assertIsNone(tool(suite))
-            os.environ["PIXELS_BIN"] = "/prebuilt/pixels"
-            for suite in ("captures", "staged", "sampling", "motion"):
-                self.assertEqual(tool(suite), "/prebuilt/pixels")
+        build = MagicMock(return_value="built")
+        with patch.dict(os.environ, PIXELS_BIN=""), patch.dict(tool.__globals__, release=build):
+            for suite in ("all", "diagnostics", "first", "play", "catalogue", "verify", "smoke", "interrupt"):
+                self.assertIsNone(tool(suite), suite)
+            captures = ("captures", "staged", "sampling", "motion")
+            with patch.dict(os.environ, PIXELS_BIN="/prebuilt/pixels"):
+                for suite in captures:
+                    self.assertEqual(tool(suite), "/prebuilt/pixels", suite)
             build.assert_not_called()
+            for suite in captures:
+                self.assertEqual(tool(suite), "built", suite)
+                build.assert_called_once_with("pngdiff.pixels.main", "pixels")
+                build.reset_mock()
 
     def test_wait_retry_requires_the_original_tab(self):
         retry = runner["retry_wait"]

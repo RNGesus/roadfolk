@@ -146,7 +146,7 @@ class TokenReportTest(unittest.TestCase):
         cache.chmod(0o755)
         self.assertIsNone(token_report.cache_directory())
 
-    def test_no_cache_bypasses_both_reads_and_writes_and_db_is_live(self):
+    def test_json_filters_live_db_with_and_without_cache(self):
         import contextlib
         import io
         db = self.make_t3()
@@ -161,11 +161,14 @@ class TokenReportTest(unittest.TestCase):
         before = run("--no-cache")
         self.assertFalse((self.root / "xdg").exists())
         self.assertEqual(run(), before)
+        recent = run("--since", "2026-12-02")
+        self.assertEqual(recent["totals"], [{"provider": "claudeAgent", "threads": 1, "turns": 1,
+                                             "input": 2000, "cached": 1800, "cache_write": 0, "output": 20}])
         with contextlib.closing(sqlite3.connect(db)) as con, con:
             con.execute("delete from orchestration_v2_projection_provider_turns where started_at like '2026-12-01%'")
         with patch.object(token_report, "cache_directory", side_effect=AssertionError("unexpected cache access")):
             live = run("--no-cache")
-        self.assertEqual(live["totals"][0]["input"], 2000)
+        self.assertEqual(live, recent)
         self.assertEqual(run(), live)
 
     def test_image_tokens_downscale(self):
@@ -217,17 +220,6 @@ class TokenReportTest(unittest.TestCase):
         later = token_report.claude_images(source, "roadfolk", "2026-12-02", cache)
         self.assertEqual(later["kinds"], {})
         self.assertEqual(later["context"], 9)
-
-    def test_main_json(self):
-        import io, contextlib
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = token_report.main(["--t3-db", str(self.make_t3()), "--pi-sessions", str(self.root / "none"),
-                                      "--since", "2026-12-02", "--json"])
-        self.assertEqual(code, 0)
-        report = json.loads(out.getvalue())
-        self.assertEqual(report["totals"][0] | {}, {"provider": "claudeAgent", "threads": 1, "turns": 1,
-                                                    "input": 2000, "cached": 1800, "cache_write": 0, "output": 20})
 
 
 if __name__ == "__main__":

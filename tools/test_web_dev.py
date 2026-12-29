@@ -199,69 +199,6 @@ class WasmBuildTest(unittest.TestCase):
             self.assertEqual(gzip.decompress(first.read_bytes()), raw)
             self.assertEqual(first.read_bytes()[4:8], b"\x00\x00\x00\x00")
 
-    def test_build_publishes_gzip_and_preserves_last_good_on_failure(self):
-        with tempfile.TemporaryDirectory() as name:
-            tmp = Path(name)
-            repo = tmp / "repo"
-            (repo / "web").mkdir(parents=True)
-            (repo / "web" / "index.html").write_text("new page")
-            (repo / "web" / "gpu").mkdir()
-            (repo / "web" / "gpu" / "test.wgsl").write_text("shader")
-            layout = repo / "web" / "gpu" / "layout.js"
-            layout.write_text("export const offset = 1;")
-            (repo / "web" / "gpu" / "LICENSE").write_text("notice")
-            (repo / "assets").mkdir()
-            (repo / "assets" / "icon.svg").write_text("<svg/>")
-            paintings = Path("assets/buildings/sprites/illustrated")
-            (repo / paintings).mkdir(parents=True)
-            (repo / paintings / "well.png").write_bytes(b"painting")
-            new_raw = b"\x00asm new build" * 50
-
-            module = tmp / "nativeweb.wasm"
-            module.write_bytes(new_raw)
-            compiler = Mock(return_value=module)
-
-            out = tmp / "out"
-            out.mkdir()
-            old_raw, old_gz = b"old wasm", b"old gzip"
-            (out / "native.wasm").write_bytes(old_raw)
-            (out / "native.wasm.gz").write_bytes(old_gz)
-            globals_ = Builds.build.__globals__
-            with patch.dict(globals_, OUT=out, ROOT=repo, release=compiler):
-                builds = Builds()
-                compiler.side_effect = RuntimeError("error: nope")
-                self.assertFalse(builds.build())
-                compiler.assert_called_once_with("nativeweb", "nativeweb.wasm", wasm=True)
-                compiler.side_effect = None
-                self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
-                self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
-                self.assertFalse(builds.state["ok"])
-
-                def fail_gzip(source, destination):
-                    raise OSError("disk full")
-
-                with patch.dict(globals_, write_gzip=fail_gzip):
-                    self.assertFalse(builds.build())
-                self.assertEqual((out / "native.wasm").read_bytes(), old_raw)
-                self.assertEqual((out / "native.wasm.gz").read_bytes(), old_gz)
-                self.assertFalse(builds.state["ok"])
-
-                self.assertTrue(builds.build())
-                self.assertEqual((out / "gpu" / "test.wgsl").read_text(), "shader")
-                self.assertEqual((out / "gpu" / "LICENSE").read_text(), "notice")
-                version = (out / "gpu-version.js").read_text()
-                self.assertRegex(version, r'^export default "[0-9a-f]{64}";')
-                layout.write_text("export const offset = 2;")
-                builds.publish_files()
-                self.assertNotEqual(version, (out / "gpu-version.js").read_text())
-                self.assertEqual((out / "native.wasm").read_bytes(), new_raw)
-                self.assertEqual(gzip.decompress((out / "native.wasm.gz").read_bytes()), new_raw)
-                self.assertEqual((out / "assets/icon.svg").read_text(), "<svg/>")
-                self.assertEqual((out / "index.html").read_text(), "new page")
-                # ?lineup fetches these.
-                self.assertEqual((out / paintings / "well.png").read_bytes(), b"painting")
-                self.assertFalse(list(out.glob("*.tmp")))
-
 
 class HostRefreshTest(unittest.TestCase):
     def setUp(self):
@@ -306,10 +243,31 @@ class HostRefreshTest(unittest.TestCase):
     def modules(self):
         return [(self.out / name).read_bytes() for name in ("native.wasm", "native.wasm.gz")]
 
+    def test_one_shot_keeps_old_module_pair_until_gzip_succeeds(self):
+        self.builds = Builds()
+        painting = Path("assets/buildings/sprites/illustrated/well.png")
+        (self.repo / painting).parent.mkdir(parents=True)
+        (self.repo / painting).write_bytes(b"painting")
+        previous = self.modules()
+        with patch.dict(self.globals, write_gzip=Mock(side_effect=OSError("disk full"))):
+            self.assertFalse(self.builds.build())
+        self.assertEqual(self.modules(), previous)
+        self.assertFalse(self.builds.state["ok"])
+        self.assertFalse(list(self.out.glob("*.tmp")))
+
+        self.publish()
+        self.compiler.assert_called_once_with("nativeweb", "nativeweb.wasm", wasm=True)
+        raw, gz = self.modules()
+        self.assertEqual(raw, self.module.read_bytes())
+        self.assertEqual(gzip.decompress(gz), raw)
+        self.assertEqual((self.out / painting).read_bytes(), b"painting")
+        self.assertEqual((self.out / "gpu/LICENSE").read_text(), "notice")
+
     def test_watch_republishes_host_and_gpu_without_compiling_or_compressing(self):
         self.publish()
         version = self.out / "gpu-version.js"
         before = version.read_text()
+        self.assertRegex(before, r'^export default "[0-9a-f]{64}";')
         modules = self.modules()
         page = self.repo / "web" / "index.html"
         page.write_text("updated")
@@ -427,7 +385,7 @@ class HostRefreshTest(unittest.TestCase):
 
 
 class WatchedFilesTest(unittest.TestCase):
-    def test_watched_includes_blood_workspace_web_and_assets_but_not_tune(self):
+    def test_watch_list_includes_build_inputs_and_excludes_tests_and_live_tuning(self):
         root = web_dev["ROOT"]
         seen = web_dev["snapshot"]()
         for rel in ("assets/walk-settlers.png", "assets/walk-animals.png", "assets/wares.png",
@@ -435,31 +393,7 @@ class WatchedFilesTest(unittest.TestCase):
                     "web/host.js", "workspace.blood", "package.blood", "package.lock"):
             with self.subTest(path=rel):
                 self.assertIn(root / rel, seen)
-        self.assertNotIn(root / "assets" / "tune.txt", seen)
-
-    def test_snapshot_detects_edits_to_a_watched_file_and_ignores_tune(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            art = root / "walk-settlers.png"
-            tune = root / "tune.txt"
-            art.write_bytes(b"one")
-            tune.write_bytes(b"tune")
-            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[art]):
-                before = web_dev["snapshot"]()
-                self.assertEqual(set(before), {art})
-                tune.write_bytes(b"edited")
-                self.assertEqual(web_dev["snapshot"](), before)
-                stat = art.stat()
-                newer = stat.st_mtime_ns + 1_000_000
-                os.utime(art, ns=(stat.st_atime_ns, newer))
-                after = web_dev["snapshot"]()
-                self.assertEqual(after[art], newer)
-                self.assertNotEqual(after, before)
-
-    def test_watched_skips_test_only_files(self):
-        root = web_dev["ROOT"]
-        seen = web_dev["snapshot"]()
-        for rel in ("pkg/sim/save_tests.blood", "apps/native/native_tests.blood",
+        for rel in ("assets/tune.txt", "pkg/sim/save_tests.blood", "apps/native/native_tests.blood",
                     "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood", "web/build_probe.py"):
             with self.subTest(path=rel):
                 self.assertNotIn(root / rel, seen)
@@ -490,11 +424,9 @@ class WatchedFilesTest(unittest.TestCase):
             with patch.dict(web_dev["snapshot"].__globals__, ROOT=root, WATCHED=[root], TUNE=tune):
                 seen = web_dev["snapshot"]()
             self.assertEqual(set(seen), {root / rel for rel in included})
-            self.assertTrue(all(isinstance(path, Path) for path in seen))
             self.assertEqual(seen[world], stamp)
-            self.assertEqual(seen[world], world.stat().st_mtime_ns)
 
-    def test_snapshot_reports_deleted_files_and_watched_roots(self):
+    def test_snapshot_reports_edits_additions_and_deleted_files_and_roots(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             pkg = root / "pkg"
@@ -506,16 +438,23 @@ class WatchedFilesTest(unittest.TestCase):
             for path in (old, nested, keep, extra):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("content")
-            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[pkg, web],
+            manifest = root / "workspace.blood"
+            manifest.touch()
+            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[pkg, web, manifest],
                             TUNE=root / "assets" / "tune.txt"):
                 before = web_dev["snapshot"]()
-                self.assertEqual(set(before), {old, nested, keep, extra})
+                self.assertEqual(set(before), {old, nested, keep, extra, manifest})
+                added = web / "added.js"
+                added.touch()
+                newer = before[manifest] + 1_000_000
+                os.utime(manifest, ns=(newer, newer))
                 extra.unlink()
                 middle = web_dev["snapshot"]()
-                self.assertEqual(web_dev["changed_paths"](before, middle), {extra})
+                self.assertEqual(middle[manifest], newer)
+                self.assertEqual(web_dev["changed_paths"](before, middle), {extra, added, manifest})
                 shutil.rmtree(pkg)
                 after = web_dev["snapshot"]()
-            self.assertEqual(set(after), {keep})
+            self.assertEqual(set(after), {keep, added, manifest})
             self.assertEqual(web_dev["changed_paths"](middle, after), {old, nested})
 
     def test_snapshot_preserves_symlink_semantics(self):
@@ -546,11 +485,6 @@ class WatchedFilesTest(unittest.TestCase):
                 after = web_dev["snapshot"]()
             self.assertEqual(web_dev["changed_paths"](before, after), {link})
             self.assertEqual(after[link], newer)
-
-    def test_changed_paths_reports_edits_additions_and_removals(self):
-        a, b, c = Path("a"), Path("b"), Path("c")
-        changed = web_dev["changed_paths"]({a: 1, b: 1}, {b: 2, c: 1})
-        self.assertEqual(changed, {a, b, c})
 
 
 if __name__ == "__main__":

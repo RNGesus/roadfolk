@@ -29,7 +29,6 @@ test("CLI accepts a JSON brief without credentials and rejects invalid scope", (
     { ...brief, expectedBehavior: " \t" },
     { ...brief, transcript: "this field must not be sent or echoed" },
     { ...brief, acceptanceCommand: "blood test && echo cli-secret" },
-    { ...brief, acceptanceCommand: "BLOOD_NO_VERDICT_CACHE=1 blood test -k cli-secret" },
   ]) {
     const result = run([], JSON.stringify(invalid));
     assert.equal(result.code, 2);
@@ -75,25 +74,12 @@ test("direct API receives only the validated brief and normalizes its answer", a
   let response = { answers: { design_left_open: { type: "noul", noul: 0.1 } } };
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(response));
   assert.equal((await checkPatchBrief({ ...brief, unexpected: "extra" })).status, "invalid");
-  assert.equal(fetch.mock.callCount(), 0);
-  for (const acceptanceCommand of [
-    "blood test",
-    "blood test --all-reaching",
-    "blood test --all-reaching --release",
-    "blood test --release",
-    "blood test --skip-tag gpu",
-    "BLOOD_JOBS=3 blood test",
-    "BLOOD_NO_VERDICT_CACHE=1 blood test -k secret-cache-filter",
-    "blood test && echo secret-chain-token",
-    "blood test > secret-redirect.log",
-    "blood test 2>&1",
-  ]) {
-    const result = await checkPatchBrief({ ...brief, acceptanceCommand });
-    assert.equal(result.status, "invalid", acceptanceCommand);
-    const output = JSON.stringify(result);
-    assert.ok(!output.includes(acceptanceCommand), `echoed command: ${output}`);
-    assert.doesNotMatch(output, /secret-cache-filter|secret-chain-token|secret-redirect\.log/);
-  }
+  // Parser cases live in test_agent_commands. Check the boundary here:
+  // a rejected command must neither reach the API nor appear in the error.
+  const acceptanceCommand = "BLOOD_NO_VERDICT_CACHE=1 blood test -k secret-case";
+  const rejected = await checkPatchBrief({ ...brief, acceptanceCommand });
+  assert.equal(rejected.status, "invalid");
+  assert.doesNotMatch(JSON.stringify(rejected), /secret-case/);
   assert.equal(fetch.mock.callCount(), 0);
   assert.deepEqual(await checkPatchBrief(brief), { status: "advisory", pDesignLeftOpen: 0.1 });
   const [url, options] = fetch.mock.calls[0].arguments;
@@ -103,20 +89,6 @@ test("direct API receives only the validated brief and normalizes its answer", a
   assert.deepEqual(payload.state, brief);
   assert.equal(payload.model, "jev-1.14");
   assert.equal(payload.questions.design_left_open.type, "noul");
-  for (const acceptanceCommand of [
-    "blood test example",
-    "blood test pkg/sim/save_tests.blood",
-    "blood test -k 'personal boat'",
-    "blood test -k 'a && b > c'",
-    "blood test --tag gpu",
-    "blood test --list",
-    "blood test --failed",
-    "blood check",
-    "blood lint",
-    "node --test tools/test_patch_brief.mjs",
-  ]) {
-    assert.deepEqual(await checkPatchBrief({ ...brief, acceptanceCommand }), { status: "advisory", pDesignLeftOpen: 0.1 });
-  }
   response = { answers: { design_left_open: { type: "noul", noul: 2 } } };
   assert.deepEqual(await checkPatchBrief(brief), { status: "unavailable" });
 });
