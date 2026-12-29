@@ -88,8 +88,12 @@ pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, s
     }
     if s.stage.debug_parts { s.stage.prepare_parts(s.app.game)? }
     if s.fixed_dt.is_none() {
-        s.stage.studio.follow(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
-        if s.app.may_bake() { s.stage.studio.work(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world, BAKE_BUDGET)? }
+        if s.stage.ctx.webgpu && prepare_landmark(mut s.stage.studio, s.app.game.world) {
+            s.stage.presenter.art.progress = 0.0
+        } else {
+            s.stage.studio.follow(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game)?
+            if s.app.may_bake() { s.stage.studio.work(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game.world, BAKE_BUDGET)? }
+        }
     }
     s.stage.play(mut s.app, dt, if s.fixed_dt.is_some() { .WebCapture } else { .Live })?
     s.stage.ctx.check()?

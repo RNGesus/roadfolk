@@ -208,13 +208,29 @@ priv fn upload_order(a: (u32, bake.ModelKey), b: (u32, bake.ModelKey)) -> Orderi
     if left == right { b.0.cmp(a.0) } else if left { .Greater } else { .Less }
 }
 
-/// File the newly ready pictures, tallest first within each group.
-/// Return false if the sheet is full.
-priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) -> bool needs { platform.Gpu } fails { platform.Error } {
+/// A repack starts again with the loose pictures and every ready model.
+priv fn Studio.uploads(st: Studio, art: Art, w: sim.World, repack: bool = false) -> Vec<(u32, bake.ModelKey)> {
     let ready: Vec<(u32, bake.ModelKey)> = []
-    for key in models_of(st.bank, w) { if !art.has(key) && sprite(st.bank, st.parts, key) is .Some(s) { ready.push((s.height, key)) } }
-    if ready.is_empty() { return true }
-    ready.sort_by(upload_order)
+    for key in models_of(st.bank, w) {
+        if (repack || !art.has(key)) && sprite(st.bank, st.parts, key) is .Some(s) { ready.push((s.height, key)) }
+    }
+    if !ready.is_empty() { ready.sort_by(upload_order) }
+    ready
+}
+
+/// Check the same shelves before allocating textures and transferring a
+/// whole sheet that would immediately be discarded. Include every pose.
+priv fn fits_sheet(st: Studio, ready: [(u32, bake.ModelKey)], rows: u32) -> bool {
+    let shelves = Shelves { width: SHEET_W, height: rows }
+    if shelves.place(st.vapour.w, st.vapour.h).is_none() || shelves.place(st.still_mill.w, st.still_mill.h).is_none() { return false }
+    for (h, key) in ready {
+        let .Some(s) = sprite(st.bank, st.parts, key) else { continue }
+        for _ in 0..=s.frames.len() { if shelves.place(s.width, h).is_none() { return false } }
+    }
+    true
+}
+
+priv fn Studio.file_ready(mut st: Studio, ctx: platform.Context, mut art: Art, ready: [(u32, bake.ModelKey)]) -> bool needs { platform.Gpu } fails { platform.Error } {
     for (_, key) in ready { if sprite(st.bank, st.parts, key) is .Some(s) && !st.sheet.file_model(ctx, mut art, key, s)? { return false } }
     true
 }
@@ -332,17 +348,35 @@ priv fn reset_sheet(mut st: Studio, ctx: platform.Context, mut art: Art, rows: u
 /// Files the models of `w` that are there, on larger sheets if these are full.
 priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu } fails { platform.Error } {
     for key in st.bank.retire_ruins(w) { st.sheet.recycle(mut art, key) }
-    if st.file_ready(ctx, mut art, w)? { return }
-    let is_first = true
+    let ready = st.uploads(art, w)
+    if st.file_ready(ctx, mut art, ready)? { return }
+    // Dropping old worlds and sorting the complete batch can recover
+    // enough room at the current height. Grow only when it cannot.
+    let all = st.uploads(art, w, true)
+    let rows = st.sheet.shelves.height
+    if ctx.webgpu && !fits_sheet(st, all, rows) { rows += MORE_ROWS }
     loop {
-        // Earlier worlds' ruins go first, as far as this one doesn't have them too.
-        let rows = st.sheet.shelves.height + (if is_first { 0 } else { MORE_ROWS })
-        is_first = false
-        if reset_sheet(mut st, ctx, mut art, rows)? && st.file_ready(ctx, mut art, w)? { return }
+        if reset_sheet(mut st, ctx, mut art, rows)? && st.file_ready(ctx, mut art, all)? { return }
+        rows += MORE_ROWS
     }
 }
 
 // ----------------------------------------------------------------- working
+
+/// Building all the landmark geometry in follow can hold up the first
+/// browser frame. Prepare one missing landmark at a time before any
+/// baking begins. The bank still sorts the full queue by priority.
+priv fn prepare_landmark(mut st: Studio, w: sim.World) -> bool {
+    if st.world_seen.is_some() || !st.parts.is_empty() { return false }
+    for r in w.ruins.all() {
+        let key = bake.ruin_key(w, r)
+        if st.bank.ruin_effects(key).is_none() {
+            st.bank.want_ruin(key)
+            return true
+        }
+    }
+    false
+}
 
 /// Asks for the models of the game's world and hands its landmarks' effects over. What is there
 /// already stays.

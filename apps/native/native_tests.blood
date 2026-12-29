@@ -1504,6 +1504,48 @@ test "pictures: models and figures only, from a folder without a single painting
 }
 
 @tag("gpu")
+test "loading: prepare one landmark per frame before starting the normal model queue" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
+        let st = open_stage(platform.Context.headless(640, 400)?)?
+        let app = app_of("--seed 7 --size 640x400")
+        let w: view sim.World = app.game.world
+        let prepared = 0u64
+        while prepare_landmark(mut st.studio, w) {
+            prepared += 1
+            let count = 0u64
+            for r in w.ruins.all() {
+                if st.studio.bank.ruin_effects(bake.ruin_key(w, r)).is_some() { count += 1 }
+            }
+            assert count == prepared && st.studio.bank.progress().0 == 0
+        }
+        assert prepared > 1 && prepared == w.ruins.all().len()
+        let landmarks = st.studio.bank.progress().1
+        st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+        assert !prepare_landmark(mut st.studio, w)
+        for r in w.ruins.all() { assert st.presenter.art.effects(bake.ruin_key(w, r)).is_some() }
+        assert st.studio.bank.progress().1 > landmarks
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
+test "shelves: a trial repack reserves both loose pictures and every pose" {
+    provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let st = open_stage(platform.Context.headless(320, 200)?)?
+        let sprite = sample_building()
+        // Each picture needs a shelf to itself. Do not upload the test pixels.
+        sprite.width = SHEET_W - 2 * GUTTER
+        let h = sprite.height
+        let height = st.studio.sheet.shelves.top + 2 * (h + 2 * GUTTER)
+        st.studio.parts.insert(.Nature(0), move sprite)
+        let batch: Vec<(u32, bake.ModelKey)> = [(h, .Nature(0))]
+        assert !fits_sheet(st.studio, batch, height - 1)
+        assert fits_sheet(st.studio, batch, height)
+        st.ctx.close()
+    }
+}
+
+@tag("gpu")
 test "loading: the game runs while its models are made, and shows a panel before a walk" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
         let st = open_stage(platform.Context.headless(640, 400)?)?
