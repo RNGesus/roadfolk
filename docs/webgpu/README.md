@@ -145,7 +145,8 @@ series are preserved with the raw evidence and excluded from the medians.
 ## Follow-up work
 
 - [#195](https://github.com/RNGesus/roadfolk/issues/195) tracks first-frame
-  GPU completion and the cold map loading stalls.
+  GPU completion and the cold map loading stalls. See the [map loading
+  profiles and updated timings](map-loading.md).
 - [#196](https://github.com/RNGesus/roadfolk/issues/196) covers the time
   to enter first person and long walking frames. The profile supports
   batching stream uploads. It gives little evidence for reordering
