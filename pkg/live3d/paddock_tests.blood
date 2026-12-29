@@ -1,0 +1,42 @@
+namespace live3d
+
+// Look down on the flat tops inside the rails. Two posts can have
+// almost the same height and still paint a seam on the front face.
+priv fn paddock_top(g: Geo, x: f32, y: f32) -> (u64, f32) {
+    let posts: Set<u8> = Set.new()
+    let h: f32 = 0.0
+    for v in g.vertices {
+        if v.nz > 0.999 && v.z > 1.8 && (v.x - x).abs() < 0.18 && (v.y - y).abs() < 0.18 {
+            let _ = posts.insert(v.a)
+            h = h.max(v.z)
+        }
+    }
+    (posts.len(), h)
+}
+
+test "one paddock post at each outer corner and both sides of the gate" {
+    let m = donkeys()
+    // Preserve the taller top from each original pair.
+    for (x, y, expected) in [
+        (DONKEYS_PX0, -DONKEYS_EDGE, 2.08227f32), (DONKEYS_EDGE, -DONKEYS_EDGE, 2.05771),
+        (DONKEYS_PX0, DONKEYS_EDGE, 2.08745), (DONKEYS_EDGE, DONKEYS_EDGE, 2.01596)
+    ] {
+        let (count, h) = paddock_top(m.geo, x, y)
+        assert count == 1
+        assert (h - expected).abs() < 0.0001
+    }
+    for x in [DONKEYS_GATE.0, DONKEYS_GATE.1] {
+        assert paddock_top(m.geo, x, DONKEYS_EDGE).0 == 1
+    }
+}
+
+test "sharing corner posts keeps the following random draws and ink IDs" {
+    let full = Geo.new()
+    let shared = Geo.new()
+    let a = Rng.new(17)
+    let b = Rng.new(17)
+    let end = math.Vec3.Y.scale(7.4)
+    fence(mut full, mut a, math.Vec3.ZERO, end, 2.0)
+    fence_ends(mut shared, mut b, math.Vec3.ZERO, end, 2.0, false, false)
+    assert shared.part == full.part && a.f() == b.f()
+}

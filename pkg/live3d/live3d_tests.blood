@@ -585,7 +585,8 @@ test "all baked buildings match the reference meshes in bake order including pos
     )
     assert all[13].1.poses.len() == 0
     assert all[14].0 == .DonkeyBreeder
-    rust_building(all[14].1, (47341, 68031, (-8.485581, -8.17, -0.029999971), (8.042604, 8.042604, 10.084472)), [], .None)
+    // Four doubled corner posts in the Rust reference, each a bevelled cuboid.
+    rust_building(all[14].1, (47341 - 4 * 96, 68031 - 4 * 132, (-8.485581, -8.17, -0.029999971), (8.042604, 8.042604, 10.084472)), [], .None)
     assert all[14].1.poses.len() == 0
     assert all[15].0 == .CoalMine
     rust_building(
