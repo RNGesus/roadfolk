@@ -180,6 +180,8 @@ def bench(origin, args):
         for run, trial in trials(args.suite, args.runs, args.scenes):
             if args.save:
                 trial["saved"] = 1
+            if args.seams and trial["mode"] == "catalogue":
+                trial["seams"] = 1
             query = urlencode(trial)
             print(f"{session}  {run}  {query}", file=sys.stderr, flush=True)
             browser("open", f"{origin}/renderer-check/?{query}")
@@ -257,8 +259,11 @@ def main():
     parser.add_argument("--save", type=Path, help="use a saved world for map or walking captures")
     parser.add_argument("--expect-gl", help="required hardware substring in the unmasked GL renderer")
     parser.add_argument("--expect-webgpu", help="required hardware substring in WebGPU adapter information")
+    parser.add_argument("--seams", action="store_true", help="audit the raw parts and geometry in verify")
     parser.add_argument("--output", type=Path, default=ROOT / "target/webgpu")
     args = parser.parse_args()
+    if args.seams and args.suite != "verify":
+        parser.error("--seams requires verify")
     if args.runs < 1:
         parser.error("--runs must be positive")
     if args.save:

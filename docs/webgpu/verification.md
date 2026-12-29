@@ -187,6 +187,9 @@ shows the changed facets.
 
 ### Inside the atlases
 
+The [overlapping-face audit](overlap.md) compares raw part IDs before
+ink and downsampling and locates the corresponding model triangles.
+
 The full-catalogue comparison matched model keys, pose indices, dimensions
 and placements. It checked 16,125,441 interior and replicated gutter texels.
 Colour differs by more than 8 in 10,685 of 7,776,190 interior pixels.

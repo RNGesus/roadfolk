@@ -1,0 +1,152 @@
+model,pose,width,height,id_changes,both_covered,coplanar_candidates,largest_pair_samples,id_a,id_b,left,top,right,bottom
+ModelKey.Animal { index: 0 },0,79,74,0,0,0,0,,,,,,
+ModelKey.Animal { index: 0 },1,79,74,0,0,0,0,,,,,,
+ModelKey.Animal { index: 0 },2,79,74,0,0,0,0,,,,,,
+ModelKey.Animal { index: 1 },0,80,74,0,0,0,0,,,,,,
+ModelKey.Animal { index: 1 },1,80,74,0,0,0,0,,,,,,
+ModelKey.Animal { index: 1 },2,80,74,0,0,0,0,,,,,,
+ModelKey.Animal { index: 10 },0,90,112,1,1,0,0,,,,,,
+ModelKey.Animal { index: 10 },1,90,112,1,0,0,0,,,,,,
+ModelKey.Animal { index: 10 },2,90,112,0,0,0,0,,,,,,
+ModelKey.Animal { index: 11 },0,90,112,0,0,0,0,,,,,,
+ModelKey.Animal { index: 11 },1,90,112,0,0,0,0,,,,,,
+ModelKey.Animal { index: 11 },2,90,112,1,0,0,0,,,,,,
+ModelKey.Animal { index: 12 },0,69,74,2,1,0,0,,,,,,
+ModelKey.Animal { index: 12 },1,69,74,1,0,0,0,,,,,,
+ModelKey.Animal { index: 12 },2,69,74,1,0,0,0,,,,,,
+ModelKey.Animal { index: 13 },0,69,74,2,1,0,0,,,,,,
+ModelKey.Animal { index: 13 },1,69,74,1,0,0,0,,,,,,
+ModelKey.Animal { index: 13 },2,69,74,1,0,0,0,,,,,,
+ModelKey.Animal { index: 14 },0,69,82,0,0,0,0,,,,,,
+ModelKey.Animal { index: 14 },1,69,82,0,0,0,0,,,,,,
+ModelKey.Animal { index: 14 },2,69,82,0,0,0,0,,,,,,
+ModelKey.Animal { index: 15 },0,69,82,0,0,0,0,,,,,,
+ModelKey.Animal { index: 15 },1,69,82,0,0,0,0,,,,,,
+ModelKey.Animal { index: 15 },2,69,82,0,0,0,0,,,,,,
+ModelKey.Animal { index: 2 },0,79,76,1,1,0,0,,,,,,
+ModelKey.Animal { index: 2 },1,79,76,1,1,0,0,,,,,,
+ModelKey.Animal { index: 2 },2,79,76,1,1,0,0,,,,,,
+ModelKey.Animal { index: 3 },0,80,76,1,0,0,0,,,,,,
+ModelKey.Animal { index: 3 },1,80,76,1,0,0,0,,,,,,
+ModelKey.Animal { index: 3 },2,80,76,1,0,0,0,,,,,,
+ModelKey.Animal { index: 4 },0,62,59,0,0,0,0,,,,,,
+ModelKey.Animal { index: 4 },1,62,59,0,0,0,0,,,,,,
+ModelKey.Animal { index: 4 },2,62,59,0,0,0,0,,,,,,
+ModelKey.Animal { index: 5 },0,63,59,0,0,0,0,,,,,,
+ModelKey.Animal { index: 5 },1,63,59,0,0,0,0,,,,,,
+ModelKey.Animal { index: 5 },2,63,59,0,0,0,0,,,,,,
+ModelKey.Animal { index: 6 },0,62,61,1,1,0,0,,,,,,
+ModelKey.Animal { index: 6 },1,62,61,1,1,0,0,,,,,,
+ModelKey.Animal { index: 6 },2,62,61,0,0,0,0,,,,,,
+ModelKey.Animal { index: 7 },0,63,61,0,0,0,0,,,,,,
+ModelKey.Animal { index: 7 },1,63,61,0,0,0,0,,,,,,
+ModelKey.Animal { index: 7 },2,63,61,0,0,0,0,,,,,,
+ModelKey.Animal { index: 8 },0,90,98,2,2,0,0,,,,,,
+ModelKey.Animal { index: 8 },1,90,98,2,2,0,0,,,,,,
+ModelKey.Animal { index: 8 },2,90,98,2,2,0,0,,,,,,
+ModelKey.Animal { index: 9 },0,90,98,2,2,0,0,,,,,,
+ModelKey.Animal { index: 9 },1,90,98,2,2,0,0,,,,,,
+ModelKey.Animal { index: 9 },2,90,98,2,2,0,0,,,,,,
+ModelKey.Arch,0,269,277,5,5,0,0,,,,,,
+ModelKey.Building { kind: BuildingKind.Armory },0,272,286,721,720,708,636,2,231,58,191,110,219
+ModelKey.Building { kind: BuildingKind.Bakery },0,268,273,96,93,84,39,14,227,167,82,171,86
+ModelKey.Building { kind: BuildingKind.Bakery },1,268,273,96,93,84,39,14,227,167,82,171,86
+ModelKey.Building { kind: BuildingKind.Bakery },2,268,273,96,93,84,39,14,227,167,82,171,86
+ModelKey.Building { kind: BuildingKind.Bakery },3,268,273,96,93,84,39,14,227,167,82,171,86
+ModelKey.Building { kind: BuildingKind.Bakery },4,268,273,96,93,84,39,14,227,167,82,171,86
+ModelKey.Building { kind: BuildingKind.Bakery },5,268,273,96,93,84,39,14,227,167,82,171,86
+ModelKey.Building { kind: BuildingKind.Brewery },0,240,274,472,470,455,304,2,168,86,180,105,191
+ModelKey.Building { kind: BuildingKind.CoalMine },0,292,297,125,122,72,48,138,139,112,131,118,135
+ModelKey.Building { kind: BuildingKind.DigSite },0,165,198,5,4,0,0,,,,,,
+ModelKey.Building { kind: BuildingKind.DonkeyBreeder },0,282,268,621,617,574,265,98,106,151,226,157,245
+ModelKey.Building { kind: BuildingKind.Farm },0,389,296,482,477,462,122,19,64,275,163,276,183
+ModelKey.Building { kind: BuildingKind.Fisher },0,241,228,118,118,73,35,191,193,99,71,102,75
+ModelKey.Building { kind: BuildingKind.Forester },0,226,232,94,93,81,37,174,204,64,80,68,83
+ModelKey.Building { kind: BuildingKind.GoldMine },0,288,297,84,81,69,40,134,135,108,129,114,135
+ModelKey.Building { kind: BuildingKind.GraniteMine },0,291,249,13,12,9,7,138,139,112,82,118,86
+ModelKey.Building { kind: BuildingKind.Headquarters },0,341,481,451,445,407,35,69,84,89,348,93,352
+ModelKey.Building { kind: BuildingKind.IronMine },0,290,297,112,111,103,60,16,19,188,92,192,97
+ModelKey.Building { kind: BuildingKind.IronSmelter },0,294,261,75,71,56,45,141,234,132,197,138,201
+ModelKey.Building { kind: BuildingKind.IronSmelter },1,294,261,75,71,56,45,141,234,132,197,138,201
+ModelKey.Building { kind: BuildingKind.IronSmelter },2,294,261,75,71,56,45,141,234,132,197,138,201
+ModelKey.Building { kind: BuildingKind.IronSmelter },3,294,261,75,71,56,45,141,234,132,197,138,201
+ModelKey.Building { kind: BuildingKind.IronSmelter },4,294,261,75,71,56,45,141,234,132,197,138,201
+ModelKey.Building { kind: BuildingKind.Mint },0,273,292,109,109,100,31,197,199,80,115,83,119
+ModelKey.Building { kind: BuildingKind.Mint },1,273,292,109,109,100,31,197,199,80,115,83,119
+ModelKey.Building { kind: BuildingKind.Mint },2,273,292,110,110,100,31,197,199,80,115,83,119
+ModelKey.Building { kind: BuildingKind.Mint },3,273,292,109,109,100,31,197,199,80,115,83,119
+ModelKey.Building { kind: BuildingKind.Mint },4,273,292,113,113,100,31,197,199,80,115,83,119
+ModelKey.Building { kind: BuildingKind.Mint },5,273,292,111,111,100,31,197,199,80,115,83,119
+ModelKey.Building { kind: BuildingKind.Mint },6,273,292,110,110,100,31,197,199,80,115,83,119
+ModelKey.Building { kind: BuildingKind.Quarry },0,259,216,12,7,1,1,58,71,72,89,72,89
+ModelKey.Building { kind: BuildingKind.Sawmill },0,279,271,63,58,33,22,165,167,67,93,70,96
+ModelKey.Building { kind: BuildingKind.Sawmill },1,279,271,63,58,33,22,165,167,67,93,70,96
+ModelKey.Building { kind: BuildingKind.Sawmill },2,279,271,62,57,33,22,165,167,67,93,70,96
+ModelKey.Building { kind: BuildingKind.Sawmill },3,279,271,61,57,33,22,165,167,67,93,70,96
+ModelKey.Building { kind: BuildingKind.Sawmill },4,279,271,61,57,33,22,165,167,67,93,70,96
+ModelKey.Building { kind: BuildingKind.SoybeanFarm },0,287,258,127,125,29,20,136,138,192,77,195,80
+ModelKey.Building { kind: BuildingKind.Storehouse },0,275,254,482,478,465,372,2,23,86,194,114,209
+ModelKey.Building { kind: BuildingKind.TofuPress },0,259,259,216,216,207,179,2,161,55,165,89,182
+ModelKey.Building { kind: BuildingKind.Toolmaker },0,265,277,181,180,170,72,52,57,38,123,38,159
+ModelKey.Building { kind: BuildingKind.Well },0,209,224,35,32,28,14,100,138,136,67,138,69
+ModelKey.Building { kind: BuildingKind.Well },1,209,224,35,32,28,14,100,138,136,67,138,69
+ModelKey.Building { kind: BuildingKind.Well },2,209,224,37,34,28,14,100,138,136,67,138,69
+ModelKey.Building { kind: BuildingKind.Well },3,209,224,35,32,28,14,100,138,136,67,138,69
+ModelKey.Building { kind: BuildingKind.Well },4,209,224,35,32,28,14,100,138,136,67,138,69
+ModelKey.Building { kind: BuildingKind.Well },5,209,224,36,33,28,14,100,138,136,67,138,69
+ModelKey.Building { kind: BuildingKind.WildSoybeanGatherer },0,250,240,49,47,31,20,225,227,88,78,90,81
+ModelKey.Building { kind: BuildingKind.Woodcutter },0,248,244,59,58,50,36,160,196,166,82,170,86
+ModelKey.Building { kind: BuildingKind.WorksOffice },0,248,308,69,68,56,41,57,129,60,223,67,227
+ModelKey.Castle,0,570,836,986,976,925,150,11,14,322,493,336,513
+ModelKey.Dormant,0,131,90,3,2,0,0,,,,,,
+ModelKey.Nature { index: 0 },0,172,202,0,0,0,0,,,,,,
+ModelKey.Nature { index: 1 },0,174,196,0,0,0,0,,,,,,
+ModelKey.Nature { index: 10 },0,146,150,0,0,0,0,,,,,,
+ModelKey.Nature { index: 11 },0,146,203,3,0,0,0,,,,,,
+ModelKey.Nature { index: 12 },0,159,106,5,2,0,0,,,,,,
+ModelKey.Nature { index: 13 },0,159,121,4,2,0,0,,,,,,
+ModelKey.Nature { index: 14 },0,159,145,1,1,0,0,,,,,,
+ModelKey.Nature { index: 15 },0,158,182,0,0,0,0,,,,,,
+ModelKey.Nature { index: 16 },0,161,105,5,3,0,0,,,,,,
+ModelKey.Nature { index: 17 },0,157,122,2,2,0,0,,,,,,
+ModelKey.Nature { index: 18 },0,157,147,2,1,0,0,,,,,,
+ModelKey.Nature { index: 19 },0,157,176,1,1,0,0,,,,,,
+ModelKey.Nature { index: 2 },0,164,202,2,2,0,0,,,,,,
+ModelKey.Nature { index: 20 },0,160,111,0,0,0,0,,,,,,
+ModelKey.Nature { index: 21 },0,153,123,4,3,0,0,,,,,,
+ModelKey.Nature { index: 22 },0,153,146,1,1,0,0,,,,,,
+ModelKey.Nature { index: 23 },0,153,176,2,2,0,0,,,,,,
+ModelKey.Nature { index: 24 },0,159,111,2,1,0,0,,,,,,
+ModelKey.Nature { index: 25 },0,158,125,5,4,0,0,,,,,,
+ModelKey.Nature { index: 26 },0,158,150,0,0,0,0,,,,,,
+ModelKey.Nature { index: 27 },0,155,172,3,2,0,0,,,,,,
+ModelKey.Nature { index: 28 },0,157,111,2,1,0,0,,,,,,
+ModelKey.Nature { index: 29 },0,156,126,5,4,0,0,,,,,,
+ModelKey.Nature { index: 3 },0,106,120,0,0,0,0,,,,,,
+ModelKey.Nature { index: 30 },0,151,146,3,1,0,0,,,,,,
+ModelKey.Nature { index: 31 },0,151,177,3,2,0,0,,,,,,
+ModelKey.Nature { index: 32 },0,149,94,1,1,0,0,,,,,,
+ModelKey.Nature { index: 33 },0,136,91,1,0,0,0,,,,,,
+ModelKey.Nature { index: 34 },0,141,96,7,2,0,0,,,,,,
+ModelKey.Nature { index: 35 },0,151,110,17,9,0,0,,,,,,
+ModelKey.Nature { index: 36 },0,140,130,9,5,0,0,,,,,,
+ModelKey.Nature { index: 37 },0,152,140,9,9,0,0,,,,,,
+ModelKey.Nature { index: 4 },0,134,213,47,46,38,17,10,11,67,138,67,146
+ModelKey.Nature { index: 5 },0,137,204,8,8,5,3,160,192,62,70,63,71
+ModelKey.Nature { index: 6 },0,126,220,18,18,17,12,143,144,63,125,63,130
+ModelKey.Nature { index: 7 },0,85,114,19,19,15,12,48,49,41,72,41,78
+ModelKey.Nature { index: 8 },0,156,116,62,60,59,59,3,6,96,42,103,45
+ModelKey.Nature { index: 9 },0,147,128,56,54,52,52,3,6,87,40,94,43
+ModelKey.Oval,0,131,150,4,2,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.HarbourLight, variant: 0, turn: 3, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",0,522,583,71,67,55,32,120,128,307,523,351,541
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.HarbourLight, variant: 0, turn: 3, stage: Restoration { finished: 0, working: false } }, piece: Option.Some { value: 0 } }",0,83,83,1,0,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.Shrine, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",0,556,558,64,56,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",0,864,719,35,30,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.Some { value: 0 } }",0,357,175,3,0,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.Some { value: 1 } }",0,311,146,0,0,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 1, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",0,864,719,35,30,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 1, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.Some { value: 0 } }",0,357,175,3,0,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.StoneRing, variant: 1, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.Some { value: 1 } }",0,311,146,0,0,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.Watchtower, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.None }",0,531,779,104,98,76,76,11,49,224,198,241,211
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.Watchtower, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.Some { value: 0 } }",0,176,153,0,0,0,0,,,,,,
+"ModelKey.Ruin { key: RuinKey { kind: RuinKind.Watchtower, variant: 0, turn: 0, stage: Restoration { finished: 0, working: false } }, piece: Option.Some { value: 1 } }",0,82,70,0,0,0,0,,,,,,
