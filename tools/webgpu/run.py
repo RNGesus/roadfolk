@@ -48,6 +48,11 @@ def retry_wait(message):
 
 
 def trials(suite, runs, scenes):
+    if suite == "sampling":
+        for scene in scenes or ("map", "far", "close"):
+            for schedule in ("split", "together", "wide"):
+                yield 1, dict(mode="sampling", scene=scene, backend="webgl2", schedule=schedule)
+        return
     if suite == "verify":
         yield 1, dict(mode="catalogue", backend="webgl2", verify="record")
         yield 1, dict(mode="catalogue", backend="webgpu", verify="compare")
@@ -174,8 +179,10 @@ def bench(origin, args):
                 expect = args.expect_webgpu if backend == "webgpu" else args.expect_gl
                 if expect and expect.lower() not in json.dumps(result["driver"]).lower():
                     raise RuntimeError(f"Unverified hardware: {result['driver']}")
-            if trial["mode"] in ("capture", "staged"):
+            if trial["mode"] in ("capture", "staged", "sampling"):
                 name = trial["scene"]
+                if trial["mode"] == "sampling":
+                    name += "-" + trial["schedule"]
                 if trial["mode"] == "staged":
                     view = result["view"]
                     if not view["camera"] or view != views.setdefault(name, view):
@@ -187,6 +194,8 @@ def bench(origin, args):
                 with Image.open(path) as im:
                     if im.size != (1280, 720) or max(ImageStat.Stat(im.convert("RGB")).stddev) < 1:
                         raise ValueError(f"Bad presentation: {path}")
+                    if trial["mode"] == "sampling":
+                        result["frameHash"] = hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
             if trial["mode"] == "motion":
                 folder = args.output / trial["scene"] / backend
                 folder.mkdir(parents=True, exist_ok=True)
@@ -199,6 +208,12 @@ def bench(origin, args):
                             first.convert("RGB"), last.convert("RGB")).getbbox():
                         raise ValueError(f"No movement in {folder}")
             print(json.dumps({**build, "run": run, **result}), flush=True)
+            if trial["mode"] == "sampling":
+                current = {key: result[key] for key in ("view", "atlas", "frameHash")}
+                before = views.setdefault(trial["scene"], current)
+                changed = [key for key in current if before[key] != current[key]]
+                if changed:
+                    raise ValueError(f"{name} changed {', '.join(changed)}")
             browser("open", "about:blank")
     finally:
         browser("close")
@@ -206,7 +221,7 @@ def bench(origin, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt"])
+    parser.add_argument("suite", choices=["all", "first", "catalogue", "play", "diagnostics", "captures", "staged", "motion", "smoke", "verify", "interrupt", "sampling"])
     parser.add_argument("--runs", type=int, default=4, help="timed rounds after round zero")
     parser.add_argument("--scenes", nargs="+", help="override play or capture scenes")
     parser.add_argument("--save", type=Path, help="use a saved world for map or walking captures")

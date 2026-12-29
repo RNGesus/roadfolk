@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const AUTOSAVE = "roadfolk/autosave.sav";
 
 // A window, a canvas and a server. `next()` gives the page one animation frame.
-async function openPage(search, { wasm, slots, served = {}, record }) {
+async function openPage(search, { wasm, slots, served = {}, record, observe }) {
   const queue = new Map();
   let ids = 0;
   const win = new EventTarget(), canvas = new EventTarget(), status = { textContent: "", hidden: false };
@@ -46,7 +46,7 @@ async function openPage(search, { wasm, slots, served = {}, record }) {
     },
   });
   const { launch } = await import("./host.js");
-  await launch(canvas, status, search + "&backend=webgl2");
+  await launch(canvas, status, search + "&backend=webgl2", observe);
   assert.equal(status.hidden, true, search + ": " + status.textContent);
   return {
     fetched, status, canvas,
@@ -104,6 +104,38 @@ const cases = {
     const [meta] = Buffer.from(slots.get(AUTOSAVE), "base64").toString("latin1").split("\0");
     assert.match(meta, /7/);
     return "?seed=7 autosaves when its page goes away";
+  },
+  async sampling({ wasm }) {
+    const { fieldSchedule } = await import("../tools/webgpu/sampling.js");
+    const { counts } = await import("../tools/webgpu/measure.js");
+    const { placements } = await import("../tools/webgpu/atlas.js");
+    let reference;
+    for (const timing of ["split", "together"]) {
+      let schedule, ptr, slots;
+      const observe = {
+        setup({ env }) { schedule = fieldSchedule(env, timing); },
+        open(e) {
+          ptr = e.blood_alloc(24, 16) >>> 0;
+          assert.ok(ptr);
+          schedule.next();
+        },
+        frame(e, id) {
+          schedule.next();
+          const progress = counts(e, id, ptr);
+          if (progress.wanted && progress.models === progress.wanted) {
+            slots = placements(e, id).slots;
+            e.blood_free(ptr, 24);
+          }
+        },
+      };
+      const page = await openPage("?demo&seed=7&warmup=12000&zoom=2.8", { wasm, slots: new Map(), observe });
+      await until(page, () => slots, 120, "map models did not finish");
+      schedule.finish();
+      if (reference) assert.deepEqual(slots, reference, "a different time slice moved the map sprites");
+      reference = slots;
+      page.leave();
+    }
+    return "staged map sprites keep their slots when the grain stages finish together or separately";
   },
   async tofu({ wasm }) {
     const search = "?seed=7&demo=economy&warmup=3600&agent";
@@ -316,7 +348,7 @@ if (!isMainThread) {
         "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
     }
     const jobs = [
-      { name: "play" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
+      { name: "play" }, { name: "sampling" }, { name: "tune" }, { name: "walkCapture" }, { name: "demolition" }, { name: "tofu" },
       { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },
       { name: "lineup", search: "?lineup&kinds=DigSite&zoom=5", wanted: [] },
       { name: "lineup", search: "?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress", wanted: ["forester", "farm", "brewery"] },
