@@ -11,6 +11,7 @@ on:
       - '!tools/**/*.py'
       - 'tools/web-dev.py'
       - 'tools/shots.py'
+      - 'tools/turntable.py'
   push:
     branches: [main]
     paths: *build-inputs
@@ -148,6 +149,8 @@ jobs:
       - *restore-objs
       - name: Test native PNG comparisons and screenshot directories
         run: python3 -I apps/pngdiff/test_cli.py
+      - name: Test native turntable packing
+        run: python3 -I apps/turntable/test_cli.py
       - name: Build the game
         run: |
           mkdir -p target/release

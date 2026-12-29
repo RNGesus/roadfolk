@@ -1,0 +1,7 @@
+Package {
+    name: "turntable"
+    entry: "turntable.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio, .Random]
+    deps: [Dep { name: "image", source: .Blood }]
+}

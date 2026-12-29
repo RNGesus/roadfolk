@@ -127,25 +127,29 @@ check took 12 ms of Python CPU, a WebGPU input fingerprint 16 ms, and a web
 watcher snapshot 8 ms. A gzip miss for a 5.1 MB module took 160 ms. The
 watcher reuses the result on a hit.
 
-For a 60-frame, 38 MB turntable, three approaches produced identical HTML.
-These are medians of three runs including startup and file I/O, after compiling
-the Blood prototype. Peak memory is resident set size on Linux.
+The turntable packer now uses Blood. For one 60-frame, 38 MB capture
+the previous Python tool at `b907c183` and both commands below produced
+byte-identical HTML. The medians of three runs include startup and file I/O
+with the release binary already built. Peak memory is Linux resident set size.
 
 | Packer | CPU | Elapsed | Peak memory |
 |---|---:|---:|---:|
-| Current Python viewer generator | 0.46 s | 0.48 s | 325 MiB |
-| Streaming Python prototype | 0.14 s | 0.17 s | 20 MiB |
-| Streaming Blood prototype | 0.05 s | 0.05 s | 3.5 MiB |
+| Previous Python viewer generator | 0.44 s | 0.46 s | 325 MiB |
+| `python3 -I tools/turntable.py` | 0.08 s | 0.11 s | 17 MiB |
+| `target/release/turntable` | 0.06 s | 0.07 s | 3.8 MiB |
 
-The prototypes handled one fixed view and checked PNG framing and CRCs.
-They did not implement the full CLI, blind comparisons or part overlays.
-Streaming explains most of the savings. A Blood port would still save about
-90 ms per pack compared with streaming Python on this input.
+The launcher includes the build freshness check. The native packer streams
+each encoded frame to an atomic output file. A streaming Python prototype
+also reduced peak memory to 20 MiB, so part of the improvement comes from
+avoiding intermediate copies of the entire viewer.
 
-Running `tools/token-report.py --json --top 0` on this project used about
-2.1 CPU-seconds. A separate profile showed most of the time in reading
-transcript lines and JSON decoding. Incremental processing could avoid
-rereading old sessions. No Blood version of the report was benchmarked.
+On this project, `python3 -I tools/token-report.py --json --top 0` took 1.59 s
+before caching and 0.12 s on repeat with unchanged transcripts. With
+`--images`, the first scan with an empty Claude cache took 13.13 s and
+a repeat took 0.20 s. These are elapsed times. The Pi rows and Claude image
+summary matched the previous implementation. Changed files are rescanned
+individually. Pass `--no-cache` for fresh measurements.
+
 The two shrine film export scripts already rely on compiled NumPy and SciPy
 routines. The packing stage requires intermediate mesh data and was not timed.
 

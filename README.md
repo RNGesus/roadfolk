@@ -386,6 +386,12 @@ python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
 
 The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
 works offline. Use the same frame count (4–120) and dimensions for both passes.
+`tools/turntable.py` launches the [cached Blood packer](#release-builds).
+It streams one frame at a time and replaces the viewer only after all PNGs
+pass validation. To run the binary directly from the checkout root, build it
+with `tools/blood.py build turntable.main --release -o target/release/turntable`
+and use the same arguments. Test it with `python3 -I apps/turntable/test_cli.py`.
+
 Use `--animals` for animal turntables or `--ruins` for [landmark studies](docs/ruins.md#reviewing-restoration). The variants tool needs
 ffmpeg with drawtext support.
 See [docs/art-notes.md](docs/art-notes.md),
@@ -530,7 +536,13 @@ The preview leaves your saves alone.
 `python3 -I tools/token-report.py` summarises agent token usage for this project from T3 Code's
 database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,
 `--by day|thread`, `--json`, or `--images` (slower) to see what images cost in Claude sessions.
-Its tests run with `python3 -I tools/test_token_report.py`.
+The report always queries T3. It caches summaries of unchanged Pi and Claude
+transcripts in `$XDG_CACHE_HOME/roadfolk/token-report/` (normally
+`~/.cache/roadfolk/token-report/`). This private directory includes message IDs,
+token counts and Pi titles derived from the first 55 characters of the
+initial user message. It contains no image data or command logs. Delete it to clear saved summaries, or use
+`--no-cache` to skip reading and writing them. Changing `--since` refreshes
+the Claude image summaries. Tests run with `python3 -I tools/test_token_report.py`.
 
 ### Before/after screenshots
 

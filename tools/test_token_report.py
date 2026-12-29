@@ -9,6 +9,7 @@ import sqlite3
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("token_report", TOOLS / "token-report.py")
@@ -32,6 +33,9 @@ class TokenReportTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        env = patch.dict(os.environ, XDG_CACHE_HOME=str(self.root / "xdg"))
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -83,6 +87,87 @@ class TokenReportTest(unittest.TestCase):
         self.assertEqual((rows[0]["input"], rows[0]["cached"], rows[0]["model"], rows[0]["title"]),
                          (100, 90, "opencode-go/flash", "Fix the well"))
 
+    def test_cached_pi_rows_track_rewrites_deletion_and_fork_order(self):
+        cache = token_report.cache_directory()
+        path = self.root / "pi/roadfolk"
+        a, b = path / "a.jsonl", path / "b.jsonl"
+        msg = {"type": "message", "id": "m", "timestamp": "2026-12-01",
+               "message": {"role": "assistant", "usage": {"input": 1}}}
+
+        def read():
+            return token_report.pi_rows(self.root / "pi", "roadfolk", cache)
+
+        write_jsonl(b, [msg])
+        expected = read()
+        with patch.object(token_report, "records", side_effect=AssertionError("unnecessary scan")):
+            self.assertEqual(read(), expected)
+        write_jsonl(a, [msg, msg | {"id": "n"}])
+        self.assertEqual([(r["thread"], r["turns"]) for r in read()], [("a.jsonl", 1), ("a.jsonl", 0)])
+        a.unlink()
+        self.assertEqual(read(), expected)
+        old = b.stat()
+        msg["message"]["usage"]["input"] = 9
+        replacement = path / "replacement"
+        write_jsonl(replacement, [msg])
+        os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+        replacement.replace(b)
+        self.assertEqual(read()[0]["input"], 9)
+        partial = json.dumps(msg | {"id": "x"})
+        with b.open("a") as f:
+            f.write(partial[:10])
+        self.assertEqual(len(read()), 1)
+        with b.open("a") as f:
+            f.write(partial[10:] + "\n")
+        self.assertEqual(len(read()), 2)
+
+    def test_session_changing_during_scan_is_not_cached(self):
+        cache = token_report.cache_directory()
+        path = self.root / "a.jsonl"
+        write_jsonl(path, [{"type": "model_change"}])
+
+        def changing(records, since):
+            yield from records
+            with path.open("a") as f:
+                f.write("{}\n")
+
+        self.assertEqual(len(token_report.session_events(path, changing, cache)), 1)
+        self.assertEqual(list(cache.iterdir()), [])
+
+    def test_bad_cache_is_rebuilt_and_unsafe_cache_is_ignored(self):
+        cache = token_report.cache_directory()
+        write_jsonl(self.root / "pi/roadfolk/a.jsonl", [
+            {"type": "message", "id": "a", "message": {"role": "assistant", "usage": {"input": 12}}}])
+        rows = token_report.pi_rows(self.root / "pi", "roadfolk", cache)
+        entry, = cache.iterdir()
+        entry.write_bytes(b"damaged")
+        self.assertEqual(token_report.pi_rows(self.root / "pi", "roadfolk", cache), rows)
+        self.assertNotEqual(entry.read_bytes(), b"damaged")
+        self.assertEqual(entry.stat().st_mode & 0o077, 0)
+        cache.chmod(0o755)
+        self.assertIsNone(token_report.cache_directory())
+
+    def test_no_cache_bypasses_both_reads_and_writes_and_db_is_live(self):
+        import contextlib
+        import io
+        db = self.make_t3()
+
+        def run(*extra):
+            out = io.StringIO()
+            args = ["--t3-db", str(db), "--pi-sessions", str(self.root / "pi"), "--json", *extra]
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(token_report.main(args), 0)
+            return json.loads(out.getvalue())
+
+        before = run("--no-cache")
+        self.assertFalse((self.root / "xdg").exists())
+        self.assertEqual(run(), before)
+        with sqlite3.connect(db) as con:
+            con.execute("delete from orchestration_v2_projection_provider_turns where started_at like '2026-12-01%'")
+        with patch.object(token_report, "cache_directory", side_effect=AssertionError("unexpected cache access")):
+            live = run("--no-cache")
+        self.assertEqual(live["totals"][0]["input"], 2000)
+        self.assertEqual(run(), live)
+
     def test_image_tokens_downscale(self):
         self.assertEqual(token_report.image_tokens(png_b64(750, 100)), 100)
         # 3000x2000 is scaled to fit 1.15 MP: about 1533 tokens.
@@ -107,6 +192,31 @@ class TokenReportTest(unittest.TestCase):
         self.assertEqual(im["kinds"]["live browser screenshot"], {"images": 1, "first_read": 100, "resent": 200})
         self.assertEqual(im["kinds"]["other image read"]["resent"], 200)
         self.assertEqual((im["steering_sessions"], im["steering_commands"]), (1, 1))
+
+    def test_image_cache_replays_forks_and_obeys_since(self):
+        cache = token_report.cache_directory()
+        source = self.root / "cl"
+        image = {"type": "image", "source": {"data": png_b64(750, 100)}}
+        events = [
+            {"type": "assistant", "timestamp": "2026-12-01", "message": {"content": [
+                {"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "/private.png"}}]}},
+            {"type": "user", "timestamp": "2026-12-01", "uuid": "x", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t", "content": [image]}]}},
+            {"type": "assistant", "timestamp": "2026-12-02", "message": {"id": "m", "usage": {"input_tokens": 2}}}]
+        write_jsonl(source / "roadfolk/a.jsonl", events)
+        write_jsonl(source / "roadfolk/b.jsonl", events + [
+            {"type": "assistant", "timestamp": "2026-12-02", "message": {"id": "n", "usage": {"input_tokens": 7}}}])
+        first = token_report.claude_images(source, "roadfolk", cache=cache)
+        self.assertEqual(first["context"], 9)
+        self.assertEqual(first["kinds"]["other image read"], {"images": 1, "first_read": 100, "resent": 200})
+        with patch.object(token_report, "records", side_effect=AssertionError("unexpected scan")):
+            self.assertEqual(token_report.claude_images(source, "roadfolk", cache=cache), first)
+        for entry in cache.iterdir():
+            self.assertNotIn(b"private.png", entry.read_bytes())
+            self.assertNotIn(image["source"]["data"].encode(), entry.read_bytes())
+        later = token_report.claude_images(source, "roadfolk", "2026-12-02", cache)
+        self.assertEqual(later["kinds"], {})
+        self.assertEqual(later["context"], 9)
 
     def test_main_json(self):
         import io, contextlib

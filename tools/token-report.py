@@ -11,8 +11,11 @@ Usage:
   python3 -I tools/token-report.py                  # per provider/model, then the heaviest threads
   python3 -I tools/token-report.py --since 2026-12-01 --top 20
   python3 -I tools/token-report.py --by day
-  python3 -I tools/token-report.py --images         # slow: scans every Claude transcript
+  python3 -I tools/token-report.py --images         # include Claude image usage
   python3 -I tools/token-report.py --json           # machine-readable
+
+The private local cache stores usage summaries, including Pi thread titles (up
+to 55 characters). Use --no-cache to skip it. The T3 database is queried live.
 
 Token counts are as the providers report them. Input includes cached input. Image tokens are
 estimated from image dimensions (long edge <= 1568 px, <= 1.15 MP, width*height/750), and the
@@ -22,13 +25,18 @@ resend figure is an upper bound: it assumes an image stays in context until comp
 import argparse
 import base64
 import collections
+from contextlib import suppress
 import glob
+import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
+import stat
 import struct
 import sys
+import tempfile
 
 HOME = os.path.expanduser("~")
 DEFAULT_T3_DB = "/opt/t3code/userdata/statev2.sqlite"
@@ -42,7 +50,7 @@ from orchestration_v2_projection_provider_turns pt
 join orchestration_v2_projection_provider_threads p on p.provider_thread_id = pt.provider_thread_id
 join orchestration_v2_projection_threads t on t.thread_id = pt.thread_id
 join projection_projects pj on pj.project_id = t.project_id
-where pj.title = ? and json_extract(pt.payload_json, '$.turnTokenUsage') is not null
+where pj.title = ? and p.provider is not 'pi' and json_extract(pt.payload_json, '$.turnTokenUsage') is not null
 """
 
 
@@ -60,7 +68,7 @@ def t3_rows(db_path, project):
         rows = []
         for provider, thread, title, model, day, usage in con.execute(T3_QUERY, (project,)):
             u = json.loads(usage)
-            if provider == "pi" or "inputTokens" not in u:
+            if "inputTokens" not in u:
                 continue
             model = (u.get("models") or [model])[0]  # the model that ran, not the thread's current pick
             rows.append(usage_row(provider, thread, title, model, day or "?", u.get("inputTokens", 0),
@@ -71,41 +79,103 @@ def t3_rows(db_path, project):
         con.close()
 
 
-def pi_rows(sessions_dir, project):
+def cache_directory():
+    """Only store summaries in an owner-private directory."""
+    base = Path(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"))
+    if not base.is_absolute():
+        return None
+    directory = base / "roadfolk/token-report"
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = directory.lstat()
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077:
+            return directory
+    except OSError:
+        pass
+    return None
+
+
+def records(source):
+    for line in source:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue  # Interrupted or still being written.
+        if isinstance(record, dict):
+            yield record
+
+
+def fingerprint(source):
+    st = os.fstat(source.fileno())
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def session_events(path, extract, cache, since=None):
+    """Reuse unchanged files. Always replay cross-file deduplication in path order."""
+    with open(path, errors="replace") as source:
+        if cache is None:
+            return list(extract(records(source), since))
+        stamp = fingerprint(source)
+        name = hashlib.sha256(os.fsencode(os.path.abspath(path))).hexdigest()
+        dest = cache / f"{extract.__name__}-{name}"
+        # Bind the checksum to the schema, source and options. A partial write,
+        # changed file or different image window must miss.
+        key = repr((1, name, stamp, since, extract.__name__)).encode()
+        try:
+            blob = dest.read_bytes()
+            if blob[:32] == hashlib.sha256(key + blob[32:]).digest():
+                return json.loads(blob[32:])
+        except (OSError, ValueError):
+            pass
+        events = list(extract(records(source), since))
+        if fingerprint(source) != stamp:
+            return events
+    # A full or read-only cache must not prevent reporting.
+    with suppress(OSError):
+        data = json.dumps(events, separators=(",", ":")).encode()
+        tmp = tempfile.NamedTemporaryFile(dir=cache, delete=False)
+        try:
+            with tmp:
+                tmp.write(hashlib.sha256(key + data).digest())
+                tmp.write(data)
+            os.replace(tmp.name, dest)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    return events
+
+
+def pi_usage(records, _since):
+    model, title = "?", None
+    for d in records:
+        m = d.get("message")
+        if title is None and isinstance(m, dict) and m.get("role") == "user":
+            text = " ".join(b.get("text", "") for b in m.get("content") or [] if isinstance(b, dict))
+            title = " ".join(text.split())[:55] or None
+        if d.get("type") == "model_change":
+            model = f"{d.get('provider', '')}/{d.get('modelId', '')}"
+        if d.get("type") != "message" or not isinstance(m, dict) or m.get("role") != "assistant":
+            continue
+        u = m.get("usage")
+        if u:
+            cached, written = u.get("cacheRead", 0), u.get("cacheWrite", 0)
+            yield (d.get("id"), title, model, (d.get("timestamp") or "?")[:10],
+                   u.get("input", 0) + cached + written, cached, written, u.get("output", 0))
+
+
+def pi_rows(sessions_dir, project, cache=None):
     """Usage per assistant message from Pi transcripts whose folder names the project."""
-    rows, seen = [], set()
+    rows, seen, turns = [], set(), set()
     for path in sorted(glob.glob(os.path.join(sessions_dir, f"*{project}*", "*.jsonl"))):
-        model, title = "?", None
         thread = os.path.basename(path)
-        with open(path, errors="replace") as fh:
-            lines = fh.readlines()
-        for line in lines:
-            try:
-                d = json.loads(line)
-            except ValueError:
+        for mid, title, model, day, *usage in session_events(path, pi_usage, cache):
+            if mid in seen:
                 continue
-            m = d.get("message")
-            if title is None and isinstance(m, dict) and m.get("role") == "user":
-                text = " ".join(b.get("text", "") for b in m.get("content") or [] if isinstance(b, dict))
-                title = " ".join(text.split())[:55] or None
-            if d.get("type") == "model_change":
-                model = f"{d.get('provider', '')}/{d.get('modelId', '')}"
-            if d.get("type") != "message" or not isinstance(m, dict) or m.get("role") != "assistant":
-                continue
-            u = m.get("usage")
-            if not u or d.get("id") in seen:
-                continue
-            seen.add(d.get("id"))
-            cached, cache_write = u.get("cacheRead", 0), u.get("cacheWrite", 0)
-            rows.append(usage_row("pi", thread, title or thread, model, (d.get("timestamp") or "?")[:10],
-                                  u.get("input", 0) + cached + cache_write, cached, cache_write,
-                                  u.get("output", 0)))
-    # Pi rows are per API call and carry no turn boundary; count one turn per thread and day.
-    turns = collections.Counter()
-    for r in rows:
-        key = (r["thread"], r["day"])
-        r["turns"] = 0 if key in turns else 1
-        turns[key] += 1
+            seen.add(mid)
+            row = usage_row("pi", thread, title or thread, model, day, *usage)
+            # Pi has no turn boundary. Count one turn per thread and day.
+            row["turns"] = int((thread, day) not in turns)
+            turns.add((thread, day))
+            rows.append(row)
     return rows
 
 
@@ -124,69 +194,75 @@ SHOT = re.compile(r"agent-browser[^;&|\n]*?screenshot[^;&|\n]*?([\w.$/{}-]+\.(?:
 STEER = re.compile(r"agent-browser[^;&|\n]*?\b(press|keydown|keyup|click|mouse|type|fill|scroll)\b")
 
 
-def claude_images(projects_dir, project, since=None):
-    """Images read in Claude transcripts, split into live browser screenshots and the rest."""
+def image_events(records, since):
+    """Keep only IDs, categories and counts, never commands or image bytes."""
+    shots, tools = set(), {}
+    for d in records:
+        if since and (d.get("timestamp") or "9")[:10] < since:
+            continue
+        if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
+            yield ("reset", None)
+        m = d.get("message")
+        if not isinstance(m, dict):
+            continue
+        if d.get("type") == "assistant":
+            for b in m.get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    inp = b.get("input") or {}
+                    tools[b.get("id")] = (b.get("name"), os.path.basename(inp.get("file_path") or ""))
+                    command = inp.get("command") or ""
+                    shots.update(os.path.basename(s) for s in SHOT.findall(command))
+                    yield ("tool", b.get("id"), bool(STEER.search(command)))
+            u = m.get("usage")
+            if u:
+                yield ("usage", m.get("id"), u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+                       + u.get("cache_creation_input_tokens", 0))
+        elif d.get("type") == "user" and isinstance(m.get("content"), list):
+            for b in m["content"]:
+                if not (isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("content"), list)):
+                    continue
+                for x in b["content"]:
+                    if not (isinstance(x, dict) and x.get("type") == "image"):
+                        continue
+                    tokens = image_tokens((x.get("source") or {}).get("data", ""))
+                    name, file_name = tools.get(b.get("tool_use_id"), ("?", ""))
+                    if file_name in shots:
+                        kind = "live browser screenshot"
+                    elif name == "Read":
+                        kind = "other image read"
+                    else:
+                        kind = f"image from {name}"
+                    yield ("image", d.get("uuid"), b.get("tool_use_id"), kind, tokens)
+
+
+def claude_images(projects_dir, project, since=None, cache=None):
+    """Forks repeat their parent's messages, tools and images."""
     stats = collections.defaultdict(lambda: {"images": 0, "first_read": 0, "resent": 0})
     seen_msg, seen_img, seen_tool = set(), set(), set()
     steering, context = collections.Counter(), 0
     pattern = os.path.join(projects_dir, f"*{project}*", "**", "*.jsonl")
     for path in sorted(glob.glob(pattern, recursive=True)):
         session = os.path.basename(path)[:8]
-        shots, tools, live = set(), {}, []
-        with open(path, errors="replace") as fh:
-            lines = list(fh)
-        for line in lines:
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if since and (d.get("timestamp") or "9")[:10] < since:
-                continue
-            if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
-                live = []
-            m = d.get("message")
-            if not isinstance(m, dict):
-                continue
-            if d.get("type") == "assistant":
-                for b in m.get("content") or []:
-                    if isinstance(b, dict) and b.get("type") == "tool_use":
-                        inp = b.get("input") or {}
-                        tools[b.get("id")] = (b.get("name"), inp.get("file_path") or "")
-                        command = inp.get("command") or ""
-                        shots.update(os.path.basename(s) for s in SHOT.findall(command))
-                        if b.get("id") not in seen_tool:
-                            seen_tool.add(b.get("id"))
-                            if STEER.search(command):
-                                steering[session] += 1
-                u, mid = m.get("usage"), m.get("id")
-                if u and mid not in seen_msg:  # forked sessions repeat their parent's messages
+        live = collections.Counter()
+        for event in session_events(path, image_events, cache, since):
+            match event:
+                case ("reset", _):
+                    live.clear()
+                case ("tool", tool, active) if tool not in seen_tool:
+                    seen_tool.add(tool)
+                    if active:
+                        steering[session] += 1
+                case ("usage", mid, tokens) if mid not in seen_msg:
                     seen_msg.add(mid)
-                    context += (u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
-                                + u.get("cache_creation_input_tokens", 0))
-                    for tokens, kind in live:
-                        stats[kind]["resent"] += tokens
-            elif d.get("type") == "user" and isinstance(m.get("content"), list):
-                for b in m["content"]:
-                    if not (isinstance(b, dict) and b.get("type") == "tool_result"
-                            and isinstance(b.get("content"), list)):
-                        continue
-                    for x in b["content"]:
-                        if not (isinstance(x, dict) and x.get("type") == "image"):
-                            continue
-                        tokens = image_tokens((x.get("source") or {}).get("data", ""))
-                        name, file_path = tools.get(b.get("tool_use_id"), ("?", ""))
-                        if os.path.basename(file_path) in shots:
-                            kind = "live browser screenshot"
-                        elif name == "Read":
-                            kind = "other image read"
-                        else:
-                            kind = f"image from {name}"
-                        live.append((tokens, kind))
-                        key = (d.get("uuid"), b.get("tool_use_id"))
-                        if key not in seen_img:
-                            seen_img.add(key)
-                            stats[kind]["images"] += 1
-                            stats[kind]["first_read"] += tokens
+                    context += tokens
+                    for kind, amount in live.items():
+                        stats[kind]["resent"] += amount
+                case ("image", mid, tool, kind, tokens):
+                    live[kind] += tokens
+                    if (mid, tool) not in seen_img:
+                        seen_img.add((mid, tool))
+                        stats[kind]["images"] += 1
+                        stats[kind]["first_read"] += tokens
     return {"context": context, "kinds": dict(stats),
             "steering_sessions": len(steering), "steering_commands": sum(steering.values())}
 
@@ -195,8 +271,9 @@ def group(rows, keys):
     out = {}
     for r in rows:
         k = tuple(r[key] for key in keys)
-        g = out.setdefault(k, {key: r[key] for key in keys} | {"threads": set(), "turns": 0, "input": 0,
-                                                               "cached": 0, "cache_write": 0, "output": 0})
+        if k not in out:
+            out[k] = dict(zip(keys, k), threads=set(), turns=0, input=0, cached=0, cache_write=0, output=0)
+        g = out[k]
         g["threads"].add(r["thread"])
         for f in ("turns", "input", "cached", "cache_write", "output"):
             g[f] += r[f]
@@ -228,13 +305,15 @@ def main(argv=None):
     ap.add_argument("--by", choices=["provider", "day", "thread"], default="provider")
     ap.add_argument("--top", type=int, default=10, help="heaviest threads to list (0 hides them)")
     ap.add_argument("--images", action="store_true", help="scan Claude transcripts for image cost")
+    ap.add_argument("--no-cache", action="store_true", help="skip reading and writing transcript summaries")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--t3-db", default=os.environ.get("T3_STATE_DB", DEFAULT_T3_DB))
     ap.add_argument("--pi-sessions", default=os.path.join(HOME, ".pi/agent/sessions"))
     ap.add_argument("--claude-projects", default=os.path.join(HOME, ".claude/projects"))
     args = ap.parse_args(argv)
 
-    rows = t3_rows(args.t3_db, args.project) + pi_rows(args.pi_sessions, args.project)
+    cache = None if args.no_cache else cache_directory()
+    rows = t3_rows(args.t3_db, args.project) + pi_rows(args.pi_sessions, args.project, cache)
     if args.since:
         rows = [r for r in rows if r["day"] >= args.since]
     if not rows:
@@ -243,9 +322,9 @@ def main(argv=None):
 
     keys = {"provider": ["provider", "model"], "day": ["day"], "thread": ["provider", "thread", "title"]}[args.by]
     report = {"totals": group(rows, ["provider"]), "groups": group(rows, keys),
-              "top_threads": group(rows, ["provider", "thread", "title"])[:args.top]}
+              "top_threads": group(rows, ["provider", "thread", "title"])[:args.top] if args.top else []}
     if args.images:
-        report["images"] = claude_images(args.claude_projects, args.project, args.since)
+        report["images"] = claude_images(args.claude_projects, args.project, args.since, cache)
 
     if args.json:
         json.dump(report, sys.stdout, indent=1)
