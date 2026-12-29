@@ -456,6 +456,97 @@ class WatchedFilesTest(unittest.TestCase):
                 self.assertEqual(after[art], newer)
                 self.assertNotEqual(after, before)
 
+    def test_watched_skips_test_only_files(self):
+        root = web_dev["ROOT"]
+        seen = web_dev["snapshot"]()
+        for rel in ("pkg/sim/save_tests.blood", "apps/native/native_tests.blood",
+                    "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood", "web/build_probe.py"):
+            with self.subTest(path=rel):
+                self.assertNotIn(root / rel, seen)
+
+    def test_snapshot_skips_non_build_files_and_preserves_paths_and_stamps(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            included = ("pkg/sim/world.blood", "apps/nativeweb/nativeweb.blood",
+                        "web/host.js", "web/gpu/layout.js", "assets/icon.svg",
+                        "workspace.blood", "package.blood", "package.lock", "pkg/tune.txt")
+            for rel in included:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(rel)
+            world = root / "pkg/sim/world.blood"
+            stamp = 1_700_000_000_123_456_789
+            os.utime(world, ns=(stamp, stamp))
+            for rel in ("pkg/sim/world_tests.blood", "pkg/sim/world_spec.blood",
+                        "pkg/sim/tests.blood", "apps/native/native_tests.blood",
+                        "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood",
+                        "web/build_probe.py", "pkg/sim/target/cache.blood", "web/.git/HEAD"):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(rel)
+            tune = root / "assets" / "tune.txt"
+            tune.write_text("test.size = 1\n")
+            tune.with_suffix(".txt.tmp").write_text("temporary")
+            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[root], TUNE=tune):
+                seen = web_dev["snapshot"]()
+            self.assertEqual(set(seen), {root / rel for rel in included})
+            self.assertTrue(all(isinstance(path, Path) for path in seen))
+            self.assertEqual(seen[world], stamp)
+            self.assertEqual(seen[world], world.stat().st_mtime_ns)
+
+    def test_snapshot_reports_deleted_files_and_watched_roots(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            pkg = root / "pkg"
+            old = pkg / "old.blood"
+            nested = pkg / "sub" / "gone.js"
+            web = root / "web"
+            keep = web / "host.js"
+            extra = web / "extra.js"
+            for path in (old, nested, keep, extra):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("content")
+            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[pkg, web],
+                            TUNE=root / "assets" / "tune.txt"):
+                before = web_dev["snapshot"]()
+                self.assertEqual(set(before), {old, nested, keep, extra})
+                extra.unlink()
+                middle = web_dev["snapshot"]()
+                self.assertEqual(web_dev["changed_paths"](before, middle), {extra})
+                shutil.rmtree(pkg)
+                after = web_dev["snapshot"]()
+            self.assertEqual(set(after), {keep})
+            self.assertEqual(web_dev["changed_paths"](middle, after), {old, nested})
+
+    def test_snapshot_preserves_symlink_semantics(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            watched = root / "watched"
+            outside = root / "outside"
+            watched.mkdir()
+            outside.mkdir()
+            target = outside / "target.txt"
+            target.write_text("target")
+            link = watched / "link.txt"
+            link.symlink_to(target)
+            (watched / "linked").symlink_to(outside, target_is_directory=True)
+            (watched / "broken.txt").symlink_to(outside / "missing.txt")
+            real = watched / "real.blood"
+            real.write_text("real")
+            stamp = 1_700_000_000_123_456_789
+            os.utime(target, ns=(stamp, stamp))
+            with patch.dict(web_dev["snapshot"].__globals__, WATCHED=[watched],
+                            TUNE=root / "assets" / "tune.txt"):
+                before = web_dev["snapshot"]()
+                self.assertEqual(set(before), {link, real})
+                self.assertEqual(before[link], stamp)
+                self.assertEqual(before[link], target.stat().st_mtime_ns)
+                newer = stamp + 1_000_000_000
+                os.utime(target, ns=(newer, newer))
+                after = web_dev["snapshot"]()
+            self.assertEqual(web_dev["changed_paths"](before, after), {link})
+            self.assertEqual(after[link], newer)
+
     def test_changed_paths_reports_edits_additions_and_removals(self):
         a, b, c = Path("a"), Path("b"), Path("c")
         changed = web_dev["changed_paths"]({a: 1, b: 1}, {b: 2, c: 1})

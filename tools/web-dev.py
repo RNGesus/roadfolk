@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -35,6 +36,9 @@ from worktree_cache import shared_output
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
 WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.blood", "package.lock")]
+IGNORED_DIRS = frozenset(("target", ".git"))
+TEST_SUFFIXES = ("_tests.blood", "_spec.blood", ".mjs")
+WEB_TEST_FILES = frozenset(("probe.blood", "build_probe.py"))
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"
 VARIANTS = ROOT / "target" / "tune-variants"
@@ -51,26 +55,57 @@ def log(msg):
 def snapshot():
     """Modification times of every watched file."""
     seen = {}
+    tune = TUNE
+    tune_tmp = tune.with_suffix(".txt.tmp")
+    tune_names = (tune.name, tune_tmp.name)
+    pending = []
     for base in WATCHED:
-        if base.is_file():
-            seen[base] = base.stat().st_mtime_ns
+        try:
+            info = base.stat()
+        except OSError:
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in ("target", ".git")]
-            for name in filenames:
-                p = Path(dirpath) / name
-                if p in (TUNE, TUNE.with_suffix(".txt.tmp")):
+        if stat.S_ISDIR(info.st_mode):
+            pending.append(base)
+        elif stat.S_ISREG(info.st_mode):
+            seen[base] = info.st_mtime_ns
+    while pending:
+        directory = pending.pop()
+        in_web = directory.name == "web"
+        try:
+            entries = os.scandir(directory)
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                name = entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    if name not in IGNORED_DIRS:
+                        pending.append(Path(entry.path))
+                    continue
+                if (name == "tests.blood" or name.endswith(TEST_SUFFIXES)
+                        or (in_web and name in WEB_TEST_FILES)):
+                    continue
+                path = Path(entry.path)
+                if name in tune_names and (path == tune or path == tune_tmp):
                     continue
                 try:
-                    seen[p] = p.stat().st_mtime_ns
+                    info = entry.stat()
                 except FileNotFoundError:
-                    pass
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    # os.walk did not follow symlinks to directories or include them as files.
+                    continue
+                seen[path] = info.st_mtime_ns
     return seen
 
 
 def changed_paths(before, after):
     """Watched files whose modification time changed, appeared or disappeared."""
-    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    changed = before.keys() - after.keys()
+    for path, stamp in after.items():
+        if before.get(path) != stamp:
+            changed.add(path)
+    return changed
 
 
 def host_path(path):
