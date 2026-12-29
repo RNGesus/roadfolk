@@ -36,10 +36,14 @@ def main(args):
                 release(args[1], os.path.basename(out), wasm=bool(args[2:-3]))
                 return
         limit_workers(os.environ)
-        if args[:1] == ["test"] and os.environ.get("BLOOD_NO_VERDICT_CACHE") == "1":
-            del os.environ["BLOOD_NO_VERDICT_CACHE"]
-            print("Roadfolk: verdict caching enabled. Invoke blood directly for an uncached profile.",
-                  file=sys.stderr)
+        if args[:1] == ["test"]:
+            # The game still checks the exact test executable and GPU. Leave
+            # XDG_CACHE_HOME alone so Blood can find its normal dependencies.
+            os.environ["ROADFOLK_TEST_PROFILE"] = "release" if "--release" in args else "dev"
+            if os.environ.get("BLOOD_NO_VERDICT_CACHE") == "1":
+                del os.environ["BLOOD_NO_VERDICT_CACHE"]
+                print("Roadfolk: verdict caching enabled. Invoke blood directly for an uncached profile.",
+                      file=sys.stderr)
     os.execvp("blood", ["blood", *args])
 
 

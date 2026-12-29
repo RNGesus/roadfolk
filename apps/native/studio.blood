@@ -484,7 +484,9 @@ pub fn Studio.work(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: s
 /// Bakes all that is still missing. Pictures, captures and benchmarks start with everything there.
 pub fn Studio.finish(mut st: Studio, mut ctx: platform.Context, mut art: Art, w: sim.World) needs { platform.Gpu, std.sys.Fs, std.tasks.Tasks } fails { platform.Error } {
     let left = st.jobs[art.figures.len()..].to_vec()
-    let cache = st.cache.figures.clone()
+    // A synchronous host can supply a complete figure bank. The browser
+    // leaves this mount disabled for ordinary captures and benchmarks.
+    let cache = if std.os.target() == .Wasm { web_cache("bakes/figures", 0x20000) } else { st.cache.figures.clone() }
     let (models, baked) = scope {
         let folk = fork { std.tasks.par_map_dynamic(left, left.len() / FIGURE_CREW + 1, { j => bake_figure(cache, j) }) }
         let models = try st.finish_models(mut ctx)

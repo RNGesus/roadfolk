@@ -57,6 +57,13 @@ class BloodLauncherTest(unittest.TestCase):
         ci = dict(CI="true", BLOOD_NO_VERDICT_CACHE="1")
         self.assertEqual(self.launch("test", "--all-reaching", **ci), ci)
 
+    def test_local_test_bakes_are_separate_from_game_and_compiler_caches(self):
+        env = self.launch("test", "native", XDG_CACHE_HOME="/test/cache")
+        self.assertEqual(env["XDG_CACHE_HOME"], "/test/cache")
+        self.assertEqual(env["ROADFOLK_TEST_PROFILE"], "dev")
+        self.assertEqual(self.launch("test", "native", "--release")["ROADFOLK_TEST_PROFILE"], "release")
+        self.assertNotIn("ROADFOLK_TEST_PROFILE", self.launch("run", "native.main"))
+
     def test_missing_load_information_leaves_blood_in_charge(self):
         with (patch.dict(os.environ, {}, clear=True),
               patch("os.getloadavg", side_effect=OSError, create=True),

@@ -131,9 +131,24 @@ priv fn app_of(line: str) -> App needs { SaveStore, Clock } {
     app
 }
 
+/// These fixtures never change the clock or persist anything. Stateful mocks
+/// make even a read-only test depend on the host in Blood.
+priv layer Clock.Fixed: Clock {
+    fn now_ns() -> u64 { 0 }
+    fn unix_seconds() -> f64 { 0.0 }
+}
+
+priv layer SaveStore.Empty: SaveStore {
+    fn read(_key: str) -> Option<Vec<u8>> { .None }
+    fn write(_key: str, _bytes: [u8]) fails { StoreError } { assert false }
+    fn delete(_key: str) fails { StoreError } { assert false }
+    fn place() -> str { "memory" }
+    fn is_writable() -> bool { true }
+}
+
 /// A game ready for clicks, as after its first frame.
 priv fn game_of(line: str) -> Game {
-    provide { Clock.Mock, SaveStore.Memory } { app_of(line).game }
+    provide { Clock.Fixed, SaveStore.Empty } { app_of(line).game }
 }
 
 /// Lets `dt` seconds pass and shows the result, with nothing rendered in between.
@@ -227,7 +242,7 @@ test "scene: where --look-at points, and what is wrong with a bad one" {
     let n = look_target(map, .Forest) ?? 0
     assert map.at(n) == .None && n != 0
     assert look_target(map, .Node(3, 4)) == .Some(map.node(3, 4)) && look_target(map, .Node(64, 0)).is_none()
-    provide { Clock.Mock, SaveStore.Memory } {
+    provide { Clock.Fixed, SaveStore.Empty } {
         let bad = args_of("--demo --seed 7")
         bad.look_at = .Some(.Node(99, 1))
         let lost = App.new(bad, 1.0, false)
@@ -441,7 +456,7 @@ test "player: on foot and back" {
 
 @tag("slow")
 test "player: a patient game makes the scene for a walk over many frames" {
-    provide { Clock.Mock } {
+    provide { Clock.Fixed } {
         let g = game_of("--seed 7")
         for kind in [sim.BuildingKind.Well, .Woodcutter, .Forester, .Mill] {
             assert sim.scenario.auto_place(mut g.world, kind).is_some()
@@ -619,17 +634,17 @@ priv fn staged(script: str) -> Vec<str> needs { SaveStore, Clock } {
 
 @tag("slow")
 test "scripts: checkpoints of the walk show the stock panel" {
-    provide { Clock.Mock, SaveStore.Memory } { assert staged("--walk-test") == ["stock", "stock-map", "end"] }
+    provide { Clock.Fixed, SaveStore.Empty } { assert staged("--walk-test") == ["stock", "stock-map", "end"] }
 }
 
 @tag("slow")
 test "scripts: checkpoints of the dig show the site's panel, its button and what was found" {
-    provide { Clock.Mock, SaveStore.Memory } { assert staged("--dig-test") == ["found", "site", "post", "end"] }
+    provide { Clock.Fixed, SaveStore.Empty } { assert staged("--dig-test") == ["found", "site", "post", "end"] }
 }
 
 @tag("slow")
 test "scripts: the portal's last picture is the player back home, not the menu at the ruin" {
-    provide { Clock.Mock, SaveStore.Memory } {
+    provide { Clock.Fixed, SaveStore.Empty } {
         let Rehearsal { checkpoints, world, end, .. } = rehearse(args_of("--portal-test --seed 7"), true)
         let app = app_of("--seed 7")
         let tick = world.tick
@@ -1235,7 +1250,7 @@ priv fn tuned_map(mut app: App, art: Art, text: str) -> (Vec<platform.LitVertex>
 }
 
 test "knobs: the map's vapour and smoke follow --tune" {
-    provide { Clock.Mock, SaveStore.Memory } {
+    provide { Clock.Fixed, SaveStore.Empty } {
         let app = app_of("--demo --seed 7 --warmup 9000")
         app.game.run(.Pause)
         let art = blank_art(app.game.world)
@@ -1259,7 +1274,7 @@ test "knobs: the map's vapour and smoke follow --tune" {
 
 @tag("slow")
 test "knobs: a walk's smoke and shade follow --tune" {
-    provide { Clock.Mock, SaveStore.Memory } {
+    provide { Clock.Fixed, SaveStore.Empty } {
         let app = app_of("--seed 7 --dig-stage 1,4 --walk")
         let g = app.game
         let shade = g.walk_frame().contact_strength
@@ -1354,7 +1369,7 @@ test "shelves: a full upload places the oak at the same address with and without
                 st.studio.parts.insert(tower, baker.bake_model(mut st.ctx, move body)?)
             }
             baker.destroy(mut st.ctx)
-            st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+            st.studio.jobs.clear() // Figure sprites occupy a different sheet.
             st.studio.finish(mut st.ctx, mut st.presenter.art, w)?
             assert st.presenter.art.has(tower) == include
             let .Some((tree, _)) = st.presenter.art.nature(0) else { fail std.NotFound {} }
@@ -1806,7 +1821,7 @@ test "restoration: a live map refreshes at stage boundaries without a new world"
         let baker = bake.Baker.new(mut st.ctx)?
         st.studio.parts.insert(.Arch, baker.bake_model(mut st.ctx, live3d.portal_for_map(.Arch), true)?)
         baker.destroy(mut st.ctx)
-        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        st.studio.jobs.clear() // Only the model masks and geometry matter here.
         app.game.run(.Pause)
         st.prepare(app)?
         let before = st.studio.bank.progress()
@@ -2506,7 +2521,7 @@ test "restoration: a click on the high shaft starts and opens the project in eit
         let baker = bake.Baker.new(mut st.ctx)?
         st.studio.parts.insert(.Arch, baker.bake_model(mut st.ctx, live3d.portal_for_map(.Arch), true)?)
         baker.destroy(mut st.ctx)
-        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        st.studio.jobs.clear() // Only the model masks and geometry matter here.
         for foot in [false, true] {
             let app = app_of("--seed 7 --look-at 56,44 --size 1280x1240 --zoom 2.8")
             let tower = app.game.world.map.node(56, 44)
@@ -2641,7 +2656,7 @@ test "demolition: a click on the visible roof selects the building above its gro
         let .Some(house) = live3d.model(.Woodcutter, app.game.world.hq_size()) else { fail NotFound {} }
         st.studio.parts.insert(.Building(.Woodcutter), baker.bake_model(mut st.ctx, move house)?)
         baker.destroy(mut st.ctx)
-        st.studio.jobs.truncate(pixfolk.STARTUP_JOBS)
+        st.studio.jobs.clear() // Only the model masks and geometry matter here.
         st.studio.finish(mut st.ctx, mut st.presenter.art, app.game.world)?
         let roof = app.game.screen_of(site).sub(math.Vec2.Y.scale(20.0 * app.game.view.z()))
         assert app.game.pick(roof) != .Some(site)

@@ -106,20 +106,8 @@ export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
       }
     }, { once: true });
   }
-  let bake;
   return {
-    rf_web_bake_enabled: (p, n) => Number(bakes?.enabled(mem.text(p, n)) ?? false),
-    rf_web_bake_read(p, n) {
-      bake = bakes?.read(mem.text(p, n));
-      return bake?.length ?? -1;
-    },
-    rf_web_bake_take(p, n) {
-      if (!bake || n !== bake.length) return 0;
-      mem.bytes(p, n).set(bake);
-      bake = null;
-      return 1;
-    },
-    rf_web_bake_write(k, kn, p, n) { bakes?.write(mem.text(k, kn), mem.bytes(p, n)); },
+    ...bakeBridge(mem, bakes),
     rf_web_epoch_ms: () => BigInt(Date.now()),
     rf_web_storage_read(p, n) {
       found = null;
@@ -196,5 +184,23 @@ export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
         return point(ox + xy[i] * scale, oy + xy[i + 1] * scale);
       };
     },
+  };
+}
+
+export function bakeBridge(mem, bakes) {
+  let bake;
+  return {
+    rf_web_bake_enabled: (p, n) => Number(bakes?.enabled(mem.text(p, n)) ?? false),
+    rf_web_bake_read(p, n) {
+      bake = bakes?.read(mem.text(p, n));
+      return bake?.length ?? -1;
+    },
+    rf_web_bake_take(p, n) {
+      if (!bake || n !== bake.length) return 0;
+      mem.bytes(p, n).set(bake);
+      bake = null;
+      return 1;
+    },
+    rf_web_bake_write(k, kn, p, n) { bakes?.write(mem.text(k, kn), mem.bytes(p, n)); },
   };
 }

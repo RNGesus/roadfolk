@@ -26,7 +26,14 @@ priv fn open_bake_caches(info: platform.GpuInfo) -> BakeCaches needs { std.sys.E
     let .Some(dir) = std.sys.cache_dir() else { return caches }
     let exe = std.sys.Fs.read("/proc/self/exe") ?? return caches
     let build = std.hash.xxh64(exe, 0)
-    if figures { caches.figures = cache_at(std.path.join(dir, "roadfolk/figures"), build) }
+    // Keep alternating test executables away from the player's slots. Limit
+    // disk use to four sets per profile. A collision costs a miss only, since
+    // the checksum below still covers the full executable and GPU identity.
+    let root = std.path.join(dir, "roadfolk")
+    if std.sys.Env.var("ROADFOLK_TEST_PROFILE") is .Some(profile) && (profile == "dev" || profile == "release") {
+        root = std.path.join(root, "tests/$profile/${build % 4}")
+    }
+    if figures { caches.figures = cache_at(std.path.join(root, "figures"), build) }
     // Only model bakes depend on GPU rasterization and the driver's shaders.
     if models && !info.vendor.is_empty() && !info.renderer.is_empty() && !info.version.is_empty() {
         let gpu: Vec<u8> = []
@@ -35,7 +42,7 @@ priv fn open_bake_caches(info: platform.GpuInfo) -> BakeCaches needs { std.sys.E
         bind.Pack.pack(info.version, mut gpu.items)
         bind.Pack.pack(info.max_samples, mut gpu.items)
         bind.Pack.pack(info.is_software, mut gpu.items)
-        caches.models = cache_at(std.path.join(dir, "roadfolk/models"), std.hash.xxh64(gpu, build))
+        caches.models = cache_at(std.path.join(root, "models"), std.hash.xxh64(gpu, build))
     }
     caches
 }

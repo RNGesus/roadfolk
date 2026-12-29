@@ -1,5 +1,6 @@
 // Select before building either Wasm module or launching any workers.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -50,12 +51,28 @@ export async function runGameTests(selected) {
     execFileSync(join(root, "tools/blood.py"), ["build", "nativeweb", "--target", "wasm32-unknown-unknown",
       "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
   }
-  const results = await Promise.allSettled(jobs.map(([id, job]) => new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./test_game.mjs", import.meta.url), { workerData: { ...job, wasm } });
-    worker.once("message", resolve);
-    worker.once("error", reject);
-    worker.once("exit", code => reject(new Error(`${id} ended with ${code}`)));
-  })));
+  function run([id, job], module = wasm, figures) {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL("./test_game.mjs", import.meta.url),
+        { workerData: { ...job, wasm: module, figures } });
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", code => reject(new Error(`${id} ended with ${code}`)));
+    });
+  }
+
+  // Only these cases synchronously bake the whole figure catalogue. Pin a
+  // single Wasm image even if a watcher replaces the file during the run.
+  const captures = jobs.filter(([id]) => ["capture:screenshot", "capture:benchmark", "walkCapture"].includes(id));
+  const module = captures.length > 1 && readFileSync(wasm);
+  const first = module && run(captures[0], module, new Map());
+  const results = await Promise.allSettled(jobs.map(async job => {
+    if (!first || !captures.includes(job)) return (await run(job)).message;
+    if (job === captures[0]) return (await first).message;
+    // A failure in the cold case must still let the others run independently.
+    const figures = await first.then(r => r.figures, () => undefined);
+    return (await run(job, module, figures)).message;
+  }));
   for (const [i, result] of results.entries()) {
     const [id] = jobs[i];
     if (result.status === "fulfilled") console.log(`PASS ${id} — ${result.value}`);

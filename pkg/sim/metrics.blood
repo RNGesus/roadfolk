@@ -198,7 +198,11 @@ priv fn push_sample(mut s: Samples, v: u64) {
 
 priv fn sorted_samples(s: Samples) -> Vec<u64> {
     let v = s.vals.clone()
-    v.sort_u64()
+    // Blood classifies sort_u64's native scratch storage as run-dependent.
+    // The stable radix sort keeps the same integer ordering with local storage.
+    let n = v.len()
+    let values: [u64] = v.items.slice_mut(0, n)
+    values.sort_u64_stable()
     v
 }
 

@@ -177,5 +177,12 @@ CI builds the game once and passes the published module to the tests. Captures a
 benchmarks must leave `localStorage` alone, `?lineup` must show the comparison sheet with its
 paintings, and `?tune` must reach a running game and that sheet's digs.
 
+When several of `walkCapture`, `capture:screenshot` and `capture:benchmark` run
+together, the first worker builds the CPU figure catalogue. The other workers
+receive copies of its packed figures for the same Wasm bytes. They check that
+all slots were read without a rewrite. Each worker still starts its own game
+and checks its own saves. An individual case always runs cold. This in-memory
+cache lasts one command and never touches browser storage.
+
 For hardware comparisons, use the [WebGPU runner](../docs/webgpu/README.md#reproduce).
 It rejects hidden pages, unverified devices, unexpected contexts and silent fallback.

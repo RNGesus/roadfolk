@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
+import { bakeBridge } from "./bridge.js";
 import { mockGL } from "./mock_gl.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -38,15 +39,37 @@ async function openPage(search, { wasm, slots, served = {}, record, observe }) {
     fetch: async (url, options) => {
       const { pathname } = new URL(url);
       const name = pathname.slice(pathname.indexOf("/assets/") + 1);
-      if (pathname.endsWith(".wasm")) return new Response(readFileSync(wasm));
+      if (pathname.endsWith(".wasm")) return new Response(typeof wasm === "string" ? readFileSync(wasm) : wasm);
       fetched.push({ name, cache: options?.cache });
       if (served[name] === null) return new Response("", { status: 404 });
       return new Response(served[name] ?? readFileSync(join(root, name)));
     },
   });
   const { launch } = await import("./host.js");
+  const figures = workerData.figures;
+  const reads = new Set();
+  if (figures) {
+    const cold = figures.size === 0;
+    const cache = {
+      enabled: path => path === "bakes/figures" || path === "bakes/writable",
+      read(path) { reads.add(path); return figures.get(path); },
+      write(path, bytes) {
+        assert.match(path, /^bakes\/figures\/\d+\.bin$/);
+        assert(cold, "a warm figure failed validation");
+        figures.set(path, bytes.slice());
+      },
+    };
+    observe = { setup({ env, mem, bakes }) {
+      assert.equal(bakes, null, "captures must bypass persistent storage");
+      Object.assign(env, bakeBridge(mem, cache));
+    } };
+  }
   await launch(canvas, status, search + "&backend=webgl2", observe);
   assert.equal(status.hidden, true, search + ": " + status.textContent);
+  if (figures) {
+    assert(figures.size > 0, "capture skipped the figure bank");
+    assert.deepEqual(reads, new Set(figures.keys()), "capture must use the complete figure bank");
+  }
   return {
     fetched, status, canvas,
     next() {
@@ -370,7 +393,9 @@ const cases = {
 };
 
 if (!isMainThread) {
-  parentPort.postMessage(await cases[workerData.name](workerData));
+  const cold = workerData.figures?.size === 0;
+  const message = await cases[workerData.name](workerData);
+  parentPort.postMessage({ message, figures: cold ? workerData.figures : undefined });
 } else {
   const { gameIds, runGameTests, selectCases } = await import("./test_cases.mjs");
   await runGameTests(selectCases(gameIds));

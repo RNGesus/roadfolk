@@ -67,10 +67,37 @@ tools/blood.py test bake -k "sky and camera fitting"
 tools/blood.py test native -k "web cache: play catalogue"
 ```
 
-These three cases reported `Pure` and `cached: true` with `--json`. Blood
-classified both the headless GPU test and the native frame timing simulation
-as `HostEffectful` and reran them. Release tests also run again. Use focused
-checks during development even when the link warning is gone.
+These three cases reported `Pure` and `cached: true` with `--json`. The
+headless GPU test was `HostEffectful`. Release tests also run again.
+
+Blood classified the stateful mock clock and in-memory save store as
+`HostEffectful` even for read-only scenarios. The transport overview's
+`sort_u64` also made callers `RunDependent`. Read-only fixtures now use
+a fixed clock and an empty store that fails on writes. The overview uses
+the stable radix sort, which can allocate scratch space. On a synthetic
+8,192-value window with duplicates, cloning and sorting cost about 25 µs
+in release, up from 17 µs. The sorted values were identical.
+
+A repeat of the same 27 native tests using `game_of` at `e5c690c9` used
+30.70 CPU-seconds and 10.99 seconds elapsed, with no cached verdicts.
+After the changes the repeat reused 26 verdicts and used 1.37 CPU-seconds
+and 0.78 seconds elapsed. The test that advances the clock still ran.
+The first run with changed inputs took 54.49 CPU-seconds including compilation.
+This sample measures local debug iteration, not the full suite.
+
+The launcher keeps ordinary native test bakes under
+`$XDG_CACHE_HOME/roadfolk/tests/{dev,release}/`, with four directories
+per profile selected by executable hash. Each hit still requires the
+complete build and slot checksum, plus GPU identity for models. A collision
+replaces a slot and can cost a later bake. Different test binaries cannot
+reuse each other's results. Tests of cold starts and cache repair keep
+their own temporary stores. The game and screenshot tools have separate slots.
+
+On the same machine the release `walk` test selected by
+`-k "economy 64 walk scene"` took 4.57 seconds before and 4.17 seconds
+after reusing outline corner indices and voxel coordinates across rays.
+These are single observations. Seed 7 walk captures at the watchtower,
+ring and shrine matched byte for byte at 640×480.
 
 With both Wasm modules cached, a run of `node web/test_abi.mjs` used 65.57
 CPU-seconds in 15.18 seconds elapsed. In a separate run, timing each game
@@ -85,6 +112,42 @@ With warm modules, `node web/test_abi.mjs -k lineup:missing` used 0.65 CPU-secon
 and 0.51 seconds elapsed. The full command used 65.54 CPU-seconds and 15.35
 seconds elapsed in the same checkout. These are single runs of different amounts
 of work. The full command still runs every case.
+
+With the [shared in-memory figure bank](../web/README.md#verification) and
+the walk changes, all 25 checks used 43.47 CPU-seconds in 17.14 seconds
+elapsed. The first capture produces the bank before the other two start.
+Budget for that wait even though the suite does less work overall.
+
+## Python tooling costs
+
+A native port can save only the CPU consumed by the tool itself. For example,
+the Python side of a one-image `shots.py compare` used 12 ms while the child
+processes used 1.97 CPU-seconds including build work. A warm release input
+check took 12 ms of Python CPU, a WebGPU input fingerprint 16 ms, and a web
+watcher snapshot 8 ms. A gzip miss for a 5.1 MB module took 160 ms. The
+watcher reuses the result on a hit.
+
+For a 60-frame, 38 MB turntable, three approaches produced identical HTML.
+These are medians of three runs including startup and file I/O, after compiling
+the Blood prototype. Peak memory is resident set size on Linux.
+
+| Packer | CPU | Elapsed | Peak memory |
+|---|---:|---:|---:|
+| Current Python viewer generator | 0.46 s | 0.48 s | 325 MiB |
+| Streaming Python prototype | 0.14 s | 0.17 s | 20 MiB |
+| Streaming Blood prototype | 0.05 s | 0.05 s | 3.5 MiB |
+
+The prototypes handled one fixed view and checked PNG framing and CRCs.
+They did not implement the full CLI, blind comparisons or part overlays.
+Streaming explains most of the savings. A Blood port would still save about
+90 ms per pack compared with streaming Python on this input.
+
+Running `tools/token-report.py --json --top 0` on this project used about
+2.1 CPU-seconds. A separate profile showed most of the time in reading
+transcript lines and JSON decoding. Incremental processing could avoid
+rereading old sessions. No Blood version of the report was benchmarked.
+The two shrine film export scripts already rely on compiled NumPy and SciPy
+routines. The packing stage requires intermediate mesh data and was not timed.
 
 ## PNG comparison
 
