@@ -531,6 +531,45 @@ test "all quarry cuts use measured crags and active trade yards occupy dry separ
     assert !compute_placements(w, o).contains(props[0])
 }
 
+test "mill, brewery and breeder yards keep approaches open and skip crowded plots" {
+    let w = sim.World.new(7)
+    for k in [sim.BuildingKind.Mill, .Brewery, .DonkeyBreeder] {
+        assert sim.scenario.auto_place(mut w, k).is_some()
+    }
+    assert compute_placements(w, Obstacles.new(w)).is_empty()
+    while w.tick < 9600 { w.tick() }
+    let o = Obstacles.new(w)
+    let props = compute_placements(w, o)
+    assert props.len() == 3
+    assert props[0].cluster == .Millstones && props[1].cluster == .BreweryWashStand && props[2].cluster == .DonkeyHarnessRack
+    for p in props {
+        let at = p.pos.truncate()
+        let r = p.cluster.radius()
+        assert o.obstruction(w.map, at) <= 0.0
+        for b in w.buildings {
+            let door = point(w.map, b.node).truncate()
+            let flag = point(w.map, w.flags[b.flag].node).truncate()
+            assert length(flag.sub(at)) >= r + 3.3
+            assert segment_distance(door, flag, at) >= r + 2.4
+        }
+        for road in w.roads {
+            for i in 1..road.path.len() {
+                let a = point(w.map, road.path[i - 1]).truncate()
+                let b = point(w.map, road.path[i]).truncate()
+                assert segment_distance(a, b, at) >= r + 2.6
+            }
+        }
+    }
+    // Fill the surrounding tiles, leaving the buildings and flags in place.
+    for b in w.buildings {
+        let nearby = w.map.neighbors(b.node)
+        for n in nearby.items() {
+            if w.map.at(n) == .None { w.map.object.set(n, .Field(0)) }
+        }
+    }
+    assert compute_placements(w, o).is_empty()
+}
+
 test "walk architecture lights the castle, its apron and live rotor independently" {
     let w = sim.World.new(7)
     let bank = Models {}
