@@ -54,9 +54,12 @@ pub enum Cluster {
     Millstones
     BreweryWashStand
     DonkeyHarnessRack
+    GathererSortingBench
+    SoybeanWateringCan
+    TofuClothRack
 }
 
-pub const CLUSTERS: [Cluster; 30] = [
+pub const CLUSTERS: [Cluster; 33] = [
     Cluster.WoodcutterFirewoodRack,
     Cluster.WoodcutterSawhorse,
     Cluster.WoodcutterStumps,
@@ -87,6 +90,9 @@ pub const CLUSTERS: [Cluster; 30] = [
     Cluster.Millstones,
     Cluster.BreweryWashStand,
     Cluster.DonkeyHarnessRack,
+    Cluster.GathererSortingBench,
+    Cluster.SoybeanWateringCan,
+    Cluster.TofuClothRack,
 ]
 
 /// Horizontal bounding radius (walk/model units) used for dynamic clearance around roads,
@@ -123,6 +129,9 @@ pub fn Cluster.radius(this: Cluster) -> f32 {
         Cluster.Millstones => 3.65
         Cluster.BreweryWashStand => 3.10
         Cluster.DonkeyHarnessRack => 3.45
+        Cluster.GathererSortingBench => 3.10
+        Cluster.SoybeanWateringCan => 3.55
+        Cluster.TofuClothRack => 3.65
     }
 }
 
@@ -159,6 +168,9 @@ pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
         Cluster.Millstones => (Wear.StoneDust, 3.9, 0.79)
         Cluster.BreweryWashStand => (Wear.Earth, 3.55, 0.78)
         Cluster.DonkeyHarnessRack => (Wear.Earth, 3.8, 0.75)
+        Cluster.GathererSortingBench => (Wear.Earth, 3.40, 0.75)
+        Cluster.SoybeanWateringCan => (Wear.Earth, 3.70, 0.78)
+        Cluster.TofuClothRack => (Wear.Earth, 3.95, 0.74)
     }
 }
 
@@ -195,6 +207,9 @@ pub fn Cluster.build(this: Cluster) -> Geo {
         Cluster.Millstones => millstones()
         Cluster.BreweryWashStand => brewery_wash_stand()
         Cluster.DonkeyHarnessRack => donkey_harness_rack()
+        Cluster.GathererSortingBench => gatherer_sorting_bench()
+        Cluster.SoybeanWateringCan => soybean_watering_can()
+        Cluster.TofuClothRack => tofu_cloth_rack()
     }
 }
 
@@ -1190,4 +1205,126 @@ priv fn harness_frame(mut g: Geo) {
         twisted_bevel_sweep(mut g, .Sack, 1.10, math.Vec3.X, stripe)
     }
     block(mut g, .Sack, 1.10, math.Vec3.new(1.09, -0.67, 2.11), math.Vec3.new(1.97, -0.63, 2.18), 0.01)
+}
+
+// ------------------------------------------------------------------ Soybeans and tofu
+priv fn gatherer_sorting_bench() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x50B1)
+    bench(mut g, mut rng, math.Vec3.new(0.0, 0.0, YARDS_FOOT), math.Vec3.X, 4.9, 2.2, 2.03)
+    let basket = math.Vec3.new(1.09, 0.0, 1.71)
+    g.finer(basket, 0.83, { g => tofu_beans(mut g, basket) })
+
+    // Five willow uprights rise through the last course of the unfinished basket.
+    let base = math.Vec3.new(-1.25, 0.0, 1.71)
+    harvest_basket(mut g, base, 0.93, 0.85)
+    for i in 0..5 {
+        let a = 0.38 + i.to_f32() * std.f32.TAU / 5.0
+        let d = math.Vec3.new(a.cos(), a.sin(), 0.0)
+        let foot = base.add(d.scale(0.74)).add(math.Vec3.Z.scale(0.70))
+        let tip = base.add(d.scale(1.09)).add(math.Vec3.Z.scale(rng.range(1.89, 2.32)))
+        rod(mut g, .Wicker, .Endgrain, 1.28, foot, tip, 0.088, 7)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.23, -0.45), math.Vec2.new(1.94, 0.51)])
+    g
+}
+
+priv fn soybean_watering_can() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x50B2)
+    barrel(mut g, mut rng, math.Vec3.new(-1.63, 0.15, -0.21), 1.32, 3.28, .Water)
+    bench(mut g, mut rng, math.Vec3.new(0.95, 0.0, YARDS_FOOT), math.Vec3.X, 2.38, 2.04, 1.48)
+    let pot = math.Vec3.new(0.89, 0.0, 1.16)
+    lathe(mut g, .Copper, 1.1, pot, math.Vec3.Z, [
+        (0.0, 0.0), (0.75, 0.0), (0.86, 0.08), (0.88, 0.18), (0.79, 1.13),
+        (0.70, 1.27), (0.54, 1.32), (0.47, 1.29), (0.47, 1.13),
+    ], 16)
+    disc(mut g, .Interior, 0.53, pot.add(math.Vec3.Z.scale(1.14)), math.Vec3.Z, 0.48, 16)
+    lathe(mut g, .Copper, 1.42, pot, math.Vec3.Z, [(0.84, 0.08), (0.9, 0.11), (0.9, 0.19), (0.86, 0.22)], 16)
+    let arch: Vec<math.Vec3> = generate_range(0, 13, { i =>
+        let a = i.to_f32() * std.f32.PI / 12.0
+        pot.add(math.Vec3.new(0.76 * a.cos(), 0.0, 0.98 + 1.18 * a.sin()))
+    })
+    tube(mut g, .Copper, 1.25, arch, (0.115, 0.115), 1.0, 8)
+
+    // Turn the rose out towards the path so the holes show from the front.
+    let root = pot.add(math.Vec3.new(0.65, -0.13, 0.38))
+    let out = unit3(math.Vec3.new(0.78, -0.56, 0.74))
+    let rose = root.add(out.scale(1.85))
+    tube(mut g, .Copper, 1.15, [root, root.add(math.Vec3.new(0.47, -0.17, 0.21)), rose], (0.27, 0.13), 1.0, 10)
+    lathe(mut g, .Gold, 0.94, rose, out, [(0.13, -0.12), (0.41, 0.12), (0.46, 0.19), (0.45, 0.26), (0.38, 0.29), (0.0, 0.29)], 14)
+    let u = unit3(math.Vec3.Z.cross(out))
+    let v = out.cross(u)
+    for d in [math.Vec3.ZERO, u, v, u.neg(), v.neg()] {
+        disc(mut g, .DarkWood, 0.69, rose.add(out.scale(0.30)).add(d.scale(0.245)), out, 0.073, 7)
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.51, -0.79), math.Vec2.new(2.49, 0.34)])
+    g
+}
+
+priv fn tofu_cloth_rack() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0x50B3)
+    for x in [-2.4f32, 2.4] {
+        block(mut g, .Oak, 1.0, math.Vec3.new(x - 0.34, -0.51, YARDS_FOOT), math.Vec3.new(x + 0.34, 1.23, 0.38), 0.07)
+        block(mut g, .Plank, 0.86, math.Vec3.new(x - 0.22, 0.14, 0.31), math.Vec3.new(x + 0.22, 0.58, 4.86), 0.05)
+        block(mut g, .Wicker, 0.95, math.Vec3.new(x - 0.30, 0.06, 4.72), math.Vec3.new(x + 0.30, 0.66, 5.19), 0.13)
+    }
+    rod(mut g, .Oak, .Endgrain, 1.1, math.Vec3.new(-2.72, 0.36, 4.46), math.Vec3.new(2.72, 0.36, 4.46), 0.19, 10)
+    drying_linen(mut g, -1.02, 0.99, 1.48)
+    drying_linen(mut g, 1.12, 0.82, 2.25)
+
+    // Open frames, stacked on their edges with the upper one turned a little.
+    for (yaw, z) in [(0.24f32, -0.18f32), (-0.08, 0.43)] {
+        let c = math.Vec3.new(-0.2, -1.05, z)
+        for i in 0..4 {
+            let a = yaw + i.to_f32() * std.f32.PI * 0.5
+            let side = math.Vec3.new(a.cos(), a.sin(), 0.0)
+            let f = Frame.new(c, math.Vec3.Z.cross(side), side)
+            f.boxed(mut g, .Plank, jitter(mut rng, 0.09), (-1.20, 0.93), (0.0, 0.61), (0.93, 1.20), 0.045)
+        }
+    }
+    tuft_ring(mut g, mut rng, [math.Vec2.new(-2.72, 0.09), math.Vec2.new(2.74, -0.58)])
+    g
+}
+
+// Trace a continuous fold from the front hem, over the rail, down to the
+// shorter back hem. The blue bands follow the same waves as the linen.
+priv fn drying_linen(mut g: Geo, x: f32, half: f32, bottom: f32) {
+    g.next_part()
+    let prev: Vec<math.Vec3> = []
+    for i in 0..=16 {
+        let t = (i.to_f32() - 8.0) / 8.0
+        let u = x + t * half
+        let fold = (t * 6.3 + x).sin()
+        let hem = bottom + 0.12 * t * t + 0.045 * fold
+        let front = 0.01 + 0.086 * fold
+        let back = 0.72 - 0.066 * fold
+        let row: Vec<math.Vec3> = [math.Vec3.new(u, y, z) for (y, z) in [
+            (front, hem), (front, hem + 0.23), (front, hem + 0.46),
+            (0.08 + 0.045 * fold, 3.73), (0.11, 4.47), (0.19, 4.65), (0.36, 4.72),
+            (0.53, 4.65), (0.61, 4.47), (0.65 - 0.04 * fold, 3.72),
+            (back, hem + 0.82), (back, hem + 0.59), (back, hem + 0.36),
+        ]]
+        // Close the edges and hems around a recessed lining.
+        let n = row.len()
+        for j in 0..n {
+            let k = n - 1 - j
+            let tangent = row[std.num.min(k + 1, n - 1)].sub(row[k.saturating_sub(1)])
+            row.push(row[k].add(unit3(tangent.cross(math.Vec3.X)).scale(0.055)))
+        }
+        for j in 0..row.len() {
+            let k = (j + 1) % row.len()
+            let band = std.num.min(j, 2 * n - 1 - k)
+            let stripe = band == 1 || band == 10
+            if i > 0 {
+                quad(mut g, if stripe { .Water } else { .Bone }, if j < n { 1.03 } else { 0.85 }, [prev[j], row[j], row[k], prev[k]])
+            }
+            if (i == 0 || i == 16) && j + 1 < n {
+                let edge = [row[j], row[k], row[2 * n - 1 - k], row[2 * n - 1 - j]]
+                face_to(mut g, if stripe { .Water } else { .Bone }, 0.95, math.Vec3.X.scale(t), edge)
+            }
+        }
+        prev = move row
+    }
 }

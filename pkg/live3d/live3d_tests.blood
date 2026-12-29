@@ -919,7 +919,7 @@ test "eye level animal sculpts match Rust including grazing antlers and pack rac
 test "trade clusters match the reference meshes in walk slot order" {
     let kinds: Vec<sim.BuildingKind> = [
         .Woodcutter, .Fisher, .Bakery, .Toolmaker, .Quarry, .Forester, .Sawmill, .Well, .Farm,
-        .Mill, .Brewery, .DonkeyBreeder,
+        .Mill, .Brewery, .DonkeyBreeder, .WildSoybeanGatherer, .SoybeanFarm, .TofuPress,
     ]
     let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 27] = [
         (3368, 4248, (-3.5832164, -1.8562503, -0.32), (3.6455278, 1.9817398, 3.7500002)),
@@ -953,7 +953,7 @@ test "trade clusters match the reference meshes in walk slot order" {
     let index: u64 = 0
     for kind in kinds {
         let slots = yard_clusters(kind)
-        assert slots.len() == (if kind is .Mill | .Brewery | .DonkeyBreeder { 1 } else { 3 })
+        assert slots.len() == (if index < expected.len() { 3 } else { 1 })
         for c in slots {
             assert c == CLUSTERS[index] && c.radius() > 0.0
             let (wear, radius, strength) = c.wear()
