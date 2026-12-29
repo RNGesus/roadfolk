@@ -1,0 +1,147 @@
+namespace live3d
+
+// The ordinary building bake has one facing. Keep the whole lift over dry
+// boards and the sides open to the flag, whichever shore the site is on.
+priv fn harbour() -> Model {
+    let g = Geo.new()
+    let rng = Rng.new(0xD0C)
+    block(mut g, .DarkWood, 1.0, math.Vec3.new(-5.65, -5.65, 0.0), math.Vec3.new(5.65, 5.65, 0.55), 0.1)
+    for i in 0..10 {
+        let y = i.to_f32() * 1.16 - 5.8
+        block(mut g, .Plank, jitter(mut rng, 0.18), math.Vec3.new(-5.8, y, 0.55), math.Vec3.new(5.8, y + 1.14, 0.94), 0.075)
+    }
+    // East and west roads meet opposite corners on the diagonal grid.
+    // Pull those two bollards along the edge, between the approaches.
+    for sign in [-1.0f32, 1.0] {
+        for x in [-2.32f32, 5.55] {
+            let foot = math.Vec3.new(x * sign, 5.55 * sign, 0.0)
+            rod(mut g, .Oak, .Endgrain, jitter(mut rng, 0.09), foot, foot.add(math.Vec3.Z.scale(2.36)), 0.56, 8)
+            for h in [1.50f32, 1.77] {
+                lathe(mut g, .Sack, 1.0, foot.add(math.Vec3.Z.scale(h)), math.Vec3.Z,
+                    [(0.51, -0.15), (0.66, -0.09), (0.69, 0.02), (0.63, 0.13), (0.5, 0.15)], 10)
+            }
+        }
+    }
+    loading_bay(mut g, mut rng)
+    cargo_crane(mut g, mut rng)
+    Model { geo: g }
+}
+
+priv fn loading_bay(mut g: Geo, mut rng: Rng) {
+    let roof = Gable {
+        centre: math.Vec2.new(-1.5, 2.0), ridge: math.Vec3.X,
+        half_len: 2.8, half_span: 2.8, eave: 7.3, tile: .Slate,
+    }
+    roof.build_finer(mut g, mut rng, 0.78)
+    for y in [-0.8f32, 4.8] {
+        beam(mut g, .DarkWood, math.Vec3.new(-4.72, y, 6.77), math.Vec3.new(1.72, y, 6.77), 0.64)
+    }
+    for side in [-1.0f32, 1.0] {
+        let x = roof.centre.x + side * roof.half_len
+        for y in [-0.8f32, 4.8] {
+            block(mut g, .Oak, 0.76, math.Vec3.new(x - 0.38, y - 0.38, 0.94), math.Vec3.new(x + 0.38, y + 0.38, 6.55), 0.11)
+            let bolt = math.Vec3.new(x, y, 5.83)
+            rod(mut g, .Iron, .Steel, 0.8, bolt, bolt.add(math.Vec3.X.scale(side * 0.74)), 0.14, 8)
+            let knee = math.Vec3.new(x, y, 4.65)
+            beam(mut g, .Oak, knee, math.Vec3.new(x, y + (2.0 - y) * 0.64, 5.86), 0.47)
+            beam(mut g, .Oak, knee, math.Vec3.new(x - side * 1.8, y, 6.62), 0.47)
+            beam(mut g, .DarkWood, math.Vec3.new(x, y, 0.94), math.Vec3.new(x, y, 1.61), 0.91)
+        }
+        let end = math.Vec3.new(x + side * 0.37, 2.0, roof.eave)
+        prism(mut g, .DarkWood, 1.0, [
+            math.Vec2.new(-2.8, -1.4), math.Vec2.new(2.8, -1.4),
+            math.Vec2.new(2.8, 0.0), math.Vec2.new(0.0, roof.rise()), math.Vec2.new(-2.8, 0.0),
+        ], math.Vec3.Y, end.sub(math.Vec3.X.scale(0.24)), end.add(math.Vec3.X.scale(0.24)))
+        beam(mut g, .Plank, math.Vec3.new(end.x, -1.32, 5.83), math.Vec3.new(end.x, 5.32, 5.83), 0.57)
+        let badge = end.add(math.Vec3.new(side * 0.32, 0.0, -0.38))
+        g.finer(badge, 1.2, { g => anchor_badge(mut g, badge) })
+    }
+    barrel(mut g, mut rng, math.Vec3.new(0.26, 0.89, 0.94), 1.09, 2.70, .Plank)
+    crate_box(mut g, mut rng, math.Vec3.new(0.55, 3.24, 0.94), math.Vec3.X, 2.04)
+}
+
+// A bone-coloured cutout on each dark gable. The two flukes turn up
+// clear of the tie beam, with a dark eye against the planks.
+priv fn anchor_badge(mut g: Geo, c: math.Vec3) {
+    let x = math.Vec3.X
+    let y = math.Vec3.Y
+    let z = math.Vec3.Z
+    g.one_part({ g =>
+        lathe(mut g, .Bone, 1.08, c.add(z.scale(0.94)), x,
+            [(0.15, -0.11), (0.36, -0.11), (0.36, 0.11), (0.15, 0.11), (0.15, -0.11)], 12)
+        beam(mut g, .Bone, c.sub(z.scale(0.73)), c.add(z.scale(0.7)), 0.26)
+        beam(mut g, .Bone, c.add(math.Vec3.new(0.0, -0.65, 0.38)), c.add(math.Vec3.new(0.0, 0.65, 0.38)), 0.23)
+        for side in [-1.0f32, 1.0] {
+            let arm = c.add(y.scale(side * 1.05))
+            beam(mut g, .Bone, c.sub(z.scale(0.64)), arm.sub(z.scale(0.18)), 0.26)
+            prism(mut g, .Bone, 1.0, [math.Vec2.new(-0.33, -0.27), math.Vec2.new(0.33, -0.27), math.Vec2.new(0.0, 0.29)],
+                y, arm.sub(x.scale(0.12)), arm.add(x.scale(0.12)))
+        }
+    })
+}
+
+priv fn cargo_crane(mut g: Geo, mut rng: Rng) {
+    let mast = math.Vec3.new(0.08, -3.94, 0.0)
+    let z = math.Vec3.Z
+    let heel = mast.add(z.scale(8.7))
+    let tip = mast.add(math.Vec3.new(5.15, 0.0, 13.48))
+    block(mut g, .Oak, 0.74, mast.add(math.Vec3.new(-0.7, -0.7, 0.94)), mast.add(math.Vec3.new(0.7, 0.7, 13.72)), 0.15)
+    beam(mut g, .Plank, heel, tip, 0.93)
+    beam(mut g, .Oak, mast.add(z.scale(5.75)), heel.lerp(tip, 0.57), 0.72)
+    rope(mut g, .Sack, mast.add(z.scale(12.86)), heel.lerp(tip, 0.94), 0.16)
+    for h in [11.46f32, 12.21] {
+        beam(mut g, .Red, mast.add(z.scale(h)), mast.add(z.scale(h + 0.39)), 1.55)
+    }
+    beam(mut g, .Iron, mast.add(z.scale(0.94)), mast.add(z.scale(1.64)), 1.76)
+
+    // Set the wheel on the jib face, away from the loading bay posts.
+    let axle = math.Vec3.X
+    let drive = mast.add(z.scale(3.86))
+    let hub = drive.add(axle.scale(1.68))
+    rod(mut g, .Iron, .Steel, 1.0, drive, hub.add(axle.scale(0.4)), 0.24, 8)
+    for i in 0..4 {
+        let start = drive.add(axle.scale(0.68 + i.to_f32() * 0.19))
+        lathe(mut g, .Sack, 1.0, start, axle, [(0.21, 0.0), (0.55, 0.03), (0.55, 0.16), (0.21, 0.19)], 10)
+    }
+    // Six oak handles continue through the rim of the handwheel.
+    lathe(mut g, .Plank, 0.98, hub, axle,
+        [(0.8, -0.16), (1.1, -0.16), (1.16, -0.09), (1.16, 0.09), (1.1, 0.16), (0.8, 0.16), (0.8, -0.16)], 18)
+    for i in 0..3 {
+        let angle = i.to_f32() * std.f32.PI / 3.0 + 0.2
+        let arm = math.Vec3.new(0.0, angle.cos(), angle.sin()).scale(1.54)
+        rod(mut g, .Oak, .Endgrain, 1.06, hub.sub(arm), hub.add(arm), 0.14, 7)
+    }
+
+    // The hoist line runs up from the drum and over a sheave between iron cheeks.
+    let pin = math.Vec3.Y
+    let head = heel.lerp(tip, 0.84)
+    let sheave = head.sub(z.scale(1.24))
+    for sign in [-1.0f32, 1.0] {
+        let cheek = pin.scale(sign * 0.36)
+        beam(mut g, .Iron, head.add(cheek), sheave.add(cheek).sub(z.scale(0.18)), 0.3)
+    }
+    rod(mut g, .Iron, .Oak, 1.0, sheave.sub(pin.scale(0.29)), sheave.add(pin.scale(0.29)), 0.61, 12)
+    rod(mut g, .Iron, .Steel, 1.0, sheave.sub(pin.scale(0.55)), sheave.add(pin.scale(0.55)), 0.17, 8)
+    rope(mut g, .Sack, drive.add(math.Vec3.new(1.03, 0.51, 0.0)), sheave.add(math.Vec3.new(-0.53, 0.0, 0.32)), 0.12)
+    let lead = sheave.add(math.Vec3.X.scale(0.62))
+    sling_crate(mut g, mut rng, lead)
+}
+
+priv fn sling_crate(mut g: Geo, mut rng: Rng, lead: math.Vec3) {
+    let z = math.Vec3.Z
+    let base = lead.truncate().extend(4.55)
+    let knot = base.add(z.scale(3.66))
+    rope(mut g, .Sack, lead, knot, 0.16)
+    rod(mut g, .Wicker, .Sack, 1.0, knot.sub(z.scale(0.18)), knot.add(z.scale(0.25)), 0.29, 8)
+    crate_box(mut g, mut rng, base, math.Vec3.X, 2.15)
+    for side in [-1.0f32, 1.0] {
+        let bed = base.add(math.Vec3.new(side * 0.77, 0.0, -0.05))
+        rope(mut g, .Sack, bed.sub(math.Vec3.Y.scale(1.12)), bed.add(math.Vec3.Y.scale(1.12)), 0.11)
+        for sign in [-1.0f32, 1.0] {
+            let foot = bed.add(math.Vec3.Y.scale(sign * 1.12))
+            let corner = foot.add(z.scale(2.23))
+            rope(mut g, .Sack, foot, corner, 0.11)
+            rope(mut g, .Sack, corner, knot, 0.11)
+        }
+    }
+}
