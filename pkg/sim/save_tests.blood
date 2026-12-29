@@ -53,27 +53,27 @@ test "saves: invalid format-1 references fail before migrating the hunt" {
     }
 }
 
-test "saves: a hunter already carrying food finishes the trip as a gatherer" {
-    let w = World.new(7)
-    let .Some(id) = sim.scenario.auto_place(mut w, .WildSoybeanGatherer) else { fail NotFound {} }
-    let home = w.buildings[id].node
-    w.buildings[id].state = .Active
-    staff(mut w, id.to_u64())
-    // At the last step of the old trip, prey and target have both been cleared.
-    // The carrying slot still holds the old food ID, now a tofu block.
-    w.workers[0].state = .Returning
-    w.workers[0].carrying = .Some(.TofuBlock)
-    w.workers[0].walker = Walker.new(w.flags[w.buildings[id].flag].node)
-    set_path(mut w.workers[0].walker, [home])
-    let loaded = World.from_bytes(w.to_bytes())?
-    assert loaded.workers[0].state == .Returning && loaded.workers[0].carrying == .Some(.TofuBlock)
-    for _ in 0..=STEP_TICKS {
-        loaded.tick()
-        if loaded.workers[0].state == .Inside { break }
+test "saves: a format-1 hunter already carrying meat delivers one tofu block" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("$FIXTURES/hunter-return-c047070.rfworld")?
+        assert save_format_of(file) == .Some(1)
+        let w = World.from_bytes(file)?
+        let home = w.workers[0].building
+        assert w.workers[0].kind == .WildSoybeanGatherer && w.workers[0].state == .Returning
+        assert w.workers[0].carrying == .Some(.TofuBlock) && w.workers[0].target.is_none()
+        assert w.buildings[home].output.is_empty() && w.produced.at(.TofuBlock) == 6
+
+        // Save again on the last step home. Both paths must deliver the same load.
+        let reloaded = World.from_bytes(w.to_bytes())?
+        for _ in 0..STEP_TICKS {
+            w.tick()
+            reloaded.tick()
+        }
+        assert w.workers[0].state == .Inside && w.workers[0].carrying.is_none()
+        assert w.buildings[home].output == [.TofuBlock] && w.produced.at(.TofuBlock) == 7
+        assert w.produced.at(.Soybeans) == 0 && w.to_bytes() == reloaded.to_bytes()
+        check_replay(w)?
     }
-    assert loaded.buildings[id].output == [.TofuBlock] && loaded.produced.at(.TofuBlock) == 1
-    assert loaded.produced.at(.Soybeans) == 0 && loaded.workers[0].carrying.is_none()
-    check_replay(loaded)?
 }
 
 test "restoration: a Rust save finishes its second repair on the original road" {
