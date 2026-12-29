@@ -62,7 +62,7 @@ export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
   }
   function view(sample) {
     const copy = structuredClone(sample);
-    for (const name of ["keepAllTargets", "stockDownTargets", "stockUpTargets", "buildTargets"]) {
+    for (const name of ["keepAllTargets", "stockDownTargets", "stockUpTargets", "buildTargets", "priorityTargets"]) {
       const targets = copy?.[name];
       if (!targets) continue;
       for (const [k, pos] of Object.entries(targets)) {

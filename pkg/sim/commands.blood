@@ -11,6 +11,7 @@ pub enum Command {
     /// Any tile of a building, a standalone flag, or an interior node of a road.
     Demolish { node: u32 }
     KeepAll { ware: Ware, on: bool }
+    SetPriority { building: u32, priority: Priority }
     /// The player saw the ruin covering this node (any node of its footprint). Idempotent.
     DiscoverRuin { node: u32 }
     /// Post the next dig tier at a dig site (a building id) whose current tier is finished.
@@ -41,6 +42,11 @@ pub fn World.check_dig(w: World, ruin: u32, tier: u8) fails { Refused } {
 
 pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
     match cmd {
+        .SetPriority { building, priority } => {
+            if building >= w.buildings.len() { fail Refused { why: "No such building" } }
+            if !w.buildings[building].accepts_priority() { fail Refused { why: "This building needs no deliveries" } }
+            w.buildings[building].priority = priority
+        }
         .KeepAll { ware, on } => {
             if ware.always_kept() { fail Refused { why: "Building materials are always kept" } }
             w.stock_target.put(ware, if on { KEEP_ALL } else { STOCK_TARGET })

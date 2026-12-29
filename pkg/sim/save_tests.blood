@@ -170,6 +170,8 @@ test "saves: changing only file IDs remaps every use of their indices" {
     w.stored_now.put(.Grain, 7)
     let .Some(site) = sim.scenario.auto_place(mut w, .Well) else { fail NotFound {} }
     w.buildings[site].state = .Construction { delivered: Stock.of([(.Grain, 8)]), progress: 0 }
+    w.buildings[site].priority = .High
+    w.buildings[site].missed.put(.Grain, 9)
     spawn_good(mut w, .Grain, w.hq_flag(), .None)
     w.map.resource[0] = Resource { kind: .Coal, amount: 9 }
     let bytes = w.to_bytes()
@@ -191,6 +193,7 @@ test "saves: changing only file IDs remaps every use of their indices" {
     assert loaded.buildings[1].stock.at(.Flour) == 3 && loaded.buildings[1].incoming.at(.Flour) == 4
     assert loaded.produced.at(.Flour) == 5 && loaded.stock_target.at(.Flour) == 6 && loaded.stored_now.at(.Flour) == 7
     assert loaded.buildings[site].state is .Construction { delivered, .. } && delivered.at(.Flour) == 8
+    assert loaded.buildings[site].priority == .High && loaded.buildings[site].missed.at(.Flour) == 9
     assert loaded.goods.vals[0].ware == .Flour && loaded.map.resource[0].kind == .Gold
     assert World.from_bytes(loaded.to_bytes())?.to_bytes() == loaded.to_bytes()
 }

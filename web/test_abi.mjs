@@ -112,11 +112,15 @@ const sheet = search => paintings(search).map(name => name.match(/^assets\/build
 assert.deepEqual(sheet("?lineup&kinds=Bakery,%20well&kinds=Toolmaker&zoom=6"), ["bakery", "well", "metalworks"]);
 assert.deepEqual(sheet("?lineup&nature&kinds=Well"), ["oak", "pine", "stones", "wheat"]);
 assert.deepEqual(sheet("?lineup&kinds=DigSite,Mill"), ["mill"]);
-assert.deepEqual(sheet("?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress"), ["forester", "farm", "brewery"]);
-// Four trades share paintings. The mill has to be asked for.
+assert.deepEqual(sheet("?lineup&kinds=WildSoybeanGatherer,SoybeanFarm,TofuPress"), ["forester", "farm", "tofu_press"]);
+assert.deepEqual(sheet("?lineup&kinds=TofuPress,Brewery"), ["tofu_press", "brewery"]);
+// Fetch shared paintings once. The mill has to be asked for.
+const defaultPaintings = new Set(painted.values());
+defaultPaintings.delete("mill");
 for (const search of ["?lineup", "?lineup&kinds=Well,Castle"]) {
-  assert.equal(sheet(search).length, painted.size - 5);
-  assert(!sheet(search).includes("mill"));
+  const files = sheet(search);
+  assert.equal(files.length, defaultPaintings.size);
+  assert.deepEqual(new Set(files), defaultPaintings);
 }
 for (const search of ["", "?kinds=Well", "?lineup&kinds=DigSite&zoom=5", "?lineup&kinds=RestoreRuin", "?lineup&animals", "?walk-lineup=x&lineup"]) {
   assert.deepEqual(sheet(search), [], search);

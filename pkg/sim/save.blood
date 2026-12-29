@@ -13,6 +13,7 @@
 /// 4. Workers walking in to finished trade buildings (`World.recruits`), each as its building and
 ///    walker. A save without it has none; tools already on the road to, or in the stock of, an
 ///    unstaffed building still staff it on arrival, as they did before.
+/// 5. Delivery preferences and missed assignments for buildings with non-default dispatch state.
 namespace sim
 
 /// Only the current writer and one previous reader. See docs/save-migrations.md.
@@ -445,7 +446,8 @@ priv fn write_world(mut out: Vec<u8>, w: World) {
 priv fn write_sections(mut out: Vec<u8>, w: World) {
     let queues = w.flags.count({ f => !f.waiting.is_empty() })
     let digs = w.buildings.count({ b => b.dig is .Some(_) })
-    let recruiting = !w.recruits.is_empty()
+    let priorities = w.buildings.count(has_dispatch_state)
+    let recruiting = !w.recruits.is_empty() || priorities > 0
     let cooling = w.portal_cooldown > 0 || recruiting
     let digging = !w.found.is_empty() || digs > 0 || cooling
     // Section 1: queues at full flags, as (flag, carriers in arrival order).
@@ -477,6 +479,21 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
         for k in w.recruits {
             put32(mut out, k.building)
             put_walker(mut out, k.walker)
+        }
+    }
+    if priorities > 0 {
+        put(mut out, priorities)
+        for i in 0..w.buildings.len() {
+            let b = w.buildings[i]
+            if !has_dispatch_state(b) { continue }
+            put(mut out, i)
+            // Keep the original section 5 tags independent of the menu order.
+            out.push(match b.priority {
+                .Low => 0
+                .Normal => 1
+                .High => 2
+            })
+            put_stock(mut out, b.missed)
         }
     }
 }
@@ -863,7 +880,26 @@ priv fn read_sections(mut r: SaveReader, mut w: World) fails { LoadError } {
         let walker = r.walker()?
         w.recruits.push(Recruit { building, walker })
     }
-    if w.recruits.is_empty() { fail corrupt("recruits") }
+    if !r.more() {
+        if w.recruits.is_empty() { fail corrupt("recruits") }
+        return
+    }
+    // Section 5. Older games start with Normal and no missed assignments.
+    let count = r.count()?
+    if count == 0 { fail corrupt("empty priorities") }
+    for _ in 0..count {
+        let i = r.num()?
+        if i >= w.buildings.len() { fail corrupt("priority") }
+        if !w.buildings[i].accepts_priority() || has_dispatch_state(w.buildings[i]) { fail corrupt("priority building") }
+        w.buildings[i].priority = match r.byte()? {
+            0 => .Low
+            1 => .Normal
+            2 => .High
+            _ => fail corrupt("priority")
+        }
+        w.buildings[i].missed = r.stock()?
+        if !has_dispatch_state(w.buildings[i]) { fail corrupt("empty priority") }
+    }
 }
 
 // -------------------------------------------------------------- validation

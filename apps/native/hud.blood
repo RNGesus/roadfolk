@@ -120,6 +120,12 @@ priv fn Frame.add_site_panel(mut f: Frame, g: Game, p: SitePanel) {
         let c = if i == 0 { TEXT } else if is_warning(line) || line.starts_with("Find more") { WARN } else { DIM }
         write_within(mut f.hud, line, p.rect.x + 12.0 * s, p.rect.y + (20.0 + i.to_f32() * 22.0) * s, p.rect.w - 24.0 * s, s, c)
     }
+    if p.priority is .Some(selected) {
+        write(mut f.hud, "Priority", p.rect.x + 12.0 * s, p.rect.bottom() - 24.0 * s, s, TEXT)
+        for level in sim.PRIORITIES {
+            button(mut f.hud, p.choice(level, s), level.label(), level == selected, g.mouse, s)
+        }
+    }
     if p.post is .Some(r) && g.words.post is .Some(label) { button(mut f.hud, r, label, false, g.mouse, s) }
 }
 
