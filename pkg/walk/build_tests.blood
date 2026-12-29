@@ -36,6 +36,7 @@ test "stepped building occlusion is bit identical across batch boundaries" {
     assert same_mesh_bits(expected, OcclusionBake.finish(move early))
 }
 
+@tag("slow")
 test "stepped scene matches synchronous models layout lighting and obstacles" {
     let w = sim.World.new(7)
     assert sim.scenario.auto_place(mut w, .Well).is_some()

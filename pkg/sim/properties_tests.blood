@@ -358,6 +358,7 @@ test "commands do what their checks promise" (seed: u64) {
     }
 }
 
+@tag("slow")
 test "the same history gives the same world" (seed: u64) {
     verify.property(verify.TrialOptions { name: "deterministic history", seed, trials: 3 }) { mut t =>
         let start = draw_start(mut t)
@@ -381,6 +382,7 @@ priv fn same_ruins(a: Ruins, b: Ruins) -> bool {
     true
 }
 
+@tag("slow")
 test "a loaded world plays on like the saved one" (seed: u64) {
     verify.property(verify.TrialOptions { name: "save continuation", seed, trials: 3 }) { mut t =>
         let w = draw_start(mut t).world()

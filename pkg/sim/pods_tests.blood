@@ -9,6 +9,7 @@ priv fn seed_7_pods() -> Vec<Pod> {
     ]
 }
 
+@tag("slow")
 test "pods: the planner ranks and trials seed 7 as Rust does" {
     let o = plan(sim.World.new(7))
     assert o is .Plan(p) && p.pods == seed_7_pods() && p.fits() && p.streaks == [6000, 6000, 6000, 6000, 6000, 6000]

@@ -401,6 +401,16 @@ are not read by the game. The illustrated paintings in `sprites/illustrated/` an
 
 ## Testing
 
+While editing, start with the affected package or case, for example
+`blood test pkg/walk -k "economy 64"`. For a wider local check, run
+`blood test --all-reaching --skip-tag slow`. Use `--tag slow` to run only the slow
+tests. Both selections include GPU tests. Run a relevant slow case directly even
+if you skip the rest.
+
+The `slow` tag marks tests that took at least three seconds in either profile
+in the [timing pass](docs/performance.md#test-timings). It does not change the default
+selection or replace the full checks before handoff.
+
 Run these from the checkout root with access to a hardware EGL device. The default
 debug and optimized suites both include GPU readback and the full model bank.
 

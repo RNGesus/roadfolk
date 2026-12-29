@@ -48,6 +48,7 @@ and X11 headers on Linux. Use the default compiler and linker. Run `blood --vers
 See the [migration report](docs/blood-migration-experiment.md).
 
 - **During development** run the affected case or package (`blood test <package> -k <case>` or `blood test <package>`), including in delegated work and reviews. Reserve full suites for handoff. Leave local verdict caching on unless measuring fresh execution or investigating the cache. Use `blood check` and `blood lint` as relevant. Investigate timeouts with the failing case first.
+- For repeated package checks, use `blood test <package> --skip-tag slow` when the [slow tests](docs/performance.md#test-timings) are unrelated. Run affected slow cases explicitly. Keep both full handoff runs unfiltered.
 - **On a busy machine** stagger heavy jobs within your team. Try `BLOOD_JOBS=3 blood test <package>` to reduce contention. Add `--slowest 5` to an already planned run to locate expensive tests.
 - **Before handoff** the lead runs `blood check`, `blood lint`, `blood test --all-reaching`, then `blood test --all-reaching --release` in sequence for native game or test changes. Share passing results for the final revision and reuse them while inputs and toolchain are unchanged. Keep the change-specific checks above. Use the relevant tool or docs checks for tooling-only or docs-only changes.
 - Start with `blood run native.main`. For captures, run `mkdir -p target/release` then

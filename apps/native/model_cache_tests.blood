@@ -253,6 +253,7 @@ test "model cache: concurrent normal and part-colour writes publish separate com
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "model cache: a pending GL error stops publication in the bank and the review baker" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks } {

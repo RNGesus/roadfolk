@@ -221,6 +221,7 @@ test "the start: the camera looks at the headquarters, and the zoom stays in ran
     assert game_of("--zoom 99").view.zoom == MAX_ZOOM
 }
 
+@tag("slow")
 test "scene: where --look-at points, and what is wrong with a bad one" {
     let map = game_of("--seed 7").world.map
     let n = look_target(map, .Forest) ?? 0
@@ -393,6 +394,7 @@ test "player: select a restored landmark and order the next repair" {
     assert !(for i in 0..p.count { if p.tiles[i].kind == .DigSite { break true } } else { false })
 }
 
+@tag("slow")
 test "player: on foot and back" {
     let g = game_of("--seed 7")
     press(mut g, .F)
@@ -437,6 +439,7 @@ test "player: on foot and back" {
     assert g.on_foot && g.trek_revision == 1
 }
 
+@tag("slow")
 test "player: a patient game makes the scene for a walk over many frames" {
     provide { Clock.Mock } {
         let g = game_of("--seed 7")
@@ -495,6 +498,7 @@ test "player: a walk's scene gets most of every frame while somebody waits for i
     }
 }
 
+@tag("slow")
 test "demolition: a map drag during walk loading leaves the first click on foot usable" {
     provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
         let app = app_of("--seed 7")
@@ -548,6 +552,7 @@ test "scripts: the dig plays through" {
     assert r.stages[..3] == ["found", "site", "post"] && r.verdict.starts_with("dig-test passed") && r.world.found.len() == 2
 }
 
+@tag("slow")
 test "scripts: the portal plays through, and a checkpoint can be shown" {
     let r = rehearse(args_of("--portal-test --seed 7"), true)
     assert r.stages.contains("home-menu") && r.stages.contains("cooldown") && r.verdict.starts_with("portal-test passed")
@@ -612,14 +617,17 @@ priv fn staged(script: str) -> Vec<str> needs { SaveStore, Clock } {
     seen
 }
 
+@tag("slow")
 test "scripts: checkpoints of the walk show the stock panel" {
     provide { Clock.Mock, SaveStore.Memory } { assert staged("--walk-test") == ["stock", "stock-map", "end"] }
 }
 
+@tag("slow")
 test "scripts: checkpoints of the dig show the site's panel, its button and what was found" {
     provide { Clock.Mock, SaveStore.Memory } { assert staged("--dig-test") == ["found", "site", "post", "end"] }
 }
 
+@tag("slow")
 test "scripts: the portal's last picture is the player back home, not the menu at the ruin" {
     provide { Clock.Mock, SaveStore.Memory } {
         let Rehearsal { checkpoints, world, end, .. } = rehearse(args_of("--portal-test --seed 7"), true)
@@ -1249,6 +1257,7 @@ test "knobs: the map's vapour and smoke follow --tune" {
     }
 }
 
+@tag("slow")
 test "knobs: a walk's smoke and shade follow --tune" {
     provide { Clock.Mock, SaveStore.Memory } {
         let app = app_of("--seed 7 --dig-stage 1,4 --walk")
@@ -1676,6 +1685,7 @@ test "shelves: a trial repack reserves both loose pictures and every pose" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "loading: the game runs while its models are made, and shows a panel before a walk" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
@@ -1708,6 +1718,7 @@ priv fn read_picture(path: str) -> image.Image needs { std.sys.Fs } fails { std.
     img
 }
 
+@tag("slow")
 @tag("gpu")
 test "capture: on foot at the expected tick and checksum" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
@@ -1725,6 +1736,7 @@ test "capture: on foot at the expected tick and checksum" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "capture: a sequence reaches the identical frame as a single still" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
@@ -1782,6 +1794,7 @@ priv fn check_model_slots(art: Art) {
     for i in 0..casts.len() { for j in 0..i { assert casts[i] != casts[j] } }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: a live map refreshes at stage boundaries without a new world" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
@@ -1899,6 +1912,7 @@ test "capture: a GL error from before the picture spoils it" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "bench: every frame is counted, from above in a few draw calls and on foot" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
@@ -1924,6 +1938,7 @@ test "bench: every frame is counted, from above in a few draw calls and on foot"
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "review: the map sheet renders a painting and a part-coloured Well" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2060,6 +2075,7 @@ priv fn drawn(im: image.Image) -> u64 {
     n
 }
 
+@tag("slow")
 @tag("gpu")
 test "review: portals and a ruin are drawn beside its painting" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2281,6 +2297,7 @@ priv fn restoration_cost_walk(kind: sim.RuinKind, label: str, x: u32, y: u32, ci
     st.ctx.close()
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost watchtower walk" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2288,6 +2305,7 @@ test "restoration: cost watchtower walk" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost harbour walk" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2295,6 +2313,7 @@ test "restoration: cost harbour walk" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "shrine sunlight: a night upload casts both kinds of shadow when the sun returns" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2341,6 +2360,7 @@ test "shrine sunlight: a night upload casts both kinds of shadow when the sun re
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost shrine walk" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2348,6 +2368,7 @@ test "restoration: cost shrine walk" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: cost ring walk" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2355,6 +2376,7 @@ test "restoration: cost ring walk" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: live frames keep the old tower until its replacement is complete" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2387,6 +2409,7 @@ test "restoration: live frames keep the old tower until its replacement is compl
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: retiring the first landmark preserves later GPU chunks" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2438,6 +2461,7 @@ test "ruin lineup: portraits match the yard through every stage of a repair" {
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "ruin lineup: the same camera distinguishes repairs, accent variants and inspection colours" {
     provide { platform.Gpu, std.sys.Host, Clock.Live, SaveStore.Memory } {
@@ -2473,6 +2497,7 @@ test "ruin lineup: the same camera distinguishes repairs, accent variants and in
     }
 }
 
+@tag("slow")
 @tag("gpu")
 test "restoration: a click on the high shaft starts and opens the project in either view" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {
@@ -2602,6 +2627,7 @@ test "restoration: only the opaque roof in front of a ruin can intercept a click
     assert g.pick(g.view.to_screen(world)) == .Some(front)
 }
 
+@tag("slow")
 @tag("gpu")
 test "demolition: a click on the visible roof selects the building above its ground tile" {
     provide { platform.Gpu, std.sys.Host, std.tasks.PoolTasks, Clock.Live, SaveStore.Memory } {

@@ -91,6 +91,7 @@ priv fn facing_woodcutter() -> Game {
     move g
 }
 
+@tag("slow")
 test "demolition: on foot the same click removes the building and clears the obstacle" {
     let g = facing_woodcutter()
     let site = g.world.buildings[1].node
@@ -127,6 +128,7 @@ test "demolition: on foot the same click removes the building and clears the obs
     assert !after.draws.any({ d => d.pass == .Buildings && d.node == .Some(site) })
 }
 
+@tag("slow")
 test "demolition: on foot a right click puts the tool away before later clicks in the same frame" {
     let g = facing_woodcutter()
     let p = g.screen_size().scale(0.5)
@@ -142,6 +144,7 @@ test "demolition: on foot a right click puts the tool away before later clicks i
     assert g.world.buildings.len() == 2 && g.tool == .Inspect && g.removal.is_none()
 }
 
+@tag("slow")
 test "demolition: a quick camera turn or an interrupted right press leaves the tool out" {
     let g = facing_woodcutter()
     let p = g.screen_size().scale(0.5)

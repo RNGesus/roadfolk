@@ -3,6 +3,41 @@
 Use the same compiler, build profile, CPU and GPU for both revisions. Keep other builds
 idle while timing. Don't compare the timing line as part of the simulation output.
 
+## Test timings
+
+Use `blood test pkg/walk --skip-tag slow` for a shorter package run, or replace
+`pkg/walk` with `--all-reaching` to check the rest of the workspace too. The full
+handoff commands include slow tests by default. The `gpu` tag is independent.
+
+On 29 December 2026, we timed all 583 tests at `ed6cf3dc` with Blood 0.0.26,
+12 logical CPUs and hardware EGL. We tagged the 74 tests that took at least
+3 seconds in either full run, including five already tagged. These accounted
+for 84% of summed debug test time and 87% in release. Tests run concurrently,
+so those sums differ from elapsed time.
+
+| Selection | Debug wall | Debug CPU | Release wall | Release CPU |
+|---|---:|---:|---:|---:|
+| All 583 tests | 137.82 s | 996.01 s | 38.43 s | 273.67 s |
+| 509 tests with `--skip-tag slow` | 27.37 s | 181.12 s | 19.40 s | 138.93 s |
+
+The three longest debug cases were the ring walk (34.06 s), shrine walk
+(33.86 s) and high-shaft picking (32.58 s). In release the longest was the
+diagnostic map and lineup cache test (14.39 s). All four need the GPU.
+
+Each cell comes from one run, full suites first, then filtered suites after tagging.
+CPU time includes user and system time across processes, including compilation.
+The cutoff describes the full-run sample. Load, cache state and the mix of tests
+can move individual cases across it. Recheck borderline cases before changing tags.
+
+To refresh the timings, run these separately on a GPU host. Set `--slowest` at
+least as high as the count from `blood test --all-reaching --list`. Use the cache
+override only for fresh measurements. The timeout gives slow GPU tests room to finish.
+
+```sh
+BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_TIMEOUT_MS=300000 /usr/bin/time xvfb-run -a blood test --all-reaching --slowest 1000
+BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_TIMEOUT_MS=300000 /usr/bin/time xvfb-run -a blood test --all-reaching --release --slowest 1000
+```
+
 ## Simulation
 
 ```sh

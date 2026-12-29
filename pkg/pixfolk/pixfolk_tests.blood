@@ -111,13 +111,21 @@ priv fn check_group(group: u64) {
 }
 
 // Separate cases keep every comparison under the native debug test deadline.
+@tag("slow")
 test "Rust RGBA: capped" { check_group(0) }
+@tag("slow")
 test "Rust RGBA: bare" { check_group(1) }
+@tag("slow")
 test "Rust RGBA: farmer" { check_group(2) }
+@tag("slow")
 test "Rust RGBA: woodcutter" { check_group(3) }
+@tag("slow")
 test "Rust RGBA: forester" { check_group(4) }
+@tag("slow")
 test "Rust RGBA: hunter" { check_group(5) }
+@tag("slow")
 test "Rust RGBA: fisher" { check_group(6) }
+@tag("slow")
 test "Rust RGBA: quarry" { check_group(7) }
 test "Rust RGBA: counter" { check_group(8) }
 test "Rust RGBA: chop" { check_group(9) }
@@ -191,13 +199,21 @@ priv fn check_walk(group: u64) {
     assert d.hash == WALK_GOLDEN[group].0
 }
 
+@tag("slow")
 test "Walk atlas: capped" { check_walk(0) }
+@tag("slow")
 test "Walk atlas: bare" { check_walk(1) }
+@tag("slow")
 test "Walk atlas: farmer" { check_walk(2) }
+@tag("slow")
 test "Walk atlas: woodcutter" { check_walk(3) }
+@tag("slow")
 test "Walk atlas: forester" { check_walk(4) }
+@tag("slow")
 test "Walk atlas: hunter" { check_walk(5) }
+@tag("slow")
 test "Walk atlas: fisher" { check_walk(6) }
+@tag("slow")
 test "Walk atlas: quarry" { check_walk(7) }
 test "Walk atlas: chop" { check_walk(8) }
 test "Walk atlas: pick" { check_walk(9) }
