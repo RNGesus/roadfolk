@@ -20,9 +20,9 @@ Use a secure origin such as localhost or HTTPS for WebGPU.
 
 | URL option | Behaviour |
 | --- | --- |
-| Absent or `backend=webgl2` | Open the existing WebGL 2 renderer. |
+| Absent or `backend=auto` | Try WebGPU first. If the API is unavailable or adapter, device or shader preparation fails, use WebGL 2 and record the reason in `canvas.dataset.fallback`. |
 | `backend=webgpu` | Require a hardware WebGPU adapter. Use one device and a WebGPU canvas throughout. Failure offers a link to restart explicitly with WebGL 2. |
-| `backend=auto` | Try WebGPU. On an adapter, device or shader setup failure before opening the window, select WebGL 2 and record the reason in `canvas.dataset.fallback`. |
+| `backend=webgl2` | Open WebGL 2 without requesting a WebGPU adapter. |
 
 Inspect `document.querySelector("canvas").dataset.backend` for the renderer in use.
 Once the window opens, loss stops the session. A live WebGPU game handles pending input and

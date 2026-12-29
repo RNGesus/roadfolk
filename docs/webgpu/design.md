@@ -4,10 +4,11 @@
 
 ## One device from the baker to the screen
 
-Both URLs load the same `nativeweb` Wasm, assets and Blood simulation.
-The default URL creates a WebGL 2 context. The strict WebGPU URL loads the
-[GPU platform](../../web/gpu/platform.js), asks for a hardware adapter and
-requests one device. The initial window claims one `webgpu` canvas. The
+Both renderers load the same `nativeweb` Wasm, assets and Blood simulation.
+By default the host loads the [GPU platform](../../web/gpu/platform.js),
+asks for a hardware adapter and requests one device. If preparation fails
+before the game opens, the host selects WebGL 2. The strict `?backend=webgpu`
+option disables this fallback. With WebGPU the game claims one `webgpu` canvas. The
 staged game, screenshots and review sheets use the same path. A common JS
 module handles Wasm memory views and the raw event queue. Native Linux
 still links the GLES implementation. The extra imports in

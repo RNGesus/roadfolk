@@ -24,7 +24,7 @@ Use the repo root. Stay evidence-only as a scout: no edits, installs, dispatch o
    state player --wait 'state.mode === "walk"' --timeout 30000
    ```
 
-3. Step once, then read the result. Check the game canvas renderer for `radeonsi` before GPU claims. Snapshots update at most four times a second. Use bounded predicates, not screenshots or fixed waits for readiness. A dotted path with `--wait` prints **only that field** after the full-state predicate holds: `state paused --wait '!state.paused'` prints `false`. Leave short waits between speed keys and confirm `speed` after each press; four quick `=` presses gave ×8 instead of ×16.
+3. Step once, then read the result. Check the selected renderer as shown in [Live steering](../../../docs/live-steering.md#start-a-scout). The `radeonsi` check applies only to WebGL 2. Snapshots update at most four times a second. Use bounded predicates, not screenshots or fixed waits for readiness. A dotted path with `--wait` prints **only that field** after the full-state predicate holds: `state paused --wait '!state.paused'` prints `false`. Leave short waits between speed keys and confirm `speed` after each press; four quick `=` presses gave ×8 instead of ×16.
 
 4. **First-person actions** (worked commands and every flag in `docs/live-steering.md`). Use the helpers; don't write your own:
    - **Walk:** `node tools/walk-to.mjs --session NAME COL,ROW --run --within 0` routes round obstacles; `--face COL,ROW` turns without moving. `--ruin N` walks to ruin N's viewpoint and looks at it; `--region N` walks into region N (indices into `state ruins` and `state regions`).

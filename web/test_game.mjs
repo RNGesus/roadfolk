@@ -46,7 +46,7 @@ async function openPage(search, { wasm, slots, served = {}, record }) {
     },
   });
   const { launch } = await import("./host.js");
-  await launch(canvas, status, search);
+  await launch(canvas, status, search + "&backend=webgl2");
   assert.equal(status.hidden, true, search + ": " + status.textContent);
   return {
     fetched, status, canvas,

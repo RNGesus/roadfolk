@@ -13,7 +13,10 @@
   function observe(now) {
     if (first === undefined) {
       first = now;
-      gl = document.getElementById("glcanvas").getContext("webgl2");
+      const canvas = document.getElementById("glcanvas");
+      if (canvas.dataset.backend !== "webgl2" || canvas.dataset.fallback)
+        throw new Error("The WebGL 2 benchmark requires ?backend=webgl2");
+      gl = canvas.getContext("webgl2");
       if (!gl) throw new Error("No WebGL 2 context");
       const info = gl.getExtension("WEBGL_debug_renderer_info");
       renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);

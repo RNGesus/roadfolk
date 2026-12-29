@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time a packaged Roadfolk build in a private, GPU-enabled Chromium session.
+"""Time Roadfolk's WebGL 2 renderer in a private, GPU-enabled Chromium session.
 
 Run python3 -I tools/web-dev.py --once first. Each run takes about 2½ minutes
 and prints a JSON line per scene. No live server or saved browser profile needed.
@@ -41,7 +41,7 @@ def benchmark(origin, runs, build_path, build):
         for i in range(runs):
             for mode, query in (SCENES if i % 2 == 0 else reversed(SCENES)):
                 print(f"{session}  run {i + 1}/{runs}  {mode}", file=sys.stderr, flush=True)
-                browser("open", f"{origin}/?{query}")
+                browser("open", f"{origin}/?backend=webgl2&{query}")
                 browser("wait", "--fn", "!!window.roadfolkBenchmark", "--timeout", "120000")
                 result = browser("eval", "window.roadfolkBenchmark").get("result")
                 if json.loads(build_path.read_text()) != build:

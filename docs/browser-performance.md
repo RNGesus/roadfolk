@@ -2,6 +2,9 @@
 
 ## Run the benchmark
 
+This benchmark selects `?backend=webgl2` for both scenes. For a comparison
+with WebGPU, use the [two-renderer benchmark](webgpu/README.md#reproduce).
+
 Use the [browser build](../README.md#playing-in-the-browser-live-build) and `agent-browser` with
 Chromium installed. Run these commands from the repository root.
 
@@ -57,7 +60,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await page.addInitScript({ path: "tools/bench-web.mjs" });
   for (const scene of ["zoom=2.8", "walk"]) {
-    await page.goto(`http://127.0.0.1:8081/?demo&seed=7&warmup=12000&agent&${scene}`);
+    await page.goto(`http://127.0.0.1:8081/?backend=webgl2&demo&seed=7&warmup=12000&agent&${scene}`);
     await page.waitForFunction(() => !!window.roadfolkBenchmark, undefined, { polling: 100, timeout: 120000 });
     const result = await page.evaluate(() => window.roadfolkBenchmark);
     if (result.error) throw new Error(result.error);

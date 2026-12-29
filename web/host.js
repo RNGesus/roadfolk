@@ -46,7 +46,7 @@ export function options(search) {
   const params = new URLSearchParams(search);
   const variant = params.get("variant") ?? "native";
   if (variant !== "native") throw new Error("Unknown Roadfolk variant " + variant);
-  const backend = params.get("backend") ?? "webgl2";
+  const backend = params.get("backend") ?? "auto";
   if (!["webgl2", "webgpu", "auto"].includes(backend)) throw new Error("Unknown renderer " + backend);
   const argv = [];
   for (const [k, v] of params) {

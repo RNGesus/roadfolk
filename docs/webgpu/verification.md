@@ -4,6 +4,9 @@
 
 ## What ran
 
+The checks in [#194](https://github.com/RNGesus/roadfolk/pull/194) predate the
+[switch to WebGPU by default](../../web/README.md#choosing-a-renderer).
+
 One Radeon Renoir, one Linux render node, Chromium 159 at 1280×720 on a
 visible headless tab. ANGLE reported AMD Radeon Graphics with
 `radeonsi renoir ACO`. The WebGPU adapter reported `amd / gcn-5` and
@@ -19,8 +22,8 @@ opens the recovered game with the link parameters. [#199](https://github.com/RNG
 tracks CI coverage and making the packaged-page checks reproducible
 from a checkout.
 
-- Separate launches of the actual packaged index page confirmed the
-  default used only GL. With hardware WebGPU, strict and auto each
+- Separate launches of the packaged index page confirmed that the
+  default at the time used only GL. With hardware WebGPU, strict and auto each
   opened one WebGPU canvas and one device. With WebGPU disabled in
   Chromium, strict opened no context and offered the restart link.
   Auto used hardware GL and recorded its fallback reason.

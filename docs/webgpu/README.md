@@ -1,8 +1,9 @@
 # WebGPU in the Roadfolk browser game
 
-**Keep WebGL 2 as the default.** The opt-in WebGPU path can run the
-game end to end on this machine. It passed the full bake target and
-sped up map loading. First-frame completion and walking startup fell
+**The browser tries WebGPU first and falls back to WebGL 2 during setup.**
+The measurements below are from [#194](https://github.com/RNGesus/roadfolk/pull/194),
+before the default changed. WebGPU passed the full bake target and sped up
+map loading on this machine. First-frame completion and walking startup fell
 short of the migration target. Worst-case loading gaps also need work.
 
 | Migration gate | Result on one Radeon Renoir |
@@ -21,11 +22,11 @@ are separate.
 
 ## Try it
 
-The default is WebGL 2. To select WebGPU, build with
-`python3 -I tools/web-dev.py --host 127.0.0.1` and open
-`/?backend=webgpu&demo&seed=7&warmup=12000&zoom=2.8` on the printed origin.
-Press **F** to walk or add `&walk`. Use `?backend=webgl2` for the control.
-Only `?backend=auto` can select WebGL 2 on a failed capability check.
+Run `python3 -I tools/web-dev.py --host 127.0.0.1` and open
+`/?demo&seed=7&warmup=12000&zoom=2.8` on the printed origin.
+Press **F** to walk or add `&walk`. The default matches `?backend=auto`.
+Append `&backend=webgpu` to require WebGPU or `&backend=webgl2` for the control.
+Check `document.querySelector("canvas").dataset.backend` in the browser console.
 On device loss the page offers to continue a successful autosave on
 WebGL 2. If the save failed, the link opens the menu.
 
@@ -141,7 +142,7 @@ was stopped. It recorded 593.4 ms versus 538.7 ms to GPU completion,
 a 9.2% reduction. Two completed catalogue warm-ups from that stopped
 series are preserved with the raw evidence and excluded from the medians.
 
-## Before any rollout
+## Follow-up work
 
 - [#195](https://github.com/RNGesus/roadfolk/issues/195) tracks first-frame
   GPU completion and the cold map loading stalls.
@@ -158,6 +159,8 @@ series are preserved with the raw evidence and excluded from the medians.
   [WebGL scheduling](https://github.com/RNGesus/roadfolk/issues/191)
   and [overlapping faces](https://github.com/RNGesus/roadfolk/issues/192)
   remain separate.
+- [#206](https://github.com/RNGesus/roadfolk/issues/206) tracks eventual
+  removal of the WebGL 2 browser renderer.
 
 ## Scope and evidence
 

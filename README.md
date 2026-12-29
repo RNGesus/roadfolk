@@ -31,7 +31,7 @@ See the [migration report](docs/blood-migration-experiment.md) for the port and 
 
 ### Playing in the browser (live build)
 
-The game also builds for the browser (WebAssembly, WebGL 2), where it renders on your own machine's GPU.
+The browser build runs the same game in WebAssembly and renders on your machine's GPU.
 `tools/web-dev.py` builds it, serves it and rebuilds when Blood sources, manifests, browser files or assets change. Open pages reload after a successful build; a failed build shows the compiler error while
 the last good build keeps running.
 ```
@@ -50,13 +50,13 @@ you can open e.g. `http://t3code:8080/?demo`. Pass game options in the URL query
 `?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in the browser's
 local storage, per site address. The game bakes models in stages.
 
-WebGL 2 is the default. To try the [experimental WebGPU renderer](docs/webgpu/README.md)
-on localhost or HTTPS, open `/?backend=webgpu&demo&seed=7&zoom=2.8`. Add `&walk` for first person.
-The strict selection uses only WebGPU, including for baking and presentation. If setup fails or
-the device is lost, the page offers a WebGL 2 restart. `?backend=auto` allows a fallback during
-the initial capability check. Neither option changes the default for other visits.
+The browser tries [WebGPU](docs/webgpu/README.md) first. Use localhost or HTTPS for WebGPU.
+If WebGPU is unavailable or preparation fails, the game starts with WebGL 2.
+This is also what `?backend=auto` does. Use `?backend=webgpu` to require WebGPU or
+`?backend=webgl2` to skip WebGPU. If the device is lost during play, the page offers
+a WebGL 2 restart and lets you continue from a successful autosave.
 
-For repeatable [browser timings](docs/browser-performance.md), run `python3 -I tools/web-dev.py --once`
+For repeatable [WebGL 2 timings](docs/browser-performance.md), run `python3 -I tools/web-dev.py --once`
 then `python3 -I tools/bench-web.py`. The benchmark uses a private Chromium session on the GPU and
 reports WASM transfer, time to the first game frame, and frame pacing on the map and on foot.
 
@@ -300,7 +300,7 @@ warehouse, works office, field worker, workshop, mine or restoration).
 
 - `workspace.blood` pins the toolchain and lists all members. `package.lock` pins dependencies.
 - `apps/native/` owns the desktop entry point, input, menus, GPU batches and art captures.
-  `apps/nativeweb/` exports the same session to the [WebGL 2 host](web/README.md).
+  `apps/nativeweb/` exports the same session to the [browser host](web/README.md).
 - `pkg/sim/` owns the deterministic 20 Hz simulation, commands, saves and reports.
   `pkg/contracts/` parses launch arguments and formats benchmark results.
 - `pkg/live3d/`, `pkg/bake/`, `pkg/vox/` and `pkg/pixfolk/` build models and sprites.
