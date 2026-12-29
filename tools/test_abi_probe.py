@@ -17,6 +17,7 @@ class ProbeTest(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         for name in ("package.blood", "package.lock", "tools/blood.py", "tools/release_cache.py",
+                     "tools/worktree_cache.py",
                      "pkg/platform/package.blood", "pkg/platform/gpu.blood", "pkg/sim/package.blood",
                      "pkg/sim/world.blood", "web/probe.blood", "web/build_probe.py"):
             path = self.root / name

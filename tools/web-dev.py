@@ -29,7 +29,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blood import release
+from blood import is_local, release
+from worktree_cache import shared_output
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "web"
@@ -191,7 +192,8 @@ class Builds:
         data = module.read_bytes()
         digest = hashlib.sha256(data).digest()
         raw_ok = raw.is_file() and raw.read_bytes() == data
-        gzip_ok = (gz.is_file() and stamp.is_file()
+        reuse = os.environ.get("ROADFOLK_BUILD_CACHE") != "0"
+        gzip_ok = (reuse and gz.is_file() and stamp.is_file()
                    and stamp.read_bytes() == digest + hashlib.sha256(gz.read_bytes()).digest())
 
         wasm_tmp = OUT / "native.wasm.tmp"
@@ -200,7 +202,10 @@ class Builds:
             if not raw_ok:
                 wasm_tmp.write_bytes(data)
             if not gzip_ok:
-                write_gzip(raw if raw_ok else wasm_tmp, gz_tmp)
+                key = hashlib.sha256(b"wasm-gzip-level6-v1" + digest).hexdigest() if reuse and is_local() else None
+                with shared_output(ROOT, os.environ, key, gz_tmp) as hit:
+                    if not hit:
+                        write_gzip(raw if raw_ok else wasm_tmp, gz_tmp)
                 digest += hashlib.sha256(gz_tmp.read_bytes()).digest()
             self.publish_files()
             # Never serve stale gzip with a newer raw module, even if the second

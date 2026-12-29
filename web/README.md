@@ -153,8 +153,9 @@ Local runs reuse `target/abi/probe.wasm` when the probe, [workspace generator](b
 platform and sim sources, manifests, lockfile, toolchain and module still match.
 On a miss, the generator copies the packages into a temporary workspace, exposes
 the private layout helper only there and builds a debug probe. It removes the
-workspace even on failure. CI always builds the probe. Delete
-`target/abi/probe.wasm.build.json` to force a fresh local build.
+workspace even on failure. Linked worktrees share the [verified build](../README.md#release-builds).
+CI always builds the probe. Use `ROADFOLK_BUILD_CACHE=0 node web/test_abi.mjs`
+to force fresh local builds of the probe and game.
 
 `web/test_game.mjs`, which it runs last, uses the same cached release module as
 `tools/web-dev.py`. Set `ROADFOLK_WASM` to test a specific build instead.

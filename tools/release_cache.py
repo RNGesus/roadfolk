@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
+from worktree_cache import shared_output
+
 
 def package_path(path):
     return (isinstance(path, str) and Path(path).parts and not Path(path).is_absolute()
@@ -52,7 +54,7 @@ def fingerprint(root, command, dirs, env):
             exe = Path(path).resolve()
             digest.update(f"{exe}:{exe.stat().st_ctime_ns}\0".encode())
     files = [root / name for name in ("package.blood", "workspace.blood", "package.lock",
-                                      "tools/blood.py", "tools/release_cache.py")]
+                                      "tools/blood.py", "tools/release_cache.py", "tools/worktree_cache.py")]
     for source in dirs:
         if (root / source).is_file():
             # An isolated build also tracks the generator and its standalone inputs.
@@ -104,6 +106,7 @@ def ensure(root, entry, name, env, *, reuse, flags=()):
 
 def cached_build(root, exe, command, env, *, reuse, sources=None, prepare=None):
     """For generated workspaces, fingerprint original sources and prepare a copy only on misses."""
+    reuse = reuse and env.get("ROADFOLK_BUILD_CACHE") != "0"
     stamp = exe.with_name(exe.name + ".build.json")
     if reuse and current(root, exe, stamp, command, env, sources):
         return exe
@@ -111,23 +114,26 @@ def cached_build(root, exe, command, env, *, reuse, sources=None, prepare=None):
     exe.parent.mkdir(parents=True, exist_ok=True)
     entry = command[2]
     dirs = (sources or package_dirs(root, entry)) if reuse else []
-    if dirs:
-        inputs = fingerprint(root, command, dirs, env)
+    inputs = fingerprint(root, command, dirs, env) if dirs else None
     # Publishing the binary first is safe even if interrupted. An old record
     # cannot validate a different executable. No machine-wide build lock.
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         candidate = Path(tmp) / exe.name
-        cwd = root
-        if prepare:
-            cwd = Path(tmp) / "workspace"
-            cwd.mkdir()
-            prepare(root, cwd)
-        build = subprocess.run([*command, "-o", candidate], cwd=cwd, env=env, capture_output=True, text=True)
-        if build.returncode or not valid_output(candidate, command):
-            raise RuntimeError(f"Could not build {entry}\n{build.stderr or build.stdout or ''}".strip())
-        if dirs:
-            if inputs != fingerprint(root, command, dirs, env):
+        with shared_output(root, env, inputs, candidate, executable="--target" not in command) as hit:
+            if not hit:
+                cwd = root
+                if prepare:
+                    cwd = Path(tmp) / "workspace"
+                    cwd.mkdir()
+                    prepare(root, cwd)
+                build = subprocess.run([*command, "-o", candidate], cwd=cwd, env=env, capture_output=True, text=True)
+                if build.returncode:
+                    raise RuntimeError(f"Could not build {entry}\n{build.stderr or build.stdout or ''}".strip())
+            if not valid_output(candidate, command):
+                raise RuntimeError(f"Could not build {entry}")
+            if dirs and inputs != fingerprint(root, command, dirs, env):
                 raise RuntimeError(f"{entry} inputs changed during the build")
+        if dirs:
             record = Path(tmp) / stamp.name
             record.write_text(json.dumps(dict(packages=dirs, inputs=inputs,
                                               binary=hashlib.sha256(candidate.read_bytes()).hexdigest())))

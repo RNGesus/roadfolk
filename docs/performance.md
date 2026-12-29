@@ -38,6 +38,35 @@ BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_TIMEOUT_MS=300000 /usr/bin/time xvfb-run -a 
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_TIMEOUT_MS=300000 /usr/bin/time xvfb-run -a blood test --all-reaching --release --slowest 1000
 ```
 
+## Worktree reuse and remaining CPU costs
+
+Two linked checkouts of a disposable repository used the same compiler object
+cache and started with empty `target/` directories. The first populated the
+[shared cache](../README.md#release-builds). The second restored independent,
+byte-identical outputs. The web command includes publishing assets and gzip.
+These are single observations on Blood 0.0.26, including child processes.
+
+| Step | First CPU | Second CPU | First elapsed | Second elapsed |
+|---|---:|---:|---:|---:|
+| Web build with `--once` | 95.39 s | 0.23 s | 18.45 s | 0.24 s |
+| Native game | 25.18 s | 0.16 s | 5.92 s | 0.17 s |
+| ABI probe | 4.70 s | 0.03 s | 1.30 s | 0.04 s |
+| PNG comparator | 4.55 s | 0.05 s | 1.87 s | 0.05 s |
+
+Build reuse leaves the cost of running tests. A follow-up debug handoff in
+the 583-test profile reused 393 verdicts and still consumed 651.6 CPU-seconds.
+Blood reported that it could not verify native link inputs for `apps/native`,
+`pkg/bake` and `pkg/platform`. The slow cases include the restoration walks,
+high-shaft picking and model cache checks.
+
+With both Wasm modules cached, a run of `node web/test_abi.mjs` used 65.57
+CPU-seconds in 15.18 seconds elapsed. In a separate run, timing each game
+case with Node's `process.threadCpuUsage()` measured 60.90 CPU-seconds across
+17 workers. The walk capture (14.25 s), one-frame benchmark (12.46 s) and
+map screenshot (12.42 s) accounted for 64% of that worker total. Staged
+sampling added 9.18 s. Worker timings exclude startup and work outside
+the measured threads.
+
 ## PNG comparison
 
 The release build of `pngdiff.main` and the Python tool from `c68e8ac7` produced

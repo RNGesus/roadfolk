@@ -3,13 +3,15 @@
 import json
 import os
 from pathlib import Path
-import runpy
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-ensure = runpy.run_path(str(Path(__file__).with_name("release_cache.py")))["ensure"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_cache import ensure
 WASM = ["--target", "wasm32-unknown-unknown", "--emit", "cdylib"]
 WASM_HEADER = b"\0asm\x01\0\0\0"
 
@@ -21,6 +23,7 @@ class ReleaseCacheTest(unittest.TestCase):
         self.root = Path(scratch.name)
         self.source = self.root / "apps/pngdiff/pixels.blood"
         for name in ("package.blood", "workspace.blood", "package.lock", "tools/blood.py", "tools/release_cache.py",
+                     "tools/worktree_cache.py",
                      "apps/pngdiff/package.blood", "apps/pngdiff/main.blood", "apps/pngdiff/pixels.blood"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,6 +135,52 @@ class ReleaseCacheTest(unittest.TestCase):
             self.tool()
         self.assertEqual(exe.read_text(), "build 2")
         self.assertEqual(self.tool().read_text(), "build 4")
+
+    def test_shared_outputs_are_independent_and_rechecked_against_local_sources(self):
+        for name in ("worktree", "shared"):
+            (self.root / name).mkdir()
+        other = self.root / "worktree"
+        for name in ("package.blood", "workspace.blood", "package.lock"):
+            shutil.copyfile(self.root / name, other / name)
+        for name in ("apps", "tools"):
+            shutil.copytree(self.root / name, other / name)
+        with patch("worktree_cache.cache_dir", return_value=self.root / "shared"):
+            first = self.tool()
+            second = ensure(other, "pngdiff.pixels.main", "pixels", self.env, reuse=True)
+            self.assertEqual(self.builds, 1)
+            self.assertFalse(first.samefile(second))
+            self.assertTrue(os.access(second, os.X_OK))
+            second.write_text("changed outside build")
+            self.assertEqual(first.read_text(), "build 1")
+            ensure(other, "pngdiff.pixels.main", "pixels", self.env, reuse=True)
+            self.assertEqual(second.read_text(), "build 1")
+            (other / "apps/pngdiff/main.blood").write_text("different branch")
+            ensure(other, "pngdiff.pixels.main", "pixels", self.env, reuse=True)
+            self.assertEqual(second.read_text(), "build 2")
+            self.assertEqual(self.builds, 2)
+
+    def test_shared_hit_cannot_publish_after_an_input_change(self):
+        shared = self.root / "shared"
+        shared.mkdir()
+        with patch("worktree_cache.cache_dir", return_value=shared):
+            exe = self.tool()
+            exe.unlink()
+
+        def edit(*args):
+            self.source.write_text("updated while waiting")
+            return shared
+
+        with patch("worktree_cache.cache_dir", side_effect=edit):
+            with self.assertRaisesRegex(RuntimeError, "inputs changed"):
+                self.tool()
+            self.assertFalse(exe.exists())
+        self.assertEqual(self.builds, 1)
+
+    def test_explicit_fresh_build_skips_both_caches(self):
+        self.tool()
+        self.env["ROADFOLK_BUILD_CACHE"] = "0"
+        with patch("worktree_cache.cache_dir", side_effect=AssertionError("shared cache accessed")):
+            self.assertEqual(self.tool().read_text(), "build 2")
 
     def test_graph_changes_and_transitive_native_sources(self):
         for name, deps in (("app", ["engine"]), ("engine", ["platform"]), ("platform", [])):

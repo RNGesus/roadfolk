@@ -422,10 +422,23 @@ local C sources and headers, manifests, lockfile, compiler settings and binary.
 Game assets load at runtime. Editing them or a separate tool doesn't rebuild the game.
 Explicit binary overrides skip validation.
 
+Linked Git worktrees of the same repository also share completed native binaries,
+Wasm modules, the ABI probe and the compressed game module. On a local miss the
+launcher checks the shared copy against the build inputs and a checksum, then
+copies it into this checkout. Only simultaneous requests for the same input key
+wait for each other. Each worktree keeps its own writable `target/`, published
+site and screenshot cache. A missing or damaged shared entry can be rebuilt.
+
+The shared files live under `$XDG_CACHE_HOME/roadfolk/builds/` (by default
+`~/.cache/roadfolk/builds/`), grouped by Git's common directory. New writes
+trim older entries toward 512 MiB per repository, skipping active builds.
+Only share this local cache between trusted worktrees. To force a fresh build
+without reusing a local or shared artifact, set `ROADFOLK_BUILD_CACHE=0`
+on the command. Blood's own compiler object cache still applies.
+
 CI, other targets, other output locations and custom build flags bypass the cache.
 Use `blood build` directly after changing system headers or libraries, or for tools
-with build inputs outside their packages. Delete the matching build record to
-force the launcher to run Blood again.
+with build inputs outside their packages.
 
 ## Testing
 

@@ -389,6 +389,23 @@ class HostRefreshTest(unittest.TestCase):
         self.assertEqual(raw.read_bytes(), b"new wasm")
         self.assertEqual(gzip.decompress(gz.read_bytes()), b"new wasm")
 
+    def test_new_web_output_reuses_shared_gzip_only_for_identical_wasm(self):
+        shared = self.repo / "shared"
+        shared.mkdir()
+        with (patch.dict(os.environ, CI="", ROADFOLK_BUILD_CACHE="1"),
+              patch("worktree_cache.cache_dir", return_value=shared)):
+            self.publish()
+            original = self.modules()
+            self.out = self.repo / "other/target/web"
+            self.globals["OUT"] = self.out
+            self.builds = Builds()
+            with patch.dict(self.globals, write_gzip=lambda *_: self.fail("unexpected recompression")):
+                self.publish()
+            self.assertEqual(self.modules(), original)
+            self.module.write_bytes(b"edited")
+            self.publish()
+            self.assertEqual(gzip.decompress(self.modules()[1]), b"edited")
+
     def test_errors_keep_last_good_module_and_require_a_release_check(self):
         self.publish()
         modules = self.modules()
