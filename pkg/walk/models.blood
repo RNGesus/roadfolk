@@ -46,6 +46,7 @@ pub struct Models {
     priv repair: Option<LandmarkBake> = .None
     priv defer_repairs: bool = false
     priv portals: Vec<PortalMesh> = []
+    priv skiff: Option<u64> = .None
     priv ferries: Map<u32, ModelIds> = Map.new()
     priv nature: Vec<(Kind, ModelIds)> = []
     // Keep warmed meshes off the numbered list until the first draw so
