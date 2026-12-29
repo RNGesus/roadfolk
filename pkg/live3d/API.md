@@ -62,7 +62,7 @@ g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
 - `stones(shape, size)` indexes the six heaps at four depletion levels. `stone_size(amount)` maps 1–8 stones to 0–3. `stone_heap` builds the mesh directly. `SOIL` indexes the separate field bed. `field(field_stage(growth))` selects one of five plant models. `leaf_box`, `cube_crown`, `Lump` and `crag` are available for other landscape builders.
 - `animal_models()` returns the 16 map herd models. `animal_model(index)` selects a pig, piglet, donkey or foal in that order, with four consecutive facings per animal. The planted base and two stride poses use `pose_of(frame)`. `HERD_UNIT` converts herd units to model units. `DONKEYS_PENS` contains the bounds and gates of the donkey breeder. The other animal poses remain available for inspection.
 - `animal_mesh(animal, frame)` builds an eye-level sculpt in herd units facing +X (implemented in [sculpts.blood](sculpts.blood), wrapped for the walk in `pkg/walk/animals.blood`). `Animal` includes deer with optional antlers, pack donkeys with a rack at `DONKEY_LOAD_Z`, and pigs and donkeys of both ages. Frame `GRAZE` lowers a deer's head.
-- `yard_clusters(kind)` gives the walk slot order for each of nine trades, or an empty list. `yard_model(cluster)` and `cluster.build()` return the same local `Geo`, with the working side facing −Y. Use `cluster.radius()` for clearance. `cluster.wear()` supplies the ground tint, radius and peak blend strength. The walk chooses placement and applies terrain wear.
+- `yard_clusters(kind)` gives the walk slot order for each of twelve trades, or an empty list. `yard_model(cluster)` and `cluster.build()` return the same local `Geo`, with the working side facing −Y. Use `cluster.radius()` for clearance. `cluster.wear()` supplies the ground tint, radius and peak blend strength. The walk chooses placement and applies terrain wear.
 
 ## Restoration, portals and ruins
 
@@ -347,7 +347,7 @@ pub fn field_plants(stage: u64) -> Model
 pub enum Wear
 pub fn Wear.rgb(this: Wear) -> math.Vec3
 pub enum Cluster
-pub const CLUSTERS: [Cluster; 27]
+pub const CLUSTERS: [Cluster; 30]
 pub fn Cluster.radius(this: Cluster) -> f32
 pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32)
 pub fn Cluster.build(this: Cluster) -> Geo

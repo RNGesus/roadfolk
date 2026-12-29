@@ -102,6 +102,9 @@ pub fn yard_clusters(kind: sim.BuildingKind) -> Vec<Cluster> {
         .Sawmill => [.SawmillPlanks, .SawmillLogs, .SawmillBladeStand]
         .Well => [.WellTrough, .WellPails, .WellBarrels]
         .Farm => [.FarmSheaves, .FarmBales, .FarmGrain]
+        .Mill => [.Millstones]
+        .Brewery => [.BreweryWashStand]
+        .DonkeyBreeder => [.DonkeyHarnessRack]
         _ => []
     }
 }
