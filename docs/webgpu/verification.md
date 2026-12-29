@@ -11,6 +11,14 @@ visible headless tab. ANGLE reported AMD Radeon Graphics with
 `702f3f974f10`. The full web input digest and the results of the
 following checks are in [checks.jsonl](checks.jsonl).
 
+Rows labelled `packaged` came from one-off agent-browser checks of the
+static index page. They include the missing-image case and clicking the
+actual recovery link. The [repository runner](../../tools/webgpu/run.py)
+exercises the same host through its own page. Its `interrupt` suite
+opens the recovered game with the link parameters. [#199](https://github.com/RNGesus/roadfolk/issues/199)
+tracks CI coverage and making the packaged-page checks reproducible
+from a checkout.
+
 - Separate launches of the actual packaged index page confirmed the
   default used only GL. With hardware WebGPU, strict and auto each
   opened one WebGPU canvas and one device. With WebGPU disabled in

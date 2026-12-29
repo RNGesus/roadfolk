@@ -32,7 +32,10 @@ selects the game's newest save. It drops the original seed, warmup and
 other scene arguments. If the autosave fails, the page warns the player
 and links to the WebGL 2 menu. An unavailable adapter or a capture with
 no save attempt offers to retry the same launch on WebGL 2.
-A trapped instance is discarded.
+If a synchronous rendering exception or Wasm trap interrupts WebGPU play,
+the link retries the original launch on WebGL 2. The host discards the
+failed instance without calling back into it to save. Changes since the
+last save can be lost.
 There is no in-place device migration. See [measurements and limitations](../docs/webgpu/README.md).
 
 Keep `gpu/` and the generated `gpu-version.js` beside the published host and Wasm.
