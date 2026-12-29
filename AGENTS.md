@@ -28,7 +28,15 @@ Before asking the user, check the relevant child’s latest replies and pending 
 
 For read-only reviews and before marking a change ready, use
 [evidence-review](.agents/skills/evidence-review/SKILL.md) for separate
-correctness and simplicity passes. For simulation changes, check determinism and save compatibility. Keep stand-in visuals separate from finished art. This does not replace the independent `art_review` route above.
+correctness and simplicity passes. Apply the checks relevant to the change:
+
+- **Simulation, dispatch and placement:** check determinism by replaying the same seed and commands with and without a mid-job save/reload. Compare save bytes and checksums, but also check derived sites, reservations and promised deliveries: a portal can move before the checksum changes. For changes to world generation or save interpretation, verify compatibility by continuing an older save.
+- **Launch modes and saving:** use isolated saves. Check that failed resumes and previews cannot overwrite a good slot through manual save, autosave, quit or browser page exit. Then start or load a real game and verify it saves normally.
+- **Input:** try cancellation and confirmation in the same frame, and a press that spans focus loss or a switch between map and walk. Check the next click as well as the cancelled action.
+- **Staged rendering:** interrupt a bake or load an earlier state. Before the replacement finishes, check that picking and collision agree with what is visible. Fully prepared captures skip this interval.
+- **Browser performance:** follow the [comparison checks](docs/browser-performance.md#reviewing-performance-changes) for the path players use.
+
+Keep stand-in visuals separate from finished art. Code review does not replace the independent `art_review` route above.
 
 ## Native Blood workflow
 

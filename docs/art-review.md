@@ -208,6 +208,8 @@ for the read-only reviewer, effort and what to do if Opus is unavailable.
 - Give the reviewer only the pictures and the rubric. Match the camera for the target
   (concept or paintover) and render. Include matched before-and-after views at gameplay
   scale and close up, from several angles where applicable.
+- After the last geometry or shading fix, recapture the affected views and clips for review
+  and the PR. For a continuous shape, inspect a full turn; for repeating motion, check a full cycle.
 - Randomise the A/B labels. Leave out the modeller’s account of the change and how close it is.
 - Ask for differences first, with specific examples of changes to the painted style,
   silhouette, highlights and shadows. Then score the rubric.
