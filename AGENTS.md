@@ -19,7 +19,7 @@ Route each subtask and record one reason. The lead decides behavior and reviews 
 **Limits.** Scouts are read/test-only and write scratch artifacts only; leave tracked files untouched. Patch workers get separate worktrees. No pushing, merging, or redelegating. Start with two concurrent workers max and one retry per task. Hand back if scope grows, a design choice is needed, or the same check fails twice.
 
 **Lead coordination.** Keep branch changes in the assigned worktree. If the root checkout is shared, use a dedicated worktree for branch work. Read-only checks can inspect a Git ref directly.
-Update only active worktrees in scope. Leave unrelated or inactive checkouts and local edits alone unless the user includes them. Clarify unclear scope before moving a branch.
+Update only active worktrees in scope. Leave unrelated or inactive checkouts and local edits alone unless the user explicitly includes them. If scope is unclear, confirm it before moving a branch.
 Before asking the user, check the relevant child’s latest replies and pending questions. Carry an existing answer into the brief and ask again only if a new decision is needed.
 
 **Accept.** Require commands, results, and uncertainties. The lead checks the full diff (including new files) against scope and reruns the acceptance check. Use the [Native Blood checks](README.md#testing).

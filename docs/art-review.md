@@ -202,9 +202,8 @@ reads the file only when asked to, and then again whenever it changes:
 ## 5. The independent check
 
 Use a fresh, independent reviewer for each round. For 3D modelling and shading changes,
-follow the [`art_review` rule in AGENTS.md](../AGENTS.md#roadfolk-agent-routing).
-Use Claude Opus 5.6 (`claude-opus-5-6`) at high effort and keep the review read-only.
-If Opus is unavailable, tell the user and leave the review pending.
+follow the [`art_review` rule in AGENTS.md](../AGENTS.md#roadfolk-agent-routing)
+for the read-only reviewer, effort and what to do if Opus is unavailable.
 
 - Give the reviewer only the pictures and the rubric. Match the camera for the target
   (concept or paintover) and render. Include matched before-and-after views at gameplay
@@ -245,7 +244,7 @@ reviewer's verdict attached. **Never call a stage matching or done when the revi
 
 The watchtower's 2026-12-04 round (commits `54a915c`–`5a8bc50`) was the first that a blind reviewer preferred on
 every part. Earlier rounds plateaued: crown, shaft and base each ran four or five rounds of geometry nudges and all
-failed. For new reviews, follow [section 5](#5-the-independent-check) and the
+failed. The working habits below apply across models. For new reviews, follow [section 5](#5-the-independent-check) and the
 [current `art_review` rule](../AGENTS.md#roadfolk-agent-routing).
 
 **What helped:**
@@ -275,4 +274,4 @@ The team used a different provider for review. One watchtower round cost about 2
 weekly ChatGPT Plus allowance. Two starts hit the five-hour cap within about 25 minutes each.
 To conserve that budget, the team recommended a fixed render script, a short brief with
 image locations, and a render budget for just the model under review. The advice at the
-time was to reserve modelling effort for one round per task and resume after a usage cap.
+time was to start one task per round and resume it only if a usage cap interrupted it.
