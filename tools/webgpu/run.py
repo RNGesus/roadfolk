@@ -133,10 +133,11 @@ def packaged(origin, browser, args, build):
     for flags, cases in [
         (FLAGS, [("default", ""), ("auto", "auto"), ("missing", "webgpu"), ("loss", "webgpu"),
                  ("quota", "webgpu"), ("trap", "webgpu")]),
-        ("--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,--disable-webgpu,--disable-features=Vulkan",
+        ("--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,--disable-blink-features=WebGPU,--disable-features=Vulkan",
          [("disabled", "webgpu"), ("fallback", "auto")]),
     ]:
-        browser("--args", flags, "--init-script", str(HERE / "packaged.js"), "open", "about:blank")
+        browser("--args", flags, "--init-script", str(HERE / "packaged.js"),
+                "--idle-timeout", "6m", "open", "about:blank")
         browser("set", "viewport", "1280", "720")
         for mode, requested in cases:
             query = "?seed=7&warmup=120&agent" + ("&backend=" + requested if requested else "")

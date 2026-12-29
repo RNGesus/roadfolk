@@ -22,9 +22,12 @@ export async function testRecovery(binary) {
   const { window, fetch, requestAnimationFrame, cancelAnimationFrame } = globalThis;
   try {
     console.error = () => {}; // These failures are deliberate.
-    for (const fault of ["missing", "stale", "trap", "saved", "quota"]) {
+    for (const fault of ["missing", "stale", "trap", "quit-trap", "capture", "saved", "quota"]) {
+      const search = fault === "capture" ? seeded + "&screenshot=x" : seeded;
+      const trap = ["trap", "quit-trap", "capture"].includes(fault);
       const win = new EventTarget(), canvas = new EventTarget();
       const slots = new Map(), pending = Promise.withResolvers();
+      if (fault === "capture") slots.set("roadfolk/autosave.sav", "b2xk");
       let lose, frame, link, closed = 0, trapped = false, callsAfterTrap = 0;
       const status = {
         ownerDocument: { createElement: () => link = {} },
@@ -60,7 +63,7 @@ export async function testRecovery(binary) {
         new Uint8Array(exports.memory.buffer, key, data.length).set(data);
         let first = true;
         const wrapped = { ...exports, roadfolk_frame(id, now) {
-          if (!first && fault === "trap") {
+          if (!first && trap) {
             exports.memory.grow(1);
             new DataView(exports.memory.buffer).setUint32(ptr, 7, true);
             trapped = true;
@@ -68,7 +71,8 @@ export async function testRecovery(binary) {
           }
           // The periodic save is older than the quit. Only the latter
           // can authorise Continue, even when it writes no slot at all.
-          if (first || fault !== "stale") imports.env.rf_web_storage_write(key, data.length, key, first ? 1 : 2);
+          if (fault !== "capture" && (first || fault !== "stale"))
+            imports.env.rf_web_storage_write(key, data.length, key, first ? 1 : 2);
           first = false;
           return exports.roadfolk_frame(id, now);
         } };
@@ -81,7 +85,7 @@ export async function testRecovery(binary) {
         }
         return { exports: wrapped };
       };
-      await launch(canvas, status, seeded, null, prepare);
+      await launch(canvas, status, search, null, prepare);
       if (fault === "missing") {
         assert.match(status.textContent, /HTTP 404/);
         assert.equal(closed, 0);
@@ -94,15 +98,17 @@ export async function testRecovery(binary) {
         frame();
         const before = slots.get("roadfolk/autosave.sav");
         assert.ok(before);
-        if (fault === "trap") frame();
+        if (trap && fault !== "quit-trap") frame();
         lose();
         assert.equal(frame, null);
         assert.equal(status.hidden, false);
         assert.equal(callsAfterTrap, 0);
-        if (fault === "trap") assert.match(status.textContent, /Blood trap 7/);
-        if (fault === "quota") assert.match(status.textContent, /Autosave failed/);
-        const outcome = { stale: "retry", trap: "interrupted", saved: "saved", quota: "failed" }[fault];
-        assert.equal(link.href, recoveryLink(seeded, outcome).href);
+        if (trap) assert.match(status.textContent, /Blood trap 7/);
+        const outcome = {
+          stale: "retry", trap: "interrupted", "quit-trap": "failed", capture: "retry", saved: "saved", quota: "failed",
+        }[fault];
+        if (outcome === "failed") assert.match(status.textContent, /Autosave failed/);
+        assert.equal(link.href, recoveryLink(search, outcome).href);
         assert.equal(slots.get("roadfolk/autosave.sav") !== before, fault === "saved");
       }
       assert.equal(closed, 1);

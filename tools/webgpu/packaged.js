@@ -65,6 +65,7 @@
 
   window.checkPackaged = async (mode, backend) => {
     const { identity } = await import("/renderer-check/measure.js");
+    if (mode === "disabled" || mode === "fallback") check(!navigator.gpu, "WebGPU is still enabled");
     const startup = mode === "missing" || mode === "disabled";
     if (startup) {
       await until(link);
