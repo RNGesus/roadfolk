@@ -52,9 +52,9 @@ priv const WARE_GOLDEN: [Golden; 20] = [
     // Fish
     Golden { scene: 0xd3bf54566fae4784, turned: 0x7adc2537c07ce0f1, voxels: 0xf201936813022994, solid: 151, field: 0xf79b716a3626682d },
     // TofuBlock
-    Golden { scene: 0xb43c80b806f7375a, turned: 0xfaeecc9b9b7888da, voxels: 0xafef3b610c233147, solid: 1100, field: 0x8e711aad05c8ffaa },
+    Golden { scene: 0x7ecf304edd70c35d, turned: 0xa504a09d12c84391, voxels: 0xe9b36064c1440de7, solid: 992, field: 0x5ad5f67f9acf61dd },
     // Soybeans
-    Golden { scene: 0xbbd987721cb1aae3, turned: 0x80a6f31f1d804018, voxels: 0xece6798a29048297, solid: 767, field: 0x5be92fd732ba03e3 },
+    Golden { scene: 0xe2c1f702f48dfa72, turned: 0xf5df635981cf5a34, voxels: 0xff8f2752c02e4266, solid: 1238, field: 0x47df41bfc1256665 },
     // Beer
     Golden { scene: 0x5d335c24059b92a8, turned: 0x42ae169bdf5bc973, voxels: 0x1b2dba6c4c0cc7e7, solid: 884, field: 0xb7b5bd101107ff4a },
     // Coal

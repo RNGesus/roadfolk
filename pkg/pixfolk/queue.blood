@@ -99,7 +99,10 @@ pub fn jobs() -> Vec<BakeJob> {
     list
 }
 
-pub fn ware(w: sim.Ware) -> PixelImage { render(vox.ware(w.idx()), vox.WARE_DETAIL / 2.0) }
+pub fn ware(w: sim.Ware) -> PixelImage {
+    let grid = march_view(vox.ware(w.idx()), vox.WARE_DETAIL / 2.0, false)
+    shade_grid(grid, Palette { tofu: w == .TofuBlock }, .None)
+}
 
 /// Height of the last row meeting the walk shader's alpha threshold above the anchor.
 pub fn PixelImage.pack_lift(im: PixelImage) -> f32 {
