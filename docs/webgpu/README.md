@@ -206,6 +206,8 @@ blood --version
 tools/sync-blood-skill.sh --strict
 blood pkg fetch
 python3 -I tools/web-dev.py --once
+mkdir -p target/release
+tools/blood.py build pngdiff.pixels.main --release -o target/release/pixels
 ROADFOLK_WASM="$PWD/target/web/native.wasm" node web/test_abi.mjs
 
 mkdir -p target/comparison
@@ -216,13 +218,13 @@ run_roadfolk_comparison smoke >target/comparison/smoke.jsonl
 run_roadfolk_comparison interrupt >target/comparison/interrupt.jsonl
 run_roadfolk_comparison verify >target/comparison/verify.jsonl
 run_roadfolk_comparison captures --output target/comparison/images >target/comparison/images.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/images
+target/release/pixels target/comparison/images
 run_roadfolk_comparison staged --output target/comparison/staged >target/comparison/staged.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/staged
+target/release/pixels target/comparison/staged
 run_roadfolk_comparison captures --scenes nightwalk noonwalk --output target/comparison/lighting >target/comparison/lighting.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/lighting
+target/release/pixels target/comparison/lighting
 run_roadfolk_comparison motion --scenes map traverse repair zoom --output target/comparison/film >target/comparison/film.jsonl
-python3 -I tools/webgpu/pixels.py target/comparison/film
+target/release/pixels target/comparison/film
 run_roadfolk_comparison captures --save fixtures/saves/dig-economy-0c73355.sav \
   --scenes map --output target/comparison/save >target/comparison/save.jsonl
 
@@ -236,6 +238,14 @@ python3 -I tools/webgpu/report.py target/comparison/{first,all}.jsonl --csv targ
 run_roadfolk_comparison all --runs 2 --scenes map >target/comparison/targeted.jsonl
 python3 -I tools/webgpu/report.py target/comparison/targeted.jsonl --csv target/comparison/targeted.csv
 ```
+
+The [Blood comparator](../../apps/pngdiff/pixels.blood) reads the captured
+PNGs without a browser or GPU. It writes one JSON record per pair, sorted
+by filename with stills before motion. It ignores alpha, counts pixels by
+their largest absolute RGB channel difference and writes an 8× amplified
+`*-diff.png` for every still. Motion uses the original frame numbers
+(1, 4, …, 178). For lattice and noise probes, see [ground sampling](ground-and-picking.md).
+The [timings](../performance.md#webgpu-capture-comparison) exclude capture time.
 
 [The runner](../../tools/webgpu/run.py) holds
 `/tmp/roadfolk-browser-perf.lock` across each series. It opens a private

@@ -64,6 +64,32 @@ and replace only `demo.png` in the second directory with frame 11 instead of fra
 Both frames used seed 7, 12,000 warmup ticks, 1600×1000, UI scale 1 and zoom 2.8.
 They differed at 25,506 pixels. The lineup comparison changed every pixel.
 
+## WebGPU capture comparison
+
+The [Blood comparator](../apps/pngdiff/pixels.blood) and the Python tool at
+`03b0b885` produced identical parsed JSON for 66 reports and identical decoded
+pixels in all three still differences. Unlike the two-file PNG comparison,
+this command ignores alpha and reports per-channel RGB differences.
+
+| Workload | Python wall | Blood wall | Python CPU | Blood CPU | Python peak RSS | Blood peak RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| Three still pairs with difference PNGs | 248 ms | 58 ms | 247 ms | 57 ms | 40.3 MiB | 11.1 MiB |
+| 60 traverse frame pairs | 2,134 ms | 396 ms | 2,132 ms | 395 ms | 37.2 MiB | 11.8 MiB |
+| Three ground scenes, 18 PNGs | 1,297 ms | 51 ms | 1,296 ms | 50 ms | 43.9 MiB | 27.4 MiB |
+
+These are medians of five runs after one warm-up per tool, alternating order
+on the same 1280×720 WebGL 2 and WebGPU captures. Each run includes process
+startup and file I/O. CPU time includes user and system time. Capture and
+compilation are separate. The first release build took 4.72 seconds with
+an existing Blood object cache, so reuse the binary across comparisons.
+
+To reproduce, follow the [ground and motion instructions](webgpu/ground-and-picking.md#reproduce).
+For stills, copy just the ordinary animals, walk and forest pairs to a separate
+directory. Run `target/release/pixels DIR` on each directory, adding `--ground`
+only for the probes. For the baseline, use `git show 03b0b885:tools/webgpu/pixels.py >target/pixels-old.py`
+and run `python3 -I target/pixels-old.py` with the same arguments. We used Blood
+0.0.26, Python 3.13.5 and Pillow 11.1.0.
+
 ## Simulation
 
 ```sh

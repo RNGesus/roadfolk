@@ -13,24 +13,6 @@ samples = runpy.run_path(str(HERE / "report.py"))["samples"]
 
 
 class BrowserTrials(unittest.TestCase):
-    def test_ground_counts_separate_lattice_and_interpolated_noise(self):
-        ground = runpy.run_path(str(HERE / "pixels.py"))["ground"]
-        a, b = (132, 98, 28), (110, 82, 23)
-        na, nb = (255, 255, 39), (0, 1, 39)
-        la, lb = (127, 127, 255), (127, 127, 0)
-        # One coarse difference and one fine difference. Then an unchanged
-        # material, mismatched coordinates and inconsistent hash output.
-        self.assertEqual(ground([
-            (a, b, la, lb, na, nb),
-            (a, b, (255, 0, 1), (255, 0, 1), (1, 125, 253), (1, 125, 2)),
-            (na, nb, la, lb, na, nb),
-            (a, b, la, (128, 127, 0), na, nb),
-            (a, b, la, (127, 127, 85), na, nb),
-        ]), dict(selected=2, atLimit=1, lowerHashAtLeast250=1, fineAtLeast250=1,
-                 coarseOver30=1, coarseOver30AndColourOver8=1, cells={"-1,-1": 1}))
-        with self.assertRaisesRegex(ValueError, "No matching ground"):
-            ground([(a, b, la, lb, a, b)])
-
     def test_wait_retry_requires_the_original_tab(self):
         retry = runner["retry_wait"]
         self.assertTrue(retry("timed out: Runtime.evaluate"))

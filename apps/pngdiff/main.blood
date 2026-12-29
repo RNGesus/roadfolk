@@ -13,9 +13,9 @@ pub struct Args {
     threshold: f64
 }
 
-priv struct Problem { why: str }
+pub struct Problem { pub why: str }
 
-priv fn prepare_output(out: str, base: str, next: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+pub fn prepare_output(out: str, base: str, next: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     // Creating the parent can make "new-dir/../base.png" alias an existing input.
     if (try std.path.parent(out)) is .Ok(dir) && !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
     if !std.sys.Fs.exists(out)? { return }
@@ -43,7 +43,7 @@ priv fn decode(data: [u8]) -> image.Image fails { image.Error } {
     image.png_decode(data, image.Caps { max_pixels: 40_000_000 }, .Libpng)?
 }
 
-priv fn read_image(data: [u8], path: str) -> image.Image fails { Problem } {
+pub fn read_image(data: [u8], path: str) -> image.Image fails { Problem } {
     decode(data) catch { e => fail Problem { why: "$path: invalid or unsupported PNG ($e)" } }
 }
 

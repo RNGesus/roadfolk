@@ -1,0 +1,18 @@
+namespace pngdiff.pixels
+
+test "still differences ignore alpha and saturate each amplified channel independently" {
+    let gl: Vec<u8> = [2, 3, 4, 0, 250, 12, 0, 255]
+    let gpu: Vec<u8> = [2, 3, 4, 255, 0, 15, 31, 0]
+    let report = compare_rgb("walk", .None, gl, mut gpu)
+    assert report.changed == 1
+    assert report.maximum == 250
+    let expected: Vec<u8> = [0, 0, 0, 255, 255, 24, 248, 255]
+    assert gpu == expected
+}
+
+test "channel means keep the rounding of the Python reports" {
+    let gl = Vec.filled<u8>(12, 0)
+    let gpu: Vec<u8> = [1, 2, 5, 255, 0, 0, 0, 255, 0, 0, 0, 255]
+    let report = compare_rgb("walk", .Some(1), gl, mut gpu)
+    assert report.mean == 8.0 / 9.0
+}
