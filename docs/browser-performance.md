@@ -38,7 +38,11 @@ Other GPU users, background builds, shader caches and the observer can all affec
 
 On the Radeon host, look for `radeonsi` in Chromium's `renderer`. The runner rejects missing
 renderer information and common software renderers such as SwiftShader and llvmpipe.
-Run one benchmark at a time to keep the scenes from competing with each other.
+The default WebGL 2 benchmark and the [WebGPU comparison](webgpu/README.md#reproduce)
+both take an exclusive lock on `/tmp/roadfolk-browser-perf.lock`. Even in a different
+worktree, the next runner waits until the previous browser session closes.
+Only tools that take this lock wait. Avoid native captures, other GPU workloads and
+heavy background builds while collecting timings.
 
 ## Check WebKit separately
 
