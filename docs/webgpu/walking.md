@@ -11,7 +11,7 @@ The first on-foot callback in the CPU profile took 879 ms.
 These are cold captures on Chromium 159, Linux, Radeon Renoir, 1280 × 720.
 I used the release browser runner's seed 7 economy at tick 12,000. I recorded
 the CPU and GPU profiles in separate sessions and excluded both from the
-release timing series.
+release timing series. Each profile is one launch per renderer and scene.
 
 I recorded Chromium's V8 CPU samples, user timings and timeline events on
 the original release. The Wasm module had SHA-256 prefix `702f3f974f10`.
@@ -21,20 +21,21 @@ I separated three intervals using the runner's first frame, first
 `roadfolk_loading` result with the foot flag, and start of steady play.
 The entry interval is the single animation callback that set the flag.
 The percentages below include callees and count only samples on the
-game's frame stack. A sample can belong to several rows.
+game's frame stack. A sample can belong to several rows. The forest and
+moving GL profiles came from a later session with the same control Wasm.
 
-| Phase and stack | HQ GL | HQ WebGPU | Forest WebGPU | Moving WebGPU |
-| --- | ---: | ---: | ---: | ---: |
-| Scene construction in `SceneBuild.step` | 89.9% | 96.2% | 97.3% | 96.0% |
-| Building models in `step_building` | 73.6% | 78.4% | 79.2% | 78.3% |
-| Traversing the occlusion grid in `trace_cells` | 57.7% | 61.5% | 62.6% | 61.5% |
-| Filling the grid | 10.2% | 10.9% | 11.2% | 10.9% |
-| First on-foot callback | 1,153 ms | 879 ms | 132 ms | 893 ms |
-| Entry spent building visible yards | 47.3% | 61.2% | <1% | 61.3% |
-| Entry spent opening the renderer in `Trail.open` | 31.3% | 12.4% | 82.2% | 12.2% |
-| Entry spent preparing meshes in `Trail.ready` | 15.4% | 19.8% | 6.4% | 19.9% |
-| Steady frame composition | 25.8% | 30.5% | 24.5% | 31.1% |
-| Steady drawing in `Trail.draw` | 19.5% | 34.5% | 42.1% | 34.1% |
+| Phase and stack | HQ GL | HQ WebGPU | Forest GL | Forest WebGPU | Moving GL | Moving WebGPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scene construction in `SceneBuild.step` | 89.9% | 96.2% | 93.9% | 97.3% | 90.2% | 96.0% |
+| Building models in `step_building` | 73.6% | 78.4% | 76.7% | 79.2% | 73.5% | 78.3% |
+| Traversing the occlusion grid in `trace_cells` | 57.7% | 61.5% | 60.8% | 62.6% | 58.0% | 61.5% |
+| Filling the grid | 10.2% | 10.9% | 10.7% | 11.2% | 10.3% | 10.9% |
+| First on-foot callback | 1,153 ms | 879 ms | 377 ms | 132 ms | 890 ms | 893 ms |
+| Entry spent building visible yards | 47.3% | 61.2% | <1% | <1% | 59.2% | 61.3% |
+| Entry spent opening the renderer in `Trail.open` | 31.3% | 12.4% | 91.3% | 82.2% | 13.5% | 12.2% |
+| Entry spent preparing meshes in `Trail.ready` | 15.4% | 19.8% | 1.7% | 6.4% | 19.9% | 19.9% |
+| Steady frame composition | 25.8% | 30.5% | 20.9% | 24.5% | 25.7% | 31.1% |
+| Steady drawing in `Trail.draw` | 19.5% | 34.5% | 18.4% | 42.1% | 17.8% | 34.1% |
 
 The forest still prepares the town's buildings before entry. It has less
 work on the entry frame itself because `draw_yards` only asks for yards in
@@ -67,6 +68,46 @@ few adjacent solid draws shared a mesh, range and textures. These results
 support keeping the existing visibility rules, contacts, mesh order and
 draw passes.
 
+## Upload calls and GL timers
+
+On a separate cold launch per view and renderer I timed the browser
+calls that take vertex and index data. For GL these were `bufferData`
+with a payload and `bufferSubData`. For WebGPU they were `writeBuffer`
+on vertex and index buffers. This is wall time inside the API calls,
+including any synchronous stalls. It excludes mesh construction, staging
+before the call, allocation by size alone and the time until a queued
+copy finishes. I checked the call totals against the runner's counters.
+
+| View | API | Calls on entry | Time on entry | Calls per steady frame | Time per steady frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| HQ | GL | 166 | 50.6 ms | 180.5 | 0.11 ms |
+| HQ | WebGPU | 6 | 47.4 ms | 2.0 | 0.15 ms |
+| Forest | GL | 28 | 0.4 ms | 26.0 | 0.04 ms |
+| Forest | WebGPU | 6 | 4.2 ms | 2.0 | 0.06 ms |
+| Moving | GL | 166 | 54.2 ms | 158.9 | 0.11 ms |
+| Moving | WebGPU | 6 | 44.5 ms | 2.3 | 0.14 ms |
+
+Steady values are means over 300 frames. Individual calls are often
+shorter than the browser clock resolution. The averages indicate scale
+only. WebGPU used many fewer calls, but the measured differences are
+small relative to a frame. The first upload at HQ is substantial, yet
+it cannot account for most of the wait to enter first person.
+
+On the same GL pages I used `EXT_disjoint_timer_query_webgl2` from the
+first indexed draw through the end of the frame. The GPU clock did not
+report a disjoint event. I used the 299 available steady results for each
+scene. The final query on each page was still pending at collection.
+
+| View | GL entry | GL steady median | GL steady p95 |
+| --- | ---: | ---: | ---: |
+| HQ | 10.39 ms | 10.03 ms | 10.72 ms |
+| Forest | 7.05 ms | 6.31 ms | 6.53 ms |
+| Moving | 10.35 ms | 10.01 ms | 10.71 ms |
+
+This interval can include idle gaps between draws. The WebGPU timestamps
+above sum individual render passes. Their different scopes preclude
+ranking the two APIs by subtracting one table from the other.
+
 ## What changed
 
 The grid traversal now advances the flattened cell index by a signed
@@ -93,7 +134,9 @@ opposite renderer order. Each cold page followed cache clearing and was
 paired with a fresh warm navigation. Every steady sample covered 300
 frame gaps. The original Wasm starts with `702f3f974f10` and the updated
 one with `754e5e585209`. The control predates the default renderer switch.
-Both series selected the backend explicitly.
+Both series selected the backend explicitly. I ran the builds in separate
+blocks about an hour apart. The alternation balances renderer order within
+a build, while the before/after comparison can include machine drift.
 
 ```sh
 python3 -I tools/web-dev.py --once
@@ -128,12 +171,22 @@ two observed counts.
 The first walking view appeared 1.5–1.7 seconds sooner in every condition.
 At HQ the long callback remains. The change removes repeated work in the
 ray tracer but still generates yards, prepares meshes and opens the walk
-renderer together. The distribution of loading gaps shifted, with some
-higher p95 values even though the wait was shorter. Steady p95 moved by
-at most half a millisecond. The p99 values moved in both directions,
-including a higher cold GL p99 during the moving walk. With two measured
-rounds, the data support a faster first view but no general claim about
-better steady frame pacing.
+renderer together.
+
+**Loading p95 rose in all 12 conditions** by 0.55–8.7 ms. The
+largest increase was warm WebGPU at HQ, from 36.7 to 45.4 ms. Median
+loading sequences contained 88.5–105.5 fewer gaps. The number above 25 ms
+changed by −11 to +5.5 per launch, and the longest gap fell in 11 of
+the 12 conditions. Removing short gaps can raise the percentile even
+if the long ones do not get worse. The samples cannot isolate that
+effect from changes in the cost of individual frames.
+
+Steady p95 moved by at most half a millisecond. **Cold GL steady p99
+rose in every view**, from 18.1 to 20.8 ms at HQ, 18.3 to 22.6 ms in the
+forest and 18.5 to 23.0 ms in motion. The forest and moving increases
+occurred in both measured rounds. Cold WebGPU p99 fell at HQ and in
+motion, and rose 0.1 ms in the forest. With two measured rounds, the data support a faster first view
+but no general claim about better steady frame pacing.
 
 ## Image and movement checks
 
@@ -144,12 +197,19 @@ moving walk, all 60 frames on GL and all 60 frames on WebGPU also matched.
 This checks the visible lighting, depth and motion in those scenes. It
 does not measure agreement between the two renderers.
 
+In another frozen-clock HQ run, I hashed every vertex and index payload
+from the mock GL bridge in call order through the first on-foot frame.
+The eight retained vertex buffers and eight index buffers totalled
+80,071,988 bytes. Both builds had the same payload hashes and the same
+indexed draw arguments and immediate vertex and index data over 173
+callbacks.
+
 The native tests cover signed steps across bitset words, grid exits,
 ties at cell boundaries, the reach limit, shared corners whose normals
 face different sky directions and the fallback for a zero normal. Both
 debug and release suites passed, including the movement and save tests.
 
 The release runner commands above reproduce the timing and capture
-workloads. The CPU samples, timestamp queries and frozen-clock probes
-used for attribution were one-off diagnostics. None is enabled by the
-normal build or required in CI.
+workloads. The CPU samples, upload timers, GPU queries and frozen-clock
+probes used for attribution were one-off diagnostics. None is enabled
+by the normal build or required in CI.
