@@ -411,6 +411,27 @@ test "wall workshop and yard kit in Rust draw order" {
     reference(g, low, high, 21933655196898, 2334343113762, 12491190)
 }
 
+test "arched recess floor stops at the inner wall face" {
+    let g = Geo.new()
+    let rng = Rng.new(9041)
+    let f = Frame.new(math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y)
+    let (u0, z0, w, h, deep) = (6.0f32, 0.0f32, 3.0f32, 5.0f32, 2.0f32)
+    arched_opening(mut g, mut rng, f, u0, z0, w, h, deep, .Oak, 6.0)
+    check_mesh(g)
+    // Find the part that extends below the sill. Its front edge
+    // must meet the back of the masonry without crossing the sill.
+    let part = 0u8
+    for v in g.vertices {
+        if v.z < z0 - 0.05 { part = v.a; break }
+    }
+    assert part != 0
+    let floor = Geo.new()
+    for v in g.vertices { if v.a == part { floor.vertices.push(v) } }
+    let (lo, hi) = floor.bounds()
+    assert lo.sub(math.Vec3.new(u0, -deep, z0 - 0.1)).length() < 0.00002
+    assert hi.sub(math.Vec3.new(u0 + w, -WALL, z0)).length() < 0.00002
+}
+
 // Rust parity fixtures from live3d::models(Castle), model(Headquarters, Large),
 // mill::{model, rotor, sailcloth}, nature::{models, walk_tree}, animals::models,
 // walk::models::animals::animal_mesh and yards::Cluster::build. Bounds are Z-up,
