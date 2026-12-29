@@ -76,7 +76,7 @@ priv const WARE_GOLDEN: [Golden; 20] = [
 ]
 
 /// Each pose in `POSES` order, by frame.
-priv const WORKER_GOLDEN: [Golden; 21] = [
+priv const WORKER_GOLDEN: [Golden; 24] = [
     // Chop 0
     Golden { scene: 0xa0d20310385fc754, turned: 0x23233e84ffb2cf00, voxels: 0xe874a01f3d8c84a4, solid: 16, field: 0x4c784faccfcc1316 },
     // Chop 1
@@ -119,6 +119,12 @@ priv const WORKER_GOLDEN: [Golden; 21] = [
     Golden { scene: 0xe934d072da3e0937, turned: 0x3238b6ec0b7ee7cb, voxels: 0xd6485092c292ad03, solid: 15, field: 0x6ab30cedfec5d930 },
     // Shoot 2
     Golden { scene: 0x930b5bab2a66e74f, turned: 0xce2ebf4297b88199, voxels: 0x36da4fc74ed0afa4, solid: 12, field: 0x9e0aa4661ae483db },
+    // Gather 0
+    Golden { scene: 0x6fc0865046584c81, turned: 0x5144b3fe1fdb767f, voxels: 0xcfbab691aef2cbd6, solid: 224, field: 0xa69caa20379fb974 },
+    // Gather 1
+    Golden { scene: 0xdfd5574501a27251, turned: 0x7c792fe5f294f214, voxels: 0x083b2fbb4243a502, solid: 239, field: 0xd53cc195fbe25976 },
+    // Gather 2
+    Golden { scene: 0xc79e14f1444a4c00, turned: 0xe19ab482ea0107ce, voxels: 0xc5d30c3a14e80552, solid: 238, field: 0x8f03e6620bd579b3 },
 ]
 
 /// By walk frame: pack donkey, donkey, pig, foal, piglet.
@@ -310,7 +316,7 @@ test "wares match the reference models bit for bit" {
     for i in 0..WARES.len() { assert_golden(ware(i), WARE_GOLDEN[i]) }
 }
 
-test "worker tools match Rust bit for bit" {
+test "worker tools match the reference models bit for bit" {
     let i: u64 = 0
     for pose in POSES {
         for f in 0..POSE_FRAMES {
@@ -332,7 +338,7 @@ test "animals match Rust bit for bit" {
     }
 }
 
-test "grips and stances match Rust, and frames past the last wrap" {
+test "grips and stances match the reference poses, and frames past the last wrap" {
     let d = Digest {}
     for pose in POSES {
         for f in 0..5u64 {
@@ -342,7 +348,7 @@ test "grips and stances match Rust, and frames past the last wrap" {
             digest_f32(mut d, stance)
         }
     }
-    assert d.h == 0x30f3_b72b_6b7f_25f2
+    assert d.h == 0xce1242c861ee1d38
 }
 
 test "sine and cosine match Rust" {

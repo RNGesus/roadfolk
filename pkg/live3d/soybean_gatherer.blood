@@ -1,92 +1,132 @@
 namespace live3d
 
-// Stand-in for #174. Keep the small woodland cabin and set baskets by the door.
-priv const GATHERER_X0: f32 = -6.0
-priv const GATHERER_X1: f32 = 2.4
-priv const GATHERER_Y0: f32 = -5.4
-priv const GATHERER_Y1: f32 = 3.0
-priv const GATHERER_EAVE: f32 = 6.6
-
+/// A compact hip roof leaves both sunny walls free for the picking gear.
 pub fn soybean_gatherer() -> Model {
     let g = Geo.new()
     let rng = Rng.new(0x4E27)
-    let (deep, wide) = (GATHERER_X1 - GATHERER_X0, GATHERER_Y1 - GATHERER_Y0)
-    let front = Frame.new(math.Vec3.new(GATHERER_X1, GATHERER_Y0, 0.0), math.Vec3.Y, math.Vec3.X)
-    let side = Frame.new(math.Vec3.new(GATHERER_X1, GATHERER_Y1, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
-    let back = Frame.new(math.Vec3.new(GATHERER_X0, GATHERER_Y1, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
-    let rear = Frame.new(math.Vec3.new(GATHERER_X0, GATHERER_Y0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
-    let (door_u, door_z) = (4.6f32, 0.7f32)
-    let door_hole = Hole { u: (door_u - 0.32, door_u + DOOR_W + 0.32), z: (0.0, door_z + DOOR_H + 0.42) }
-    let window_hole = Hole { u: (1.2, 3.0), z: (2.8, 4.6) }
-    let footing: f32 = 1.1
-    // The back two walls, which the map never shows: the walk goes round.
-    let back_holes: Vec<Hole> = back_wall(wide, (2.8, 4.6), .None)
-    let rear_holes: Vec<Hole> = back_wall(deep, (2.8, 4.6), .Some(0.0))
+    let width: f32 = 8.2
+    let front = Frame.new(math.Vec3.new(2.2, -5.7, 0.0), math.Vec3.Y, math.Vec3.X)
+    let side = Frame.new(front.at(width, 0.0, 0.0), math.Vec3.X.neg(), math.Vec3.Y)
+    let back = Frame.new(side.at(width, 0.0, 0.0), math.Vec3.Y.neg(), math.Vec3.X.neg())
+    let rear = Frame.new(back.at(width, 0.0, 0.0), math.Vec3.X, math.Vec3.Y.neg())
+    let entry = Hole { u: (4.48, 7.72), z: (0.0, 6.27) }
+    let pane = Hole { u: (2.42, 3.98), z: (3.3, 4.9) }
+    let windows = back_wall(width, (2.8, 4.6), .None)
+    let service = back_wall(width, (2.8, 4.6), .Some(0.0))
     let walls: [(Frame, f32, Vec<Hole>); 4] = [
-        (front, wide, [window_hole, door_hole]),
-        (side, deep, []),
-        (back, wide, back_holes.clone()),
-        (rear, deep, rear_holes.clone()),
+        (front, width, [pane, entry]), (side, width, []),
+        (back, width, windows.clone()), (rear, width, service.clone()),
     ]
-    masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
+    masonry(mut g, mut rng, walls, (0.0, 1.08), .Limestone)
     for (f, len, holes) in walls {
-        boards(mut g, mut rng, f, len, (footing, GATHERER_EAVE - 0.5), holes, Mat.Plank)
-        // Corner posts and a wall plate.
-        for u in [-0.05f32, len - 0.55] {
-            f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.05), (u, u + 0.6), (footing, GATHERER_EAVE - 0.5), (-WALL, 0.22), BEVEL)
-        }
-        f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (GATHERER_EAVE - 0.55, GATHERER_EAVE), (-WALL, 0.2), BEVEL)
-    }
-    dress(mut g, mut rng, back, back_holes, true)
-    dress(mut g, mut rng, rear, rear_holes, true)
-    window(mut g, mut rng, front, window_hole.u.0, window_hole.z.0, window_hole.u.1 - window_hole.u.0, window_hole.z.1 - window_hole.z.0)
-    door(mut g, mut rng, front, door_u, door_z, DOOR_W, DOOR_H)
-    steps(mut g, mut rng, front, door_u - 0.6, door_u + DOOR_W + 0.6, 1, door_z, 0.9)
-    let roof = Gable {
-        centre: math.Vec2.new((GATHERER_X0 + GATHERER_X1) * 0.5, (GATHERER_Y0 + GATHERER_Y1) * 0.5),
-        ridge: math.Vec3.X,
-        half_len: deep * 0.5,
-        half_span: wide * 0.5,
-        eave: GATHERER_EAVE,
-        tile: Mat.Tile,
-    }
-    roof.build(mut g, mut rng)
-    // Plank gables, like the walls.
-    for f in [front, back] {
-        let rise = roof.rise()
-        let n = (wide / 0.95).round().to_u64()
-        let bw: f32 = wide / n.to_f32()
-        for i in 0..n {
-            let mid: f32 = (i.to_f32() + 0.5) * bw
-            let h: f32 = rise * (1.0 - ((mid - wide * 0.5).abs() / (wide * 0.5))) - 0.1
-            if h > 0.2 {
-                f.boxed(
-                    mut g,
-                    Mat.Plank,
-                    jitter(mut rng, 0.09),
-                    (i.to_f32() * bw + 0.04, (i + 1).to_f32() * bw - 0.04),
-                    (GATHERER_EAVE, GATHERER_EAVE + h),
-                    (-WALL, 0.05),
-                    0.06,
-                )
+        plaster_with_light_samples(mut g, mut rng, f, len, (1.08, 6.6), holes, PLASTER_LIGHT)
+        if f == back || f == rear {
+            half_timber(mut g, mut rng, f, len, (1.08, 6.6), holes)
+        } else {
+            // Keep the plaster behind the picking hook and baskets clear.
+            for u in [0.0f32, len - BEAM] {
+                f.boxed(mut g, .Oak, jitter(mut rng, 0.05), (u, u + BEAM), (1.08, 6.6), (-0.12, 0.15), BEVEL)
             }
         }
+        f.boxed(mut g, .Oak, 1.0, (-0.05, len + 0.05), (6.56, 7.03), (-WALL, 0.18), BEVEL)
     }
-    let ridge = roof.ridge_z()
-    let smoke = chimney(mut g, mut rng, math.Vec2.new(GATHERER_X0 + 2.0, GATHERER_Y1 - 1.4), ridge - 2.4, ridge + 1.5, 2.0, Mat.Limestone)
-    for at in [math.Vec3.new(4.0, -2.6, 0.0), math.Vec3.new(0.7, 4.6, 0.0)] {
-        harvest_basket(mut g, at, 1.15, 1.45)
-        ball(mut g, Mat.Leaf, 1.2, at.add(math.Vec3.Z.scale(1.38)), 0.98, 0.52)
+    dress(mut g, mut rng, back, windows, true)
+    dress(mut g, mut rng, rear, service, true)
+    casement(mut g, front, pane.u.0, pane.z.0, pane.u.1 - pane.u.0, pane.z.1 - pane.z.0)
+    door(mut g, mut rng, front, 4.8, 0.65, DOOR_W, DOOR_H)
+    front.boxed(mut g, .Oak, 0.9, (4.72, 7.48), (0.0, 0.71), (-0.48, 0.08), 0.04)
+    for (a, b) in [(4.42f32, 5.0f32), (7.77, 7.19)] {
+        strut(mut g, .Oak, front.at(a, 5.84, 0.32), front.at(b, 6.62, 0.32), front.n, 0.32)
     }
-    let flame = lantern(mut g, front.at(-0.2, 5.6, 0.2), math.Vec3.X)
-    pine(mut g, mut rng, math.Vec3.new(GATHERER_X0 + 1.0, GATHERER_Y1 + 2.05, 0.0), 12.4, 1.7)
-    stone(mut g, mut rng, Mat.Rock, math.Vec3.new(GATHERER_X1 + 2.6, GATHERER_Y0 + 0.6, 0.0), math.Vec3.new(1.3, 1.1, 0.75), 0.3)
-    bush(mut g, mut rng, math.Vec3.new(GATHERER_X1 + 2.5, GATHERER_Y1 + 2.0, 0.0), 1.6)
-    bush(mut g, mut rng, math.Vec3.new(GATHERER_X0 + 1.4, GATHERER_Y0 + 0.1, 0.0), 1.3)
+    steps(mut g, mut rng, front, 4.3, 7.9, 1, 0.65, 1.4)
+    let centre = front.at(width * 0.5, 7.0, -width * 0.5)
+    let scale: f32 = 0.83
+    let first = g.vertices.len()
+    g.finer(centre, scale, { g =>
+        let _ = hip_roof(mut g, mut rng, .Ochre, centre.truncate(), 4.65 / scale, centre.z, 0.75)
+    })
+    // Weather the bright ochre towards the moss in the painting. Keep the
+    // tile grain and the kit's variation across the courses.
+    for i in first..g.vertices.len() {
+        let v = g.vertices[i]
+        if v.nw != Mat.Ochre.grain().code() { continue }
+        let k = 0.81 - 0.12 * v.ny.abs()
+        v.r = channel(v.r, k * 0.92)
+        v.g = channel(v.g, k)
+        v.b = channel(v.b, k * 1.05)
+        g.vertices[i] = v
+    }
+    let smoke = chimney(mut g, mut rng, centre.truncate(), 9.9, 12.74, 1.93, .Limestone)
+    let flame = lantern(mut g, front.at(0.01, 6.0, 0.14), math.Vec3.X)
+    picking_hook(mut g, front)
+    gathering_basket(mut g, front.at(2.62, 0.0, 1.68), math.Vec3.Y)
+    basket_rail(mut g)
+    bush(mut g, mut rng, math.Vec3.new(-5.83, 3.54, 0.0), 0.98)
     Model {
         geo: g,
-        emitters: [(Emit.Smoke, smoke), (Emit.Glow, flame)],
-        spin: .None,
+        emitters: [(.Smoke, smoke), (.Glow, flame)],
         lamp: .Some((flame.add(math.Vec3.new(0.8, 0.0, 0.0)), 0.8)),
+    }
+}
+
+priv fn picking_hook(mut g: Geo, f: Frame) {
+    let foot = f.at(0.52, 0.07, 1.7)
+    let head = f.at(1.0, 4.42, 0.4)
+    rod(mut g, .Oak, .Endgrain, 1.05, foot, head, 0.19, 9)
+    for t in [0.08f32, 0.81, 0.89] {
+        rod(mut g, .Wicker, .Wicker, 1.12, foot.lerp(head, t), foot.lerp(head, t + 0.05), 0.24, 9)
+    }
+    tube_by(mut g, .Steel, 0.78, [
+        head, f.at(1.05, 4.87, 0.32), f.at(1.21, 5.12, 0.29),
+        f.at(1.51, 5.24, 0.26), f.at(1.79, 5.1, 0.23), f.at(1.86, 4.87, 0.21),
+    ], [0.24, 0.32, 0.31, 0.24, 0.15, 0.035], 1.0, 9)
+}
+
+priv fn basket_rail(mut g: Geo) {
+    block(mut g, .Oak, 1.15, math.Vec3.new(-5.83, 3.92, 5.76), math.Vec3.new(0.0, 4.52, 6.36), BEVEL)
+    for x in [-5.52f32, -0.5] {
+        block(mut g, .Oak, 1.0, math.Vec3.new(x - 0.25, 2.44, 5.74), math.Vec3.new(x + 0.25, 4.12, 6.32), BEVEL)
+        strut(mut g, .Oak, math.Vec3.new(x, 2.46, 4.38), math.Vec3.new(x, 4.16, 5.97), math.Vec3.X, 0.46)
+    }
+    // The near rim must clear the track to the flag, 75 degrees from +X.
+    for (x, twist) in [(-1.29f32, 0.78f32), (-4.49, -0.98)] {
+        let at = math.Vec3.new(x, 4.22, 1.99)
+        gathering_basket(mut g, at, math.Vec3.X.neg(), twist)
+        let handle: Vec<math.Vec3> = generate_range(0, 13, { i =>
+            let a = std.f32.PI * i.to_f32() / 12.0
+            at.add(math.Vec3.new(1.3 * a.cos(), 0.0, 1.33 + 2.17 * a.sin().abs().pow(0.75)))
+        })
+        tube(mut g, .Wicker, 1.15, handle, (0.13, 0.13), 1.0, 8)
+        block(mut g, .Iron, 1.0, math.Vec3.new(x - 0.16, 3.86, 5.69), math.Vec3.new(x + 0.16, 4.58, 6.42), 0.08)
+        rod(mut g, .Iron, .Iron, 1.0, math.Vec3.new(x, 4.22, 5.38), math.Vec3.new(x, 4.22, 5.76), 0.14, 8)
+    }
+}
+
+priv fn gathering_basket(mut g: Geo, at: math.Vec3, along: math.Vec3, twist: f32 = -0.71) {
+    lathe(mut g, .Wicker, 0.82, at, math.Vec3.Z, [(0.0, 0.0), (0.95, 0.0)], 16)
+    harvest_basket(mut g, at, 1.31, 1.42)
+    lathe(mut g, .Thatch, 1.04, at, math.Vec3.Z, [(1.26, 1.25), (1.4, 1.32), (1.36, 1.47), (1.17, 1.47)], 16)
+    lathe(mut g, .Leaf, 0.7, at, math.Vec3.Z, [(1.21, 1.32), (1.03, 1.58), (0.0, 1.99)], 12)
+    // Stagger the pods in two layers. Keep the long curve of the front pod
+    // parallel to the wall so both the walk and the map see it in profile.
+    let out = along.cross(math.Vec3.Z)
+    for (depth, z, turn, tilt, shade) in [
+        (0.78f32, 1.76f32, 0.1 * twist, 0.15 * twist, 1.12f32),
+        (0.0, 1.71, -0.3, -0.12, 0.87),
+        (-0.74, 1.79, 0.12, -0.18, 1.07),
+        (0.28, 2.29, -0.46 * twist, -0.25, 1.04),
+        (-0.32, 2.4, twist, 0.18, 1.21),
+    ] {
+        let c = at.add(out.scale(depth)).add(math.Vec3.Z.scale(z))
+        let axis = along.scale(turn.cos()).add(out.scale(turn.sin()))
+        let radii = [0.07f32, 0.13, 0.32, 0.38, 0.29, 0.36, 0.4, 0.3, 0.38, 0.28, 0.12, 0.04]
+        let stations = generate_range(0, radii.len(), { j =>
+            let t = (j.to_f32() - 5.5) / 5.5
+            (c.add(axis.scale(t)).add(math.Vec3.Z.scale(t * (0.37 * t + tilt))), radii[j] * 0.93)
+        })
+        let pod = Loft.branch(8, math.Vec3.Z.cross(axis), stations)
+        pod.cap(.Start)
+        pod.cap(.End)
+        g.bloodshot_mesh(.Shoot, shade, math.Vec3.ZERO, pod.mesh(110.0, 1))
     }
 }
