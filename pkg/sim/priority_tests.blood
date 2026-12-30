@@ -138,8 +138,12 @@ test "priority: distinguish empty sites and reject invalid saved levels" {
     assert a.checksum() != b.checksum()
     let bytes = a.to_bytes()
     let body = bytes.view_of()[SAVE_HEAD..].to_vec()
-    // The final record ends with the level and twenty empty counters.
-    let at = body.len() - WARE_COUNT - 1
+    // Locate the level by changing just that byte, independent of later sections.
+    a.apply(.SetPriority { building: 1, priority: .High })?
+    let high = a.to_bytes()
+    let at: u64 = 0
+    while body[at] == high[SAVE_HEAD + at] { at += 1 }
+    assert body[at] == 0 && high[SAVE_HEAD + at] == 2
     body[at] = 3
     assert refusal(signed(body)) == "the save is damaged (priority)"
 }

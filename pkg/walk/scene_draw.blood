@@ -91,7 +91,7 @@ priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, mut dot
             building_dots(mut dots, f.camera, s.effects, i, p, a.emitters)
         }
         f.draws.push(d)
-        resident(mut f, p, a, b.kind, b.worker ?? b.node, c, mut s.residents)
+        resident(mut f, p, a, b.kind, pixfolk.body_variant(b.appearance), c, mut s.residents)
         if b.is_active() && b.kind == .Mill && s.models.rotor is .Some((rotor, cloth)) {
             let tower = math.Mat4.from_translation(p).mul(math.Mat4.from_rotation_z(MODEL_YAW))
             let spin = columns(tower.mul(live3d.rotor_transform(angle)))

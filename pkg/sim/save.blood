@@ -3,8 +3,8 @@
 /// References are indices into the file's dictionaries. Integers use LEB128,
 /// signed values use zig-zag, and small fixed unions use explicit byte tags.
 ///
-/// Both readers share these optional trailing sections. Missing sections default to
-/// empty. A later section requires all preceding sections, even when empty.
+/// Optional trailing sections. A later section requires all preceding sections,
+/// even when empty. Both formats support sections 1 through 6.
 /// 1. Carriers queued at full flags (`Flag.waiting`).
 /// 2. Ruins found (`World.found`) and dig sites (`Building.dig`). Ruins themselves are derived on
 ///    load, so a found ruin or dig site whose ruin is no longer there is dropped.
@@ -15,6 +15,7 @@
 ///    unstaffed building still staff it on arrival, as they did before.
 /// 5. Delivery preferences and missed assignments for buildings with non-default dispatch state.
 /// 6. Transport boats under construction or in service and their outstanding plank orders.
+/// 7. Cosmetic draw counter, then rolls in building and carrier order (format 2 only).
 namespace sim
 
 /// Only the current writer and one previous reader. See docs/save-migrations.md.
@@ -460,7 +461,11 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
     let digs = w.buildings.count({ b => b.dig is .Some(_) })
     let boats = w.roads.count({ road => road.boat.is_some() })
     let priorities = w.buildings.count(has_dispatch_state)
-    let recruiting = !w.recruits.is_empty() || priorities > 0 || boats > 0
+    // A lone starting HQ reproduces its only draw from the world seed.
+    let looks = w.next_appearance > 1 || w.buildings.len() > 1 || !w.carriers.is_empty()
+    let shipping = boats > 0 || looks
+    let dispatching = priorities > 0 || shipping
+    let recruiting = !w.recruits.is_empty() || dispatching
     let cooling = w.portal_cooldown > 0 || recruiting
     let digging = !w.found.is_empty() || digs > 0 || cooling
     // Section 1: queues at full flags, as (flag, carriers in arrival order).
@@ -494,7 +499,7 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
             put_walker(mut out, k.walker)
         }
     }
-    if priorities > 0 || boats > 0 {
+    if dispatching {
         put(mut out, priorities)
         for i in 0..w.buildings.len() {
             let b = w.buildings[i]
@@ -509,7 +514,7 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
             put_stock(mut out, b.missed)
         }
     }
-    if boats > 0 {
+    if shipping {
         put(mut out, boats)
         for i in 0..w.roads.len() {
             let .Some(b) = w.roads[i].boat else { continue }
@@ -521,6 +526,11 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
         for i in 0..w.goods.len() {
             if w.goods.vals[i].boat_order is .Some(road) { put(mut out, i); put32(mut out, road) }
         }
+    }
+    if looks {
+        put(mut out, w.next_appearance)
+        for b in w.buildings { out.push(b.appearance.roll) }
+        for c in w.carriers { out.push(c.appearance.roll) }
     }
 }
 
@@ -870,6 +880,15 @@ priv fn read_world(mut r: SaveReader) -> (World, Vec<(u64, u32)>) fails { LoadEr
         next_animal
     }
     read_sections(mut r, mut w)?
+    // Earlier saves have no rolls. Assign them once in the saved entity order.
+    let looks = r.more() && !r.legacy_hunts
+    if looks { w.next_appearance = r.word()? }
+    for i in 0..w.buildings.len() {
+        w.buildings[i].appearance = if looks { Appearance { roll: r.byte()? } } else { draw_appearance(mut w) }
+    }
+    for i in 0..w.carriers.len() {
+        w.carriers[i].appearance = if looks { Appearance { roll: r.byte()? } } else { draw_appearance(mut w) }
+    }
     validate_world(w)?
     (w, hunts)
 }
@@ -942,7 +961,11 @@ priv fn read_sections(mut r: SaveReader, mut w: World) fails { LoadError } {
 /// Section 6. Good slots refer to the ordered list just read.
 priv fn read_boats(mut r: SaveReader, mut w: World) fails { LoadError } {
     let boats = r.count()?
-    if boats == 0 { fail corrupt("boats") }
+    if boats == 0 {
+        // Empty boat and order lists can only precede the appearance section.
+        if r.legacy_hunts || r.count()? != 0 || !r.more() { fail corrupt("boats") }
+        return
+    }
     for _ in 0..boats {
         let i = r.num()?
         let planks = r.num()?

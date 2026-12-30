@@ -49,8 +49,7 @@ pub struct DrawItem {
     pub pine: bool = false
     /// A donkey rather than a settler.
     pub donkey: bool = false
-    /// Picks a settler's looks (`id` in `assets.walking_settler`).
-    pub look: u32 = 0
+    pub appearance: sim.Appearance = sim.Appearance {}
     pub facing: u64 = 0
     pub frame: u64 = STAND
     /// On the head, or a donkey's back.
@@ -229,7 +228,7 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
         let pose = walker_pose(c.walker, node_pos, alpha, id)
         let carrying: Option<sim.Ware> = .None
         if c.carrying is .Some(g) { carrying = .Some(w.goods.vals[w.goods.pos(g)].ware) }
-        out.push(DrawItem { kind: .Carrier, id, x: p.x, y: p.y, depth: p.y * z + 0.2, donkey: c.donkey, look: id, facing: pose.0, frame: pose.1, carrying })
+        out.push(DrawItem { kind: .Carrier, id, x: p.x, y: p.y, depth: p.y * z + 0.2, donkey: c.donkey, appearance: c.appearance, facing: pose.0, frame: pose.1, carrying })
     }
     for i in 0..w.animals.len() {
         let k: view sim.Walker = w.animals.vals[i].walker
@@ -238,13 +237,13 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
         let id = w.animals.ids[i]
         let pose = walker_pose(k, node_pos, alpha, id)
         let grazing = !k.is_moving() && std.f32.sin(time * 0.5 + id.to_f32() * 1.7) > 0.3
-        out.push(DrawItem { kind: .Animal, id, x: p.x, y: p.y, depth: p.y * z + 0.15, look: id, facing: pose.0, frame: if grazing { GRAZE } else { pose.1 } })
+        out.push(DrawItem { kind: .Animal, id, x: p.x, y: p.y, depth: p.y * z + 0.15, facing: pose.0, frame: if grazing { GRAZE } else { pose.1 } })
     }
     for i in 0..w.workers.len() {
         let k: view sim.Worker = w.workers[i]
         if k.state == .Inside { continue }
         let id = i.to_u32()
-        let item = DrawItem { kind: .Worker, id, x: 0.0, y: 0.0, depth: 0.0, look: id, carrying: k.carrying }
+        let item = DrawItem { kind: .Worker, id, x: 0.0, y: 0.0, depth: 0.0, appearance: w.buildings[k.building].appearance, carrying: k.carrying }
         let p = walker_position(k.walker, node_pos, alpha)
         if work_pose(w, id, node_pos) is .Some(pose) {
             p = pose.1
@@ -263,8 +262,7 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
         let r: view sim.Recruit = w.recruits[i]
         let p = walker_position(r.walker, node_pos, alpha)
         let lift: f32 = 0.0
-        let look = 20_000 + r.building
-        let pose = walker_pose(r.walker, node_pos, alpha, look)
+        let pose = walker_pose(r.walker, node_pos, alpha, 20_000 + r.building)
         let carrying: Option<sim.Ware> = .None
         if w.crossing(r) is .Some(ri) {
             // A waiting recruit stays on shore. Sort a rider at the hull's depth,
@@ -276,7 +274,7 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
             } else { p = node_pos[r.walker.pos] }
         } else if w.buildings[r.building].kind.needs_tool() { carrying = .Some(.Tools) }
         if !view.sees(p.x, p.y, 20.0 + lift) { continue }
-        out.push(DrawItem { kind: .Recruit, id: i.to_u32(), x: p.x, y: p.y - lift, depth: p.y * z + 0.2, look, facing: pose.0, frame: pose.1, carrying })
+        out.push(DrawItem { kind: .Recruit, id: i.to_u32(), x: p.x, y: p.y - lift, depth: p.y * z + 0.2, appearance: w.buildings[r.building].appearance, facing: pose.0, frame: pose.1, carrying })
     }
 }
 

@@ -55,6 +55,14 @@ priorities include a zero count in section 5. Format 1 saves from the
 sailing branch used section 5 for boats. The reader recognises those
 worlds by their roads through water.
 
+Format 2 can also include section 7, a cosmetic draw counter followed
+by one appearance byte per building and then per carrier in save order.
+Recruits and field workers share the appearance of their building’s
+resident. Without section 7 the reader assigns appearances in save
+order using the world seed.
+When section 7 follows an empty section 6, both the boat and order
+counts are zero. Older builds cannot read saves containing section 7.
+
 ## Moving the window
 
 1. Before changing the writer, keep a small fixture from it and verify replay.

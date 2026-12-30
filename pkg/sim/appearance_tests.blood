@@ -1,0 +1,74 @@
+namespace sim
+
+test "appearance: the coin flip is balanced and varies by person and seed" {
+    let rolls: u64 = 0
+    for i in 0..256u64 {
+        if (Appearance { roll: i.to_u8() }).female() { rolls += 1 }
+    }
+    assert rolls == 128
+    let a = World.new(7)
+    let b = World.new(8)
+    let women: u64 = 0
+    let changed: u64 = 0
+    for _ in 0..1024u64 {
+        let female = draw_appearance(mut a).female()
+        if female { women += 1 }
+        if female != draw_appearance(mut b).female() { changed += 1 }
+    }
+    assert women > 440 && women < 584 && changed > 440 && changed < 584
+}
+
+test "appearance: a recruit keeps their looks through reload and field work without changing production" {
+    let w = woodcutter_road()?
+    let twin = woodcutter_road()?
+    while w.recruits.is_empty() && w.tick < 1500 { w.tick(); twin.tick() }
+    assert w.recruits.len() == 1
+    let look = w.buildings[1].appearance
+    let loaded = World.from_bytes(twin.to_bytes())?
+    same_dispatch(w, loaded)
+    // Change only the two people's appearances in an otherwise identical village.
+    twin.buildings[1].appearance.roll ^= 1
+    twin.carriers[0].appearance.roll ^= 1
+    assert twin.buildings[1].appearance.female() != look.female()
+    for _ in 0..800 {
+        w.tick()
+        loaded.tick()
+        twin.tick()
+        assert w.checksum() == twin.checksum()
+    }
+    assert w.workers.len() == 1 && w.produced.at(.Log) > 0
+    assert w.buildings[w.workers[0].building].appearance == look
+    same_dispatch(w, loaded)
+    twin.buildings[1].appearance.roll ^= 1
+    twin.carriers[0].appearance.roll ^= 1
+    same_dispatch(w, twin)
+}
+
+test "appearance: road edits preserve a surviving carrier through renumbering and reload" {
+    let w = woodcutter_road()?
+    w.apply(.BuildRoad { from: w.flags[0].node, to: w.flags[1].node })?
+    let kept = w.carriers[1].appearance
+    w.apply(.Demolish(w.roads[0].path[1]))?
+    assert w.carriers.len() == 1 && w.carriers[0].appearance == kept
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.carriers[0].appearance == kept
+    same_dispatch(w, loaded)
+    // Reuse the vacated slot without advancing the clock. This is a new hire.
+    let road: Command = .BuildRoad { from: w.flags[0].node, to: w.flags[1].node }
+    w.apply(road)?
+    loaded.apply(road)?
+    assert w.carriers[1].appearance != kept
+    same_dispatch(w, loaded)
+}
+
+test "appearance: an older save assigns both looks and preserves them on the next save" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("$FIXTURES/dig-economy-0c73355.sav")?
+        let w = World.from_bytes(world_part(file))?
+        assert w.carriers.any({ c => !c.donkey && c.appearance.female() })
+        assert w.carriers.any({ c => !c.donkey && !c.appearance.female() })
+        let bytes = w.to_bytes()
+        same_dispatch(w, World.from_bytes(bytes)?)
+        assert refusal(signed(bytes.view_of()[SAVE_HEAD..bytes.len() - 1])) == "the save is damaged (cut short)"
+    }
+}
