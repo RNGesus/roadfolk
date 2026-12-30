@@ -13,6 +13,7 @@ priv struct UpperBody {
     forward: f32 = 0.0
     lift: f32 = 0.0
     tip: f32 = 0.0
+    turn: f32 = 0.0
     elbows: Option<[[f32; 3]; 2]> = .None
 }
 
@@ -119,10 +120,10 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
     let dx = pose.forward
     let dz = pose.lift
     s.ellipsoid(.Skin, offset(off, [2.16 + dx, 2.0, HEAD_Z - 0.15 + dz]), [1.20, 1.30, 1.47])
-    s.ellipsoid(.Hair, offset(off, [1.68 + dx, 2.0, 6.25 + dz]), [1.15, 1.31, 1.19])
-    // A lifted chin exposes the nape above the collar.
-    if dz > 0.1 {
-        s.ellipsoid(.Hair, offset(off, [1.71, 2.0, 5.38]), [0.86, 1.03, 0.79])
+    s.ellipsoid(.Hair, offset(off, [1.68 + dx, 2.0 + pose.turn * 0.32, 6.25 + dz]), [1.15, 1.31, 1.19])
+    if pose.turn != 0.0 {
+        // The nose breaks the silhouette as the face turns into profile.
+        s.ellipsoid(.Skin, offset(off, [3.20 + dx, 2.0 - pose.turn * 0.79, 5.78 + dz]), [0.34, 0.30, 0.32])
     }
     // Per-outfit headgear (crowns sit near CAP_TOP so carried wares align, brims stay above brow/eyes).
     match outfit {

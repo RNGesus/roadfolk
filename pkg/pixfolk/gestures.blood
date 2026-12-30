@@ -40,8 +40,12 @@ pub fn render_gesture(outfit: Outfit, f: u64, gesture: Gesture, frame: u64) -> B
         }
         .Look => {
             // Lead with the eyes, then raise the chin toward the road.
-            glance = 1
-            if frame > 0 { pose.forward = across }
+            glance = (frame + 1).to_i32()
+            if frame > 0 {
+                let side: f32 = if f % 2 == 0 { 1.0 } else { -1.0 }
+                pose.turn = side * (if frame == 1 { 0.55 } else { 1.0 })
+                pose.forward = across
+            }
             if frame == 2 { pose.lift = up }
         }
     }
@@ -54,5 +58,7 @@ pub fn render_gesture(outfit: Outfit, f: u64, gesture: Gesture, frame: u64) -> B
     figure(mut s, 1.0, hands, 0.0, .None, outfit, pose)
     let grid = march_view(s.turned(f.to_u32()), 1.0, true)
     grid.gaze = [if f == 0 || f == 3 { shift } else { -shift }, -(pose.lift * grid.hh).round().to_i32()]
-    paint_person(grid, f, .Carrier)
+    // The near eye comes into view even when the shoulders face away.
+    let face = if pose.turn != 0.0 && f >= 2 { 3 - f } else { f }
+    paint_person(grid, face, .Carrier)
 }
