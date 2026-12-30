@@ -1,0 +1,94 @@
+/// Enforce the repository tooling policy from the checkout root. Check the
+/// actual paths (including extensionless shims), not an entire file allowlist
+/// for callers. An exception for one command cannot hide another command.
+namespace tooling
+
+const LEGACY: str = "tools/legacy-tooling.txt"
+
+fn banned_file(path: str) -> bool {
+    let name = std.text.ascii_lower_str(std.path.file_name(path) ?? path)
+    for suffix in [".py", ".pyw", ".pyi", ".py.inc", ".pyc", ".pyz", ".pl", ".pm"] {
+        if name.ends_with(suffix) { return true }
+    }
+    for file in ["pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock", "setup.cfg", ".python-version", "tox.ini"] {
+        if name == file { return true }
+    }
+    name.starts_with("requirements") && name.ends_with(".txt")
+}
+
+fn interpreter(word: str) -> bool {
+    for name in ["python", "pythonw", "pypy", "pip", "perl"] {
+        if !word.starts_with(name) { continue }
+        let suffix = word[name.len()..].clone()
+        if suffix.is_empty() || suffix == ".exe" { return true }
+        for byte in std.bytes.of_str(suffix.replace(".exe", "")) {
+            if !std.text.is_ascii_digit(byte) && byte != '.' { return false }
+        }
+        return true
+    }
+    false
+}
+
+fn invocation(line: str) -> bool {
+    let code = line.trim()
+    if code.starts_with("//") || (code.starts_with("#") && !code.starts_with("#!")) { return false }
+    let start: u64 = 0
+    for i in 0..=code.len() {
+        if i < code.len() {
+            let byte = code.byte(i)
+            if byte >= 128 || std.text.is_ascii_alnum(byte) || byte == '_' || byte == '.' || byte == '-' { continue }
+        }
+        if i > start && interpreter(std.text.ascii_lower_str(code[start..i].clone())) { return true }
+        start = i + 1
+    }
+    false
+}
+
+fn check() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    let git = std.sys.command("git")
+    git.args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    let paths = std.sys.Process.run(git)?.stdout.split("\0")
+    let allowed: Vec<str> = []
+    for line in std.sys.Fs.read_text(LEGACY)?.split("\n") {
+        if !line.is_empty() && !line.starts_with("#") { allowed.push(line.clone()) }
+    }
+    let found: Vec<str> = []
+    for path in paths {
+        if path.is_empty() || !std.sys.Fs.exists(path)? { continue }
+        if banned_file(path) { found.push(path.clone()); continue }
+        if path == LEGACY || path.ends_with(".md") { continue }
+        let stat = std.sys.Fs.stat(path)?
+        if stat.kind != .File { continue }
+        let script = stat.mode & 0o111 != 0
+        for suffix in [".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".blood", ".yml", ".yaml", ".json", ".toml", ".html", ".c", ".h"] {
+            if path.ends_with(suffix) { script = true }
+        }
+        let name = std.path.file_name(path) ?? ""
+        if !script && name != "Makefile" && !name.starts_with("Dockerfile") && name.contains(".") { continue }
+        for line in std.sys.Fs.read_text(path)?.split("\n") {
+            if path == "tools/check-tooling.blood" && line.trim().starts_with("for name in [") { continue }
+            if path.ends_with(".blood") && line.trim().starts_with("test \"") && line.trim().ends_with("\" {") { continue }
+            if invocation(line) { found.push("$path: ${line.trim()}") }
+        }
+    }
+    let errors: u64 = 0
+    for item in found {
+        let mut_index = allowed.index_of(item) ?? {
+            std.sys.Stdio.eprintln("Use Blood for repository tooling: $item")
+            errors += 1
+            continue
+        }
+        let _ = allowed.swap_remove(mut_index) ?? return 1
+    }
+    for item in allowed {
+        std.sys.Stdio.eprintln("Remove obsolete exception from $LEGACY: $item")
+        errors += 1
+    }
+    if errors > 0 { return 1 }
+    std.sys.Stdio.write_out("Tooling policy passed (${found.len()} remaining migration exceptions)\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } { check()? }
