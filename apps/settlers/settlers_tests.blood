@@ -10,7 +10,8 @@ priv fn check_layer(sheet: image.Image, cell: pixfolk.WalkCells, row: u64, layer
         assert sheet.pixels[dst..dst + width].eq(im.rgba[src..src + width])
         // Boots stay planted through every key pose.
         if row == cell.body && y >= cell.anchor.1 - 4 {
-            let feet = (stand.body * stand.height + y + stand.anchor.1 - cell.anchor.1) * stride + stand.left * 4
+            let left = stand.left + stand.anchor.0 - cell.anchor.0
+            let feet = (stand.body * stand.height + y + stand.anchor.1 - cell.anchor.1) * stride + left * 4
             assert sheet.pixels[dst..dst + width].eq(sheet.pixels[feet..feet + width])
         }
     }
@@ -25,10 +26,10 @@ test "shipped gestures match the eye-level bake, including shirt masks and stand
         let dirs: [[f32; 2]; 4] = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
         for f in 0..pixfolk.FACINGS {
             for gesture in pixfolk.GESTURES {
-                for frame in 0..pixfolk.GESTURE_FRAMES {
+                for frame in 0..gesture.frames() {
                     for id in 0..3u32 {
                         let stand = pixfolk.walk_cells(.Carrier, id, dirs[f], .Standing, false)
-                        let cell = pixfolk.gesture_cells(id, dirs[f], gesture, (frame + 1).to_f32() / 8.0)
+                        let cell = pixfolk.WalkCells.gesture(id, f, gesture, frame)
                         let b = pixfolk.render_gesture(pixfolk.Outfit.of(.Carrier, id), f, gesture, frame)
                         check_layer(sheet, cell, cell.body, b.body(id), stand)
                         let .Some(mask) = b.shirt else { assert false; continue }

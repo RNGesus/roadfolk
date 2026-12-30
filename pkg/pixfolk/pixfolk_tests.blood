@@ -236,10 +236,13 @@ test "walk gestures return to standing and keep facing, outfit and horizontal an
             for id in 0..3u32 {
                 let stand = walk_cells(.Carrier, id, dirs[f], .Standing, false)
                 for end in [0.0f32, 1.0] { assert gesture_cells(id, dirs[f], gesture, end) == stand }
-                for p in [0.125f32, 0.25, 0.5] {
+                let times = [0.125f32, 0.25, 0.5, 0.60]
+                for frame in 0..gesture.frames() {
+                    let p = times[frame]
                     let c = gesture_cells(id, dirs[f], gesture, p)
-                    assert c == gesture_cells(id + 3, dirs[f], gesture, 1.0 - p)
-                    assert c.anchor.0 == stand.anchor.0 && c.width == stand.width
+                    assert c == WalkCells.gesture(id + 3, f, gesture, frame)
+                    if gesture != .Wipe { assert c == gesture_cells(id, dirs[f], gesture, 1.0 - p) }
+                    assert c.anchor.0 * 2 == c.width
                     assert c.left >= GESTURE_LEFT && c.left + c.width <= ATLAS_WIDTH
                     assert c.body < c.shirt && (c.shirt + 1) * c.height <= ATLAS_HEIGHT
                     assert used.insert((c.left, c.body))
@@ -248,4 +251,10 @@ test "walk gestures return to standing and keep facing, outfit and horizontal an
             }
         }
     }
+}
+
+test "brow wipe lowers the arm without retracing the sweep" {
+    let dir = [1.0f32, 1.0]
+    let low = gesture_cells(0, dir, .Wipe, 0.125)
+    for p in [0.72f32, 0.80, 0.88] { assert gesture_cells(0, dir, .Wipe, p) == low }
 }

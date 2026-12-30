@@ -24,7 +24,7 @@ pub fn main() fails { image.Error, std.sys.IoError } {
     }
     for f in 0..pixfolk.FACINGS {
         for gesture in pixfolk.GESTURES {
-            for frame in 0..pixfolk.GESTURE_FRAMES {
+            for frame in 0..gesture.frames() {
                 for outfit in [pixfolk.Outfit.CarrierCap, .CarrierBare] {
                     let baked = pixfolk.render_gesture(outfit, f, gesture, frame)
                     for v in 0..pixfolk.VARIANTS {
