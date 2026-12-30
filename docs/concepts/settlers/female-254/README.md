@@ -40,7 +40,7 @@ Build each revision with its own walk atlas. Use the economy demo with seed
 ```sh
 tools/blood build native.main --release -o target/release/roadfolk
 mkdir -p target/road
-tools/capture.py --demo --seed 7 --ui-scale 1 --size 1280x800 \
+tools/capture --demo --seed 7 --ui-scale 1 --size 1280x800 \
     --walk --look-at 33,33 --circle 0,1.35 --look-up -6 --warmup 9600 \
     --screenshot-frame 1 --screenshot-count 120 --screenshot target/road/road.png
 ```

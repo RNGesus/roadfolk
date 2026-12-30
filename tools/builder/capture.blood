@@ -1,0 +1,165 @@
+namespace builder
+
+fn release(b: Build, entry: str, name: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+    build(Build { root: b.root.clone(), compiler: b.compiler.clone(), env: b.env.clone(),
+                  entry: entry.clone(), name: name.clone(), wasm: false, probe: false })?
+}
+
+/// Keep eight builds and give concurrent batches at least an hour. Ignore
+/// non-cache entries and recheck names before removing old directories.
+fn trim_bakes(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let builds: Vec<(i64, str)> = []
+    for item in std.sys.Fs.list(dir)? {
+        if item.kind != .Dir || item.name.len() != 64 || !std.enc.is_lower_hex(item.name) { continue }
+        let path = "$dir/${item.name}"
+        builds.push((std.sys.Fs.stat(path)?.modified.ns, path))
+    }
+    if builds.len() <= 8 { return }
+    builds.sort_by_key({ item => item.0 })
+    let cutoff = std.sys.Clock.wall().ns - 3600000000000
+    for i in 0..builds.len()-8 {
+        let (stamp, path) = builds[i]
+        if stamp >= cutoff { break }
+        let info = std.sys.Fs.stat(path)?
+        if info.kind == .Dir && info.modified.ns == stamp { std.sys.Fs.remove_tree(path)? }
+    }
+}
+
+fn shared_bakes(b: Build, exe: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    if in_ci() { return "" }
+    let dir = shared_dir(b, "bakes")
+    if dir.is_empty() { return "" }
+    let folder = "$dir/${digest(std.sys.Fs.read(exe)?[..])}"
+    if (try std.sys.Fs.create_dir_mode(folder, 0o700)) is .Err(err) && err.kind != .Exists { return "" }
+    if std.sys.Fs.stat(folder)?.kind != .Dir { return "" }
+    std.sys.Fs.set_times_nofollow(folder, .Now, .Now)?
+    trim_bakes(dir) ?? return folder
+    folder
+}
+
+/// Resolve once per batch, before replacing XDG_CACHE_HOME for the game.
+fn game_command(b: Build) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let exe = if std.sys.Env.var_non_empty("ROADFOLK_BIN") is .Some(binary) {
+        if binary.contains("/") { std.path.join(b.root, binary) }
+        else { std.sys.which(binary, .AllowScripts) ?? fail invalid("ROADFOLK_BIN not found: $binary") }
+    } else { release(b, "native.main", "roadfolk")? }
+    let folder = shared_bakes(b, exe) ?? ""
+    if folder.is_empty() {
+        let key = digest(std.path.resolve(exe)?)
+        folder = "${b.root}/target/capture-cache/${key[..16]}"
+    }
+    let cmd = std.sys.command(exe)
+    cmd.cwd = b.root.clone()
+    let env = override(b.env, "XDG_CACHE_HOME", folder)
+    if std.sys.Env.var("MESA_SHADER_CACHE_DIR").is_none() {
+        if std.sys.cache_dir() is .Some(cache) { env.push("MESA_SHADER_CACHE_DIR=$cache") }
+    }
+    cmd.env = .Some(move env)
+    cmd
+}
+
+const GROUPS: [str; 5] = ["demo", "buildings", "nature", "walk-lineup", "walk-test"]
+
+fn capture_set(b: Build, cwd: str, args: Vec<str>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    if args.is_empty() || (args.len() > 1 && (args[1] != "--only" || args.len() < 3)) {
+        fail invalid("Usage: tools/shots.sh capture DIR [--only GROUP ...]")
+    }
+    let only = if args.len() > 1 { args.slice(2, args.len()) } else { Vec.new<str>() }
+    for name in only {
+        let known = false
+        for group in GROUPS { if group == name { known = true } }
+        if !known { fail invalid("unknown capture group: $name") }
+    }
+    let dir = std.path.join(cwd, args[0])
+    std.sys.Fs.make_dir_all(dir)?
+    if !std.sys.Fs.list(dir)?.is_empty() { fail invalid("$dir: capture needs a new or empty directory") }
+    let game = game_command(b)?
+    for group in GROUPS {
+        if !only.is_empty() && !only.contains(group) { continue }
+        let files: Vec<str> = []
+        let cmd = game.clone()
+        cmd.args = ["--seed", "7", "--size", "1600x1000", "--ui-scale", "1"]
+        if group == "walk-lineup" {
+            std.sys.Fs.create_dir("$dir/$group")?
+            cmd.args.append_move(["--walk-lineup", "$dir/$group", "--kinds", "Mill,Bakery,Well"])
+            for kind in ["mill", "bakery", "well"] { files.push("$group/$kind.png") }
+        } else if group == "walk-test" {
+            std.sys.Fs.create_dir("$dir/$group")?
+            cmd.args.append_move(["--walk-test", "--screenshot", "$dir/$group/settlement.png"])
+            for step in ["placement", "route", "construction", "wildlife", "stock", "stock-map"] {
+                files.push("$group/settlement-$step.png")
+            }
+            files.push("$group/settlement.png")
+        } else {
+            if group == "demo" { cmd.args.append_move(["--demo", "--warmup", "12000"]) }
+            else { cmd.args.push("--lineup"); if group == "nature" { cmd.args.push("--nature") } }
+            let zoom = if group == "buildings" { "1.5" } else { "2.8" }
+            cmd.args.append_move(["--zoom", zoom, "--screenshot", "$dir/$group.png"])
+            files.push("$group.png")
+        }
+        let result = std.sys.Process.run_status(cmd)?
+        if shell_status(result.status) != 0 { fail invalid("$group: ${result.stdout}${result.stderr}") }
+        for file in files {
+            let info = std.sys.Fs.stat("$dir/$file")?
+            if info.kind != .File || info.len == 0 { fail invalid("capture did not write $dir/$file") }
+            std.sys.Stdio.write_out("$file\n")?
+        }
+    }
+}
+
+fn png_paths(dir: str, prefix: str, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for item in std.sys.Fs.list(dir)? {
+        let rel = "$prefix${item.name}"
+        if item.kind == .Dir { png_paths("$dir/${item.name}", "$rel/", mut files)? }
+        else if item.kind == .File && rel.ends_with(".png") { files.push(rel) }
+    }
+}
+
+fn compare_shots(b: Build, cwd: str, args: Vec<str>) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    if args.len() != 2 && !(args.len() == 4 && args[2] == "--out") {
+        fail invalid("Usage: tools/shots.sh compare BASE NEW [--out DIR]")
+    }
+    let base = std.path.resolve(std.path.join(cwd, args[0]))?
+    let new = std.path.resolve(std.path.join(cwd, args[1]))?
+    let out = if args.len() == 4 { std.path.resolve(std.path.join(cwd, args[3]))? } else { "" }
+    if !out.is_empty() && (out == base || out == new || out.starts_with("$base/") || out.starts_with("$new/")) {
+        fail invalid("--out must be outside the input directories")
+    }
+    let before: Vec<str> = []
+    let after: Vec<str> = []
+    png_paths(base, "", mut before)?
+    png_paths(new, "", mut after)?
+    let files = before.clone()
+    for file in after { if !before.contains(file) { files.push(file.clone()) } }
+    if files.is_empty() { fail invalid("no PNGs to compare") }
+    files.sort()
+    let exe = std.sys.Env.var_non_empty("PNGDIFF_BIN") ?? release(b, "pngdiff.main", "pngdiff")?
+    let status: u8 = 0
+    for file in files {
+        if !before.contains(file) || !after.contains(file) {
+            let missing = if !before.contains(file) { "BASE" } else { "NEW" }
+            std.sys.Stdio.write_out("$file: missing from $missing\n")?
+            if status < 1 { status = 1 }
+            continue
+        }
+        let cmd = std.sys.command(exe)
+        cmd.cwd = cwd.clone()
+        if !out.is_empty() { cmd.args.append_move(["--out", "$out/$file"]) }
+        cmd.args.append_move(["--", "$base/$file", "$new/$file"])
+        let result = std.sys.Process.run_status(cmd)?
+        let code = shell_status(result.status)
+        if code > 1 {
+            status = 2
+            std.sys.Stdio.write_out("$file: ${result.stderr.trim()}\n")?
+        } else {
+            if code > status { status = code }
+            std.sys.Stdio.write_out("$file: ${result.stdout.trim()}\n")?
+        }
+    }
+    status
+}

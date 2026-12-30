@@ -10,8 +10,8 @@ and 27 data-driven building kinds (25 placeable, plus headquarters and restorati
 
 Install Blood 0.0.26, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
 and the X11 development headers. The browser build uses `wasm-ld` from LLD.
-Release builds and the ABI probe need no Python. Use Python 3.10+ for the test launcher,
-capture scripts and web watcher, and Node 22.7+ for JavaScript tests. The default toolchain works
+Builds, test launchers and capture commands use Blood. Use Python 3.10+ for the
+web watcher and Node 22.7+ for JavaScript tests. The default toolchain works
 without compiler or linker overrides. Run from the checkout root so the game finds `assets/`.
 
 ```sh
@@ -370,7 +370,7 @@ warehouse, works office, field worker, workshop, mine or restoration).
   `assets/buildings/sprites/illustrated/` serve as lineup references.
   The mill uses the same live tower, bearing, and sails on the map and in the walk (`pkg/live3d/mill.blood`).
 
-The `tools/capture.py` launcher builds or reuses the release executable and
+The `tools/capture` launcher builds or reuses the release executable and
 shares [baked images](docs/performance.md#map-renderer) across linked worktrees
 when executable bytes match. The game also checks GPU and driver identity for
 buildings. Each capture still renders a new PNG. Mesa's shader cache stays shared.
@@ -379,7 +379,7 @@ sheet with the wheel, arrow keys, W/S, Page Up/Down or Space. Use `--screenshot`
 a fixed frame. For animals, add `--sculpts` to inspect the source meshes.
 
 ```sh
-game=tools/capture.py
+game=tools/capture
 "$game" --lineup --kinds Bakery,Well --zoom 4 --screenshot target/buildings.png
 "$game" --lineup --nature --zoom 2.8 --screenshot target/nature.png
 "$game" --lineup --animals --sculpts --screenshot target/animals.png
@@ -390,7 +390,7 @@ tools/turntable Well target/spin --parts target/parts --out target/well.html
 "$game" --walk-lineup target/repairs --ruins watchtower --ruin-stages --size 2800x1280
 "$game" --walk-lineup target/crown --ruins watchtower --dig-stage 3,4 --ruin-variant 1 --turntable 12 --size 800x800
 tools/turntable Watchtower target/crown --out target/crown.html
-python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
+tools/variants committed assets/tune.txt --out target/variants.png
 ```
 
 The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
@@ -419,9 +419,9 @@ The second command captures a turn toward a repair around frame 181. Both use
 the regular walk rules, so a pickup ends a gesture immediately.
 
 ```sh
-ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 7 --warmup 3000 \
+ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture --demo economy --seed 7 --warmup 3000 \
     --walk --look-at 33,38 --circle 180,1 --look-up -7
-tools/capture.py --demo economy --seed 61 --warmup 3000 --walk --dig-stage 1,3 \
+tools/capture --demo economy --seed 61 --warmup 3000 --walk --dig-stage 1,3 \
     --look-at 19,34 --circle 60,0.75 --look-up -8 --size 640x480 \
     --screenshot-frame 155 --screenshot-count 140 --screenshot target/repair.png
 ```
@@ -436,7 +436,7 @@ looks over. The carrier on the left looks back a moment later. Both stay on
 their own roads. **Quiet greetings** can stay on.
 
 ```sh
-ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 13 --warmup 12000 \
+ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture --demo economy --seed 13 --warmup 12000 \
     --walk --look-at 30,24 --circle 110,1.9 --look-up -6 --size 1280x800
 ```
 
@@ -448,7 +448,7 @@ of the road earns a single wipe. Quiet greetings can stay on. Only time spent
 in the walk counts, so keep the warmup as shown.
 
 ```sh
-ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 7 --warmup 3904 \
+ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture --demo economy --seed 7 --warmup 3904 \
     --walk --look-at 35,37 --circle 257,0.54 --look-up -12
 ```
 
@@ -538,9 +538,9 @@ tools/blood handoff
 tools/test-walk.sh
 # Optional PNGs using the same build, before editing any inputs
 tools/test-walk.sh --full target/walk-test
-python3 -I tools/shots.py capture target/reference
+tools/shots.sh capture target/reference
 python3 -I tools/web-dev.py --once
-python3 -I apps/pngdiff/test_cli.py
+node --test apps/pngdiff/test_cli.mjs
 python3 -I -m unittest discover -s tools -p 'test_*.py'
 node --test tools/test_*.mjs
 ```
@@ -613,13 +613,13 @@ the Claude image summaries. Tests run with `python3 -I tools/test_token_report.p
 
 ### Before/after screenshots
 
-On Linux, `tools/shots.py capture`, `tools/variants.py` and `tools/test-walk.sh --full` use the same
-cache as `tools/capture.py`. They reuse the [native release build](#release-builds) automatically.
+On Linux, `tools/shots.sh capture`, `tools/variants` and `tools/test-walk.sh --full` use the same
+cache as `tools/capture`. They reuse the [native release build](#release-builds) automatically.
 Set `ROADFOLK_BIN` to select an existing executable instead.
 Use an absolute path or a checkout-relative path such as `./target/release/roadfolk`.
 Rebuild after source changes when using this override.
 
-`python3 -I tools/shots.py capture DIR` renders the 1600×1000 reference set with seed 7 and UI scale 1:
+`tools/shots.sh capture DIR` renders the 1600×1000 reference set with seed 7 and UI scale 1:
 
 - `demo.png`: settlement after 12,000 simulation ticks, zoom 2.8.
 - `buildings.png` and `nature.png`: overhead lineups at zoom 1.5 and 2.8 respectively.
@@ -627,16 +627,16 @@ Rebuild after source changes when using this override.
 - `walk-test/` contains the seven settlement frames listed above.
 
 Select one or more groups with `--only demo buildings nature walk-lineup walk-test`.
-For example, `python3 -I tools/shots.py capture target/portraits --only walk-lineup`
+For example, `tools/shots.sh capture target/portraits --only walk-lineup`
 renders just the three building portraits. Pass tuning variants together to
-`tools/variants.py` to render identical settings once while keeping each tile's label.
+`tools/variants` to render identical settings once while keeping each tile's label.
 
 Compare on the same GPU and Mesa version. Captures use a fixed 60 Hz frame clock.
 Capture needs a new or empty directory and prints one line per checked PNG.
 To compare captures from two revisions, run the following command.
 
 ```sh
-python3 -I tools/shots.py compare target/before target/after --out target/diffs
+tools/shots.sh compare target/before target/after --out target/diffs
 ```
 
 `compare` builds or reuses the [Blood comparison tool](apps/pngdiff/main.blood)

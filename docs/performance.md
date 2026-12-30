@@ -315,7 +315,7 @@ directory when alternating binaries. Keep Mesa's shader cache fixed with
 `MESA_SHADER_CACHE_DIR`.
 
 For routine comparisons, build A and B at different paths and run each with
-`ROADFOLK_BIN=target/release/A tools/capture.py ...` or its B equivalent. The launcher
+`ROADFOLK_BIN=target/release/A tools/capture ...` or its B equivalent. The launcher
 sets `XDG_CACHE_HOME` only for the game. It preserves an explicit Mesa directory
 or uses the original cache root for Mesa. Linked worktrees share bakes under
 `$XDG_CACHE_HOME/roadfolk/bakes/` (normally `~/.cache/roadfolk/bakes/`), grouped
@@ -400,9 +400,9 @@ elapsed-time improvement. Each workflow produced identical PNGs across modes.
 | --- | ---: | ---: | ---: |
 | Same map with `--debug-parts` | 5 | 1.47 s | 6.74 s |
 | Building lineup at 1600×1000, zoom 1.5 | 6 | 0.36 s | 0.36 s |
-| `tools/shots.py capture` (13 images) | 5 | 0.85 s | 13.87 s |
+| `tools/shots.sh capture` (13 images) | 5 | 0.85 s | 13.87 s |
 | `tools/test-walk.sh --full` (29 images) | 5 | mixed | 19.35 s |
-| `tools/variants.py`, three overhead variants in parallel | 5 | 0.27 s | 29.38 s |
+| `tools/variants`, three overhead variants in parallel | 5 | 0.27 s | 29.38 s |
 | Same variants in the default first-person view | 3 | 0.04 s | 0.06 s |
 
 The map normally bakes figures alongside models. With `--debug-parts` most

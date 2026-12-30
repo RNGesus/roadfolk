@@ -32,7 +32,7 @@ fi
 scenario() {
     [[ -z $selected || $selected == "$2" ]] || return 0
     if [[ -n $output_dir ]]; then
-        ROADFOLK_BIN="$ROADFOLK_BIN" tools/capture.py "$1" --seed 7 --screenshot "$output_dir/$2.png"
+        ROADFOLK_BIN="$ROADFOLK_BIN" tools/capture "$1" --seed 7 --screenshot "$output_dir/$2.png"
     else
         "$ROADFOLK_BIN" "$1" --seed 7
     fi

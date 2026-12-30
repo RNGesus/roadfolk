@@ -162,11 +162,27 @@ fn build(b: Build) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let args = std.os.args()
-        if args.len() >= 4 && args[2] == "--cli" {
+        if args.len() >= 4 && (args[2] == "--cli" || args[2] == "--capture" || args[2] == "--shots" || args[2] == "--variants") {
             let b = Build { root: args[0].clone(), compiler: args[1].clone(), env: environment(),
                             name: "", entry: "", wasm: false, probe: false }
-            return launch(b, args[3], args.slice(4, args.len())) catch {
-                std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("Roadfolk: $path ($kind)"); 1 }
+            let tail = args.slice(4, args.len())
+            return try {
+                if args[2] == "--cli" { launch(b, args[3], tail)? }
+                else if args[2] == "--capture" {
+                    let cmd = game_command(b)?
+                    cmd.args = tail
+                    inherit(mut cmd)?
+                } else if args[2] == "--variants" {
+                    variants(b, args[3], tail)?
+                    0
+                } else if tail.get_cloned(0) == .Some("capture") {
+                    capture_set(b, args[3], tail.slice(1, tail.len()))?
+                    0
+                } else if tail.get_cloned(0) == .Some("compare") {
+                    compare_shots(b, args[3], tail.slice(1, tail.len()))?
+                } else { fail invalid("Usage: tools/shots.sh capture|compare ...") }
+            } catch {
+                std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("Roadfolk: $path ($kind)"); 2 }
             }
         }
         let probe = args.len() == 3 && args[2] == "--probe"

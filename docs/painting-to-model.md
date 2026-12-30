@@ -163,8 +163,8 @@ What held up:
   skirt read as a concrete slab.
 
 Check for unintended changes with the [reference screenshot workflow](../README.md#testing):
-run `python3 -I tools/shots.py capture target/before` before the edit and repeat with
-`target/after` afterwards. Use `python3 -I tools/shots.py compare target/before target/after
+run `tools/shots.sh capture target/before` before the edit and repeat with
+`target/after` afterwards. Use `tools/shots.sh compare target/before target/after
 --out target/diffs` to highlight the pixels that changed. For a close-up of one baked model, capture the same
 `--lineup --kinds <Kind> --zoom 6 --screenshot PATH` on both revisions and run
 `tools/blood run pngdiff.main --release -- BASE NEW --out DIFF.png`. Check every side with native

@@ -47,7 +47,7 @@ game's camera and in the game's look:
 3. Keep the capture and the paintover side by side in `docs/concepts/<set>/`, named
    `<subject>-<view>-paintover-<topic>.png`, with the prompt in `prompts.md` as usual.
 4. Build towards the paintover and compare at the same camera: a side-by-side tile on the variant sheet
-   (`tools/variants.py --with`), and `tools/blood run pngdiff.main --release -- BASE NEW` for a pixel diff.
+   (`tools/variants --with`), and `tools/blood run pngdiff.main --release -- BASE NEW` for a pixel diff.
 
 A paintover of the game shows what the engine can reach. If the paintover itself needs something the renderer can't
 draw, that comes out before anything is built (see section 6 for the limits of soft-dot vapour).
@@ -57,7 +57,7 @@ draw, that comes out before anything is built (see section 6 for the limits of s
 When something looks wrong, render real variants and let the user pick:
 
 ```sh
-FFMPEG=/path/to/ffmpeg python3 -I tools/variants.py --view "demo&seed=7&walk&look-at=18,9" \
+FFMPEG=/path/to/ffmpeg tools/variants --view "demo&seed=7&walk&look-at=18,9" \
     --crop 1000:520:100:40 --with docs/concepts/ruins/meadow-stone-ring-vapour.png \
     committed thin-wisps faint-veil single-trail no-vapour
 ```

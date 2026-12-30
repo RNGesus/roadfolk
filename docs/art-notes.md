@@ -105,7 +105,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
 ## How to look at the art
 
 **New models and effects go through [art-review.md](art-review.md):** stages with gates, an independent
-reviewer before you show anything, variant sheets to pick from (`tools/variants.py`), and live knobs
+reviewer before you show anything, variant sheets to pick from (`tools/variants`), and live knobs
 (`assets/tune.txt`, the `/tune.html` page of `tools/web-dev.py`).
 
 - **In a settlement:** `target/release/roadfolk --demo --seed 7 --warmup 12000 --zoom 2.8`.

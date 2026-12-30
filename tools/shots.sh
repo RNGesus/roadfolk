@@ -1,2 +1,3 @@
 #!/bin/sh
-exec python3 -I "$(dirname "$0")/shots.py" "$@"
+set -eu
+exec "$(dirname "$0")/build" --shots "$(pwd -P)" "$@"

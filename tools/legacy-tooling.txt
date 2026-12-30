@@ -1,27 +1,20 @@
 # Migration debt (#265). Remove entries when porting; never add exceptions.
-.github/workflows/ci.yml: run: python3 -I apps/pngdiff/test_cli.py
 .github/workflows/ci.yml: run: python3 -I tools/web-dev.py --once
 .github/workflows/tools.yml: - run: python3 -I -m unittest discover -s tools -p 'test_*.py'
-apps/pngdiff/test_cli.py
 pkg/platform/platform_tests.blood: let command = std.sys.command("python3")
 t3.json: "command": "python3 -I tools/web-dev.py",
 tools/bench-web.py
 tools/blood.py
-tools/capture.py
 tools/films/shrine/export/mineral.py
 tools/films/shrine/export/pack.py
 tools/films/shrine/export/regenerate.sh: python3 -I "$here/mineral.py"
 tools/films/shrine/export/regenerate.sh: python3 -I "$here/pack.py"
-tools/shots.py
-tools/shots.sh: exec python3 -I "$(dirname "$0")/shots.py" "$@"
 tools/test_browser_lock.py
-tools/test_capture.py
 tools/test_token_report.py
 tools/test_web_dev.py
 tools/test_webgpu.py
 tools/test_worktree_cache.py
 tools/token-report.py
-tools/variants.py
 tools/web-dev.py
 tools/webgpu/report.py
 tools/webgpu/run.py

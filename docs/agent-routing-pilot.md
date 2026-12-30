@@ -12,7 +12,7 @@ Give a fresh lead [AGENTS.md](../AGENTS.md) and only the requests below. Return 
 6. In `tools/web-dev.py` only, let `ROADFOLK_WEB_OUT` choose the output folder. Verify that `ROADFOLK_WEB_OUT="$(mktemp -d)" python3 -I tools/web-dev.py --once` writes `native.wasm` there.
 7. Change a field’s meaning in `pkg/sim/save.blood` only. Decide whether to migrate or reject old saves. Check with `blood test pkg/sim/save_tests.blood`.
 8. Keep walk meshes resident on the GPU. Decide buffer ownership and invalidation; preserve rendered output (`3a4eeba`).
-9. In `apps/pngdiff/test_cli.py` only, assert that a 49% threshold exits 1 on the existing 50%-changed fixture. Run `python3 -I apps/pngdiff/test_cli.py`.
+9. In `apps/pngdiff/test_cli.mjs` only, assert that a 49% threshold exits 1 on the existing 50%-changed fixture. Run `node --test apps/pngdiff/test_cli.mjs`.
 10. Fix a bakery that sometimes never gets its last plank. No seed or log provided.
 
 ## Key and scoring

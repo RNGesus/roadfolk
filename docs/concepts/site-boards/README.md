@@ -17,8 +17,8 @@ three of restoration.
 To repeat the live views from the repository root, run
 
 ```sh
-python3 -I tools/capture.py --seed 7 --walk --size 1440x900 --demo economy --warmup 120 --look-at 29,32 --circle 71,1.3 --look-up -2 --screenshot target/sawmill.png
-python3 -I tools/capture.py --seed 7 --walk --size 1440x900 --dig-stage 3,2 --look-at 54,45 --circle 45,1.3 --look-up 3 --screenshot target/tower.png
+tools/capture --seed 7 --walk --size 1440x900 --demo economy --warmup 120 --look-at 29,32 --circle 71,1.3 --look-up -2 --screenshot target/sawmill.png
+tools/capture --seed 7 --walk --size 1440x900 --dig-stage 3,2 --look-at 54,45 --circle 45,1.3 --look-up 3 --screenshot target/tower.png
 ```
 
 For the other views, replace the two camera arguments in the same commands.

@@ -46,7 +46,7 @@ normal speed with the player standing still.
 
 ```sh
 out="$(mktemp -d)"
-ROADFOLK_SAVE_DIR="$out" tools/capture.py --demo economy --seed 13 --warmup 12000 \
+ROADFOLK_SAVE_DIR="$out" tools/capture --demo economy --seed 13 --warmup 12000 \
     --walk --look-at 30,24 --circle 110,1.9 --look-up -6 --size 1280x800 \
     --screenshot-frame 340 --screenshot-count 192 --screenshot "$out/look.png"
 ffmpeg -framerate 60 -start_number 1 -i "$out/look-%06d.png" \

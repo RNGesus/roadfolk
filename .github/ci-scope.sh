@@ -13,7 +13,7 @@ if [[ $base =~ ^[0-9a-f]{40}$ && $(git rev-parse --verify -q HEAD^1) == "$base" 
         while IFS= read -r -d '' path; do
             case $path in
                 *.md|docs/*.png|docs/*.mp4) continue ;;
-                apps/settlers/*|apps/pngdiff/*|apps/turntable/*|tools/turntable|tools/turntable.html|tools/shots.py|tools/shots.sh) ;;
+                apps/settlers/*|apps/pngdiff/*|apps/turntable/*|tools/turntable|tools/turntable.html|tools/shots.sh) ;;
                 *) tools_only=false ;;
             esac
             # Keep looking after a game change. A later path may affect sprites.

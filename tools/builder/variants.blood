@@ -1,0 +1,194 @@
+namespace builder
+
+struct Variants {
+    names: Vec<str> = []
+    view: str = "demo&seed=7&walk&look-at=18,9"
+    size: str = "1200x750"
+    crop: str = ""
+    reference: str = ""
+    out: str
+    jobs: u64 = 3
+}
+
+struct Tile { label: str, about: str, png: str, tune: str = "" }
+
+fn variant_options(root: str, cwd: str, args: Vec<str>) -> Variants fails { std.sys.IoError } {
+    let opts = Variants { out: "$root/target/variant-shots/sheet.png" }
+    let i: u64 = 0
+    while i < args.len() {
+        let key = args[i]
+        i += 1
+        if !key.starts_with("--") { opts.names.push(key.clone()); continue }
+        let value = args.get_cloned(i) ?? fail invalid("Missing value for $key")
+        i += 1
+        if key == "--view" { opts.view = value }
+        else if key == "--size" { opts.size = value }
+        else if key == "--crop" { opts.crop = value }
+        else if key == "--with" { opts.reference = std.path.join(cwd, value) }
+        else if key == "--out" { opts.out = std.path.join(cwd, value) }
+        else if key == "--jobs" { opts.jobs = std.text.parse_u64(value) ?? fail invalid("Bad --jobs") }
+        else { fail invalid("Unknown option: $key") }
+    }
+    if opts.names.is_empty() { fail invalid("Usage: tools/variants [--view QUERY] [--size WxH] [--crop W:H:X:Y] [--jobs N] [--with IMAGE] [--out FILE] VARIANT...") }
+    opts
+}
+
+fn knobs(base: str, delta: str) -> str {
+    let values = Map.new<str, f64>()
+    for input in [base.clone(), delta.clone()] {
+        for line in input.split("\n") {
+            let pair = std.text.split_once(line, "=") ?? continue
+            let key = pair.before.trim()
+            if key.is_empty() || key.starts_with("#") || key.starts_with("@") || key.contains(" ") { continue }
+            let tokens = std.text.split_whitespace(pair.after.split("#")[0])
+            if tokens.is_empty() { continue }
+            let value = std.num.parse_f64(tokens[0]) ?? continue
+            values.insert(key.clone(), value)
+        }
+    }
+    let keys = values.keys()
+    keys.sort()
+    let tune = ""
+    for key in keys {
+        let value = values.get(key) ?? continue
+        tune.push("$key = $value\n")
+    }
+    tune
+}
+
+fn view_args(query: str) -> Vec<str> {
+    let args: Vec<str> = []
+    for pair in query.trim_matches("?").split("&") {
+        if pair.is_empty() { continue }
+        let parts = std.text.split_once(pair, "=") ?? std.text.Pair { before: pair.clone(), after: "" }
+        if parts.before == "tune" { continue }
+        args.push("--${parts.before}")
+        if !parts.after.is_empty() { args.push(parts.after) }
+    }
+    args
+}
+
+fn variant(root: str, cwd: str, name: str) -> (str, str, str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if name == "committed" { return ("committed", "assets/tune.txt as committed", "") }
+    let stored = "$root/target/tune-variants/$name.txt"
+    let file = if std.sys.Fs.exists(stored)? { stored } else { std.path.join(cwd, name) }
+    let text = read(file)?
+    let label = std.path.file_name(std.path.with_extension(file, "") ?? file) ?? fail invalid(file)
+    let about = ""
+    for line in text.split("\n") {
+        if line.starts_with("#") {
+            for c in std.text.chars(line.trim_matches("#").trim()) {
+                if std.text.char_count(about) >= 90 { break }
+                about.push_scalar(c)
+            }
+            break
+        }
+    }
+    (label, about, text)
+}
+
+fn drawtext(font: str, label: str, y: u64, size: u64) -> str {
+    let text = label.replace("\\", "\\\\").replace(":", "\\:").replace("'", "’").replace("%", "\\%")
+    "drawtext=$font:text='$text':x=12:y=$y:fontsize=$size:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=6"
+}
+
+fn sheet(opts: Variants, tiles: Vec<Tile>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let dims = if opts.crop.is_empty() { opts.size.split("x") } else { opts.crop.split(":") }
+    if dims.len() < 2 { fail invalid("Bad dimensions") }
+    let w = std.text.parse_u64(dims[0]) ?? fail invalid("Bad width")
+    let h = std.text.parse_u64(dims[1]) ?? fail invalid("Bad height")
+    if w == 0 || h == 0 { fail invalid("Empty tile") }
+    let height = (h.to_f64() * 400.0 / w.to_f64()).round_ties_even().to_u64() * 2
+    let font = "font=Sans"
+    for path in ["/usr/share/fonts/truetype/freefont/FreeSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"] {
+        if std.sys.Fs.exists(path)? { font = "fontfile=$path"; break }
+    }
+    let exe = std.sys.Env.var_non_empty("FFMPEG") ?? std.sys.which("ffmpeg", .AllowScripts) ?? ""
+    if exe.is_empty() {
+        let mise = std.sys.command("mise")
+        mise.args = ["which", "ffmpeg"]
+        let installed = std.sys.Process.run(mise) ?? fail invalid("Set FFMPEG to the ffmpeg executable")
+        exe = installed.stdout.trim()
+    }
+    let cmd = std.sys.command(exe)
+    cmd.args = ["-loglevel", "error", "-y"]
+    let filters: Vec<str> = []
+    let layout: Vec<str> = []
+    let stack = ""
+    for i in 0..tiles.len() {
+        let tile = tiles[i]
+        cmd.args.append_move(["-i", tile.png.clone()])
+        let chain: Vec<str> = []
+        if !tile.tune.is_empty() {
+            chain.push("format=rgb24")
+            if !opts.crop.is_empty() { chain.push("crop=${opts.crop}") }
+        }
+        chain.push("scale=800:$height:force_original_aspect_ratio=decrease")
+        chain.push("pad=800:$height:(ow-iw)/2:(oh-ih)/2:color=0x26201a")
+        chain.push(drawtext(font, tile.label, 10, 26))
+        if !tile.about.is_empty() { chain.push(drawtext(font, tile.about, 48, 17)) }
+        filters.push("[$i]${std.text.join(chain, ",")}[t$i]")
+        stack.push("[t$i]")
+        layout.push("${i % 3 * 800}_${i / 3 * height}")
+    }
+    if tiles.len() == 1 { filters.push("${stack}null") }
+    else { filters.push("${stack}xstack=inputs=${tiles.len()}:layout=${std.text.join(layout, "|")}:fill=0x26201a") }
+    cmd.args.append_move(["-filter_complex", std.text.join(filters, ";"), "-frames:v", "1", opts.out.clone()])
+    std.sys.Fs.make_dir_all(std.path.parent(opts.out) ?? ".")?
+    if inherit(mut cmd)? != 0 { fail invalid("ffmpeg failed") }
+    std.sys.Stdio.write_out("Sheet: ${opts.out}\n")?
+}
+
+fn variants(b: Build, cwd: str, args: Vec<str>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let opts = variant_options(b.root, cwd, args)?
+    let git = std.sys.command("git")
+    git.cwd = b.root.clone()
+    git.args = ["show", "HEAD:assets/tune.txt"]
+    let committed: Option<std.sys.Output> = try std.sys.Process.run(git)
+    let base = if committed is .Some(output) { output.stdout } else { read("${b.root}/assets/tune.txt")? }
+    let game = game_command(b)?
+    let folder = "${b.root}/target/variant-shots/shots"
+    std.sys.Fs.make_dir_all(folder)?
+    let tmp = std.r#test.TempDir.new_in(folder, "render")?
+    defer tmp.close_quiet()
+    let tiles: Vec<Tile> = []
+    if !opts.reference.is_empty() { tiles.push(Tile { label: "target", about: "what to match", png: opts.reference.clone() }) }
+    let unique = Map.new<str, u64>()
+    let commands: Vec<std.sys.Command> = []
+    for name in opts.names {
+        let (label, about, delta) = variant(b.root, cwd, name)?
+        let tune = knobs(base, delta)
+        let index = unique.get(tune) ?? commands.len()
+        let file = tmp.join("$index.tune.txt")?
+        let png = tmp.join("$index.png")?
+        if index == commands.len() {
+            unique.insert(tune.clone(), index)
+            std.sys.write_text(file, tune)?
+            let cmd = game.clone()
+            cmd.args = view_args(opts.view)
+            cmd.args.append_move(["--size", opts.size.clone(), "--tune", file.clone(), "--screenshot", png.clone()])
+            commands.push(cmd)
+        }
+        tiles.push(Tile { label, about, png, tune: file })
+    }
+    std.sys.Stdio.write_out("Rendering ${opts.names.len()} variants of ?${opts.view} (${commands.len()} distinct settings)\n")?
+    let results = std.sys.run_batch(commands, if opts.jobs == 0 { 1 } else { opts.jobs })?
+    for i in 0..results.len() {
+        if shell_status(results[i].status) != 0 || !std.sys.Fs.exists(tmp.join("$i.png")?)? {
+            fail invalid("Variant $i failed: ${results[i].stdout}${results[i].stderr}")
+        }
+    }
+    let used: Vec<str> = []
+    for tile in tiles {
+        if tile.tune.is_empty() { continue }
+        let stem = tile.label.clone()
+        let n: u64 = 1
+        while used.contains(stem) { n += 1; stem = "${tile.label}-$n" }
+        used.push(stem.clone())
+        std.sys.Fs.write_atomic("$folder/$stem.tune.txt", std.sys.Fs.read(tile.tune)?[..])?
+        std.sys.Fs.write_atomic("$folder/$stem.png", std.sys.Fs.read(tile.png)?[..])?
+        std.sys.Stdio.write_out("  ${tile.label}: $folder/$stem.png\n")?
+    }
+    sheet(opts, tiles)?
+}

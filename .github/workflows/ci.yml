@@ -8,13 +8,13 @@ on:
       - '!docs/**/*.mp4'
       # tools.yml tests these. web/ stays in: this workflow runs the host's ABI test.
       - '!tools/**/*.mjs'
-      - 'tools/builder/test.mjs'
+      - 'tools/builder/*.mjs'
       - '!tools/**/*.py'
       - 'tools/web-dev.py'
       - 'tools/blood'
       - 'tools/worktree_cache.py'
-      - 'tools/capture.py'
-      - 'tools/shots.py'
+      - 'tools/capture'
+      - 'tools/shots.sh'
       - 'tools/turntable'
   push:
     branches: [main]
@@ -145,7 +145,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - if: matrix.check == 'web'
-        run: node --test tools/builder/test.mjs
+        run: node --test tools/builder/*.mjs
       - if: matrix.check == 'web'
         run: python3 -I tools/web-dev.py --once
       - if: matrix.check == 'web'
@@ -197,7 +197,7 @@ jobs:
       - run: blood test pngdiff turntable --release
       - &pngdiff
         name: Test native PNG comparisons and screenshot directories
-        run: python3 -I apps/pngdiff/test_cli.py
+        run: node --test apps/pngdiff/test_cli.mjs
       - &turntable
         name: Test native turntable packing
         run: node --test apps/turntable/test_cli.mjs
