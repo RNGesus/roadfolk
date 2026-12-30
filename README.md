@@ -425,6 +425,16 @@ For an idle habit, use the first command with `--look-at 37,32 --circle 0,1`
 and stand still. Around 12 seconds in, the carrier shifts weight briefly before
 leaving to fetch a load.
 
+To see [two neighbours exchange a glance](docs/concepts/settlers/gestures/neighbours.mp4),
+stand still in the walk below. About six seconds in, the carrier on the right
+looks over. The gold-capped carrier looks back a moment later. Both stay on
+their own roads. **Quiet greetings** can stay on.
+
+```sh
+ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 13 --warmup 12000 \
+    --walk --look-at 30,24 --circle 110,1.9 --look-up -6 --size 1280x800
+```
+
 To see a [carrier wipe their brow](docs/concepts/settlers/gestures/wipe.mp4),
 stand still for about 21 seconds in the walk below. The gold-capped carrier
 makes ten deliveries, stops for less than half a second, then makes three more.
