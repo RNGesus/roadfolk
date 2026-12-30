@@ -824,7 +824,19 @@ test "restoration: walk swaps stages at the landmark and lights the portal on fi
             let id = w.dig_site(ruin) ?? sim.UNREACHABLE
             let node = w.buildings[id].node
             let f = s.frame(w, pose, input)
-            assert !f.draws.any({ d => d.pass == .Buildings && d.node == .Some(node) })
+            // The supply tile has only a sign while work is in progress.
+            // The building model and its collision stay at the landmark.
+            let (_, footing, model) = s.layout.sites[id]
+            assert model.is_none()
+            let yard: Vec<u64> = []
+            for d in f.draws {
+                if d.pass == .Buildings && d.node == .Some(node) { yard.push(d.mesh_id) }
+            }
+            if stage < 3 && f.visible(point(w.map, node)) {
+                assert yard == [footing]
+                let centre = board_centre(w.map, w.buildings[id])
+                assert s.mesh(f, footing).vertices.any({ v => live3d.position(v).distance(centre) < 1.0 })
+            } else { assert yard.is_empty() }
             assert !s.obstacles.buildings.any({ b => b.node == node })
             let mesh = for d in f.draws {
                 if d.pass == .Ruins && d.node == .Some(ruin) && !d.ink_hull && !d.aloft { break d.mesh_id }
@@ -1374,4 +1386,30 @@ test "Bloodshot shared vertices survive walk lighting and form a complete ink sh
     valid(shell)
     assert shell.indices.len() == g.indices.len()
     for v in shell.vertices { assert v.nw == INK && live3d.normal(v).length() > 0.99 }
+}
+
+test "site board reads only the visible nearby face closest to the middle" {
+    let w = sim.World.new(7)
+    let s = WalkScene.for_review(w.hq_size())
+    let across = axis(MODEL_YAW)
+    let front = perp(across)
+    let origin = point(w.map, w.map.node(30, 34)).truncate()
+    let p = WalkPose { pos: origin, focus: origin }
+    let at = p.eye(w.map).sub(front.extend(0.0).scale(20.0))
+    p.look_at(w.map, at)
+    let cam = p.camera(w.map, SCREEN)
+    s.layout.boards = [(1, at.add(across.extend(0.0).scale(3.0))), (2, at)]
+    assert s.read_board(w.map, cam, 0.0) is .Some((2, _))
+    let near = cam.eye.lerp(at, 0.5)
+    s.layout.boards[0] = (1, near.add(across.extend(0.0)))
+    assert s.read_board(w.map, cam, 0.0) is .Some((1, _))
+    s.layout.boards = [(2, at)]
+    s.obstacles.buildings.push(BuildingBox { node: 1, origin: near.sub(math.Vec3.Z.scale(EYE)), half: 3.0, height: 8.0 })
+    assert s.read_board(w.map, cam, 0.0).is_none()
+    s.obstacles.buildings.clear()
+    p.yaw += 0.45
+    assert s.read_board(w.map, p.camera(w.map, SCREEN), 0.0).is_none()
+    p.pos = origin.add(front.scale(STEP))
+    p.look_at(w.map, at)
+    assert s.read_board(w.map, p.camera(w.map, SCREEN), 0.0).is_none()
 }

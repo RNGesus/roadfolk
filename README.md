@@ -127,6 +127,12 @@ Open **B Build**, choose a building and point to a nearby site. Green outlines m
 Click to place the site, then point at an existing flag to preview the road and click to connect it.
 Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** to return to the overhead view.
 
+To read a **site board**, put away your tool with **Esc**, walk up to the sign beside the
+scaffolding or restoration supplies, and look straight at it. The board shows what is here,
+incoming and missing, plus delivery estimates or the reason for a delay. It disappears when
+work finishes. To try a busy sawmill, launch with
+`--seed 7 --demo economy --warmup 120 --walk --look-at 29,32 --circle 71,1.3 --look-up -2`.
+
 [Watch the settlement walk and Woodcutter construction demo (32-second MP4)](docs/concepts/first-person-settlement-walk.mp4).
 
 The map pairs modelled buildings with pixel settlers and animals. The walk brings you

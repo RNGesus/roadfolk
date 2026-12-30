@@ -114,6 +114,7 @@ priv struct Layout {
     roads: Vec<(u32, u32, u64)> = []
     yards: Vec<(Placement, u64)> = []
     sites: Vec<(math.Vec3, u64, Option<u64>)> = []
+    boards: Vec<(u32, math.Vec3)> = []
     scenery: Vec<u32> = []
     tracks: Vec<(math.Vec3, u64)> = []
     trees: Map<u32, (math.Vec3, u64)> = Map.new()
@@ -332,7 +333,13 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
         let building = world.buildings[i]
         let model: Option<u64> = if building.kind == .DigSite { .None } else { models.building(building.kind, size) }
         let at = base(map, building)
-        let id = b.layout.store(foundation(world, palette, i, at))
+        let ground = foundation(world, palette, i, at)
+        if !building.is_active() {
+            let centre = board_centre(map, building)
+            site_board(mut ground, centre)
+            b.layout.boards.push((i.to_u32(), centre))
+        }
+        let id = b.layout.store(move ground)
         b.layout.sites.push((at, id, model))
         return false
     }

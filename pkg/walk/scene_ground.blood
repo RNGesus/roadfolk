@@ -235,3 +235,27 @@ priv fn shrine_approach(map: sim.Map, base: math.Vec2, yaw: f32) -> Mesh {
     }
     m
 }
+
+/// Two-sided stand-in with a pale notice. No pick target or collider.
+priv fn site_board(mut m: Mesh, centre: math.Vec3) {
+    let across = axis(MODEL_YAW).extend(0.0)
+    let front = math.Vec3.Z.cross(across)
+    let wood = rgb(114, 69, 37)
+    for side in [-1.0f32, 1.0] {
+        let post = centre.add(across.scale(side * 1.5))
+        m.beam(post.sub(math.Vec3.Z.scale(2.4)), math.Vec3.new(0.24, 0.24, 5.0))
+        let normal = front.scale(side)
+        for (z, width, height, depth, color) in [
+            (0.0f32, BOARD_HALF_WIDTH, BOARD_HALF_HEIGHT, 0.18f32, wood),
+            (0.0, 1.67, 0.96, 0.20, rgb(246, 219, 154)),
+            (0.44, 1.19, 0.09, 0.22, wood),
+            (0.0, 1.19, 0.09, 0.22, wood),
+            (-0.44, 0.82, 0.09, 0.22, wood)
+        ] {
+            let at = centre.add(normal.scale(depth)).add(math.Vec3.Z.scale(z))
+            let u = across.scale(width)
+            let v = math.Vec3.Z.scale(height)
+            m.face3([at.sub(u).sub(v), at.add(u).sub(v), at.add(u).add(v), at.sub(u).add(v)], color, normal, 0.0)
+        }
+    }
+}
