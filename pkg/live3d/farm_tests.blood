@@ -1,0 +1,46 @@
+namespace live3d
+
+test "farm seam: shared yard jamb is one full-height face" {
+    let g = farm().geo
+    let parts: Set<u8> = Set.new()
+    let (lo, hi) = (100.0f32, -100.0f32)
+    for v in g.vertices {
+        if v.nx > 0.999 && (v.x + 3.28).abs() < 0.001 && v.y > 5.9 && v.y < 6.2 && v.z > 0.95 && v.z < 6.05 {
+            let _ = parts.insert(v.a)
+            lo = lo.min(v.z)
+            hi = hi.max(v.z)
+        }
+    }
+    assert parts.len() == 1
+    assert (lo - 0.98).abs() < 0.01 && (hi - 6.02).abs() < 0.01
+}
+
+test "farm seam: barn thatch upper courses end on distinct planes" {
+    let g = farm().geo
+    let parts: Set<u8> = Set.new()
+    let (lo, hi) = (100.0f32, -100.0f32)
+    // Sample both flat bundle ends below the cap on the yard side.
+    for v in g.vertices {
+        if v.nx > 0.999 && v.x > 2.8 && v.y > -6.0 && v.y < -4.25 && v.z > 8.95 && v.z < 9.8 {
+            let _ = parts.insert(v.a)
+            lo = lo.min(v.x)
+            hi = hi.max(v.x)
+        }
+    }
+    assert parts.len() == 2
+    assert hi - lo > 0.00002
+}
+
+test "farm seam: wheat fence corner has one flat post top" {
+    let g = farm().geo
+    let parts: Set<u8> = Set.new()
+    let top: f32 = 0.0
+    for v in g.vertices {
+        if v.nz > 0.999 && (v.x - 2.8).abs() < 0.18 && (v.y + 2.7).abs() < 0.18 && v.z > 1.3 {
+            let _ = parts.insert(v.a)
+            top = top.max(v.z)
+        }
+    }
+    assert parts.len() == 1
+    assert (top - 1.54158).abs() < 0.001
+}

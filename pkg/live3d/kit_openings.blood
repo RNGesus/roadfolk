@@ -138,12 +138,20 @@ pub fn awning(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32, depth: 
 
 /// An oak frame round an opening: two posts and a lintel, standing proud of the wall.
 pub fn frame(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground: bool) {
+    oak_frame(mut g, f, u0, z0, w, h, to_ground, false)
+}
+
+priv fn oak_frame(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32, to_ground: bool, shared_left: bool) {
     let t: f32 = 0.32
     // The wall is cut to the opening: the frame stands a hair inside it, or its inner faces and
     // the wall's cut edges lie in one plane and flicker.
     let lap: f32 = 0.03
     let zb: f32 = if to_ground { z0 } else { z0 - t }
-    f.boxed(mut g, .Oak, 0.95, (u0 - t, u0 + lap), (zb, z0 + h), (-0.45, 0.12), BEVEL)
+    if shared_left {
+        g.next_part() // Reserve the post's ink ID.
+    } else {
+        f.boxed(mut g, .Oak, 0.95, (u0 - t, u0 + lap), (zb, z0 + h), (-0.45, 0.12), BEVEL)
+    }
     f.boxed(mut g, .Oak, 0.95, (u0 + w - lap, u0 + w + t), (zb, z0 + h), (-0.45, 0.12), BEVEL)
     f.boxed(mut g, .Oak, 1.0, (u0 - t - 0.15, u0 + w + t + 0.15), (z0 + h - lap, z0 + h + 0.42), (-0.45, 0.18), BEVEL)
 }
@@ -211,11 +219,11 @@ pub fn shed_window(mut g: Geo, mut rng: Rng, f: Frame, hole: Hole) {
 }
 
 /// The mullion cross, oak frame and stone sill of a window.
-priv fn sash(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
+priv fn sash(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32, shared_left: bool = false) {
     let m: f32 = 0.16
     f.boxed(mut g, .Oak, 0.9, (u0 + w * 0.5 - m * 0.5, u0 + w * 0.5 + m * 0.5), (z0, z0 + h), (-0.4, -0.2), 0.0)
     f.boxed(mut g, .Oak, 0.9, (u0, u0 + w), (z0 + h * 0.55 - m * 0.5, z0 + h * 0.55 + m * 0.5), (-0.4, -0.2), 0.0)
-    frame(mut g, f, u0, z0, w, h, false)
+    oak_frame(mut g, f, u0, z0, w, h, false, shared_left)
     f.boxed(mut g, .Limestone, 1.0, (u0 - 0.45, u0 + w + 0.45), (z0 - 0.5, z0 - 0.2), (-0.3, 0.35), BEVEL)
 }
 

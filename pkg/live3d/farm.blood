@@ -27,8 +27,10 @@ pub fn farm() -> Model {
     // Ripe wheat in the left corner, fenced from the yard.
     block(mut g, Mat.Soil, 1.0, math.Vec3.new(3.3, -10.2, 0.0), math.Vec3.new(10.2, -3.1, 0.12), 0.05)
     wheat(mut g, mut rng, math.Vec2.new(3.6, -9.9), math.Vec2.new(9.9, -3.4))
-    fence(mut g, mut rng, math.Vec3.new(2.8, -2.7, 0.0), math.Vec3.new(10.4, -2.7, 0.0), 1.5)
-    fence(mut g, mut rng, math.Vec3.new(2.8, -10.3, 0.0), math.Vec3.new(2.8, -2.7, 0.0), 1.5)
+    // The yard run supplies the taller post at the shared corner.
+    let corner = math.Vec3.new(2.8, -2.7, 0.0)
+    fence(mut g, mut rng, corner, math.Vec3.new(10.4, -2.7, 0.0), 1.5)
+    fence_ends(mut g, mut rng, math.Vec3.new(2.8, -10.3, 0.0), corner, 1.5, true, false)
     // The yard: a cart of sheaves, stooks in the front corner, a stack of bales by the house.
     cart(mut g, mut rng, math.Vec3.new(4.4, 2.4, 0.0), unit3(math.Vec3.new(1.0, 0.35, 0.0)))
     for (x, y) in [(8.6f32, 7.8f32), (6.4, 9.4), (9.6, 4.8)] {
@@ -178,7 +180,11 @@ priv fn house(mut g: Geo, mut rng: Rng) {
     dress(mut g, mut rng, back, back_holes, true)
     dress(mut g, mut rng, rear, rear_holes, true)
     for w in windows {
-        window(mut g, mut rng, long, w.u.0, w.z.0, w.u.1 - w.u.0, w.z.1 - w.z.0)
+        let (u, z, width, height) = (w.u.0, w.z.0, w.u.1 - w.u.0, w.z.1 - w.z.0)
+        // The second window shares its left post with the full-height door jamb.
+        room(mut g, long, u, z, width, height)
+        sash(mut g, long, u, z, width, height, u > door_u)
+        shutters(mut g, mut rng, long, u, z, width, height)
     }
     casement(mut g, gable, gable_window.u.0, gable_window.z.0, gable_window.u.1 - gable_window.u.0, gable_window.z.1 - gable_window.z.0)
     door(mut g, mut rng, long, door_u, door_z, DOOR_W, DOOR_H)
