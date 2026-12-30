@@ -59,14 +59,14 @@ same poses read at the two camera heights.
 
 Each hire has a 50% chance of being female. The world seed and a separate cosmetic counter determine the draw. A carrier keeps it when a road splits. A recruit, the worker in the field and the resident at the window share one draw stored on their building. Neither jobs nor production consult this value.
 
-Both views use `pixfolk.body_variant` to select the same body. Variant 2 is the temporary female stand-in for #254. The trade selects the outfit, with variant 1 wearing `Outfit.CarrierBare` on the road. Base tunics add a skirt hem below the belt, a pale linen collar, a leather belt with brass buckle, and either rolled sleeves showing bare forearms or cuffed sleeves.
+Both views use `pixfolk.body_variant` to select the same body. Variant 2 has [a swept hairline and an auburn braid with a gold tie](concepts/settlers/female-254/README.md). The trade selects the outfit, with variant 1 wearing `Outfit.CarrierBare` on the road. Base tunics add a skirt hem below the belt, a pale linen collar, a leather belt with brass buckle, and either rolled sleeves showing bare forearms or cuffed sleeves.
 
 | Trade | Headgear | Over the shirt | Sleeves |
 | --- | --- | --- | --- |
 | **Carrier (cap)** | Tapered felt cap with a brim, leather band and brass pin | Diagonal satchel strap + hip satchel | Cuffed |
 | **Carrier (bare)** | Tousled bare hair (variant 1) | Diagonal satchel strap + hip satchel | Cuffed |
 | **Farm** | Wide-brimmed straw hat with band | Dark open vest | Rolled |
-| **Woodcutter** | Domed knit cap with fur cuff & bobble + sculpted beard | Sleeveless leather jerkin with shoulder pads | Rolled |
+| **Woodcutter** | Domed knit cap with fur cuff and bobble, with a beard or folded wool collar | Sleeveless leather jerkin with shoulder pads | Rolled |
 | **Forester** | Swept-back pointed cap with pale feather | Short draped cloak + gold throat clasp | Cuffed |
 | **Hunter** | Deep pointed ranger hood | Angled back quiver with pale fletching + strap | Cuffed |
 | **Fisher** | Broad oilskin sou'wester with rear rain flap | Pale canvas bib-and-waist apron | Cuffed |

@@ -9,27 +9,27 @@ test "animation and job selection" {
     assert zoom(3.0, 1.0) == 4.0
 }
 
-/// FNV-1a over RGBA bytes, then opaque texel count. Reference values from
-/// the original Rust sprites, except for the ware strip and the gatherer.
+/// FNV-1a over RGBA bytes, then opaque texel count. Map bakes include
+/// all three bodies and the shared shirt mask for each person.
 /// Rows: eight outfits, counter, eight tools, seven animals, ware strip.
 priv const GOLDEN: [(u64, u64); 25] = [
-    (0x4a1831e1880357a5, 51874),
-    (0xac1d6ce7fc63d1d9, 50454),
-    (0xcf9d8ee3baedb208, 55895),
-    (0x4c9416d4e6bb29de, 51983),
-    (0xd7909c3ba94f5d01, 52990),
-    (0xac3dfc3c611854db, 53936),
-    (0xc50e1626a290d1f7, 53482),
-    (0xe4a83f7299f2a12c, 51341),
-    (0xe682a5acb03549b6, 15021),
-    (0x9e7658de4c225793, 17316),
-    (0x163ba6c9de2d24fc, 17241),
-    (0x29a8613676afaaec, 18107),
-    (0x008500fa7ef0fa12, 20131),
-    (0x81dcc33f59852180, 18315),
-    (0xdea138e459ffb774, 17233),
-    (0xae89ad00a5673814, 18527),
-    (0xce9e2655050ce11a, 21059),
+    (0x5eeba1a2ac75cee0, 53149),
+    (0xdfc1854a6d2fb0ce, 51729),
+    (0xffd0dc456ab51afe, 57121),
+    (0x782832faf2ea2e61, 53142),
+    (0x75c0249125437f9f, 53884),
+    (0xecbcf699b6b25aad, 54674),
+    (0x8d55cbd940ac9ee6, 54567),
+    (0x4031c9308c2f2c71, 52486),
+    (0x3b77141d4841663a, 15435),
+    (0xf60b2faf9e79006b, 17676),
+    (0xcee494192498b47a, 17619),
+    (0x9a30c7ccede9be1c, 18377),
+    (0x03d46ed3378762a9, 20488),
+    (0xa25e5f2c12258ab8, 18695),
+    (0xf92e578bcb68335f, 17600),
+    (0xe5f7d85ef0faf4de, 18761),
+    (0x55c334fa2e5d6063, 21386),
     (0xa9fa82610ab7aa59, 9246),
     (0x9b0cc60c0883c72d, 10018),
     (0xf6956abfda8c1985, 6416),
@@ -60,9 +60,23 @@ priv fn Digest.layer(mut d: Digest, im: PixelImage) {
     assert d.opaque > before
 }
 
+/// A shared tint layer would paint over any braid pixels on the sleeves.
+priv fn check_shirt(b: Baked, shirt: PixelImage) {
+    for i in 0..shirt.rgba.len() / 4 {
+        let start = 4 * i
+        if shirt.rgba[start + 3] == 0 { continue }
+        for body in b.bodies {
+            assert body.rgba[start..start + 4].eq(shirt.rgba[start..start + 4])
+        }
+    }
+}
+
 priv fn Digest.add(mut d: Digest, b: Baked) {
     for body in b.bodies { d.layer(body) }
-    if b.shirt is .Some(shirt) { d.layer(shirt) }
+    if b.shirt is .Some(shirt) {
+        check_shirt(b, shirt)
+        d.layer(shirt)
+    }
 }
 
 priv fn Digest.check(d: Digest, group: u64) {
@@ -112,30 +126,30 @@ priv fn check_group(group: u64) {
 
 // Separate cases keep every comparison under the native debug test deadline.
 @tag("slow")
-test "Rust RGBA: capped" { check_group(0) }
+test "Map RGBA: capped" { check_group(0) }
 @tag("slow")
-test "Rust RGBA: bare" { check_group(1) }
+test "Map RGBA: bare" { check_group(1) }
 @tag("slow")
-test "Rust RGBA: farmer" { check_group(2) }
+test "Map RGBA: farmer" { check_group(2) }
 @tag("slow")
-test "Rust RGBA: woodcutter" { check_group(3) }
+test "Map RGBA: woodcutter" { check_group(3) }
 @tag("slow")
-test "Rust RGBA: forester" { check_group(4) }
+test "Map RGBA: forester" { check_group(4) }
 @tag("slow")
-test "Rust RGBA: hunter" { check_group(5) }
+test "Map RGBA: hunter" { check_group(5) }
 @tag("slow")
-test "Rust RGBA: fisher" { check_group(6) }
+test "Map RGBA: fisher" { check_group(6) }
 @tag("slow")
-test "Rust RGBA: quarry" { check_group(7) }
-test "Rust RGBA: counter" { check_group(8) }
-test "Rust RGBA: chop" { check_group(9) }
-test "Rust RGBA: pick" { check_group(10) }
-test "Rust RGBA: dig" { check_group(11) }
-test "Rust RGBA: fish" { check_group(12) }
-test "Rust RGBA: reap" { check_group(13) }
-test "Rust RGBA: sow" { check_group(14) }
-test "Rust RGBA: shoot" { check_group(15) }
-test "RGBA: gather" { check_group(16) }
+test "Map RGBA: quarry" { check_group(7) }
+test "Map RGBA: counter" { check_group(8) }
+test "Map RGBA: chop" { check_group(9) }
+test "Map RGBA: pick" { check_group(10) }
+test "Map RGBA: dig" { check_group(11) }
+test "Map RGBA: fish" { check_group(12) }
+test "Map RGBA: reap" { check_group(13) }
+test "Map RGBA: sow" { check_group(14) }
+test "Map RGBA: shoot" { check_group(15) }
+test "Map RGBA: gather" { check_group(16) }
 test "Rust RGBA: deer" { check_group(17) }
 test "Rust RGBA: stag" { check_group(18) }
 test "Rust RGBA: pack-donkey" { check_group(19) }
@@ -156,22 +170,22 @@ test "walk atlas positions and eye-level lighting" {
 /// Each group hashes the shipped walk-settlers.png cells in column order.
 /// Within a column, read the three bodies followed by the shared shirt mask.
 priv const WALK_GOLDEN: [(u64, u64); 16] = [
-    (0x374213289c8d89ad, 48986),
-    (0x2a28aac19761c0eb, 48116),
-    (0x9e32ef59b191c19b, 51660),
-    (0xf178e55abcd9e91c, 49357),
-    (0x3d24eac06f2d70ec, 50285),
-    (0x3a9204c3d30d53fd, 51452),
-    (0xf115295796e7c927, 50424),
-    (0x08d71907be629de7, 48710),
-    (0xa4f919d32dbd4c99, 16598),
-    (0x80f32e46bc10c7b0, 16495),
-    (0x4f4c3651ea2c1b58, 17005),
-    (0xfa3afefea5abbeff, 19138),
-    (0xe64d3760e191901f, 16652),
-    (0xbff4a31d1177bcef, 15828),
-    (0x29cfd1cc0db39001, 17632),
-    (0x0bb30d3c0c3e9b9e, 18915),
+    (0xe67f81e7daf95d3a, 50307),
+    (0x6229eea783d29bb4, 49437),
+    (0x934a56b961671858, 52949),
+    (0xf62202408532d36e, 50577),
+    (0x91a970555abcba4f, 51312),
+    (0xb5c496b36e7d9459, 52220),
+    (0x8f44a94981c74b55, 51550),
+    (0x1fa2e2b4649562cc, 49911),
+    (0x9b4fd149c2e80be5, 16976),
+    (0xa19dd3a66bb3b7cc, 16885),
+    (0x1fa4a36dbd3992e4, 17317),
+    (0x6cbea955a4e705bf, 19504),
+    (0xea20a9851d2fc572, 17053),
+    (0x42ce53d5d7778cc3, 16218),
+    (0x7a38915e2e1f0ead, 17872),
+    (0x5d02a59467e20d86, 19281),
 ]
 
 priv fn check_walk(group: u64) {
@@ -183,7 +197,10 @@ priv fn check_walk(group: u64) {
         assert cell.body == (if walking { group } else { group - OUTFITS.len() }) * 4
         assert cell.left == (if walking { 0 } else { WORK_LEFT }) + col * cell.width
         for body in b.bodies { d.layer(cell.fit(body)) }
-        if b.shirt is .Some(shirt) { d.layer(cell.fit(shirt)) }
+        if b.shirt is .Some(shirt) {
+            check_shirt(b, shirt)
+            d.layer(cell.fit(shirt))
+        }
     }
     assert d.opaque == WALK_GOLDEN[group].1
     assert d.hash == WALK_GOLDEN[group].0
