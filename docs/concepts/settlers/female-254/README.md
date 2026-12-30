@@ -7,10 +7,13 @@ at tick 120. The map is centred on (33, 34) at zoom 3.
 
 ## Matched comparisons
 
-A is the stand-in at `e6824627`. B uses the same assignment with the new
-braid and gold tie. Both captures predate the change to a separate
-cosmetic counter in `7002bb8b`, so a new game can show different people
-on the same road. The [original trade sheet](../../settlers-trades.png) is the style reference.
+A shows the blond stand-in. B shows the same settlers with the new
+braid and gold tie. Both captures predate the separate cosmetic counter,
+so a new game can show different people on the same road. The pose
+sheet shows the earlier brow wipe. The shipped atlas includes the
+[four-frame wipe](../gestures/README.md) from #256.
+
+The [original trade sheet](../../settlers-trades.png) is the style reference.
 
 - [Gameplay](gameplay.png) pairs a map junction at zoom 2.8 with the same
   road at noon and dusk in the walk. The crops keep the original pixel scale.
