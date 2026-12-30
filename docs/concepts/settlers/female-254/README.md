@@ -1,6 +1,9 @@
 # Female settlers · #254
 
-A is the stand-in at `e6824627`. B is the braid with a gold tie. The
+A is the stand-in at `e6824627`. B uses the same assignment with the new
+braid and gold tie. Both captures predate the change to a separate
+cosmetic counter in `7002bb8b`, so a new game can show different people
+on the same road. The
 [original trade sheet](../../settlers-trades.png) is the style reference.
 
 - [Gameplay](gameplay.png) pairs a map junction at zoom 2.8 with the same
