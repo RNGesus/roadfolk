@@ -425,6 +425,18 @@ For an idle habit, use the first command with `--look-at 37,32 --circle 0,1`
 and stand still. Around 12 seconds in, the carrier shifts weight briefly before
 leaving to fetch a load.
 
+To see a [carrier wipe their brow](docs/concepts/settlers/gestures/wipe.mp4),
+stand still for about 21 seconds in the walk below. The gold-capped carrier
+makes ten deliveries, stops for less than half a second, then makes three more.
+After ten seconds of loaded walking, the first half-second rest at the middle
+of the road earns a single wipe. Quiet greetings can stay on. Only time spent
+in the walk counts, so keep the warmup as shown.
+
+```sh
+ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 7 --warmup 3904 \
+    --walk --look-at 35,37 --circle 257,0.54 --look-up -12
+```
+
 ## Release builds
 
 From the checkout root, use this command form for a native workspace executable.

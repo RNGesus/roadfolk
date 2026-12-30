@@ -104,7 +104,7 @@ pub fn Facing.draw(f: Facing, animal: pixfolk.AnimalKind, frame: u64, right: mat
 }
 
 pub fn settler(cells: pixfolk.WalkCells, at: math.Vec3, right: math.Vec3, shirt: [u8; 3]) -> [Billboard; 2] {
-    let size = math.Vec2.new(cells.width.to_f32(), pixfolk.CELL_HEIGHT.to_f32())
+    let size = math.Vec2.new(cells.width.to_f32(), cells.height.to_f32())
     let anchor = math.Vec2.new(cells.anchor.0.to_f32(), cells.anchor.1.to_f32())
     let uv = math.Vec2.new(size.x / pixfolk.ATLAS_WIDTH.to_f32(), size.y / pixfolk.ATLAS_HEIGHT.to_f32())
     let u = cells.left.to_f32() / pixfolk.ATLAS_WIDTH.to_f32()

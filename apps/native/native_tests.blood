@@ -307,6 +307,15 @@ test "player: a building from the palette, connected click by click" {
     assert g.world.buildings[1].is_active()
 }
 
+test "carrier life: building the demo on foot registers the new crews before the next tick" {
+    let g = game_of("--seed 7")
+    g.start_walking()
+    g.run(.Demo)
+    assert !g.world.roads.is_empty()
+    g.advance(0.05)
+    assert g.world.tick == 1
+}
+
 test "player: scrolling, zooming, speed and the display's scale" {
     let g = game_of("--seed 7")
     let mouse = math.Vec2 { x: 300.0, y: 250.0 }

@@ -2,6 +2,9 @@
 /// distinguishes parallel roads and the end nodes change on a split.
 namespace walk
 
+priv const HAUL_TICKS: u32 = 10 * sim.TICKS_PER_SECOND
+priv const BREAK_TICKS: u32 = sim.TICKS_PER_SECOND / 2
+
 @derive(Copy)
 priv struct Cue {
     gesture: pixfolk.Gesture
@@ -11,7 +14,7 @@ priv struct Cue {
 }
 
 priv fn cue_progress(q: Cue, now: f32) -> f32 {
-    let duration: f32 = match q.gesture { .Greet => 1.0, .Stretch => 1.8, .Look => 1.5 }
+    let duration: f32 = match q.gesture { .Greet => 1.0, .Stretch => 1.8, .Look | .Wipe => 1.5 }
     ((now - q.start) / duration).clamp(0.0, 1.0)
 }
 
@@ -25,6 +28,8 @@ priv struct Routine {
     greet_after: f32 = 0.0
     rest_until: f32 = 0.0
     pauses: u32 = 0
+    hauling: u32 = 0
+    settled: u32 = 0
     cue: Option<Cue> = .None
 }
 
@@ -51,7 +56,12 @@ pub fn CarrierLife.sync(mut life: CarrierLife, w: sim.World, entering: bool = fa
             let seed = (key ^ (key >> 32).wrapping_mul(65537)).to_u32()
             let first = road.path[1]
             let r = if old.lookup(first) is .Some(kept) && kept.ends == ends { kept } else { Routine { first, ends, seed } }
-            if entering { r.cue = .None; r.rest_until = 0.0 }
+            if entering {
+                r.cue = .None
+                r.rest_until = 0.0
+                r.hauling = 0
+                r.settled = 0
+            }
             life.roads.push(r)
         }
     }
@@ -82,15 +92,35 @@ priv fn CarrierLife.notice(mut life: CarrierLife, w: sim.World, ruin: u32, now: 
     }
 }
 
+/// A settled break ends even a run too short to earn a wipe.
+/// A blocked delivery and the empty walk to another pickup both keep the run.
+priv fn observe_carrier(mut r: Routine, c: sim.Carrier, road: sim.Road, map: sim.Map, now: f32) {
+    if !idle(c, road) {
+        r.cue = .None
+        r.rest_until = 0.0
+        r.settled = 0
+        if !c.donkey && road.boat.is_none() && c.carrying.is_some() && c.walker.is_moving() && r.hauling < HAUL_TICKS {
+            r.hauling += 1
+        }
+        return
+    }
+    if r.hauling == 0 { return }
+    r.settled += 1
+    if r.settled < BREAK_TICKS { return }
+    if r.hauling == HAUL_TICKS && !(r.cue is .Some(q) && q.repair) {
+        let toward = point(map, c.walker.pos).truncate().add(standing_dir(road.carrier))
+        r.cue = .Some(Cue { gesture: .Wipe, toward, start: now })
+    }
+    r.hauling = 0
+    r.settled = 0
+}
+
 /// Observe each tick even at high speed. Do not defer a missed reaction
 /// until a courier comes free, or let a gesture resume after a short job.
 pub fn CarrierLife.tick(mut life: CarrierLife, w: sim.World, now: f32) {
     for road in w.roads {
         let c = w.carriers[road.carrier]
-        if !idle(c, road) {
-            life.roads[c.road].cue = .None
-            life.roads[c.road].rest_until = 0.0
-        }
+        observe_carrier(mut life.roads[c.road], c, road, w.map, now)
     }
     for i in life.working {
         let b = w.buildings[i]
@@ -136,14 +166,14 @@ pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, sight: Option<Cam
             }
         }
         if sight is .Some(cam) && previous is .Some(from) && r.approach(w.map, cam, o, from, at, road.carrier) {
-            let watching = r.cue is .Some(q) && q.repair
-            if !quiet && !watching && now >= r.greet_after && now >= life.greet_after {
+            let occupied = r.hauling == HAUL_TICKS || (r.cue is .Some(q) && (q.repair || q.gesture == .Wipe))
+            if !quiet && !occupied && now >= r.greet_after && now >= life.greet_after {
                 r.cue = .Some(Cue { gesture: .Greet, toward: cam.eye.truncate(), start: now })
                 r.greet_after = now + 120.0
                 life.greet_after = now + 15.0
             }
         }
-        if r.cue.is_none() {
+        if r.cue.is_none() && r.hauling < HAUL_TICKS {
             if r.rest_until == 0.0 {
                 r.pauses += 1
                 r.rest_until = now + 5.0 + 12.0 * scene.hash01(r.seed ^ r.pauses.wrapping_mul(31))

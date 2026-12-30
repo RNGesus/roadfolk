@@ -500,6 +500,7 @@ pub fn Game.run(mut g: Game, action: Action) {
         .Regions => if !g.on_foot { g.show_regions = !g.show_regions }
         .Demo => {
             let built = sim.scenario.build_demo_economy(mut g.world).len()
+            if !g.treks.is_empty() { g.treks[0].scene.life.sync(g.world) }
             g.edits += 1
             g.say("Demo: placed and connected $built buildings. Watch the carriers work!")
         }
