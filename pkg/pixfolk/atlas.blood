@@ -7,8 +7,8 @@ pub const WALK_WIDTH: u64 = 32
 pub const WORK_WIDTH: u64 = 48
 pub const WORK_LEFT: u64 = OUTFIT_SLOTS * WALK_WIDTH
 priv const GESTURE_LEFT: u64 = WORK_LEFT + WORK_WIDTH * FACINGS * vox.POSE_FRAMES
-pub const GESTURE_FRAMES: u64 = 3
-pub const ATLAS_WIDTH: u64 = GESTURE_LEFT + WALK_WIDTH * GESTURE_FRAMES * 2
+priv const GESTURE_STRIP: u64 = WALK_WIDTH * 3
+pub const ATLAS_WIDTH: u64 = GESTURE_LEFT + GESTURE_STRIP * 2
 pub const ATLAS_HEIGHT: u64 = CELL_HEIGHT * (VARIANTS + 1) * 8
 
 @derive(Copy, Eq, Show)
@@ -40,23 +40,34 @@ pub enum Gesture { Greet, Stretch, Look, Wipe }
 
 pub const GESTURES: [Gesture; 4] = [.Greet, .Stretch, .Look, .Wipe]
 
+/// The wipe fits four narrower poses in the same 96 texels per facing.
+pub fn Gesture.frames(g: Gesture) -> u64 { if g == .Wipe { 4 } else { 3 } }
+
 /// Each five-row strip holds two facings side by side. Only the three
 /// wearable body variants and the two corresponding shirt masks are baked.
 /// Trim four blank texels above and six below so 40 rows fit the same sheet.
 pub fn WalkCells.gesture(id: u32, f: u64, gesture: Gesture, frame: u64) -> WalkCells {
-    let col = f % 2 * GESTURE_FRAMES + frame
+    let width = GESTURE_STRIP / gesture.frames()
+    let col = f % 2 * gesture.frames() + frame
     let row = (gesture.index() * (FACINGS / 2) + f / 2) * (VARIANTS + 2)
     WalkCells {
-        left: GESTURE_LEFT + col * WALK_WIDTH, width: WALK_WIDTH, height: 38, anchor: (16, 34)
+        left: GESTURE_LEFT + col * width, width, height: 38, anchor: (width / 2, 34)
         body: row + id.to_u64() % VARIANTS, shirt: row + VARIANTS + Outfit.of(.Carrier, id).index()
     }
 }
 
 pub fn gesture_cells(id: u32, dir: [f32; 2], gesture: Gesture, progress: f32) -> WalkCells {
+    if gesture == .Wipe {
+        // Use the low sleeve on the way up and down. Cross the brow only once.
+        if progress < 0.06 || progress >= 0.90 { return walk_cells(.Carrier, id, dir, .Standing, false) }
+        let frame: u64 = if progress < 0.20 || progress >= 0.70 { 0 }
+            else if progress < 0.34 { 1 } else if progress < 0.54 { 2 } else { 3 }
+        return WalkCells.gesture(id, facing(dir), gesture, frame)
+    }
     // Stand → anticipation → lift → hold, then unwind to the same standing cell.
     let phase = (progress.min(1.0 - progress) * 8.0).round()
     if phase <= 0.0 { return walk_cells(.Carrier, id, dir, .Standing, false) }
-    WalkCells.gesture(id, facing(dir), gesture, std.num.min(phase.to_u64(), GESTURE_FRAMES) - 1)
+    WalkCells.gesture(id, facing(dir), gesture, std.num.min(phase.to_u64(), gesture.frames()) - 1)
 }
 
 pub fn work_cells(pose: vox.Pose, id: u32, dir: [f32; 2], frame: u64) -> WalkCells {

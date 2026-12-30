@@ -29,15 +29,23 @@ pub fn render_gesture(outfit: Outfit, f: u64, gesture: Gesture, frame: u64) -> B
             pose.lift = -up * (frame + 1).to_f32()
         }
         .Wipe => {
-            // Stand-in: dip the head and draw the near cuff across the brow.
-            pose.lift = -up
-            let hand: [f32; 3] = match frame {
-                0 => [3.48, 1.26, 4.70]
-                1 => [3.64, 2.64, 6.34]
-                _ => [3.42, 1.02, 6.34]
+            // Hunch into the near sleeve. Lead with the elbow, drawing the
+            // linen cuff from the far temple out past the near eye.
+            let arm: u64 = if f == 1 || f == 2 { 0 } else { 1 }
+            let side: f32 = if arm == 0 { -1.0 } else { 1.0 }
+            let (hand, elbow, dip): ([f32; 3], [f32; 3], f32) = match frame {
+                0 => ([3.05, 1.05, 3.64], [2.18, 1.54, 3.65], 1.0)
+                1 => ([3.66, -0.85, 6.30], [3.36, 0.96, 5.64], 2.0)
+                2 => ([3.94, -0.04, 6.04], [2.87, 1.53, 5.64], 3.0)
+                _ => ([2.89, 1.55, 6.01], [2.26, 2.05, 5.13], 2.0)
             }
-            if f == 1 || f == 2 { hands[0] = hand }
-            else { hands[1] = [hand[0], 4.0 - hand[1], hand[2]] }
+            pose.forward = across
+            pose.lift = -dip * up
+            pose.shoulder_tilt = side * dip * 0.15
+            hands[arm] = [hand[0], 2.0 + side * hand[1], hand[2]]
+            let elbows = [[1.94f32, 0.74, 3.53], [1.94, 3.26, 3.53]]
+            elbows[arm] = [elbow[0], 2.0 + side * elbow[1], elbow[2]]
+            pose.elbows = .Some(elbows)
         }
         .Stretch => {
             // Roll the shoulders back, elbows out, hands behind the neck.

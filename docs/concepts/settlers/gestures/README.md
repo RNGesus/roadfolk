@@ -37,9 +37,29 @@ ROADFOLK_SAVE_DIR="$slot_dir" target/release/roadfolk --continue --walk \
     --screenshot-frame 50 --screenshot-count 144 --screenshot target/repair.png
 ```
 
+## Brow wipe
+
+[Watch the last delivery and the break](brow-wipe/wipe.mp4). The carrier
+leans into the raised shoulder, draws the near sleeve across the forehead
+and lets the arm fall. Only the low pose plays twice. Four 24-pixel cells
+fit in the same space as the stand-in's three 32-pixel cells.
+
+The [gameplay crops](brow-wipe/gameplay.png) pair the stand-in from
+`386385c5` with the new poses at frames 61, 79, 93 and 110 of each close
+recording below. The [3× detail](brow-wipe/close.png) shows frame 79.
+The [lineup](brow-wipe/lineup.png) compares the original carrier outfits,
+standing, greeting, stretching, the two raised stand-in poses and the new
+sweep in all four facings. Each group shows red cap, bare head and gold cap.
+
+For the film's opening shot, use the same routes below with circle radius
+3.1 and `--look-up -4`. Start at frames 1090 and 1021 respectively.
+Take 110 frames, cropping 600 × 420 at (38, 80) and (300, 80). Cut to
+frames 21–150 of the close recordings, both cropped at (180, 100) to the
+same size. Pair the views side by side and keep every other frame at 30 fps.
+
 ## Brow wipe stand-in
 
-[Watch both outfits](wipe.mp4) after the last delivery. The economy demo
+[Watch both outfits in the original stand-in](wipe.mp4) after the last delivery. The economy demo
 on the left includes an eight-tick lull before the last three loads.
 The shortage demo on the right shows a bareheaded carrier. The walk starts
 after warmup, so earlier hauling contributes nothing. The two wipes start
