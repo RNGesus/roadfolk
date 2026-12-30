@@ -11,6 +11,4 @@ sed -i '/"apps\/nativeweb"/a\        "shrine"' workspace.blood
 sed -i 's/^priv fn shrine_approach(/pub fn shrine_approach(/' pkg/walk/scene_ground.blood
 blood build shrine.main --release -o export-model
 ./export-model
-python3 -I "$here/pack.py"
-python3 -I "$here/mineral.py"
 cp shrine.bin mineral.rgba "$here/../"

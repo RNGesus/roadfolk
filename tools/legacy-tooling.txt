@@ -5,10 +5,6 @@ pkg/platform/platform_tests.blood: let command = std.sys.command("python3")
 t3.json: "command": "python3 -I tools/web-dev.py",
 tools/bench-web.py
 tools/blood.py
-tools/films/shrine/export/mineral.py
-tools/films/shrine/export/pack.py
-tools/films/shrine/export/regenerate.sh: python3 -I "$here/mineral.py"
-tools/films/shrine/export/regenerate.sh: python3 -I "$here/pack.py"
 tools/test_browser_lock.py
 tools/test_token_report.py
 tools/test_web_dev.py

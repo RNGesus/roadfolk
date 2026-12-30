@@ -1,0 +1,85 @@
+namespace shrine
+
+/// The renderer expects ascending material groups, with indices local to
+/// each group. Keep the original vertex order, including for shared indices.
+priv fn pigment(group: u32) -> [f64; 3] {
+    match group {
+        13 | 14 | 2 => [1.09, 0.98, 0.926]
+        1 => [0.88, 0.75, 0.70]
+        23 | 5 | 17 => [1.04, 1.005, 0.51]
+        _ => [1.0, 1.0, 1.0]
+    }
+}
+
+priv fn pack_model(mut out: std.bytes.Bytes, raw: [u8]) fails { std.sys.IoError } {
+    let n = std.bytes.load_u32_le(raw, 0).to_u64()
+    let m = std.bytes.load_u32_le(raw, 4).to_u64()
+    let start = 8 + n * 36
+    let indices: Vec<Vec<u32>> = [Vec.new<u32>() for _ in 0..256]
+    let group: u64 = 0
+    for i in 0..m {
+        let id = std.bytes.load_u32_le(raw, start + 4*i)
+        let material = raw[8 + id.to_u64()*36 + 35].to_u64()
+        if i % 3 == 0 { group = material }
+        if group != material { fail std.sys.io(.Invalid, "mixed material triangle") }
+        indices[group].push(id)
+    }
+    let remap: Vec<u32> = [0u32 for _ in 0..n]
+    for g in 0..256 {
+        let faces = indices[g]
+        if faces.is_empty() { continue }
+        for id in faces { remap[id.to_u64()] = 1 }
+        let count: u32 = 0
+        for i in 0..n { if remap[i] == 1 { count += 1 } }
+        out.push_u32_le(g.to_u32())
+        out.push_u32_le(count)
+        out.push_u32_le(faces.len().to_u32())
+        let scale = pigment(g.to_u32())
+        let next: u32 = 0
+        for i in 0..n {
+            if remap[i] == 0 { continue }
+            remap[i] = next
+            next += 1
+            let at = 8 + 36*i
+            out.push_bytes(raw[at..at+32])
+            for k in 0..3 { out.push_byte((raw[at+32+k].to_f64() * scale[k]).clamp(0.0, 255.0).to_u8()) }
+            out.push_byte(g.to_u8())
+        }
+        for id in faces { out.push_u32_le(remap[id.to_u64()]) }
+        for id in faces { remap[id.to_u64()] = 0 }
+    }
+    terrain(mut out, raw[start+4*m..])
+}
+
+priv fn slope(heights: Vec<f32>, i: u64, step: u64) -> f32 {
+    let p = (i / step) % 151
+    if p == 0 { return (heights[i] - heights[i+step]) / 2.0 }
+    if p == 150 { return (heights[i-step] - heights[i]) / 2.0 }
+    (heights[i-step] - heights[i+step]) / 4.0
+}
+
+priv fn terrain(mut out: std.bytes.Bytes, raw: [u8]) {
+    let heights: Vec<f32> = [std.f32.from_bits(std.bytes.load_u32_le(raw, 4*i)) - 0.065 for i in 0..151*151]
+    out.push_u32_le(99)
+    out.push_u32_le(151*151)
+    out.push_u32_le(150*150*6)
+    for i in 0..heights.len() {
+        let x = (i % 151).to_f64()*2.0 - 150.0
+        let z = (i / 151).to_f64()*2.0 - 150.0
+        let dx = slope(heights, i, 1)
+        let dz = slope(heights, i, 151)
+        let length = (dx*dx + 1.0 + dz*dz).sqrt()
+        for v in [x.to_f32(), heights[i], z.to_f32(), dx/length, 1.0/length, dz/length, x.to_f32(), z.to_f32()] {
+            out.push_u32_le(v.to_bits())
+        }
+        let factor = 1.0 + 0.08*(x*0.26).cos()*(z*0.47).sin() + 0.055*(x*0.88 + z*0.75).sin()
+        for v in [99.0f64, 128.0, 64.0] { out.push_byte((v * factor).to_u8()) }
+        out.push_byte(99)
+    }
+    for y in 0..150 {
+        for x in 0..150 {
+            let a = (y*151 + x).to_u32()
+            for v in [a, a+151, a+1, a+1, a+151, a+152] { out.push_u32_le(v) }
+        }
+    }
+}

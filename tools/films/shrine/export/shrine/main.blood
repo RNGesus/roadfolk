@@ -29,7 +29,8 @@ pub fn main() fails { std.sys.IoError } {
                     b.push_u32_le(h.to_bits())
                 }
             }
-            std.sys.Fs.write("roadfolk.bin", b.into_vec())?
+            let output = std.bytes.Bytes.new()
+            pack_model(mut output, b.view_of())?
             let path=walk.shrine_approach(map,at.truncate(),yaw)
             let path_data=std.bytes.Bytes.new()
             path_data.push_u32_le(path.vertices.len().to_u32())
@@ -40,7 +41,6 @@ pub fn main() fails { std.sys.IoError } {
                 for c in [q.r,q.g,q.b,97u8] { path_data.push_byte(c) }
             }
             for i in path.indices { path_data.push_u32_le(i) }
-            std.sys.Fs.write("path.bin",path_data.into_vec())?
             let land = std.bytes.Bytes.new()
             let palette = walk.looks(map,w.regions())
             for node in 0..map.len() {
@@ -60,6 +60,7 @@ pub fn main() fails { std.sys.IoError } {
                     _ => continue
                 }
                 let rot=math.Quat.from_rotation_z(rotation)
+                land.push_u32_le(96)
                 land.push_u32_le(obj.geo.vertices.len().to_u32())
                 land.push_u32_le(obj.geo.indices.len().to_u32())
                 for q in obj.geo.vertices {
@@ -70,7 +71,11 @@ pub fn main() fails { std.sys.IoError } {
                 }
                 for i in obj.geo.indices { land.push_u32_le(i) }
             }
-            std.sys.Fs.write("grove.bin",land.into_vec())?
+            output.push_bytes(land.view_of())
+            output.push_u32_le(97)
+            output.push_bytes(path_data.view_of())
+            std.sys.Fs.write("shrine.bin", output.into_vec())?
+            mineral()?
             std.sys.Stdio.write_out("shrine ${r.variant} at ${at.x} ${at.y} ${at.z} yaw $yaw, ${g.vertices.len()} vertices and ${g.indices.len()} indices\n")?
         }
     }
