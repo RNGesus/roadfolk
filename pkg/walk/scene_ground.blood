@@ -236,26 +236,79 @@ priv fn shrine_approach(map: sim.Map, base: math.Vec2, yaw: f32) -> Mesh {
     m
 }
 
-/// Two-sided stand-in with a pale notice. No pick target or collider.
+/// The fold, ink and seal sit just proud of the paper on each approach.
+priv fn notice(mut g: live3d.Geo, f: live3d.Frame) {
+    let paper: [(f32, f32); 5] = [(-1.39, -0.51), (-1.09, -0.83), (1.36, -0.79), (1.39, 0.81), (-1.37, 0.85)]
+    let uv = [math.Vec2.new(x, z) for (x, z) in paper]
+    g.face(.Oak, 0.58, f.n, [f.at(x + 0.035, z - 0.045, 0.125) for (x, z) in paper], uv)
+    g.face(.Plaster, 1.12, f.n, [f.at(x, z, 0.15) for (x, z) in paper], uv)
+    g.face(.Sack, 1.07, f.n, [f.at(-1.39, -0.51, 0.18), f.at(-1.09, -0.83, 0.18), f.at(-1.07, -0.48, 0.21)], uv[..3])
+    for x in [-1.21f32, 1.21] {
+        live3d.lathe(mut g, .Iron, 1.14, f.at(x, 0.67, 0.15), f.n, [(0.081, 0.0), (0.068, 0.045), (0.0, 0.065)], 6)
+    }
+
+    // Brush marks suggest a list without hard-coding any quantities.
+    for (z, end) in [(0.39f32, 1.02f32), (0.0, 0.48), (-0.39, 0.23)] {
+        g.face(.DarkWood, 0.85, f.n, [
+            f.at(-0.74, z - 0.075, 0.18), f.at(end, z - 0.05, 0.18),
+            f.at(end + 0.05, z + 0.054, 0.18), f.at(-0.72, z + 0.08, 0.18)
+        ], uv[..4])
+        live3d.disc(mut g, .TileRidge, 0.92, f.at(-1.01, z, 0.18), f.n, 0.115, 4)
+    }
+    let seal = f.at(0.90, -0.31, 0.15)
+    live3d.lathe(mut g, .Red, 0.96, seal, f.n, [(0.30, 0.0), (0.31, 0.015), (0.26, 0.045), (0.0, 0.045)], 10)
+    let stamp = live3d.Frame.new(seal.add(f.n.scale(0.07)), f.u, f.n)
+    live3d.disc(mut g, .Gold, 1.1, stamp.o, f.n, 0.10, 8)
+    for i in 0..8 {
+        let d = axis(i.to_f32() * std.f32.TAU / 8.0)
+        let ray = [d.scale(0.12).sub(perp(d).scale(0.05)), d.scale(0.23), d.scale(0.12).add(perp(d).scale(0.05))]
+        g.face(.Gold, 1.1, f.n, [stamp.at(p.x, p.y, 0.0) for p in ray], ray)
+    }
+}
+
+/// A pair of bound stakes and three oak boards in the existing reading plane.
 priv fn site_board(mut m: Mesh, centre: math.Vec3) {
     let across = axis(MODEL_YAW).extend(0.0)
-    let front = math.Vec3.Z.cross(across)
-    let wood = rgb(114, 69, 37)
-    for side in [-1.0f32, 1.0] {
-        let post = centre.add(across.scale(side * 1.5))
-        m.beam(post.sub(math.Vec3.Z.scale(2.4)), math.Vec3.new(0.24, 0.24, 5.0))
-        let normal = front.scale(side)
-        for (z, width, height, depth, color) in [
-            (0.0f32, BOARD_HALF_WIDTH, BOARD_HALF_HEIGHT, 0.18f32, wood),
-            (0.0, 1.67, 0.96, 0.20, rgb(246, 219, 154)),
-            (0.44, 1.19, 0.09, 0.22, wood),
-            (0.0, 1.19, 0.09, 0.22, wood),
-            (-0.44, 0.82, 0.09, 0.22, wood)
-        ] {
-            let at = centre.add(normal.scale(depth)).add(math.Vec3.Z.scale(z))
-            let u = across.scale(width)
-            let v = math.Vec3.Z.scale(height)
-            m.face3([at.sub(u).sub(v), at.add(u).sub(v), at.add(u).add(v), at.sub(u).add(v)], color, normal, 0.0)
+    let front = across.cross(math.Vec3.Z)
+    let g = live3d.Geo.new()
+    let frame = live3d.Frame.new(centre, across, front)
+    for (z, shade) in [(-0.74f32, 0.87f32), (-0.02, 0.98), (0.70, 1.08)] {
+        frame.boxed(mut g, .Oak, shade, (-1.74, 1.74), (z - 0.36, z + 0.36), (-0.10, 0.10), 0.045)
+    }
+    // Deepen the underside of each seam above the next plank's sunlit edge.
+    for v in mut g.vertices {
+        if v.nz < -0.5 {
+            v.r /= 2
+            v.g /= 2
+            v.b /= 2
         }
     }
+    for side in [-1.0f32, 1.0] {
+        let f = live3d.Frame.new(centre, across.scale(side), front.scale(side))
+        let x = BOARD_HALF_WIDTH - 0.22
+        let stake = g.vertices.len()
+        f.boxed(mut g, .Plank, 1.0, (x - 0.18, x + 0.18), (-4.9, 0.99), (-0.18, 0.18), 0.05)
+        // Darken the foot and pick out the worn corners along the shaft.
+        for i in stake..g.vertices.len() {
+            let v = g.vertices[i]
+            let n = live3d.normal(v)
+            let corner = n.dot(f.u).abs() > 0.5 && n.dot(f.n).abs() > 0.5
+            let light = if v.z < centre.z { 0.54f32 } else if corner { 1.32 } else { 1.12 }
+            g.vertices[i].r = (v.r.to_f32() * light).to_u8()
+            g.vertices[i].g = (v.g.to_f32() * light * 1.13).to_u8()
+            g.vertices[i].b = (v.b.to_f32() * light).to_u8()
+        }
+        f.boxed(mut g, .TileRidge, 1.12, (x - 0.19, x + 0.19), (0.95, BOARD_HALF_HEIGHT), (-0.19, 0.19), 0.05)
+        for z in [0.78f32, 0.89] {
+            f.boxed(mut g, .Sack, 0.98, (x - 0.22, x + 0.22), (z - 0.055, z + 0.055), (-0.22, 0.22), 0.03)
+        }
+        notice(mut g, f)
+    }
+    // This batch shares the foundation draw, which has no part IDs.
+    let base = m.vertices.len().to_u32()
+    for v in mut g.vertices {
+        v.a = 255
+        m.vertices.push(v)
+    }
+    for i in g.indices { m.indices.push(base + i) }
 }
