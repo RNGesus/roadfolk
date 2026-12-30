@@ -549,3 +549,38 @@ test "carrier neighbours: seed 13 economy exchange after warmup leaves a mid-job
         for i in 0..w.buildings.len() { assert other.buildings[i].incoming == w.buildings[i].incoming }
     }
 }
+
+test "carrier neighbours: work on the map ends an idle spell before reentry" {
+    let w = neighbours()?
+    let life = resting(w)
+    life.update(w, .None, Obstacles.new(w), 8.25, true)
+    assert life.exchange.is_some()
+    life.update(w, .None, Obstacles.new(w), 10.25, true)
+    // Build at each road's far flag in turn. Only the carrier making
+    // deliveries gets a new idle spell when we return to the walk.
+    let sites = [1888u32, 1955]
+    for i in 0..sites.len() {
+        w.apply(.PlaceBuilding { kind: .Well, node: sites[i] })?
+        life.sync(w)
+        let delivered = false
+        for _ in 0..1000 {
+            w.tick()
+            life.map_tick(w)
+            if w.carriers[i].carrying.is_some() {
+                assert life.roads[i].hauling == 0
+                delivered = true
+            }
+            if delivered && idle(w.carriers[i], w.roads[i]) { break }
+        }
+        assert delivered && idle(w.carriers[i], w.roads[i])
+        life.sync(w, true)
+        assert !life.roads[i].glanced
+        if i == 0 { assert life.roads[1].glanced }
+    }
+    let o = Obstacles.new(w)
+    for t in 111..231 {
+        life.update(w, .None, o, t.to_f32(), true)
+        if life.exchange.is_some() { break }
+    }
+    assert life.exchange.is_some()
+}

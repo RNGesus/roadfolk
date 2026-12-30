@@ -134,6 +134,16 @@ priv fn observe_carrier(mut r: Routine, c: sim.Carrier, road: sim.Road, map: sim
     r.settled = 0
 }
 
+/// A whole delivery can fit between walks. Only remember which idle
+/// spells ended on the map, without earning wipes or playing reactions.
+pub fn CarrierLife.map_tick(mut life: CarrierLife, w: sim.World) {
+    for i in 0..life.roads.len() {
+        if !life.roads[i].glanced { continue }
+        let road = w.roads[i]
+        if !idle(w.carriers[road.carrier], road) { life.roads[i].glanced = false }
+    }
+}
+
 /// Observe each tick even at high speed. Do not defer a missed reaction
 /// until a courier comes free, or let a gesture resume after a short job.
 pub fn CarrierLife.tick(mut life: CarrierLife, w: sim.World, now: f32) {
