@@ -7,5 +7,5 @@ esac
 dir=${self%/*}
 [ -n "$dir" ] || dir=/
 if [ "$dir" = "$self" ]; then dir=.; fi
-dir=$(CDPATH= cd "$dir" && pwd -P)
+dir=$(CDPATH='' cd "$dir" && pwd -P)
 exec blood run "$dir/report.blood" -- "$@"

@@ -454,6 +454,11 @@ ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture --demo economy --seed 7 --warmup 
 
 ## Release builds
 
+Repository tooling runs without Python or Perl. Keep native tooling in Blood,
+use thin shell launchers and use JavaScript for the browser and integration
+tests. CI checks new scripts, dependency manifests and direct interpreter
+commands with `tools/blood run tools/check-tooling.blood`.
+
 Run `tools/build ENTRY NAME` to produce `target/release/NAME`. The command prints
 the absolute path on success. Its shell shim starts a [standalone Blood
 package](tools/builder/) using the pinned compiler. Keep its toolchain pin in sync
@@ -598,7 +603,7 @@ crossing in a preview with the first repairs complete, run
 Press **Q**, hold **W** across the water, then press **Q** at the far bank and keep walking.
 The preview leaves your saves alone.
 
-`python3 -I tools/token-report.py` summarises agent token usage for this project from T3 Code's
+`tools/token-report` (Blood plus the `sqlite3` CLI for T3) summarises agent token usage for this project from T3 Code's
 database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,
 `--by day|thread`, `--json`, or `--images` (slower) to see what images cost in Claude sessions.
 The report always queries T3. It caches summaries of unchanged Pi and Claude
@@ -607,7 +612,7 @@ transcripts in `$XDG_CACHE_HOME/roadfolk/token-report/` (normally
 token counts and Pi titles derived from the first 55 characters of the
 initial user message. It contains no image data or command logs. Delete it to clear saved summaries, or use
 `--no-cache` to skip reading and writing them. Changing `--since` refreshes
-the Claude image summaries. Tests run with `python3 -I tools/test_token_report.py`.
+the Claude image summaries. Tests run with `node --test tools/builder/token.test.mjs`.
 
 ### Before/after screenshots
 

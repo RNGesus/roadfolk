@@ -27,19 +27,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
-      - name: Check tooling policy and reject new exceptions
-        run: |
-          blood run tools/check-tooling.blood
-          node --test tools/check-tooling.test.mjs
-          if git cat-file -e HEAD^:tools/legacy-tooling.txt 2>/dev/null; then
-            git show HEAD^:tools/legacy-tooling.txt > "$RUNNER_TEMP/previous"
-            if grep -Fvx -f "$RUNNER_TEMP/previous" tools/legacy-tooling.txt; then
-              echo 'Only remove tooling exceptions.' >&2
-              exit 1
-            fi
-          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: blood run tools/check-tooling.blood
+      - run: node --test tools/check-tooling.test.mjs
 
   tools:
     runs-on: ubuntu-latest
@@ -56,5 +50,4 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: python3 -I -m unittest discover -s tools -p 'test_*.py'
       - run: node --test tools/test_*.mjs

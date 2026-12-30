@@ -1,0 +1,247 @@
+namespace tokenreport
+
+fn clone_opt(o: Option<str>) -> Option<str> {
+    match o {
+        .Some(s) => .Some(s.clone()),
+        .None => .None,
+    }
+}
+
+fn key_clone(k: Key) -> Key {
+    match k {
+        .Null => .Null,
+        .Text { value } => .Text { value: value.clone() },
+    }
+}
+
+fn key_text(k: Key) -> str {
+    match k {
+        .Null => "None",
+        .Text { value } => value.clone(),
+    }
+}
+
+fn key_join(o: Option<str>) -> str {
+    match o {
+        .Some(s) => s.clone(),
+        .None => "",
+    }
+}
+
+fn take_chars(s: str, max: u64) -> str {
+    let n: u64 = 0
+    let out = ""
+    for c in std.text.chars(s) {
+        if n == max { break }
+        out.push_scalar(c)
+        n += 1
+    }
+    out
+}
+
+fn spaces(n: u64) -> str { std.text.repeat(" ", n) }
+fn basename(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+fn join_path(base: str, child: str) -> str { std.path.join(base, child) }
+fn env_nonempty(name: str) -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(name) }
+fn home_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "" }
+
+fn append_py_json_string(mut out: str, s: str) { out.push(std.json.encode(s)) }
+
+fn rjust(s: str, width: u64) -> str {
+    let n = std.text.char_count(s)
+    if n >= width { return s.clone() }
+    let out = spaces(width - n)
+    out.push(s)
+    out
+}
+
+fn ljust(s: str, width: u64) -> str {
+    let n = std.text.char_count(s)
+    let out = s.clone()
+    if n < width {
+        for _ in 0..width - n { out.push_byte(32) }
+    }
+    out
+}
+
+/// Python repr() for str, enough for cache-key tuples.
+fn append_py_repr_string(mut out: str, s: str) {
+    let use_single = !(s.contains("'") && !s.contains("\""))
+    let q: u8 = if use_single { 39u8 } else { 34u8 }
+    out.push_byte(q)
+    let bytes: [u8] = s
+    let i = 0u64
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == 92u8 {
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+            i += 1u64
+        } else if b == q {
+            out.push_byte(92u8)
+            out.push_byte(q)
+            i += 1u64
+        } else if b == 9u8 {
+            out.push_byte(92u8)
+            out.push_byte(116u8)
+            i += 1u64
+        } else if b == 10u8 {
+            out.push_byte(92u8)
+            out.push_byte(110u8)
+            i += 1u64
+        } else if b == 13u8 {
+            out.push_byte(92u8)
+            out.push_byte(114u8)
+            i += 1u64
+        } else if b < 0x20u8 || b == 0x7Fu8 {
+            out.push_byte(92u8)
+            out.push_byte(120u8)
+            out.push_byte(std.enc.hex_digit_lower((b >> 4u8).to_u64()) & 0x7f)
+            out.push_byte(std.enc.hex_digit_lower((b & 15u8).to_u64()) & 0x7f)
+            i += 1u64
+        } else if b < 0x80u8 {
+            out.push_byte(b)
+            i += 1u64
+        } else {
+            let used = std.text.scalar_len(b)
+            out.push(s[i..i + used].clone())
+            i += used
+        }
+    }
+    out.push_byte(q)
+}
+
+fn py_json_string(s: str) -> str {
+    let out = ""
+    append_py_json_string(mut out, s)
+    out
+}
+
+fn py_repr_string(s: str) -> str {
+    let out = ""
+    append_py_repr_string(mut out, s)
+    out
+}
+
+fn normalize_number(text: str) -> str {
+    if text.contains(".") || text.contains("e") || text.contains("E") { return text.clone() }
+    if text == "-0" { return "0" }
+    text.clone()
+}
+
+fn parse_json_text(text: str) -> Option<std.json.Value> {
+    let v = std.json.Value.parse(text) ?? return .None
+    .Some(v)
+}
+
+fn py_json_value(v: std.json.Value) -> str {
+    match v {
+        .Null => "null",
+        .Bool { value } => if value { "true" } else { "false" },
+        .Number { value } => normalize_number(value.text),
+        .Str { value } => py_json_string(value),
+        .List { .. } => std.json.encode(v.clone()),
+        .Object { .. } => std.json.encode(v.clone()),
+    }
+}
+
+fn json_display(v: std.json.Value) -> str {
+    match v {
+        .Str { value } => value.clone(),
+        .Null => "None",
+        .Bool { value } => if value { "True" } else { "False" },
+        .Number { value } => value.text.clone(),
+        .List { .. } => py_json_value(v),
+        .Object { .. } => py_json_value(v),
+    }
+}
+
+fn field_view_json(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { return py_json_value(x) }
+    "null"
+}
+
+fn field_display(v: std.json.Value, key: str, missing: str) -> str {
+    if v.get_view(key) is .Some(x) { return json_display(x) }
+    missing.clone()
+}
+
+fn field_str(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(x) {
+        if x.as_str() is .Some(s) { return .Some(s) }
+    }
+    .None
+}
+
+fn field_u64(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) {
+        if x.is_number() {
+            if x.as_u64() is .Some(n) { return n }
+        }
+        if x.as_str_view() is .Some(s) {
+            return std.num.parse_u64(s) ?? 0u64
+        }
+    }
+    0u64
+}
+
+fn value_u64(v: std.json.Value) -> Option<u64> {
+    if v.is_number() {
+        if v.as_u64() is .Some(n) { return .Some(n) }
+    }
+    .None
+}
+
+fn key_from_value(v: std.json.Value) -> Key {
+    match v {
+        .Null => .Null,
+        .Str { value } => .Text { value: value.clone() },
+        .Number { value } => .Text { value: value.text.clone() },
+        .Bool { value } => .Text { value: if value { "True" } else { "False" } },
+        .List { .. } => .Text { value: py_json_value(v) },
+        .Object { .. } => .Text { value: py_json_value(v) },
+    }
+}
+
+fn field_key(v: std.json.Value, key: str) -> Key {
+    if v.get_view(key) is .Some(x) { return key_from_value(x) }
+    .Null
+}
+
+fn key_or(k: Key, fallback: str) -> Key {
+    match k {
+        .Null => .Text { value: fallback.clone() },
+        .Text { value } => .Text { value: value.clone() },
+    }
+}
+
+fn key_or_falsy(k: Key, fallback: str) -> Key {
+    match k {
+        .Null => .Text { value: fallback.clone() },
+        .Text { value } => if value.is_empty() { .Text { value: fallback.clone() } } else { .Text { value: value.clone() } },
+    }
+}
+
+fn key_encode(k: Key) -> str {
+    match k {
+        .Null => "N",
+        .Text { value } => {
+            let out = ""
+            std.text.push_u64(mut out, value.len())
+            out.push(":")
+            out.push(value)
+            out
+        },
+    }
+}
+
+fn pair_key(a: str, b: str) -> str {
+    let out = ""
+    std.text.push_u64(mut out, a.len())
+    out.push(":")
+    out.push(a)
+    std.text.push_u64(mut out, b.len())
+    out.push(":")
+    out.push(b)
+    out
+}

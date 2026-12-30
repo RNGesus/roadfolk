@@ -87,8 +87,10 @@ jobs:
           git diff --exit-code package.lock
       - run: blood check
       - run: blood lint
-      - name: Check standalone release builder
-        run: cd tools/builder && blood check && blood lint && blood test builder
+      - name: Check standalone tools
+        run: |
+          (cd tools/builder && blood check && blood lint && blood test builder)
+          (cd tools/usage && blood check && blood lint)
 
   build:
     needs: scope
@@ -110,7 +112,7 @@ jobs:
         name: Install LLVM 22, Mesa and X11
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -yqq --no-install-recommends clang-22 lld-22 \
+          sudo apt-get install -yqq --no-install-recommends clang-22 lld-22 sqlite3 \
             libegl-dev libgles-dev libx11-dev libegl-mesa0 libgl1-mesa-dri xvfb xauth
           echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
       - *fetch
@@ -128,7 +130,7 @@ jobs:
           key: blood-objs-gameplay-${{ steps.build-key.outputs.hash }}
           restore-keys: blood-objs-gameplay-
 
-      # The virtual display is for the one test that opens a window, which accepts a CPU renderer.
+      # The window and clipboard tests accept a virtual display with a CPU renderer.
       - if: matrix.check == 'tests-debug'
         run: xvfb-run -a blood test --all-reaching --skip-tag gpu
       - if: matrix.check == 'tests-release'

@@ -1,0 +1,321 @@
+namespace tokenreport
+
+fn make_pi_event(title: Option<str>, model: str, d: std.json.Value, u: std.json.Value) -> Event {
+    let id_val = d.get_view("id")
+    let id = if id_val is .Some(x) { py_json_value(x) } else { "null" }
+    let day = if field_str(d, "timestamp") is .Some(ts) {
+        if ts.is_empty() { "?" } else { take_chars(ts, 10u64) }
+    } else {
+        "?"
+    }
+    let inp = field_u64(u, "input")
+    let cached = field_u64(u, "cacheRead")
+    let written = field_u64(u, "cacheWrite")
+    let output = field_u64(u, "output")
+    let total = inp + cached + written
+    Event.Pi { id, title: clone_opt(title), model: model.clone(), day, input: total, cached, cache_write: written, output }
+}
+
+fn extract_pi(text: str) -> Vec<Event> {
+    let events: Vec<Event> = []
+    let title: Option<str> = .None
+    let model = "?"
+    for line in text.split("\n") {
+        if line.trim().is_empty() { continue }
+        let d = std.json.Value.parse(line) ?? continue
+        if !d.is_object() { continue }
+        let m = d.get_view("message")
+        if title is .None && m is .Some(mv) {
+            if mv.is_object() {
+                if field_str(mv, "role") is .Some(role) && role == "user" {
+                    let composed = ""
+                    if mv.get_view("content") is .Some(content) {
+                        if content.is_array() {
+                            let cn = content.len()
+                            let ci = 0u64
+                            let first = true
+                            while ci < cn {
+                                if content.at_view(ci) is .Some(block) {
+                                    if block.is_object() {
+                                        if !first { composed.push(" ") }
+                                        first = false
+                                        if field_str(block, "text") is .Some(t) { composed.push(t) }
+                                    }
+                                }
+                                ci += 1u64
+                            }
+                        }
+                    }
+                    let words = std.text.split_whitespace(composed)
+                    let joined = std.text.join(words, " ")
+                    let cut = take_chars(joined, 55u64)
+                    if !cut.is_empty() { title = .Some(cut) }
+                }
+            }
+        }
+        if field_str(d, "type") is .Some(kind) && kind == "model_change" {
+            let provider = field_display(d, "provider", "")
+            let model_id = field_display(d, "modelId", "")
+            model = "${provider}/${model_id}"
+        }
+        let dtype = field_str(d, "type") ?? ""
+        if dtype != "message" { continue }
+        if m is .None { continue }
+        let mv = m ?? continue
+        if !mv.is_object() { continue }
+        if field_str(mv, "role") is .None || (field_str(mv, "role") ?? "") != "assistant" { continue }
+        let u = mv.get_view("usage")
+        if u is .None { continue }
+        let uv = u ?? continue
+        if !uv.is_object() || uv.len() == 0u64 { continue }
+        let ev = make_pi_event(clone_opt(title), model, d, uv)
+        events.push(ev)
+    }
+    events
+}
+
+fn t3_query(project: str) -> str {
+    let escaped = project.replace("'", "''")
+    std.text.replace(T3_QUERY, "@PROJECT@", escaped)
+}
+
+fn t3_rows(db_path: str, project: str) -> Vec<Row> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let exists = std.sys.Fs.exists(db_path) ?? false
+    if !exists { return [] }
+    let cmd = std.sys.command("sqlite3")
+    cmd.args = ["-init", "/dev/null", "-readonly"]
+    std.sys.arg(mut cmd, "-json")
+    std.sys.arg(mut cmd, db_path)
+    std.sys.arg(mut cmd, t3_query(project))
+    let output = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => fail Problem { why: "cannot run sqlite3" },
+        std.sys.Nonzero { output } => fail Problem { why: "sqlite3: ${output.stderr.trim()}" },
+    }
+    if output.stdout.trim().is_empty() { return [] }
+    let root = std.json.Value.parse(output.stdout) catch {
+        _ => fail Problem { why: "sqlite3 returned invalid JSON" },
+    }
+    if !root.is_array() { return [] }
+    let rows: Vec<Row> = []
+    let n = root.len()
+    let i = 0u64
+    while i < n {
+        let r = root.at(i) ?? { i += 1u64; continue }
+
+        if !r.is_object() { i += 1u64; continue }
+        let provider = field_key(r, "provider")
+        let thread = field_key(r, "thread_id")
+        let title = field_key(r, "title")
+        let model_key = key_or(field_key(r, "model"), "?")
+        let day_key = key_or_falsy(field_key(r, "day"), "?")
+        let usage_view = r.get_view("usage")
+        if usage_view is .Some(uv) {
+            let usage_val: Option<std.json.Value> = match uv {
+                .Str { value } => parse_json_text(value),
+                .Object { .. } => .Some(uv.to_owned()),
+                _ => .None,
+            }
+            if usage_val is .Some(u) {
+                if u.is_object() && u.get_view("inputTokens").is_some() {
+                    let mut_model = key_clone(model_key)
+                    if u.get_view("models") is .Some(models) {
+                        if models.is_array() && models.len() > 0u64 {
+                            if models.at_view(0) is .Some(first) { mut_model = key_from_value(first) }
+                        }
+                    }
+                    let inp = field_u64(u, "inputTokens")
+                    let cached = field_u64(u, "cachedInputTokens")
+                    let cache_write = field_u64(u, "cacheCreationTokens")
+                    let outp = field_u64(u, "outputTokens")
+                    rows.push(Row {
+                        provider: provider,
+                        thread: thread,
+                        title: title,
+                        model: mut_model,
+                        day: day_key,
+                        turns: 1u64,
+                        input: inp,
+                        cached: cached,
+                        cache_write: cache_write,
+                        output: outp,
+                    })
+                }
+            }
+        }
+        i += 1u64
+    }
+    rows
+}
+
+fn glob_dir_match(name: str, project: str) -> bool {
+    if name.starts_with(".") { return false }
+    if project.is_empty() { return true }
+    name.contains(project)
+}
+
+fn list_pi_paths(sessions_dir: str, project: str) -> Vec<str> needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let entries = std.sys.Fs.list(sessions_dir) ?? return paths
+    for entry in entries {
+        if !(entry.kind is .Dir) { continue }
+        if !glob_dir_match(entry.name, project) { continue }
+        let folder = std.path.join(sessions_dir, entry.name)
+        let files = std.sys.Fs.list(folder) ?? continue
+        for fe in files {
+            if fe.name.starts_with(".") || !fe.name.ends_with(".jsonl") { continue }
+            if !(fe.kind is .File || fe.kind is .Symlink) { continue }
+            paths.push(std.path.join(folder, fe.name))
+        }
+    }
+    paths.sort()
+    paths
+}
+
+fn collect_jsonl(dir: str, mut paths: Vec<str>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) ?? return
+    for entry in entries {
+        if entry.name.starts_with(".") { continue }
+        let path = std.path.join(dir, entry.name)
+        if entry.kind is .Dir {
+            collect_jsonl(path, mut paths)
+        } else if entry.name.ends_with(".jsonl") && (entry.kind is .File || entry.kind is .Symlink) {
+            paths.push(path)
+        }
+    }
+}
+
+fn list_claude_paths(projects_dir: str, project: str) -> Vec<str> needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let entries = std.sys.Fs.list(projects_dir) ?? return paths
+    for entry in entries {
+        if !(entry.kind is .Dir) { continue }
+        if !glob_dir_match(entry.name, project) { continue }
+        collect_jsonl(std.path.join(projects_dir, entry.name), mut paths)
+    }
+    paths.sort()
+    paths
+}
+
+fn pi_rows(sessions_dir: str, project: str, cache: Option<str>)
+    -> Vec<Row> needs { std.sys.Fs } fails { Problem } {
+    let rows: Vec<Row> = []
+    let seen: Set<str> = Set.new()
+    let turns: Set<str> = Set.new()
+    for path in list_pi_paths(sessions_dir, project) {
+        let thread = basename(path)
+        let events = session_events(path, .PiUsage, clone_opt(cache), .None)?
+        for ev in events {
+            match ev {
+                .Pi { id, title, model, day, input, cached, cache_write, output } => {
+                    if seen.contains_str(id) { continue }
+                    let _ = seen.insert_str_view(id)
+                    let row_title = match title {
+                        .Some(t) => if t.is_empty() { thread.clone() } else { t.clone() },
+                        .None => thread.clone(),
+                    }
+                    let key = pair_key(thread, day)
+                    let new_turn = turns.insert_str_view(key)
+                    rows.push(Row {
+                        provider: Key.Text { value: "pi" },
+                        thread: Key.Text { value: thread.clone() },
+                        title: Key.Text { value: row_title },
+                        model: Key.Text { value: model.clone() },
+                        day: Key.Text { value: day.clone() },
+                        turns: if new_turn { 1u64 } else { 0u64 },
+                        input: input,
+                        cached: cached,
+                        cache_write: cache_write,
+                        output: output,
+                    })
+                },
+                _ => {},
+            }
+        }
+    }
+    rows
+}
+
+
+// Claude images report
+
+fn claude_images(projects_dir: str, project: str, since: Option<str>, cache: Option<str>)
+    -> ImageReport needs { std.sys.Fs } fails { Problem } {
+    let stats: Vec<KindStat> = []
+    let stat_index: Map<str, u64> = Map.new()
+    let seen_msg: Set<str> = Set.new()
+    let seen_img: Set<str> = Set.new()
+    let seen_tool: Set<str> = Set.new()
+    let steering_sessions: Map<str, u64> = Map.new()
+    let steering_commands = 0u64
+    let context = 0u64
+    for path in list_claude_paths(projects_dir, project) {
+        let session_name = take_chars(basename(path), 8u64)
+        let live: Vec<LiveKind> = []
+        let live_index: Map<str, u64> = Map.new()
+        let events = session_events(path, .ImageEvents, clone_opt(cache), clone_opt(since))?
+        for ev in events {
+            match ev {
+                .Reset => {
+                    live.clear()
+                    live_index.clear()
+                },
+                .Tool { tool, active } => {
+                    if !seen_tool.contains_str(tool) {
+                        let _ = seen_tool.insert_str_view(tool)
+                        if active {
+                            let c = steering_sessions.lookup_str(session_name) ?? 0u64
+                            steering_sessions.insert(session_name.clone(), c + 1u64)
+                            steering_commands += 1u64
+                        }
+                    }
+                },
+                .Usage { mid, tokens } => {
+                    if !seen_msg.contains_str(mid) {
+                        let _ = seen_msg.insert_str_view(mid)
+                        context += tokens
+                        for lk in live {
+                            let idx = stat_index.lookup_str(lk.kind) ?? {
+                                let si = stats.len()
+                                stats.push(KindStat { kind: lk.kind.clone(), images: 0u64, first_read: 0u64, resent: 0u64 })
+                                stat_index.insert(lk.kind.clone(), si)
+                                si
+                            }
+                            stats[idx].resent += lk.amount
+                        }
+                    }
+                },
+                .Image { mid, tool, kind, tokens } => {
+                    let li = live_index.lookup_str(kind) ?? {
+                        let idx = live.len()
+                        live.push(LiveKind { kind: kind.clone(), amount: 0u64 })
+                        live_index.insert(kind.clone(), idx)
+                        idx
+                    }
+                    live[li].amount += tokens
+                    let img_key = pair_key(mid, tool)
+                    if !seen_img.contains_str(img_key) {
+                        let _ = seen_img.insert_str_view(img_key)
+                        let si = stat_index.lookup_str(kind) ?? {
+                            let idx = stats.len()
+                            stats.push(KindStat { kind: kind.clone(), images: 0u64, first_read: 0u64, resent: 0u64 })
+                            stat_index.insert(kind.clone(), idx)
+                            idx
+                        }
+                        stats[si].images += 1u64
+                        stats[si].first_read += tokens
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    ImageReport {
+        context: context,
+        kinds: stats,
+        steering_sessions: steering_sessions.len(),
+        steering_commands: steering_commands,
+    }
+}
+
+
+// Grouping and output

@@ -165,8 +165,9 @@ the walk changes, all 25 checks used 43.47 CPU-seconds in 17.14 seconds
 elapsed. The first capture produces the bank before the other two start.
 Budget for that wait even though the suite does less work overall.
 
-## Python tooling costs
+## Historical Python tooling costs
 
+These measurements predate the removal of Python tooling; they are not timings for the current launchers.
 A native port can save only the CPU consumed by the tool itself. For example,
 the Python side of a one-image `shots.py compare` used 12 ms while the child
 processes used 1.97 CPU-seconds including build work. A warm release input
@@ -182,7 +183,7 @@ with the release binary already built. Peak memory is Linux resident set size.
 | Packer | CPU | Elapsed | Peak memory |
 |---|---:|---:|---:|
 | Previous Python viewer generator | 0.44 s | 0.46 s | 325 MiB |
-| `tools/turntable` | 0.08 s | 0.11 s | 17 MiB |
+| Previous `tools/turntable.py` launcher | 0.08 s | 0.11 s | 17 MiB |
 | `target/release/turntable` | 0.06 s | 0.07 s | 3.8 MiB |
 
 The launcher includes the build freshness check. The native packer streams
@@ -197,8 +198,8 @@ a repeat took 0.20 s. These are elapsed times. The Pi rows and Claude image
 summary matched the previous implementation. Changed files are rescanned
 individually. Pass `--no-cache` for fresh measurements.
 
-The two shrine film export scripts already rely on compiled NumPy and SciPy
-routines. The packing stage requires intermediate mesh data and was not timed.
+The old shrine film export used NumPy and SciPy. Its packing stage was not timed.
+The [Blood exporter](../tools/films/shrine/README.md) now emits both files directly.
 
 ## PNG comparison
 

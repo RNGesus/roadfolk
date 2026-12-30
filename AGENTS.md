@@ -42,6 +42,8 @@ Keep stand-in visuals separate from finished art. Code review does not replace t
 
 ## Native Blood workflow
 
+- Keep repository tooling Python- and Perl-free. Write native tools in Blood, keep shell launchers thin, and use JavaScript for browser integration and Node tests. Run `tools/blood run tools/check-tooling.blood` for the same check as CI.
+
 Work at the checkout root. Install Blood 0.0.26, Clang and LLD (LLVM 22), Mesa EGL/GLES3
 and X11 headers on Linux. Use the default compiler and linker. Run `blood --version` and
 `tools/sync-blood-skill.sh --strict` to check the pinned version and link its local skill.
@@ -63,7 +65,7 @@ See the [migration report](docs/blood-migration-experiment.md).
 
 ## Context cost
 
-Most tokens go to resending long threads, not to screenshots. Check with `python3 -I tools/token-report.py`.
+Most tokens go to resending long threads, not to screenshots. Check with `tools/token-report`.
 
 - **One art round per thread.** The lead dispatches each modelling or review round to a fresh thread. The thread returns a summary and a path to its final images. The lead opens only crops of them, never the full reference set. Keep reference sheets in the thread that does the work.
 - **Shrink before reading.** Crop or downscale images to the part under review before reading them (`magick in.png -crop WxH+X+Y out.png`).

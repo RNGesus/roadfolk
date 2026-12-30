@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+unset CDPATH
+ROADFOLK_REPORT_CWD=$(pwd -P)
+export ROADFOLK_REPORT_CWD
+cd "$(dirname "$0")/usage"
+exec blood run --release -- "$@"

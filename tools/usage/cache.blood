@@ -1,0 +1,296 @@
+namespace tokenreport
+
+fn sha256_key_data(key: str, data: [u8]) -> [u8; 32] {
+    let h = std.crypto.Sha256.new()
+    h.update(key)
+    h.update(data)
+    h.finish()
+}
+
+fn cache_directory() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let home = home_dir()
+    let fallback = std.path.join(home, ".cache")
+    let base = if env_nonempty("XDG_CACHE_HOME") is .Some(x) { x } else { fallback }
+    if !std.path.is_abs(base) { return .None }
+    let parent = std.path.join(base, "roadfolk")
+    let directory = std.path.join(parent, "token-report")
+    std.sys.Fs.make_dir_all(parent) ?? return .None
+    let made_ok = try {
+        std.sys.Fs.create_dir_mode(directory, 0o700)?
+        true
+    } catch {
+        e => if e.kind is .Exists { true } else { false },
+    }
+    if !made_ok { return .None }
+    let st = std.sys.Fs.lstat(directory) ?? return .None
+    if !(st.kind is .Dir) { return .None }
+    if (st.mode & 0o077u16) != 0u16 { return .None }
+    let owner = std.sys.stat_uid(std.os.lstat_bytes(directory) ?? return .None)
+    if std.os.current_euid() != .Some(owner) { return .None }
+    .Some(directory)
+}
+
+fn stamp_of(st: std.sys.Stat) -> Stamp {
+    Stamp { dev: st.dev, inode: st.inode, size: st.len, mtime: st.modified.ns, ctime: st.changed.ns }
+}
+
+fn stamp_eq(a: Stamp, b: Stamp) -> bool {
+    a.dev == b.dev && a.inode == b.inode && a.size == b.size && a.mtime == b.mtime && a.ctime == b.ctime
+}
+
+fn extract_name(kind: SessionKind) -> str {
+    match kind {
+        .PiUsage => "pi_usage",
+        .ImageEvents => "image_events",
+    }
+}
+
+fn cache_key(name: str, stamp: Stamp, since: Option<str>, extract: str) -> str {
+    let out = ""
+    out.push("(1, ")
+    append_py_repr_string(mut out, name)
+    out.push(", (")
+    std.text.push_u64(mut out, stamp.dev)
+    out.push(", ")
+    std.text.push_u64(mut out, stamp.inode)
+    out.push(", ")
+    std.text.push_u64(mut out, stamp.size)
+    out.push(", ")
+    std.text.push_i64(mut out, stamp.mtime)
+    out.push(", ")
+    std.text.push_i64(mut out, stamp.ctime)
+    out.push("), ")
+    match since {
+        .Some(s) => append_py_repr_string(mut out, s),
+        .None => out.push("None"),
+    }
+    out.push(", ")
+    append_py_repr_string(mut out, extract)
+    out.push(")")
+    out
+}
+
+fn cache_read_value(dest: str, key: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(dest, std.sys.MAX_FILE_LEN) ?? return .None
+    let raw = bytes.view_of()
+    if raw.len < 32u64 { return .None }
+    let digest = sha256_key_data(key, raw[32..])
+    if raw[0..32] != digest[..] { return .None }
+    let parsed = std.json.Value.parse_bytes(raw[32..]) ?? return .None
+    .Some(parsed)
+}
+
+fn cache_store(dest: str, key: str, data: str) needs { std.sys.Fs } {
+    let data_bytes = std.bytes.of_str(data)
+    let h = std.crypto.Sha256.new()
+    h.update(key)
+    h.update(data_bytes.view_of())
+    let digest = h.finish()
+    let blob = std.bytes.Bytes.with_capacity(32u64 + data_bytes.len())
+    blob.push_bytes(digest[..])
+    blob.push_bytes(data_bytes.view_of())
+    let staged = std.sys.AtomicFile.create(dest, 0o600) ?? return
+    let werr: Option<std.sys.IoError> = try {
+        std.sys.AtomicFile.write_all(staged, blob.view_of())?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    if werr is .Some(_) {
+        std.sys.AtomicFile.abort(move staged)
+        return
+    }
+    let _ = std.sys.AtomicFile.commit(move staged) ?? return
+}
+
+fn encode_events(source: SessionKind, events: Vec<Event>) -> str {
+    let out = ""
+    out.push("[")
+    let first = true
+    for ev in events {
+        if !first { out.push(",") }
+        first = false
+        match source {
+            .PiUsage => match ev {
+                .Pi { id, title, model, day, input, cached, cache_write, output } => {
+                    out.push("[")
+                    out.push(id)
+                    out.push(",")
+                    match title {
+                        .Some(t) => append_py_json_string(mut out, t),
+                        .None => out.push("null"),
+                    }
+                    out.push(",")
+                    append_py_json_string(mut out, model)
+                    out.push(",")
+                    append_py_json_string(mut out, day)
+                    out.push(",")
+                    std.text.push_u64(mut out, input)
+                    out.push(",")
+                    std.text.push_u64(mut out, cached)
+                    out.push(",")
+                    std.text.push_u64(mut out, cache_write)
+                    out.push(",")
+                    std.text.push_u64(mut out, output)
+                    out.push("]")
+                },
+                _ => {},
+            },
+            .ImageEvents => match ev {
+                .Reset => out.push("[\"reset\",null]"),
+                .Tool { tool, active } => {
+                    out.push("[\"tool\",")
+                    out.push(tool)
+                    out.push(",")
+                    out.push(if active { "true" } else { "false" })
+                    out.push("]")
+                },
+                .Usage { mid, tokens } => {
+                    out.push("[\"usage\",")
+                    out.push(mid)
+                    out.push(",")
+                    std.text.push_u64(mut out, tokens)
+                    out.push("]")
+                },
+                .Image { mid, tool, kind, tokens } => {
+                    out.push("[\"image\",")
+                    out.push(mid)
+                    out.push(",")
+                    out.push(tool)
+                    out.push(",")
+                    append_py_json_string(mut out, kind)
+                    out.push(",")
+                    std.text.push_u64(mut out, tokens)
+                    out.push("]")
+                },
+                _ => {},
+            },
+        }
+    }
+    out.push("]")
+    out
+}
+
+fn decode_events(source: SessionKind, v: std.json.Value) -> Option<Vec<Event>> {
+    if !v.is_array() { return .None }
+    let events: Vec<Event> = []
+    let n = v.len()
+    let i = 0u64
+    while i < n {
+        let ev = v.at(i) ?? return .None
+        if !ev.is_array() { return .None }
+        match source {
+            .PiUsage => {
+                if ev.len() != 8u64 { return .None }
+                let id_val = ev.at(0) ?? return .None
+                let id = py_json_value(id_val)
+                let title_val = ev.at(1) ?? return .None
+                let title: Option<str> = match title_val {
+                    .Null => .None,
+                    .Str { value } => .Some(value),
+                    _ => return .None,
+                }
+                let model = match ev.at(2) ?? return .None {
+                    .Str { value } => value,
+                    _ => return .None,
+                }
+                let day = match ev.at(3) ?? return .None {
+                    .Str { value } => value,
+                    _ => return .None,
+                }
+                let input = value_u64(ev.at(4) ?? return .None) ?? return .None
+                let cached = value_u64(ev.at(5) ?? return .None) ?? return .None
+                let cache_write = value_u64(ev.at(6) ?? return .None) ?? return .None
+                let output = value_u64(ev.at(7) ?? return .None) ?? return .None
+                events.push(Event.Pi { id, title, model, day, input, cached, cache_write, output })
+            },
+            .ImageEvents => {
+                let tag = match ev.at(0) ?? return .None {
+                    .Str { value } => value,
+                    _ => return .None,
+                }
+                if tag == "reset" {
+                    events.push(Event.Reset)
+                } else if tag == "tool" {
+                    if ev.len() != 3u64 { return .None }
+                    let tool = py_json_value(ev.at(1) ?? return .None)
+                    let active = match ev.at(2) ?? return .None {
+                        .Bool { value } => value,
+                        _ => return .None,
+                    }
+                    events.push(Event.Tool { tool, active })
+                } else if tag == "usage" {
+                    if ev.len() != 3u64 { return .None }
+                    let mid = py_json_value(ev.at(1) ?? return .None)
+                    let tokens = value_u64(ev.at(2) ?? return .None) ?? return .None
+                    events.push(Event.Usage { mid, tokens })
+                } else if tag == "image" {
+                    if ev.len() != 5u64 { return .None }
+                    let mid = py_json_value(ev.at(1) ?? return .None)
+                    let tool = py_json_value(ev.at(2) ?? return .None)
+                    let kind = match ev.at(3) ?? return .None {
+                        .Str { value } => value,
+                        _ => return .None,
+                    }
+                    let tokens = value_u64(ev.at(4) ?? return .None) ?? return .None
+                    events.push(Event.Image { mid, tool, kind, tokens })
+                } else {
+                    return .None
+                }
+            },
+        }
+        i += 1u64
+    }
+    .Some(events)
+}
+
+
+// Session files, Pi extraction and Claude image events
+
+fn session_events(path: str, kind: SessionKind, cache: Option<str>, since: Option<str>)
+    -> Vec<Event> needs { std.sys.Fs } fails { Problem } {
+    let fd = std.sys.Fs.open(path, .Read) catch {
+        e => fail Problem { why: "cannot read $path: $e" },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let use_cache = cache is .Some(_)
+    let cache_dir = match cache {
+        .Some(d) => d.clone(),
+        .None => "",
+    }
+    let dest = ""
+    let key = ""
+    let before = Stamp { dev: 0u64, inode: 0u64, size: 0u64, mtime: 0i64, ctime: 0i64 }
+    if use_cache {
+        let st = std.sys.Fs.stat_fd(fd) catch { e => fail Problem { why: "cannot stat $path: $e" } }
+        before = stamp_of(st)
+        let abs = std.path.normalize(path)
+        let name = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(abs).view_of()))
+        let extract = extract_name(kind)
+        let d = std.path.join(cache_dir, "${extract}-${name}")
+        let k = cache_key(name, before, since, extract)
+        dest = d
+        key = k
+        if cache_read_value(dest, key) is .Some(cached_value) {
+            if decode_events(kind, cached_value) is .Some(events) {
+                return events
+            }
+        }
+    }
+    let raw = std.sys.Fs.read_regular_bounded_fd(fd, std.sys.MAX_FILE_LEN) catch {
+        e => fail Problem { why: "cannot read $path: $e" },
+    }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    let events = match kind {
+        .PiUsage => extract_pi(text),
+        .ImageEvents => extract_images(text, since),
+    }
+    if use_cache {
+        let st2 = std.sys.Fs.stat_fd(fd) catch { e => fail Problem { why: "cannot stat $path: $e" } }
+        if stamp_eq(before, stamp_of(st2)) {
+            let data = encode_events(kind, events)
+            cache_store(dest, key, data)
+        }
+    }
+    events
+}

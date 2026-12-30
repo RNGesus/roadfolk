@@ -146,48 +146,15 @@ priv fn optional_cell(obj: std.json.Value, key: str) -> Cell fails { Failure } {
     }
 }
 
-priv fn value_type_name(v: std.json.Value) -> str {
-    match v {
-        .Null => "NoneType",
-        .Bool { .. } => "bool",
-        .Number { value } => {
-            let text = value.text
-            if text.contains(".") || text.contains("e") || text.contains("E") { "float" } else { "int" }
-        },
-        .Str { .. } => "str",
-        .List { .. } => "list",
-        .Object { .. } => "dict",
-    }
-}
-
 priv fn stored_cell(page: std.json.Value, slot: str) -> Cell fails { Failure } {
-    if page.get_view("committed") is .Some(c) {
-        match c {
-            .Object { .. } => optional_cell(c, slot)?,
-            _ => fail failure("AttributeError: '${value_type_name(c)}' object has no attribute 'get'"),
-        }
-    } else {
-        Cell.Missing
-    }
+    if page.get_view("committed") is .Some(c) { return optional_cell(c, slot)? }
+    Cell.Missing
 }
 
 priv fn push_pacing(mut row: Vec<Cell>, page: std.json.Value, key: str) fails { Failure } {
-    let handled = false
-    if page.get_view(key) is .Some(v) {
-        if truthy(v) {
-            match v {
-                .Object { .. } => {
-                    for name in ["n", "p50", "p95", "p99", "max", "over25", "over33", "fps"] {
-                        row.push(optional_cell(v, name)?)
-                    }
-                    handled = true
-                },
-                _ => fail failure("AttributeError: object has no attribute 'get'"),
-            }
-        }
-    }
-    if !handled {
-        for _ in 0..8u64 { row.push(Cell.Missing) }
+    for name in ["n", "p50", "p95", "p99", "max", "over25", "over33", "fps"] {
+        if page.get_view(key) is .Some(v) { row.push(optional_cell(v, name)?) }
+        else { row.push(Cell.Missing) }
     }
 }
 
@@ -229,259 +196,95 @@ priv fn group_repr(g: Group) -> str {
     "('${g.mode}', '${g.scene}', '${g.cache}')"
 }
 
-priv fn json_decode_failure(bad: std.json.Bad, line: str) -> Failure {
-    let msg = if bad.expected == "a JSON value" {
-        if bad.found is .End && bad.at < line.len() && line.byte(bad.at) == '"' {
-            "Unterminated string starting at"
-        } else if (bad.found is .CloseList) && bad.at > 0 && line.byte(bad.at - 1) == ',' {
-            "Illegal trailing comma before end of array"
-        } else {
-            "Expecting value"
-        }
-    } else if bad.expected == "str" {
-        "Expecting property name enclosed in double quotes"
-    } else if bad.expected == "the end of the input" {
-        "Extra data"
-    } else if bad.expected == "`:`" {
-        "Expecting ':' delimiter"
-    } else if bad.expected == "`,` or `}`" || bad.expected == "`,` or `]" {
-        "Expecting ',' delimiter"
-    } else {
-        bad.expected.clone()
-    }
-    let position = if msg == "Illegal trailing comma before end of array" && bad.at > 0 { bad.at - 1 } else { bad.at }
-    failure("json.decoder.JSONDecodeError: ${msg}: line 1 column ${position + 1} (char ${position})")
+priv fn string_field(page: std.json.Value, key: str) -> str fails { Failure } {
+    let v = get_required(page, key)?
+    if v.as_str() is .Some(s) { return s.clone() }
+    fail failure("Expected a string for $key")
 }
 
-priv fn run_i64(v: std.json.Value) -> i64 fails { Failure } {
-    match v {
-        .Number { value } => {
-            let t = value.text
-            if t.contains(".") || t.contains("e") || t.contains("E") {
-                fail failure("TypeError: run must be an integer")
-            }
-            std.num.parse_i64(t) catch {
-                _ => fail failure("TypeError: run must be an integer"),
-            }
-        },
-        _ => fail failure("TypeError: run must be an integer"),
+priv fn round_number(page: std.json.Value) -> u64 fails { Failure } {
+    if get_required(page, "run")? is .Number { value } {
+        return std.text.parse_u64(value.text) ?? fail failure("Expected a non-negative round number")
+    }
+    fail failure("Expected a round number")
+}
+
+priv fn validate_play(page: std.json.Value, cache: str, path: str) fails { Failure } {
+    let steady = get_required(page, "steady")?
+    let counters = get_required(page, "counters")?
+    if !num_equal(get_required(steady, "n")?, 300.0) || truthy(get_required(counters, "pending")?) {
+        fail failure("$path contains an incomplete play trial")
+    }
+    if get_required(page, "hits")? is .Object { values, .. } {
+        for i in 0..values.len() {
+            let hit = truthy(values.get(i))
+            if cache == "cold" && hit { fail failure("Cold page had cache hits") }
+            if cache == "warm" && !hit { fail failure("Warm page missed an entire cache") }
+        }
+    } else { fail failure("Missing cache hits") }
+}
+
+/// Round zero warms up the renderer. Every measured round must have one
+/// page per backend, with each backend running first in half the rounds.
+priv fn validate_series(groups: [Group], rounds: u64) fails { Failure } {
+    if rounds == 0 || rounds % 2 != 0 { fail failure("Use an even number of measured rounds after round zero") }
+    for g in groups {
+        let error = "Unpaired or unbalanced series ${group_repr(g)}"
+        if rounds >= g.pages.len() || g.pages.len() != 2 * (rounds + 1) { fail failure(error) }
+        let seen: Vec<(u64, str)> = []
+        let gpu_first: u64 = 0
+        for i in 0..g.pages.len() {
+            let page = g.pages[i]
+            let round = round_number(page)?
+            let backend = string_field(page, "backend")?
+            if seen.contains((round, backend.clone())) { fail failure(error) }
+            seen.push((round, backend.clone()))
+            if i >= 2 && i % 2 == 0 && backend == "webgpu" { gpu_first += 1 }
+        }
+        if gpu_first * 2 != rounds { fail failure(error) }
+        if g.mode == "play" && (find_group(groups, "play", g.scene, "cold").is_none() ||
+                               find_group(groups, "play", g.scene, "warm").is_none()) {
+            fail failure("Unpaired cache conditions for ${g.scene}")
+        }
     }
 }
 
 priv fn samples(paths: [str]) -> Vec<Group> needs { std.sys.Fs } fails { Failure } {
     let groups: Vec<Group> = []
-    let have_inputs = false
-    let input_uniform = true
-    let first_input = ""
-    let first_wasm = ""
-    let first_browser = ""
-    let have_webgl2_driver = false
-    let webgl2_driver = ""
-    let have_webgpu_driver = false
-    let webgpu_driver = ""
-
+    let drivers = Map.new<str, str>()
+    let inputs = ""
+    let rounds: u64 = 0
     for path in paths {
         let text = read_text_file(path)?
         for line in text.lines() {
-            let page = std.json.Value.parse(line) catch {
-                bad => fail json_decode_failure(bad, line),
+            let page = std.json.Value.parse(line) ?? fail failure("Invalid JSON in $path")
+            let mode = string_field(page, "mode")?
+            if (mode != "first" && mode != "play" && mode != "catalogue") || truthy(get_required(page, "diagnostic")?) {
+                fail failure("$path contains a non-timing trial")
             }
-            let backend_v = get_required(page, "backend")?
-            let mode_v = get_required(page, "mode")?
-            let mode = match mode_v.as_str() {
-                .Some(s) => s.clone(),
-                .None => fail failure("ValueError: ${path} contains a non-timing trial"),
+            let identity = std.text.join([std.json.Value.encode(get_required(page, key)?) for key in ["inputs", "wasm", "browser"]], "\n")
+            if inputs.is_empty() { inputs = identity.clone() }
+            if identity != inputs { fail failure("Expected one browser and one release build") }
+            let backend = string_field(page, "backend")?
+            let driver = std.json.Value.encode(get_required(page, "driver")?)
+            let contexts = std.json.Value.encode(get_required(page, "contexts")?)
+            let count = if backend == "webgpu" { 1.0f64 } else { 0.0f64 }
+            if (backend != "webgpu" && backend != "webgl2") || contexts != "[${std.json.encode(backend)}]" ||
+                !num_equal(get_required(page, "devices")?, count) || (drivers.get(backend) ?? driver) != driver {
+                fail failure("$path changed renderer or device")
             }
-            if !(mode == "first" || mode == "play" || mode == "catalogue") {
-                fail failure("ValueError: ${path} contains a non-timing trial")
-            }
-            let diagnostic = get_required(page, "diagnostic")?
-            if truthy(diagnostic) {
-                fail failure("ValueError: ${path} contains a non-timing trial")
-            }
-            let input_v = get_required(page, "inputs")?
-            let wasm_v = get_required(page, "wasm")?
-            let browser_v = get_required(page, "browser")?
-            let input = std.json.Value.encode(input_v)
-            let wasm = std.json.Value.encode(wasm_v)
-            let browser = std.json.Value.encode(browser_v)
-            if !have_inputs {
-                first_input = input
-                first_wasm = wasm
-                first_browser = browser
-                have_inputs = true
-            } else if first_input != input || first_wasm != wasm || first_browser != browser {
-                input_uniform = false
-            }
-            let engine = match backend_v.as_str() {
-                .Some(s) => {
-                    if s == "webgl2" || s == "webgpu" { s } else { fail failure("ValueError: ${path} changed renderer or device") }
-                },
-                .None => fail failure("ValueError: ${path} changed renderer or device"),
-            }
-            let contexts = get_required(page, "contexts")?
-            let contexts_ok = match contexts {
-                .List { items } => {
-                    if items.len() != 1 {
-                        false
-                    } else {
-                        match items.get(0) {
-                            .Str { value } => value == engine,
-                            _ => false,
-                        }
-                    }
-                },
-                _ => false,
-            }
-            if !contexts_ok {
-                fail failure("ValueError: ${path} changed renderer or device")
-            }
-            let devices = get_required(page, "devices")?
-            let wanted_devices = if engine == "webgpu" { 1.0 } else { 0.0 }
-            if !num_equal(devices, wanted_devices) {
-                fail failure("ValueError: ${path} changed renderer or device")
-            }
-            let driver_v = get_required(page, "driver")?
-            let driver = std.json.Value.encode(driver_v)
-            if engine == "webgl2" {
-                if have_webgl2_driver {
-                    if webgl2_driver != driver { fail failure("ValueError: ${path} changed renderer or device") }
-                } else {
-                    have_webgl2_driver = true
-                    webgl2_driver = driver
-                }
-            } else {
-                if have_webgpu_driver {
-                    if webgpu_driver != driver { fail failure("ValueError: ${path} changed renderer or device") }
-                } else {
-                    have_webgpu_driver = true
-                    webgpu_driver = driver
-                }
-            }
-            if mode == "play" {
-                let steady = get_required(page, "steady")?
-                let steady_n = get_required(steady, "n")?
-                if !num_equal(steady_n, 300.0) {
-                    fail failure("ValueError: ${path} contains an incomplete play trial")
-                }
-                let counters = get_required(page, "counters")?
-                let pending = get_required(counters, "pending")?
-                if truthy(pending) {
-                    fail failure("ValueError: ${path} contains an incomplete play trial")
-                }
-                let cache_v = get_required(page, "cache")?
-                let cache_name = match cache_v.as_str() {
-                    .Some(s) => s.clone(),
-                    .None => "",
-                }
-                if cache_name == "cold" {
-                    let hits = get_required(page, "hits")?
-                    match hits {
-                        .Object { values, .. } => {
-                            for i in 0..values.len() {
-                                if truthy(values.get(i)) { fail failure("ValueError: Cold page had cache hits") }
-                            }
-                        },
-                        _ => fail failure("AttributeError: object has no attribute 'get'"),
-                    }
-                }
-                if cache_name == "warm" {
-                    let hits = get_required(page, "hits")?
-                    match hits {
-                        .Object { values, .. } => {
-                            for i in 0..values.len() {
-                                if !truthy(values.get(i)) { fail failure("ValueError: Warm page missed an entire cache") }
-                            }
-                        },
-                        _ => fail failure("AttributeError: object has no attribute 'get'"),
-                    }
-                }
-            }
-            let scene_v = get_required(page, "scene")?
-            let scene = match scene_v.as_str() {
-                .Some(s) => s.clone(),
-                .None => fail failure("TypeError: scene must be a string"),
-            }
-            let cache_v = get_required(page, "cache")?
-            let cache = match cache_v.as_str() {
-                .Some(s) => s.clone(),
-                .None => fail failure("TypeError: cache must be a string"),
-            }
-            let group_index = match find_group(groups, mode, scene, cache) {
-                .Some(i) => i,
-                .None => {
-                    groups.push(Group { mode: mode.clone(), scene: scene.clone(), cache: cache.clone(), pages: [] })
-                    groups.len() - 1
-                },
-            }
-            groups[group_index].pages.push(page)
+            drivers.insert(backend, driver)
+            let scene = string_field(page, "scene")?
+            let cache = string_field(page, "cache")?
+            if mode == "play" { validate_play(page, cache, path)? }
+            rounds = std.num.max(rounds, round_number(page)?)
+            let index = find_group(groups, mode, scene, cache) ?? groups.len()
+            if index == groups.len() { groups.push(Group { mode, scene, cache, pages: [] }) }
+            groups[index].pages.push(page)
         }
     }
-    if !have_inputs || !input_uniform {
-        fail failure("ValueError: Expected one browser and one release build")
-    }
-    let rounds: i64 = 0
-    let have_round = false
-    for g in groups {
-        for p in g.pages {
-            let r = run_i64(get_required(p, "run")?)?
-            if !have_round || r > rounds {
-                rounds = r
-                have_round = true
-            }
-        }
-    }
-    if rounds == 0 || rounds % 2 != 0 {
-        fail failure("ValueError: Use an even number of measured rounds after round zero")
-    }
-    for g in groups {
-        let expected_len: u64 = if rounds >= 0 { (rounds + 1).to_u64() * 2 } else { 0 }
-        let unbalanced = g.pages.len() != expected_len
-        let seen: Vec<(i64, u8)> = []
-        for p in g.pages {
-            let r = run_i64(get_required(p, "run")?)?
-            let backend_v = get_required(p, "backend")?
-            let backend = match backend_v.as_str() {
-                .Some(s) => s.clone(),
-                .None => fail failure("ValueError: Unpaired or unbalanced series ${group_repr(g)}"),
-            }
-            let b: u8 = if backend == "webgl2" { 0 } else if backend == "webgpu" { 1 } else { 2 }
-            if b > 1 || r < 0 || r > rounds {
-                unbalanced = true
-            } else {
-                let pair = (r, b)
-                if seen.contains(pair) {
-                    unbalanced = true
-                } else {
-                    seen.push(pair)
-                }
-            }
-        }
-        if unbalanced {
-            fail failure("ValueError: Unpaired or unbalanced series ${group_repr(g)}")
-        }
-        let webgpu_tail: i64 = 0
-        let at: u64 = 2
-        while at < g.pages.len() {
-            let backend_v = get_required(g.pages[at], "backend")?
-            let is_gpu = match backend_v.as_str() {
-                .Some(s) => s == "webgpu",
-                .None => false,
-            }
-            if is_gpu { webgpu_tail += 1 }
-            at += 2
-        }
-        if webgpu_tail * 2 != rounds {
-            fail failure("ValueError: Unpaired or unbalanced series ${group_repr(g)}")
-        }
-        if g.mode == "play" {
-            let has_cold = find_group(groups, "play", g.scene, "cold") is .Some(_)
-            let has_warm = find_group(groups, "play", g.scene, "warm") is .Some(_)
-            if !has_cold || !has_warm {
-                fail failure("ValueError: Unpaired cache conditions for ${g.scene}")
-            }
-        }
-    }
+    if groups.is_empty() { fail failure("Expected one browser and one release build") }
+    validate_series(groups, rounds)?
     groups
 }
 
@@ -551,16 +354,6 @@ priv fn write_csv(path: str, groups: [Group]) needs { std.sys.Fs } fails { Failu
     }
 }
 
-priv fn cell_truthy(c: Cell) -> bool {
-    match c {
-        .Missing => false,
-        .Bool { value } => value,
-        .Int { value } => value != 0,
-        .Float { value } => value != 0.0,
-        .Str { value } => !value.is_empty(),
-    }
-}
-
 priv fn cell_number(c: Cell) -> f64 fails { Failure } {
     match c {
         .Int { value } => value.to_f64(),
@@ -571,67 +364,19 @@ priv fn cell_number(c: Cell) -> f64 fails { Failure } {
     }
 }
 
-priv fn median_for(rows: [Vec<Cell>], backend: str, column: u64) -> f64 fails { Failure } {
+priv fn median_for(rows: [Vec<Cell>], column: u64) -> f64 fails { Failure } {
     let values: Vec<f64> = []
-    for row in rows {
-        let .Some(run_cell) = row.get_view(0) else { fail failure("IndexError: row is too short") }
-        let .Some(backend_cell) = row.get_view(4) else { fail failure("IndexError: row is too short") }
-        let matches = match backend_cell {
-            .Str { value } => value == backend,
-            _ => false,
-        }
-        if cell_truthy(run_cell) && matches {
-            let .Some(cell) = row.get_view(column) else { fail failure("IndexError: row is too short") }
-            values.push(cell_number(cell)?)
-        }
-    }
-    if values.len() == 0 {
-        fail failure("statistics.StatisticsError: no median for empty data")
-    }
+    for row in rows { values.push(cell_number(row[column])?) }
     values.sort()
     let n = values.len()
-    if n % 2 == 1 {
-        return values[n / 2]
-    }
-    (values[n / 2 - 1] + values[n / 2]) / 2.0
+    if n == 0 { fail failure("No measured rounds") }
+    (values[(n-1)/2] + values[n/2]) / 2.0
 }
 
 priv fn fields_for(mode: str) -> Vec<str> {
-    let fields: Vec<str> = []
-    if mode == "first" {
-        fields.push("first")
-        fields.push("firstFence")
-    } else if mode == "catalogue" {
-        fields.push("submit")
-        fields.push("complete")
-    } else {
-        fields.push("first")
-        fields.push("ready")
-        fields.push("loading_p95")
-        fields.push("loading_max")
-        fields.push("steady_p50")
-        fields.push("steady_p95")
-        fields.push("steady_p99")
-        fields.push("steady_over25")
-    }
-    fields
-}
-
-priv fn column_index(field: str) -> u64 {
-    match field {
-        "first" => 6,
-        "firstFence" => 8,
-        "submit" => 15,
-        "complete" => 16,
-        "ready" => 10,
-        "loading_p95" => 24,
-        "loading_max" => 26,
-        "steady_p50" => 31,
-        "steady_p95" => 32,
-        "steady_p99" => 33,
-        "steady_over25" => 35,
-        _ => 0,
-    }
+    if mode == "first" { return ["first", "firstFence"] }
+    if mode == "catalogue" { return ["submit", "complete"] }
+    ["first", "ready", "loading_p95", "loading_max", "steady_p50", "steady_p95", "steady_p99", "steady_over25"]
 }
 
 priv fn push_spaces(mut out: str, count: u64) {
@@ -718,18 +463,9 @@ priv fn run(raw_args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { F
         let gl_rows: Vec<Vec<Cell>> = []
         let gpu_rows: Vec<Vec<Cell>> = []
         for page in g.pages {
-            let run_v = get_required(page, "run")?
-            if !truthy(run_v) { continue }
-            let backend_v = get_required(page, "backend")?
-            let backend = match backend_v.as_str() {
-                .Some(s) => s,
-                .None => "",
-            }
-            if backend == "webgl2" {
-                gl_rows.push(record(page)?)
-            } else if backend == "webgpu" {
-                gpu_rows.push(record(page)?)
-            }
+            if round_number(page)? == 0 { continue }
+            if string_field(page, "backend")? == "webgl2" { gl_rows.push(record(page)?) }
+            else { gpu_rows.push(record(page)?) }
         }
         let title = if g.mode == "play" { "${g.scene} ${g.cache}" } else { g.mode.clone() }
         let title_chars = std.text.char_count(title)
@@ -738,9 +474,9 @@ priv fn run(raw_args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { F
         }
         let width = 31 - title_chars
         for field in fields_for(g.mode) {
-            let column = column_index(field)
-            let gl = median_for(gl_rows, "webgl2", column)?
-            let gpu = median_for(gpu_rows, "webgpu", column)?
+            let column = CSV_HEADER.trim().split(",").index_of(field) ?? fail failure("Missing column $field")
+            let gl = median_for(gl_rows, column)?
+            let gpu = median_for(gpu_rows, column)?
             let gl_text = std.text.fmt_f64_fixed_ties_even(gl, 2)
             let gpu_text = std.text.fmt_f64_fixed_ties_even(gpu, 2)
             let change = change_text(gl, gpu)

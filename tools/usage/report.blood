@@ -1,0 +1,324 @@
+namespace tokenreport
+
+fn col_name(c: Col) -> str {
+    match c {
+        .Provider => "provider",
+        .Model => "model",
+        .Day => "day",
+        .Thread => "thread",
+        .Title => "title",
+    }
+}
+
+fn row_col(r: Row, c: Col) -> Key {
+    match c {
+        .Provider => key_clone(r.provider),
+        .Model => key_clone(r.model),
+        .Day => key_clone(r.day),
+        .Thread => key_clone(r.thread),
+        .Title => key_clone(r.title),
+    }
+}
+
+fn group_rows(rows: [Row], cols: [Col]) -> Vec<Group> {
+    let groups: Vec<Group> = []
+    let index: Map<str, u64> = Map.new()
+    for row in rows {
+        let key_vals: Vec<Key> = []
+        let encoded = ""
+        for c in cols {
+            let k = row_col(row, c)
+            encoded.push(key_encode(k))
+            key_vals.push(k)
+        }
+        let gi = index.lookup_str(encoded) ?? {
+            let idx = groups.len()
+            groups.push(Group {
+                keys: key_vals,
+                threads: Set.new<str>(),
+                turns: 0u64,
+                input: 0u64,
+                cached: 0u64,
+                cache_write: 0u64,
+                output: 0u64,
+            })
+            index.insert(encoded.clone(), idx)
+            idx
+        }
+        let tkey = key_encode(row.thread)
+        if !groups[gi].threads.contains_str(tkey) {
+            let _ = groups[gi].threads.insert_str_view(tkey)
+        }
+        groups[gi].turns += row.turns
+        groups[gi].input += row.input
+        groups[gi].cached += row.cached
+        groups[gi].cache_write += row.cache_write
+        groups[gi].output += row.output
+    }
+    groups.sort_by(|a: Group, b: Group| -> std.Ordering {
+        if a.input > b.input { .Less } else if a.input < b.input { .Greater } else { .Equal }
+    })
+    groups
+}
+
+fn mega(n: u64) -> str {
+    let x = n.to_f64() / 1_000_000.0
+    let raw = std.text.fmt_f64_fixed_ties_even(x, 1u64)
+    let dot = raw.find(".") ?? raw.len()
+    let out = ""
+    let i = 0u64
+    while i < dot {
+        if i > 0u64 && (dot - i) % 3u64 == 0u64 { out.push_byte(44u8) }
+        out.push_byte(raw.byte(i) & 0x7f)
+        i += 1u64
+    }
+    out.push(raw[dot..raw.len()].clone())
+    out.push("M")
+    out
+}
+
+fn share_percent(cached: u64, input: u64) -> str {
+    if input == 0u64 { return "-" }
+    let value = 100.0 * cached.to_f64() / input.to_f64()
+    "${std.text.fmt_f64_fixed_ties_even(value, 0u64)}%"
+}
+
+fn image_share(resent: u64, context: u64) -> str {
+    if context == 0u64 { return "-" }
+    let value = 100.0 * resent.to_f64() / context.to_f64()
+    "${std.text.fmt_f64_fixed_ties_even(value, 1u64)}%"
+}
+
+fn group_label(g: Group, label_cols: [u64]) -> str {
+    let out = ""
+    let first = true
+    for li in label_cols {
+        let idx = li
+        if !first { out.push(" ") }
+        first = false
+        out.push(key_text(g.keys[idx]))
+    }
+    take_chars(out, 60u64)
+}
+
+fn render_table(title: str, groups: [Group], label_cols: [u64]) -> str {
+    let labels: Vec<str> = []
+    let width = 10u64
+    for g in groups {
+        let label = group_label(g, label_cols)
+        let n = std.text.char_count(label)
+        if n > width { width = n }
+        labels.push(label)
+    }
+    let out = ""
+    out.push("\n")
+    out.push(title)
+    out.push("\n")
+    out.push("  ")
+    out.push(spaces(width))
+    out.push(" ")
+    out.push(rjust("threads", 7u64))
+    out.push(" ")
+    out.push(rjust("turns", 6u64))
+    out.push(" ")
+    out.push(rjust("input", 10u64))
+    out.push(" ")
+    out.push(rjust("cached", 6u64))
+    out.push(" ")
+    out.push(rjust("output", 8u64))
+    out.push("\n")
+    let i = 0u64
+    for g in groups {
+        let label = labels[i]
+        let share = share_percent(g.cached, g.input)
+        out.push("  ")
+        out.push(ljust(label, width))
+        out.push(" ")
+        out.push(rjust("${g.threads.len()}", 7u64))
+        out.push(" ")
+        out.push(rjust("${g.turns}", 6u64))
+        out.push(" ")
+        out.push(rjust(mega(g.input), 10u64))
+        out.push(" ")
+        out.push(rjust(share, 6u64))
+        out.push(" ")
+        out.push(rjust(mega(g.output), 8u64))
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+fn render_images(im: ImageReport) -> str {
+    let out = ""
+    out.push("\nImages in Claude transcripts (context total ${mega(im.context)};")
+    out.push(" resent = upper bound until compaction)\n")
+    let kinds = im.kinds.clone()
+    kinds.sort_by(|a: KindStat, b: KindStat| -> std.Ordering {
+        if a.resent > b.resent { .Less } else if a.resent < b.resent { .Greater } else { .Equal }
+    })
+    for s in kinds {
+        let share = image_share(s.resent, im.context)
+        out.push("  ")
+        out.push(ljust(s.kind, 26u64))
+        out.push(" ")
+        out.push(rjust("${s.images}", 6u64))
+        out.push(" images  first read ")
+        out.push(rjust(mega(s.first_read), 8u64))
+        out.push("  resent ")
+        out.push(rjust(mega(s.resent), 8u64))
+        out.push(" ($share of context)\n")
+    }
+    out.push("  agent-browser steering: ${im.steering_commands} commands in ${im.steering_sessions} sessions\n")
+    out
+}
+
+
+// JSON report output matching Python json.dump(..., indent=1, ensure_ascii=True)
+
+fn push_indent(mut out: str, depth: u64) {
+    for _ in 0..depth { out.push_byte(32) }
+}
+
+fn json_writer_ident(mut out: str, depth: u64) {
+    push_indent(mut out, depth)
+}
+
+fn json_group_obj(mut out: str, g: Group, cols: [Col], depth: u64) {
+    out.push("{")
+    out.push("\n")
+    let i = 0u64
+    for c in cols {
+        json_writer_ident(mut out, depth + 1u64)
+        append_py_json_string(mut out, col_name(c))
+        out.push(": ")
+        let k = g.keys[i]
+        match k {
+            .Null => out.push("null"),
+            .Text { value } => append_py_json_string(mut out, value),
+        }
+        out.push(",\n")
+        i += 1u64
+    }
+    let fields: [(str, str)] = [
+        ("threads", "${g.threads.len()}"),
+        ("turns", "${g.turns}"),
+        ("input", "${g.input}"),
+        ("cached", "${g.cached}"),
+        ("cache_write", "${g.cache_write}"),
+        ("output", "${g.output}"),
+    ]
+    let fi = 0u64
+    for f in fields {
+        json_writer_ident(mut out, depth + 1u64)
+        append_py_json_string(mut out, f.0)
+        out.push(": ")
+        out.push(f.1)
+        if fi + 1u64 < fields.len() { out.push(",") }
+        out.push("\n")
+        fi += 1u64
+    }
+    json_writer_ident(mut out, depth)
+    out.push("}")
+}
+
+fn json_groups_array(mut out: str, groups: [Group], cols: [Col], depth: u64) {
+    if groups.len() == 0u64 {
+        out.push("[]")
+        return
+    }
+    out.push("[\n")
+    let i = 0u64
+    for g in groups {
+        json_writer_ident(mut out, depth + 1u64)
+        json_group_obj(mut out, g, cols, depth + 1u64)
+        if i + 1u64 < groups.len() { out.push(",") }
+        out.push("\n")
+        i += 1u64
+    }
+    json_writer_ident(mut out, depth)
+    out.push("]")
+}
+
+fn json_stat_obj(mut out: str, s: KindStat, depth: u64) {
+    out.push("{\n")
+    json_writer_ident(mut out, depth + 1u64)
+    append_py_json_string(mut out, "images")
+    out.push(": ${s.images},\n")
+    json_writer_ident(mut out, depth + 1u64)
+    append_py_json_string(mut out, "first_read")
+    out.push(": ${s.first_read},\n")
+    json_writer_ident(mut out, depth + 1u64)
+    append_py_json_string(mut out, "resent")
+    out.push(": ${s.resent}\n")
+    json_writer_ident(mut out, depth)
+    out.push("}")
+}
+
+fn json_images_obj(mut out: str, im: ImageReport, depth: u64) {
+    out.push("{\n")
+    json_writer_ident(mut out, depth + 1u64)
+    append_py_json_string(mut out, "context")
+    out.push(": ${im.context},\n")
+    json_writer_ident(mut out, depth + 1u64)
+    append_py_json_string(mut out, "kinds")
+    out.push(": ")
+    if im.kinds.len() == 0u64 {
+        out.push("{}")
+    } else {
+        out.push("{\n")
+        let ki = 0u64
+        for s in im.kinds {
+            json_writer_ident(mut out, depth + 2u64)
+            append_py_json_string(mut out, s.kind)
+            out.push(": ")
+            json_stat_obj(mut out, s, depth + 2u64)
+            if ki + 1u64 < im.kinds.len() { out.push(",") }
+            out.push("\n")
+            ki += 1u64
+        }
+        json_writer_ident(mut out, depth + 1u64)
+        out.push("}")
+    }
+    out.push(",\n")
+    json_writer_ident(mut out, depth + 1u64)
+    append_py_json_string(mut out, "steering_sessions")
+    out.push(": ${im.steering_sessions},\n")
+    json_writer_ident(mut out, depth + 1u64)
+    append_py_json_string(mut out, "steering_commands")
+    out.push(": ${im.steering_commands}\n")
+    json_writer_ident(mut out, depth)
+    out.push("}")
+}
+
+fn render_json_report(totals: [Group], groups: [Group], group_cols: [Col],
+    top_groups: [Group], images: Option<ImageReport>) -> str {
+    let out = ""
+    out.push("{\n")
+    json_writer_ident(mut out, 1u64)
+    append_py_json_string(mut out, "totals")
+    out.push(": ")
+    json_groups_array(mut out, totals, [Col.Provider], 1u64)
+    out.push(",\n")
+    json_writer_ident(mut out, 1u64)
+    append_py_json_string(mut out, "groups")
+    out.push(": ")
+    json_groups_array(mut out, groups, group_cols, 1u64)
+    out.push(",\n")
+    json_writer_ident(mut out, 1u64)
+    append_py_json_string(mut out, "top_threads")
+    out.push(": ")
+    json_groups_array(mut out, top_groups, [Col.Provider, Col.Thread, Col.Title], 1u64)
+    if images is .Some(im) {
+        out.push(",\n")
+        json_writer_ident(mut out, 1u64)
+        append_py_json_string(mut out, "images")
+        out.push(": ")
+        json_images_obj(mut out, im, 1u64)
+    }
+    out.push("\n}\n")
+    out
+}
+
+
+// CLI

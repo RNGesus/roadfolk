@@ -1,22 +1,20 @@
-/// Enforce the repository tooling policy from the checkout root. Check the
-/// actual paths (including extensionless shims), not an entire file allowlist
-/// for callers. An exception for one command cannot hide another command.
+/// Check tracked sources plus unignored local additions. This is a lint for
+/// direct tool references, not a shell parser or a runtime sandbox.
 namespace tooling
-
-const LEGACY: str = "tools/legacy-tooling.txt"
 
 fn banned_file(path: str) -> bool {
     let name = std.text.ascii_lower_str(std.path.file_name(path) ?? path)
-    for suffix in [".py", ".pyw", ".pyi", ".py.inc", ".pyc", ".pyz", ".pl", ".pm"] {
+    for suffix in [".py", ".pyw", ".pyi", ".py.inc", ".pyc", ".pyz", ".pyx", ".ipynb", ".pl", ".pm"] {
         if name.ends_with(suffix) { return true }
     }
     for file in ["pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock", "setup.cfg", ".python-version", "tox.ini"] {
         if name == file { return true }
     }
-    name.starts_with("requirements") && name.ends_with(".txt")
+    name.starts_with("requirements") && (name.ends_with(".txt") || name.ends_with(".in"))
 }
 
 fn interpreter(word: str) -> bool {
+    if word == "setup-python" || word == "pipenv" || word == "pipx" { return true }
     for name in ["python", "pythonw", "pypy", "pip", "perl"] {
         if !word.starts_with(name) { continue }
         let suffix = word[name.len()..].clone()
@@ -44,51 +42,40 @@ fn invocation(line: str) -> bool {
     false
 }
 
-fn check() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
     let git = std.sys.command("git")
     git.args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     let paths = std.sys.Process.run(git)?.stdout.split("\0")
-    let allowed: Vec<str> = []
-    for line in std.sys.Fs.read_text(LEGACY)?.split("\n") {
-        if !line.is_empty() && !line.starts_with("#") { allowed.push(line.clone()) }
-    }
     let found: Vec<str> = []
     for path in paths {
-        if path.is_empty() || !std.sys.Fs.exists(path)? { continue }
+        if path.is_empty() { continue }
         if banned_file(path) { found.push(path.clone()); continue }
-        if path == LEGACY || path.ends_with(".md") { continue }
+        if !std.sys.Fs.exists(path)? || path == "tools/check-tooling.blood" { continue }
         let stat = std.sys.Fs.stat(path)?
         if stat.kind != .File { continue }
-        let script = stat.mode & 0o111 != 0
-        for suffix in [".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".blood", ".yml", ".yaml", ".json", ".toml", ".html", ".c", ".h"] {
+        let script = stat.mode & 0o111 != 0 && !path.ends_with(".md")
+        for suffix in [".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts", ".blood", ".yml", ".yaml", ".json", ".toml", ".html", ".c", ".h"] {
             if path.ends_with(suffix) { script = true }
         }
         let name = std.path.file_name(path) ?? ""
-        if !script && name != "Makefile" && !name.starts_with("Dockerfile") && name.contains(".") { continue }
+        if !script && name != "Makefile" && !name.starts_with("Dockerfile") && name.contains(".") {
+            // A shebang can select an interpreter regardless of the filename or mode.
+            let file = std.sys.Fs.open(path, .Read)?
+            defer std.sys.Fs.close_quiet(move file)
+            let prefix = std.bytes.Bytes.new()
+            let _ = std.sys.Fs.read_some_max(file, mut prefix, 2)?
+            if prefix.view_of() != std.bytes.of_str("#!") { continue }
+        }
+        let line_number: u64 = 0
         for line in std.sys.Fs.read_text(path)?.split("\n") {
-            if path == "tools/check-tooling.blood" && line.trim().starts_with("for name in [") { continue }
+            line_number += 1
             if path.ends_with(".blood") && line.trim().starts_with("test \"") && line.trim().ends_with("\" {") { continue }
-            if invocation(line) { found.push("$path: ${line.trim()}") }
+            if invocation(line) { found.push("$path:$line_number") }
         }
     }
-    let errors: u64 = 0
-    for item in found {
-        let mut_index = allowed.index_of(item) ?? {
-            std.sys.Stdio.eprintln("Use Blood for repository tooling: $item")
-            errors += 1
-            continue
-        }
-        let _ = allowed.swap_remove(mut_index) ?? return 1
-    }
-    for item in allowed {
-        std.sys.Stdio.eprintln("Remove obsolete exception from $LEGACY: $item")
-        errors += 1
-    }
-    if errors > 0 { return 1 }
-    std.sys.Stdio.write_out("Tooling policy passed (${found.len()} remaining migration exceptions)\n")?
+    for item in found { std.sys.Stdio.eprintln("$item: Use Blood for repository tooling, not Python or Perl.") }
+    if !found.is_empty() { return 1 }
+    std.sys.Stdio.write_out("Tooling policy passed\n")?
     0
 }
-
-pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
-    fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } { check()? }

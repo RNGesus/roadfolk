@@ -367,6 +367,7 @@ test("browser publication validates both files, shares gzip and recovers after f
   assert.ok(await w.build(["web/index.html"]));
   assert.equal(modes.at(-1), "full");
   assert.deepEqual(readFileSync(gz), original);
+  assert.equal(statSync(gz).mode & 0o777, 0o644);
   put(raw, "damaged");
   assert.ok(await w.build(["web/index.html"]));
   same();

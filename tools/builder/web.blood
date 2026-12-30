@@ -62,6 +62,14 @@ fn web_gzip(b: Build, bytes: Vec<u8>, path: str, key: str, reuse: bool)
     std.sys.Fs.write(path, std.compress.gzip.compress_level(bytes[..], 6))?
 }
 
+// A shared slot restores into a private file. The published site must also
+// be readable when another account serves it.
+fn site_mode(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, 0o644)?
+}
+
 /// Finish both files before publishing either. If replacement of the gzip
 /// sidecar fails, clients must get the new raw module, not a stale sidecar.
 fn publish_web(b: Build, mode: str)
@@ -85,8 +93,14 @@ fn publish_web(b: Build, mode: str)
     defer tmp.close_quiet()
     let wasm_tmp = tmp.join("native.wasm")?
     let gz_tmp = tmp.join("native.wasm.gz")?
-    if !raw_ok { std.sys.Fs.write(wasm_tmp, bytes)? }
-    if !gzip_ok { web_gzip(b, bytes, gz_tmp, digest("wasm-blood-gzip-level6-v1:$sha"), reuse)? }
+    if !raw_ok {
+        std.sys.Fs.write(wasm_tmp, bytes)?
+        site_mode(wasm_tmp)?
+    }
+    if !gzip_ok {
+        web_gzip(b, bytes, gz_tmp, digest("wasm-blood-gzip-level6-v1:$sha"), reuse)?
+        site_mode(gz_tmp)?
+    }
     publish_files(b.root, out, false)?
     if !raw_ok {
         if !gzip_ok && std.sys.Fs.exists(gz)? { std.sys.Fs.remove(gz)? }

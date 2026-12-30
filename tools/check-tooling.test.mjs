@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 const interpreter = "py" + "thon3";
 
-test("the tooling gate rejects new files, commands and stale or repeated exceptions", t => {
+test("the tooling gate rejects scripts, manifests and direct interpreter commands", t => {
   const cwd = mkdtempSync(join(tmpdir(), "roadfolk policy "));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   execFileSync("git", ["init", "-q"], { cwd });
@@ -21,8 +21,7 @@ test("the tooling gate rejects new files, commands and stale or repeated excepti
     assert.equal(result.status, code, result.stderr);
     return result.stderr;
   };
-  const legacy = "tools/legacy-tooling.txt";
-  put(legacy, "");
+  mkdirSync(join(cwd, "tools"));
   copyFileSync("tools/check-tooling.blood", join(cwd, "tools/check-tooling.blood"));
   copyFileSync("workspace.blood", join(cwd, "workspace.blood"));
   put("tools/good.sh", `# ${interpreter} is not needed\nexec blood run example`);
@@ -30,6 +29,8 @@ test("the tooling gate rejects new files, commands and stale or repeated excepti
   const bad = {
     "two words.py": "",
     "nested/pyproject.toml": "",
+    "tools/wrong.ext": "#!/usr/bin/" + interpreter,
+    "tools/work.ps1": interpreter + ".exe input",
     "tools/runner": `#!/usr/bin/env ${interpreter}`,
     "src/x.blood": `std.sys.command(\"${interpreter}\")`,
     "tools/x.mjs": `execFileSync('/usr/bin/${interpreter}.12', [])`,
@@ -39,10 +40,4 @@ test("the tooling gate rejects new files, commands and stale or repeated excepti
   execFileSync("git", ["add", "."], { cwd });
   const errors = check(1);
   for (const file of Object.keys(bad)) assert.ok(errors.includes(file), errors);
-  put(legacy, Object.entries(bad).map(([path, value]) => value ? `${path}: ${value}` : path).join("\n"));
-  check(0);
-  put("src/x.blood", `${bad["src/x.blood"]}\n${bad["src/x.blood"]}`);
-  assert.match(check(1), /src\/x.blood/);
-  put("src/x.blood", "");
-  assert.match(check(1), /obsolete exception/);
 });

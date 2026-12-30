@@ -1,0 +1,394 @@
+/// Summarise agent token usage for one project across T3 Code, Claude Code, Codex and Pi.
+///
+/// Standalone Blood 0.0.26 implementation. Reads T3 Code's state database through the
+/// `sqlite3` executable in read-only mode; Pi and Claude Code transcripts are read from
+/// their local JSONL files. The private local cache stores usage summaries including Pi
+/// thread titles (up to 55 characters) and message/tool IDs, never commands or image bytes.
+namespace tokenreport
+
+const DEFAULT_T3_DB: str = "/opt/t3code/userdata/statev2.sqlite"
+
+const USAGE: str = r#"usage: token-report [-h] [--project PROJECT] [--since SINCE]
+                    [--by {provider,day,thread}] [--top TOP] [--images]
+                    [--no-cache] [--json] [--t3-db T3_DB]
+                    [--pi-sessions PI_SESSIONS]
+                    [--claude-projects CLAUDE_PROJECTS]
+"#
+
+const HELP: str = r#"usage: token-report [-h] [--project PROJECT] [--since SINCE]
+                    [--by {provider,day,thread}] [--top TOP] [--images]
+                    [--no-cache] [--json] [--t3-db T3_DB]
+                    [--pi-sessions PI_SESSIONS]
+                    [--claude-projects CLAUDE_PROJECTS]
+
+Summarise agent token usage for one project across T3 Code, Claude Code, Codex
+and Pi.
+
+options:
+  -h, --help            show this help message and exit
+  --project PROJECT     T3 project title and transcript folder match
+  --since SINCE         only usage on or after YYYY-MM-DD
+  --by {provider,day,thread}
+  --top TOP             heaviest threads to list (0 hides them)
+  --images              scan Claude transcripts for image cost
+  --no-cache            skip reading and writing transcript summaries
+  --json
+  --t3-db T3_DB
+  --pi-sessions PI_SESSIONS
+  --claude-projects CLAUDE_PROJECTS
+"#
+
+const T3_QUERY: str = r#"select p.provider as provider, t.thread_id as thread_id, t.title as title,
+       coalesce(json_extract(t.payload_json, '$.modelSelection.model'), '?') as model,
+       substr(pt.started_at, 1, 10) as day,
+       json_extract(pt.payload_json, '$.turnTokenUsage') as usage
+from orchestration_v2_projection_provider_turns pt
+join orchestration_v2_projection_provider_threads p on p.provider_thread_id = pt.provider_thread_id
+join orchestration_v2_projection_threads t on t.thread_id = pt.thread_id
+join projection_projects pj on pj.project_id = t.project_id
+where pj.title = '@PROJECT@' and p.provider is not 'pi' and json_extract(pt.payload_json, '$.turnTokenUsage') is not null"#
+
+struct Problem { why: str }
+
+enum Key { Null, Text { value: str } }
+
+struct Row {
+    provider: Key,
+    thread: Key,
+    title: Key,
+    model: Key,
+    day: Key,
+    turns: u64,
+    input: u64,
+    cached: u64,
+    cache_write: u64,
+    output: u64,
+}
+
+@derive(Copy)
+enum Col { Provider, Model, Day, Thread, Title }
+
+struct Group {
+    keys: Vec<Key>,
+    threads: Set<str>,
+    turns: u64,
+    input: u64,
+    cached: u64,
+    cache_write: u64,
+    output: u64,
+}
+
+struct KindStat {
+    kind: str,
+    images: u64,
+    first_read: u64,
+    resent: u64,
+}
+
+struct ImageReport {
+    context: u64,
+    kinds: Vec<KindStat>,
+    steering_sessions: u64,
+    steering_commands: u64,
+}
+
+@derive(Copy)
+struct Stamp {
+    dev: u64,
+    inode: u64,
+    size: u64,
+    mtime: i64,
+    ctime: i64,
+}
+
+@derive(Copy)
+enum SessionKind { PiUsage, ImageEvents }
+
+enum Event {
+    Pi {
+        id: str,
+        title: Option<str>,
+        model: str,
+        day: str,
+        input: u64,
+        cached: u64,
+        cache_write: u64,
+        output: u64,
+    },
+    Reset,
+    Tool { tool: str, active: bool },
+    Usage { mid: str, tokens: u64 },
+    Image { mid: str, tool: str, kind: str, tokens: u64 },
+}
+
+struct ToolInfo { name: str, file_name: str }
+struct LiveKind { kind: str, amount: u64 }
+
+@derive(Copy)
+enum By { Provider, Day, Thread }
+
+struct Options {
+    project: str,
+    since: Option<str>,
+    by: By,
+    top: i64,
+    images: bool,
+    no_cache: bool,
+    json: bool,
+    t3_db: str,
+    pi_sessions: str,
+    claude_projects: str,
+}
+
+enum ArgResult {
+    Help,
+    Error { message: str },
+    Run { opts: Options },
+}
+
+
+// Text and path helpers
+fn supports_help(message: str) -> str {
+    "${message}\n${HELP}"
+}
+
+fn parse_top(text: str) -> Option<i64> {
+    let v = std.num.parse_i64(text.trim()) ?? return .None
+    .Some(v)
+}
+
+fn parse_args(args: Vec<str>) -> ArgResult needs { std.sys.Env } {
+    let project = "roadfolk"
+    let since: Option<str> = .None
+    let by = By.Provider
+    let top = 10i64
+    let images = false
+    let no_cache = false
+    let as_json = false
+    let home = home_dir()
+    let t3_db = match std.sys.Env.var("T3_STATE_DB") {
+        .Some(v) => v,
+        .None => DEFAULT_T3_DB.clone(),
+    }
+    let pi_sessions = std.path.join(home, ".pi/agent/sessions")
+    let claude_projects = std.path.join(home, ".claude/projects")
+    let i = 0u64
+    let flags = true
+    while i < args.len() {
+        let arg = args[i]
+        if flags && arg == "--" {
+            flags = false
+            i += 1u64
+            continue
+        }
+        if flags && (arg == "-h" || arg == "--help") {
+            return ArgResult.Help
+        }
+        if flags && arg.starts_with("-") && arg != "-" {
+            let name = arg.clone()
+            let attached: Option<str> = .None
+            if arg.starts_with("--") && arg.contains("=") {
+                let eq = arg.find("=") ?? 0u64
+                name = arg[0..eq].clone()
+                attached = .Some(arg[eq + 1u64..arg.len()].clone())
+            }
+            if name == "--project" || name == "--since" || name == "--by" || name == "--top"
+                || name == "--t3-db" || name == "--pi-sessions" || name == "--claude-projects" {
+                let value = match attached {
+                    .Some(v) => v,
+                    .None => {
+                        if i + 1u64 >= args.len() {
+                            return ArgResult.Error { message: "${USAGE}token-report: error: argument $name: expected one argument" }
+                        }
+                        i += 1u64
+                        args[i].clone()
+                    },
+                }
+                if name == "--project" { project = value }
+                else if name == "--since" { since = .Some(value) }
+                else if name == "--by" {
+                    if value == "provider" { by = .Provider }
+                    else if value == "day" { by = .Day }
+                    else if value == "thread" { by = .Thread }
+                    else {
+                        return ArgResult.Error {
+                            message: "${USAGE}token-report: error: argument --by: invalid choice: '$value' (choose from provider, day, thread)",
+                        }
+                    }
+                }
+                else if name == "--top" {
+                    match parse_top(value) {
+                        .Some(v) => top = v,
+                        .None => return ArgResult.Error { message: "${USAGE}token-report: error: argument --top: invalid int value: '$value'" },
+                    }
+                }
+                else if name == "--t3-db" { t3_db = value }
+                else if name == "--pi-sessions" { pi_sessions = value }
+                else if name == "--claude-projects" { claude_projects = value }
+            } else if name == "--images" || name == "--no-cache" || name == "--json" {
+                if attached is .Some(v) {
+                    return ArgResult.Error { message: "${USAGE}token-report: error: argument $name: ignored explicit argument '$v'" }
+                }
+                if name == "--images" { images = true }
+                else if name == "--no-cache" { no_cache = true }
+                else { as_json = true }
+            } else {
+                return ArgResult.Error { message: "${USAGE}token-report: error: unrecognized arguments: $arg" }
+            }
+            i += 1u64
+            continue
+        }
+        return ArgResult.Error { message: "${USAGE}token-report: error: unrecognized arguments: $arg" }
+    }
+    let cwd = std.sys.Env.var("ROADFOLK_REPORT_CWD") ?? "."
+    ArgResult.Run {
+        opts: Options {
+            project: project,
+            since: since,
+            by: by,
+            top: top,
+            images: images,
+            no_cache: no_cache,
+            json: as_json,
+            t3_db: std.path.join(cwd, t3_db),
+            pi_sessions: std.path.join(cwd, pi_sessions),
+            claude_projects: std.path.join(cwd, claude_projects),
+        },
+    }
+}
+
+fn write_out(s: str) needs { std.sys.Stdio } fails { Problem } {
+    std.sys.Stdio.write_out(s) catch {
+        e => fail Problem { why: "write failed: $e" },
+    }
+}
+
+fn run(opts: Options) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc } fails { Problem } {
+    let cache: Option<str> = if opts.no_cache { .None } else { cache_directory() }
+    let rows = t3_rows(opts.t3_db, opts.project)?
+    let pi = pi_rows(opts.pi_sessions, opts.project, clone_opt(cache))?
+    for r in pi { rows.push(r.clone()) }
+    let filtered: Vec<Row> = []
+    let since_filter = match opts.since {
+        .Some(s) => s.clone(),
+        .None => "",
+    }
+    if !since_filter.is_empty() {
+        for r in rows {
+            let keep = match r.day {
+                .Null => false,
+                .Text { value } => value >= since_filter,
+            }
+            if keep { filtered.push(r.clone()) }
+        }
+    } else {
+        for r in rows { filtered.push(r.clone()) }
+    }
+    rows = filtered
+    if rows.len() == 0u64 {
+        std.sys.Stdio.eprintln("No usage found for project ${py_repr_string(opts.project)}.")
+        return 1u8
+    }
+    let totals = group_rows(rows, [Col.Provider])
+    let groups = match opts.by {
+        .Provider => group_rows(rows, [Col.Provider, Col.Model]),
+        .Day => group_rows(rows, [Col.Day]),
+        .Thread => group_rows(rows, [Col.Provider, Col.Thread, Col.Title]),
+    }
+    let group_cols: [Col] = match opts.by {
+        .Provider => [Col.Provider, Col.Model],
+        .Day => [Col.Day],
+        .Thread => [Col.Provider, Col.Thread, Col.Title],
+    }
+    let top_groups = group_rows(rows, [Col.Provider, Col.Thread, Col.Title])
+    if opts.top == 0i64 {
+        top_groups.clear()
+    } else if opts.top > 0i64 {
+        let limit = opts.top.to_u64()
+        if top_groups.len() > limit { top_groups.truncate(limit) }
+    } else {
+        let want_drop = (-opts.top).to_u64()
+        if want_drop >= top_groups.len() { top_groups.clear() }
+        else { top_groups.truncate(top_groups.len() - want_drop) }
+    }
+    let images: Option<ImageReport> = if opts.images {
+        .Some(claude_images(opts.claude_projects, opts.project, clone_opt(opts.since), clone_opt(cache))?)
+    } else {
+        .None
+    }
+    if opts.json {
+        let out = render_json_report(totals, groups, group_cols, top_groups, images)
+        write_out(out)?
+        return 0u8
+    }
+    let days: Vec<str> = []
+    for r in rows {
+        match r.day {
+            .Text { value } => days.push(value.clone()),
+            .Null => days.push("?"),
+        }
+    }
+    days.sort()
+    let out = "Token usage for ${opts.project}, ${days[0]} to ${days[days.len() - 1u64]}"
+        .clone()
+    out.push(" (input includes cached; Pi from its transcripts, the rest from T3)\n")
+    out.push(render_table("Totals", totals, [0u64]))
+    if opts.by is .Day {
+        groups.sort_by(|a: Group, b: Group| -> std.Ordering {
+            std.text.cmp(key_text(a.keys[0]), key_text(b.keys[0]))
+        })
+    }
+    if !(opts.by is .Thread) || opts.top == 0i64 {
+        let label_cols: [u64] = match opts.by {
+            .Provider => [0u64, 1u64],
+            .Day => [0u64],
+            .Thread => [0u64, 2u64],
+        }
+        let title = match opts.by {
+            .Provider => "By provider",
+            .Day => "By day",
+            .Thread => "By thread",
+        }
+        out.push(render_table(title, groups, label_cols))
+    }
+    if opts.top != 0i64 {
+        out.push(render_table("Top ${opts.top} threads", top_groups, [0u64, 2u64]))
+    }
+    if images is .Some(im) {
+        out.push(render_images(im))
+    }
+    write_out(out)?
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        match parse_args(std.os.args()) {
+            .Help => {
+                std.sys.Stdio.write_out(HELP) ?? return 1u8
+                0u8
+            },
+            .Error { message } => {
+                std.sys.Stdio.eprintln(message)
+                2u8
+            },
+            .Run { opts } => {
+                match run_for_main(opts) {
+                    .Ok(code) => code,
+                    .Err(message) => {
+                        std.sys.Stdio.eprintln("token-report: ${message.why}")
+                        1u8
+                    },
+                }
+            },
+        }
+    }
+}
+
+fn run_for_main(opts: Options) -> Result<u8, Problem> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    try {
+        .Ok(run(opts)?)
+    } catch {
+        e => .Err(e),
+    }
+}

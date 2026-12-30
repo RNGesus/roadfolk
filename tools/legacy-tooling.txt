@@ -1,4 +1,0 @@
-# Migration debt (#265). Remove entries when porting; never add exceptions.
-.github/workflows/tools.yml: - run: python3 -I -m unittest discover -s tools -p 'test_*.py'
-tools/test_token_report.py
-tools/token-report.py

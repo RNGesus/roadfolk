@@ -1,0 +1,275 @@
+namespace tokenreport
+
+fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b >= 128u8
+}
+
+fn is_shot_path_byte(b: u8) -> bool {
+    is_word_byte(b) || b == 46u8 || b == 36u8 || b == 47u8 || b == 123u8 || b == 125u8 || b == 45u8
+}
+
+fn is_segment_delim(b: u8) -> bool {
+    b == 59u8 || b == 38u8 || b == 124u8 || b == 10u8
+}
+
+fn extension_len(bytes: [u8], dot: u64, end: u64) -> u64 {
+    // dot points at the '.' of a candidate extension.
+    let rest = end - dot
+    if rest >= 4u64 && bytes[dot] == 46u8 {
+        let b1 = bytes[dot + 1u64]
+        let b2 = bytes[dot + 2u64]
+        let b3 = bytes[dot + 3u64]
+        if b1 == 112u8 && b2 == 110u8 && b3 == 103u8 { return 4u64 } // png
+        if b1 == 106u8 && b2 == 112u8 && b3 == 103u8 { return 4u64 } // jpg
+        if b1 == 119u8 && b2 == 101u8 && b3 == 98u8 && rest >= 5u64 && bytes[dot + 4u64] == 112u8 { return 5u64 } // webp (w e b p)
+        if b1 == 106u8 && b2 == 112u8 && b3 == 101u8 && rest >= 5u64 && bytes[dot + 4u64] == 103u8 { return 5u64 } // jpeg
+    }
+    0u64
+}
+
+fn find_sub_between(bytes: [u8], needle: str, from: u64, end: u64) -> Option<u64> {
+    let nb: [u8] = needle
+    if nb.len == 0u64 { return .Some(from) }
+    if end < nb.len { return .None }
+    let i = from
+    while i + nb.len <= end {
+        let ok = true
+        let j = 0u64
+        while j < nb.len {
+            if bytes[i + j] != nb[j] { ok = false; break }
+            j += 1u64
+        }
+        if ok { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+fn update_shots(command: str, mut shots: Set<str>) {
+    let bytes: [u8] = command
+    let n = bytes.len()
+    let search = 0u64
+    while search < n {
+        let pos = match find_sub_between(bytes, "agent-browser", search, n) {
+            .Some(p) => p,
+            .None => break,
+        }
+        let seg_end = loop (k: u64 = pos + 13u64) {
+            if k >= n { break n }
+            if is_segment_delim(bytes[k]) { break k }
+            continue(k + 1u64)
+        }
+        let shot_pos = find_sub_between(bytes, "screenshot", pos + 13u64, seg_end)
+        if shot_pos is .Some(sp) {
+            let start = sp + 10u64
+            let p = start
+            let matched = false
+            let capture_end = 0u64
+            while p < seg_end {
+                if !is_shot_path_byte(bytes[p]) {
+                    p += 1u64
+                    continue
+                }
+                let run_end = loop (k: u64 = p) {
+                    if k >= seg_end || !is_shot_path_byte(bytes[k]) { break k }
+                    continue(k + 1u64)
+                }
+                let d = run_end
+                let found_dot = false
+                while d > p + 1u64 {
+                    let dot = d - 1u64
+                    if bytes[dot] == 46u8 {
+                        let ext = extension_len(bytes, dot, run_end)
+                        if ext > 0u64 && dot + ext <= run_end {
+                            let capture = command[p..dot + ext].clone()
+                            let base = basename(capture)
+                            let _ = shots.insert(base)
+                            capture_end = dot + ext
+                            found_dot = true
+                            break
+                        }
+                    }
+                    d -= 1u64
+                }
+                if found_dot { matched = true; break }
+                p = run_end
+            }
+            if matched {
+                // Re-scan from after this match; findall is non-overlapping.
+                search = capture_end
+                continue
+            }
+        }
+        search = pos + 1u64
+    }
+}
+
+fn is_keyword_at(bytes: [u8], at: u64, word: str) -> bool {
+    let wb: [u8] = word
+    let n = bytes.len()
+    if at + wb.len > n { return false }
+    for i in 0..wb.len {
+        if bytes[at + i] != wb[i] { return false }
+    }
+    if at > 0u64 && is_word_byte(bytes[at - 1u64]) { return false }
+    if at + wb.len < n && is_word_byte(bytes[at + wb.len]) { return false }
+    true
+}
+
+fn steer_match(command: str) -> bool {
+    let bytes: [u8] = command
+    let n = bytes.len()
+    let search = 0u64
+    while search < n {
+        let pos = match find_sub_between(bytes, "agent-browser", search, n) {
+            .Some(p) => p,
+            .None => break,
+        }
+        let seg_end = loop (k: u64 = pos + 13u64) {
+            if k >= n { break n }
+            if is_segment_delim(bytes[k]) { break k }
+            continue(k + 1u64)
+        }
+        let k = pos + 13u64
+        while k < seg_end {
+            for word in ["press", "keydown", "keyup", "click", "mouse", "type", "fill", "scroll"] {
+                if is_keyword_at(bytes, k, word) { return true }
+            }
+            k += 1u64
+        }
+        search = pos + 1u64
+    }
+    false
+}
+
+fn image_tokens_view(b64: view str) -> u64 {
+    if b64.is_empty() { return 0 }
+    // Read only the PNG signature and dimensions, not the image payload.
+    if b64.len() >= 32 && b64.is_char_boundary(32) {
+        let head = std.enc.base64_decode_vec(b64[..32], .Standard) ?? []
+        let png: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+        if head.len() == 24 && head[..8] == png[..] {
+            let w = std.bytes.load_u32_be(head[..], 16).to_f64()
+            let h = std.bytes.load_u32_be(head[..], 20).to_f64()
+            if w > 0.0 && h > 0.0 {
+                let scale = std.num.min(1.0, std.num.min(1568.0 / std.num.max(w, h), (1150000.0 / (w*h)).sqrt()))
+                return (w*scale*h*scale/750.0).to_u64()
+            }
+        }
+    }
+    std.num.max(1u64, b64.len()*3/4/60)
+}
+
+fn extract_images(text: str, since: Option<str>) -> Vec<Event> {
+    let events: Vec<Event> = []
+    let tools: Map<str, ToolInfo> = Map.new()
+    let shots: Set<str> = Set.new()
+    let since_text = match since {
+        .Some(s) => s.clone(),
+        .None => "",
+    }
+    for line in text.split("\n") {
+        if line.trim().is_empty() { continue }
+        let d = std.json.Value.parse(line) ?? continue
+        if !d.is_object() { continue }
+        if !since_text.is_empty() {
+            let ts = field_str(d, "timestamp") ?? "9"
+            let day = if ts.is_empty() { "9" } else { take_chars(ts, 10u64) }
+            if day < since_text { continue }
+        }
+        let dtype = field_str(d, "type") ?? ""
+        if dtype == "system" && (field_str(d, "subtype") ?? "") == "compact_boundary" {
+            events.push(Event.Reset)
+        }
+        let m = d.get_view("message")
+        if m is .None { continue }
+        let mv = m ?? continue
+        if !mv.is_object() { continue }
+        if dtype == "assistant" {
+            if mv.get_view("content") is .Some(content) {
+                if content.is_array() {
+                    let cn = content.len()
+                    let ci = 0u64
+                    while ci < cn {
+                        if content.at_view(ci) is .Some(b) {
+                            if b.is_object() && (field_str(b, "type") ?? "") == "tool_use" {
+                                let id = field_view_json(b, "id")
+                                let name = field_display(b, "name", "None")
+                                let file_path_raw = ""
+                                let command = ""
+                                if b.get_view("input") is .Some(inp) && inp.is_object() {
+                                    if field_str(inp, "file_path") is .Some(fp) { file_path_raw = fp }
+                                    command = field_str(inp, "command") ?? ""
+                                }
+                                let file_name = basename(file_path_raw)
+                                tools.insert(id.clone(), ToolInfo { name: name, file_name: file_name })
+                                update_shots(command, mut shots)
+                                let active = steer_match(command)
+                                events.push(Event.Tool { tool: id, active })
+                            }
+                        }
+                        ci += 1u64
+                    }
+                }
+            }
+            if mv.get_view("usage") is .Some(u) {
+                if u.is_object() && u.len() > 0u64 {
+                    let tokens = field_u64(u, "input_tokens")
+                        + field_u64(u, "cache_read_input_tokens")
+                        + field_u64(u, "cache_creation_input_tokens")
+                    let mid = field_view_json(mv, "id")
+                    events.push(Event.Usage { mid, tokens })
+                }
+            }
+        } else if dtype == "user" {
+            if mv.get_view("content") is .Some(content) {
+                if content.is_array() {
+                    let cn = content.len()
+                    let ci = 0u64
+                    while ci < cn {
+                        if content.at_view(ci) is .Some(b) {
+                            if b.is_object() && (field_str(b, "type") ?? "") == "tool_result" {
+                                if b.get_view("content") is .Some(results) {
+                                    if results.is_array() {
+                                        let rn = results.len()
+                                        let ri = 0u64
+                                        while ri < rn {
+                                            if results.at_view(ri) is .Some(x) {
+                                                if x.is_object() && (field_str(x, "type") ?? "") == "image" {
+                                                    let tokens = if x.get_view("source") is .Some(src) {
+                                                        if src.is_object() && src.get_view("data") is .Some(data) {
+                                                            if data.as_str_view() is .Some(ds) {
+                                                                image_tokens_view(ds)
+                                                            } else { 0u64 }
+                                                        } else { 0u64 }
+                                                    } else { 0u64 }
+                                                    let tool_id = field_view_json(b, "tool_use_id")
+                                                    let info = tools.get_cloned_str(tool_id) ?? ToolInfo { name: "?", file_name: "" }
+                                                    let kind = if shots.contains_str(info.file_name) {
+                                                        "live browser screenshot"
+                                                    } else if info.name == "Read" {
+                                                        "other image read"
+                                                    } else {
+                                                        "image from ${info.name}"
+                                                    }
+                                                    let mid = field_view_json(d, "uuid")
+                                                    events.push(Event.Image { mid, tool: tool_id, kind, tokens })
+                                                }
+                                            }
+                                            ri += 1u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ci += 1u64
+                    }
+                }
+            }
+        }
+    }
+    events
+}
+
+
+// T3 rows and Pi rows
