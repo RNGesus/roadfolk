@@ -219,7 +219,7 @@ priv fn folk_of(art: Art, g: Game, item: scene.DrawItem) -> Option<Folk> {
     let shirt = pixfolk.CARRIER_SHIRT
     let trade: pixfolk.Trade = .Carrier
     if item.kind == .Animal {
-        let .Some(f) = art.figure(animal_job(if item.look % 3 == 0 { .Stag } else { .Deer }, item.facing, item.frame)) else { return .None }
+        let .Some(f) = art.figure(animal_job(if item.id % 3 == 0 { .Stag } else { .Deer }, item.facing, item.frame)) else { return .None }
         return .Some(Folk { body: f.bodies[0] })
     }
     if item.kind != .Carrier {
@@ -230,14 +230,15 @@ priv fn folk_of(art: Art, g: Game, item: scene.DrawItem) -> Option<Folk> {
         let .Some(f) = art.figure(animal_job(.PackDonkey, item.facing, item.frame)) else { return .None }
         return .Some(Folk { body: f.bodies[0], lift: pixfolk.LOAD_TOP })
     }
+    let variant = pixfolk.body_variant(item.appearance)
     let job: pixfolk.BakeJob = if item.work is .Some(work) {
         .Worker { pose: pixfolk.field_pose(work.task, work.ripe), facing: item.facing, frame: item.frame }
     } else {
-        .Walker { outfit: pixfolk.Outfit.of(trade, item.look), carrying: item.carrying.is_some(), facing: item.facing, frame: item.frame }
+        .Walker { outfit: pixfolk.Outfit.of(trade, variant), carrying: item.carrying.is_some(), facing: item.facing, frame: item.frame }
     }
     let .Some(f) = art.figure(job) else { return .None }
     let cloth: Option<(Image, scene.Rgba)> = if f.shirt is .Some(s) { .Some((s, tint(pixfolk.shirt_tint(shirt)))) } else { .None }
-    .Some(Folk { body: f.bodies[item.look.to_u64() % f.bodies.len()], shirt: cloth, lift: pixfolk.head_top(trade) })
+    .Some(Folk { body: f.bodies[variant.to_u64() % f.bodies.len()], shirt: cloth, lift: pixfolk.head_top(trade) })
 }
 
 priv fn Frame.add_folk(mut f: Frame, art: Art, who: Folk, carrying: Option<sim.Ware>, at: math.Vec2, s: Site) {

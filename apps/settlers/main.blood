@@ -1,43 +1,108 @@
-/// Rebuild assets/walk-settlers.png from the same figures used on the map.
+/// Rebuild the eye-level atlas, or verify it and produce review sheets.
 namespace settlers
 
-priv fn put(mut sheet: image.Image, cell: pixfolk.WalkCells, row: u64, layer: pixfolk.PixelImage) {
-    let im = cell.fit(layer)
+priv const ATLAS: str = "assets/walk-settlers.png"
+priv const OUTPUT: str = "target/settler-comparisons"
+priv struct Problem { why: str }
+
+priv fn put(mut sheet: image.Image, verify: bool, cell: pixfolk.WalkCells, row: u64, layer: pixfolk.PixelImage, label: str) fails { Problem } {
+    let .Some(im) = cell.try_fit(layer) else { fail Problem { why: "$label clipped at $cell" } }
+    let top = row * cell.height
+    if cell.left + cell.width > sheet.w.to_u64() || top + cell.height > sheet.h.to_u64() {
+        fail Problem { why: "$label outside $ATLAS at $cell" }
+    }
+    let ink = false
+    let width = cell.width * 4
     for y in 0..cell.height {
-        let start = ((row * cell.height + y) * pixfolk.ATLAS_WIDTH + cell.left) * 4
-        for i in 0..cell.width * 4 { sheet.pixels[start + i] = im.rgba[y * cell.width * 4 + i] }
+        let start = ((top + y) * sheet.w.to_u64() + cell.left) * 4
+        let line = im.rgba[y * width..(y + 1) * width]
+        if verify {
+            if !sheet.pixels[start..start + width].eq(line) {
+                fail Problem { why: "$ATLAS stale or missing $label at x=${cell.left}, y=${top + y}. Rebuild with tools/blood.py run settlers.main --release" }
+            }
+        } else {
+            for i in 0..width { sheet.pixels[start + i] = line[i] }
+        }
+        for x in 0..cell.width { if line[x * 4 + 3] != 0 { ink = true } }
+    }
+    if !ink { fail Problem { why: "empty $label at $cell" } }
+}
+
+priv fn check_person(b: pixfolk.Baked, label: str) fails { Problem } {
+    if b.bodies.len() != pixfolk.VARIANTS || b.shirt.is_none() {
+        fail Problem { why: "$label needs ${pixfolk.VARIANTS} bodies and a shirt mask" }
     }
 }
 
-pub fn main() fails { image.Error, std.sys.IoError } {
-    let sheet = image.Image {
-        w: pixfolk.ATLAS_WIDTH.to_u32(), h: pixfolk.ATLAS_HEIGHT.to_u32()
-        pixels: Vec.filled(pixfolk.ATLAS_WIDTH * pixfolk.ATLAS_HEIGHT * 4, 0)
+/// Verification visits exactly the layers written by regeneration, including
+/// the unused palette rows and any shirt masks shared by several IDs.
+priv fn atlas(mut sheet: image.Image, verify: bool) fails { Problem } {
+    if sheet.w.to_u64() != pixfolk.ATLAS_WIDTH || sheet.h.to_u64() != pixfolk.ATLAS_HEIGHT {
+        fail Problem { why: "$ATLAS is ${sheet.w}x${sheet.h}, expected ${pixfolk.ATLAS_WIDTH}x${pixfolk.ATLAS_HEIGHT}" }
     }
     for group in 0..pixfolk.OUTFITS.len() + vox.POSES.len() {
-        let count = if group < pixfolk.OUTFITS.len() { pixfolk.OUTFIT_SLOTS } else { pixfolk.WORK_SLOTS }
+        let walking = group < pixfolk.OUTFITS.len()
+        let count = if walking { pixfolk.OUTFIT_SLOTS } else { pixfolk.WORK_SLOTS }
+        let name = if walking { "${pixfolk.OUTFITS[group]}" } else { "${vox.POSES[group - pixfolk.OUTFITS.len()]}" }
         for col in 0..count {
             let (cell, baked) = pixfolk.bake_walk(group, col)
-            for v in 0..pixfolk.VARIANTS { put(mut sheet, cell, cell.body + v, baked.bodies[v]) }
-            if baked.shirt is .Some(mask) { put(mut sheet, cell, cell.shirt, mask) }
+            let label = "$name slot $col"
+            check_person(baked, label)?
+            for v in 0..pixfolk.VARIANTS { put(mut sheet, verify, cell, cell.body + v, baked.bodies[v], "$label body $v")? }
+            if baked.shirt is .Some(mask) { put(mut sheet, verify, cell, cell.shirt, mask, "$label shirt")? }
         }
     }
+    gestures(mut sheet, verify)?
+}
+
+priv fn gestures(mut sheet: image.Image, verify: bool) fails { Problem } {
     for f in 0..pixfolk.FACINGS {
         for gesture in pixfolk.GESTURES {
             for frame in 0..gesture.frames() {
-                for outfit in [pixfolk.Outfit.CarrierCap, .CarrierBare] {
+                for outfit in pixfolk.OUTFITS {
+                    if outfit.trade() != .Carrier { continue }
                     let baked = pixfolk.render_gesture(outfit, f, gesture, frame)
+                    let label = "$gesture facing $f frame $frame $outfit"
+                    check_person(baked, label)?
                     for v in 0..pixfolk.VARIANTS {
                         if pixfolk.Outfit.of(.Carrier, v.to_u32()) != outfit { continue }
                         let cell = pixfolk.WalkCells.gesture(v.to_u32(), f, gesture, frame)
-                        put(mut sheet, cell, cell.body, baked.bodies[v])
-                        if baked.shirt is .Some(mask) { put(mut sheet, cell, cell.shirt, mask) }
+                        put(mut sheet, verify, cell, cell.body, baked.bodies[v], "$label body $v")?
+                        if baked.shirt is .Some(mask) { put(mut sheet, verify, cell, cell.shirt, mask, "$label shirt")? }
                     }
                 }
             }
         }
     }
+}
+
+priv fn shipped() -> image.Image needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(ATLAS)?
+    image.decode(bytes, image.Caps.default()) catch { e => fail Problem { why: "cannot decode $ATLAS ($e)" } }
+}
+
+pub fn main() -> u8 {
     provide { std.sys.Host } {
-        std.sys.Fs.write_atomic("assets/walk-settlers.png", image.png_encode(sheet)?)?
+        try {
+            let args = std.os.args()
+            if args.is_empty() {
+                let sheet = image.Image {
+                    w: pixfolk.ATLAS_WIDTH.to_u32(), h: pixfolk.ATLAS_HEIGHT.to_u32()
+                    pixels: Vec.filled(pixfolk.ATLAS_WIDTH * pixfolk.ATLAS_HEIGHT * 4, 0)
+                }
+                atlas(mut sheet, false)?
+                std.sys.Fs.write_atomic(ATLAS, image.png_encode(sheet)?)?
+            } else if args.len() == 1 && args[0] == "--compare" {
+                let sheet = shipped()?
+                atlas(mut sheet, true)?
+                compare(sheet)?
+                std.sys.Stdio.write_out("Settler comparison sheets in $OUTPUT\n")?
+            } else { fail Problem { why: "usage: settlers [--compare]" } }
+            0
+        } catch {
+            Problem { why } => { std.sys.Stdio.eprintln("settlers: $why"); 1 }
+            std.sys.IoError { path, kind, .. } => { std.sys.Stdio.eprintln("settlers: $path: $kind"); 1 }
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { std.sys.Stdio.eprintln("settlers: PNG encoding failed"); 1 }
+        }
     }
 }

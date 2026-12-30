@@ -1,42 +1,110 @@
 namespace settlers
 
-priv fn check_layer(sheet: image.Image, cell: pixfolk.WalkCells, row: u64, layer: pixfolk.PixelImage, stand: pixfolk.WalkCells) {
-    let im = cell.fit(layer)
-    let stride = sheet.w.to_u64() * 4
-    let width = cell.width * 4
-    for y in 0..cell.height {
-        let dst = (row * cell.height + y) * stride + cell.left * 4
-        let src = y * width
-        assert sheet.pixels[dst..dst + width].eq(im.rgba[src..src + width])
-        // Boots stay planted through every key pose.
-        if row == cell.body && y >= cell.anchor.1 - 4 {
-            let left = stand.left + stand.anchor.0 - cell.anchor.0
-            let feet = (stand.body * stand.height + y + stand.anchor.1 - cell.anchor.1) * stride + left * 4
-            assert sheet.pixels[dst..dst + width].eq(sheet.pixels[feet..feet + width])
-        }
-    }
-}
-
 @tag("slow")
 test "shipped gestures match the eye-level bake, including shirt masks and standing boots" {
     provide { std.sys.Host } {
-        let bytes = std.sys.Fs.read("assets/walk-settlers.png")?
-        let sheet = image.decode(bytes, image.Caps.default())?
-        assert sheet.w.to_u64() == pixfolk.ATLAS_WIDTH && sheet.h.to_u64() == pixfolk.ATLAS_HEIGHT
-        let dirs: [[f32; 2]; 4] = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+        let sheet = shipped()?
+        gestures(mut sheet, true)?
+        let stride = sheet.w.to_u64() * 4
         for f in 0..pixfolk.FACINGS {
             for gesture in pixfolk.GESTURES {
                 for frame in 0..gesture.frames() {
-                    for id in 0..3u32 {
-                        let stand = pixfolk.walk_cells(.Carrier, id, dirs[f], .Standing, false)
+                    for v in 0..pixfolk.VARIANTS {
+                        let id = v.to_u32()
+                        let stand = pixfolk.walk_cells(.Carrier, id, DIRECTIONS[f], .Standing, false)
                         let cell = pixfolk.WalkCells.gesture(id, f, gesture, frame)
-                        let b = pixfolk.render_gesture(pixfolk.Outfit.of(.Carrier, id), f, gesture, frame)
-                        check_layer(sheet, cell, cell.body, b.body(id), stand)
-                        let .Some(mask) = b.shirt else { assert false; continue }
-                        check_layer(sheet, cell, cell.shirt, mask, stand)
+                        let left = stand.left + stand.anchor.0 - cell.anchor.0
+                        let width = cell.width * 4
+                        for y in cell.anchor.1 - 4..cell.height {
+                            let dst = (cell.body * cell.height + y) * stride + cell.left * 4
+                            let feet = (stand.body * stand.height + y + stand.anchor.1 - cell.anchor.1) * stride + left * 4
+                            assert sheet.pixels[dst..dst + width].eq(sheet.pixels[feet..feet + width])
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+test "comparison pages reach every wearable pose and gesture key exactly once" {
+    let names = Set.new<str>()
+    let seen = Set.new<u64>()
+    let eye = Set.new<u64>()
+    for p in pages() {
+        assert names.insert(title(p))
+        for f in 0..pixfolk.FACINGS {
+            assert pixfolk.facing(DIRECTIONS[f]) == f
+            for v in 0..pixfolk.VARIANTS {
+                let id = v.to_u32()
+                for row in 0..=p.frames {
+                    if p.map {
+                        if row > 0 || p.action is .Walk | .Carry {
+                            assert seen.insert(job(p, f, row, id).slot() * pixfolk.VARIANTS + v)
+                        }
+                    } else if row > 0 || p.action is .Walk | .Carry {
+                        let cell = cells(p, f, row, id)
+                        assert eye.insert(cell.body * cell.height * pixfolk.ATLAS_WIDTH + cell.left)
+                    }
+                }
+            }
+        }
+    }
+    for j in pixfolk.jobs() {
+        if j is .Animal { .. } | .Ware(_) { continue }
+        for v in 0..pixfolk.VARIANTS {
+            if j is .Walker { outfit, .. } && pixfolk.Outfit.of(outfit.trade(), v.to_u32()) != outfit { continue }
+            assert seen.contains(j.slot() * pixfolk.VARIANTS + v)
+            let id = v.to_u32()
+            let c = match j {
+                .Walker { outfit, carrying, facing, frame } => {
+                    let slot = (if carrying { pixfolk.OUTFIT_SLOTS / 2 } else { 0 }) + facing * pixfolk.PERSON_FRAMES + frame
+                    pixfolk.WalkCells.walker(outfit, slot, id)
+                }
+                .Worker { pose, facing, frame } => pixfolk.WalkCells.worker(pose, facing * vox.POSE_FRAMES + frame, id)
+                _ => continue
+            }
+            assert eye.contains(c.body * c.height * pixfolk.ATLAS_WIDTH + c.left)
+        }
+    }
+    for g in pixfolk.GESTURES {
+        for frame in 0..g.frames() {
+            for f in 0..pixfolk.FACINGS {
+                for v in 0..pixfolk.VARIANTS {
+                    let c = pixfolk.WalkCells.gesture(v.to_u32(), f, g, frame)
+                    assert eye.contains(c.body * c.height * pixfolk.ATLAS_WIDTH + c.left)
+                }
+            }
+        }
+    }
+}
+
+test "atlas validation identifies empty, clipped and stale layers" {
+    let c = pixfolk.WalkCells.walker(.CarrierCap, 0, 0)
+    let w = pixfolk.ATLAS_WIDTH
+    let sheet = image.Image { w: w.to_u32(), h: c.height.to_u32(), pixels: Vec.filled(w * c.height * 4, 0) }
+    let layer = pixfolk.PixelImage { width: 1, height: 1, anchor_x: 0.0, anchor_y: 0.0, rgba: [0, 0, 0, 0] }
+    assert (try put(mut sheet, false, c, 0, layer, "mask")) is .Err(Problem { why }) && why.contains("empty mask")
+    layer.rgba[3] = 255
+    assert (try put(mut sheet, true, c, 0, layer, "body")) is .Err(Problem { why }) && why.contains("stale or missing body")
+    layer.anchor_x = c.anchor.0.to_f32()
+    assert (try put(mut sheet, false, c, 0, layer, "body")) is .Err(Problem { why }) && why.contains("body clipped")
+}
+
+test "the wipe sheet includes a reference and every key with deterministic PNG bytes" {
+    provide { std.sys.Host } {
+        let sheet = shipped()?
+        let q = pixfolk.PixBakeQueue.new()
+        let font = assets.build_font_atlas()
+        let log = pixfolk.ware(.Log)
+        for p in pages() {
+            if p.action != .Gesture(.Wipe) { continue }
+            let im = render(p, sheet, q, font, log)?
+            assert im.w.to_u64() == LEFT + WIDTH * pixfolk.VARIANTS * pixfolk.FACINGS
+            assert im.h.to_u64() == TOP + HEIGHT * (1 + pixfolk.Gesture.Wipe.frames())
+            assert image.png_encode(im)? == image.png_encode(render(p, sheet, q, font, log)?)?
+            return
+        }
+        assert false
     }
 }

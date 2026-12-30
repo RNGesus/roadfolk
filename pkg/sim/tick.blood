@@ -114,6 +114,7 @@ priv fn send_recruits(mut w: World, warehouses: [u32]) {
         // Even at the larger castle, the door is one step back from the flag.
         let walker = Walker.new(w.map.neighbor(start, NW) ?? start)
         set_path(mut walker, path)
+        w.buildings[b].appearance = draw_appearance(mut w)
         w.recruits.push(Recruit { building: b.to_u32(), walker })
     }
 }

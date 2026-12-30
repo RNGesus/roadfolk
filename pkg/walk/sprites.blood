@@ -217,7 +217,7 @@ pub struct FolkView {
 
 priv fn FolkView.right(v: FolkView) -> math.Vec3 { perp(v.forward).scale(-1.0).extend(0.0) }
 
-priv fn Folk.figure(mut out: Folk, world: sim.World, v: FolkView, w: sim.Walker, id: u32, trade: pixfolk.Trade,
+priv fn Folk.figure(mut out: Folk, world: sim.World, v: FolkView, w: sim.Walker, id: u32, variant: u32, trade: pixfolk.Trade,
                     shirt: [u8; 3], load: Option<sim.Ware>, donkey: bool, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool, cue: Option<Cue> = .None) {
     let a = actor(world.map, w, id, v.forward, v.alpha)
     if !visible(a.at) || length(a.at.sub(v.eye).truncate()) < NEAREST { return }
@@ -229,8 +229,8 @@ priv fn Folk.figure(mut out: Folk, world: sim.World, v: FolkView, w: sim.Walker,
         let motion: pixfolk.Motion = if w.is_moving() { .Walking(a.phase) } else { .Standing }
         let cells = if cue is .Some(q) {
             let dir = screen_dir(q.toward.sub(a.at.truncate()), v.forward)
-            pixfolk.gesture_cells(id, dir, q.gesture, cue_progress(q, v.seconds))
-        } else { pixfolk.walk_cells(trade, id, a.direction, motion, load.is_some()) }
+            pixfolk.gesture_cells(variant, dir, q.gesture, cue_progress(q, v.seconds))
+        } else { pixfolk.walk_cells(trade, variant, a.direction, motion, load.is_some()) }
         for quad in settler(cells, a.at, v.right(), shirt) { out.draws.push(quad.clone()) }
     }
     if load is .Some(kind) {
@@ -305,24 +305,26 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             if load is .Some(kind) { out.draws.push(ware(kind).draw(kind, at.add(math.Vec3.Z.scale(FERRY_DECK)), v.right())) }
             continue
         }
-        out.figure(world, v, c.walker, i.to_u32(), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible, active_cue(life, world, c, v.seconds))
+        out.figure(world, v, c.walker, i.to_u32(), pixfolk.body_variant(c.appearance), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible, active_cue(life, world, c, v.seconds))
     }
     for i in 0..world.workers.len() {
         let w = world.workers[i]
         if w.state == .Inside { continue }
         let id = i.to_u32()
+        let variant = pixfolk.body_variant(world.buildings[w.building].appearance)
         let shirt = pixfolk.worker_shirt(w.kind)
         if work_spot(world, i) is .Some((pose, at, toward)) {
             if !visible(at) || length(at.sub(v.eye).truncate()) < NEAREST { continue }
             out.contacts.boots(map, at)
-            let cells = pixfolk.work_cells(pose, id, screen_dir(toward, v.forward), work_frame(pose, id, v.seconds))
+            let cells = pixfolk.work_cells(pose, variant, screen_dir(toward, v.forward), work_frame(pose, id, v.seconds))
             for quad in settler(cells, at, v.right(), shirt) { out.draws.push(quad.clone()) }
         } else {
-            out.figure(world, v, w.walker, id, pixfolk.Trade.of(w.kind), shirt, w.carrying, false, ware, visible)
+            out.figure(world, v, w.walker, id, variant, pixfolk.Trade.of(w.kind), shirt, w.carrying, false, ware, visible)
         }
     }
     for r in world.recruits {
         let kind = world.buildings[r.building].kind
+        let variant = pixfolk.body_variant(world.buildings[r.building].appearance)
         let load: Option<sim.Ware> = if kind.spec().tool { .Some(.Tools) } else { .None }
         if world.crossing(r) is .Some(ri) {
             let a = actor(map, r.walker, r.building, v.forward, v.alpha)
@@ -331,11 +333,11 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
                 ferry(map, road, world.carriers[road.carrier], v.alpha).at.add(math.Vec3.Z.scale(FERRY_DECK))
             } else { point(map, r.walker.pos) }
             if !visible(at) { continue }
-            let cells = pixfolk.walk_cells(pixfolk.Trade.of(kind), RECRUIT_ID + r.building, a.direction, .Standing, false)
+            let cells = pixfolk.walk_cells(pixfolk.Trade.of(kind), variant, a.direction, .Standing, false)
             for quad in settler(cells, at, v.right(), pixfolk.worker_shirt(kind)) { out.draws.push(quad.clone()) }
             continue
         }
-        out.figure(world, v, r.walker, RECRUIT_ID + r.building, pixfolk.Trade.of(kind), pixfolk.worker_shirt(kind), load, false, ware, visible)
+        out.figure(world, v, r.walker, RECRUIT_ID + r.building, variant, pixfolk.Trade.of(kind), pixfolk.worker_shirt(kind), load, false, ware, visible)
     }
     for i in 0..world.animals.len() {
         let id = world.animals.ids[i]

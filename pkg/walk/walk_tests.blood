@@ -1413,3 +1413,28 @@ test "site board reads only the visible nearby face closest to the middle" {
     p.look_at(w.map, at)
     assert s.read_board(w.map, p.camera(w.map, SCREEN), 0.0).is_none()
 }
+
+test "appearance: the map and walk use the same bodies for carriers, recruits and field hands" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_scenario(mut w, .Economy)
+    for _ in 0..1200 { w.tick() }
+    let map = scene.View { cam_x: 1024.0, cam_y: 600.0, zoom: 0.5, screen_w: 1280.0, screen_h: 900.0 }
+    let items: Vec<scene.DrawItem> = []
+    scene.collect_sprites(w, scene.node_positions(w.map), map, 0.5, 1.0, mut items)
+    let people = [it for it in items if it.kind is .Worker | .Recruit || (it.kind == .Carrier && !it.donkey)]
+    assert people.any({ it => it.kind == .Worker }) && people.any({ it => it.kind == .Recruit })
+    assert people.any({ it => it.appearance.female() }) && people.any({ it => !it.appearance.female() })
+
+    // Before depth sorting both views visit each group in simulation order.
+    let v = FolkView { eye: math.Vec3.ZERO, forward: math.Vec2.Y, alpha: 0.5, seconds: 1.0 }
+    let sprites = [WareSprite.new(pixfolk.ware(kind)) for kind in sim.WARES]
+    let batch = folk(w, herds.Herds.new(), v, { kind => sprites[kind.idx()] }, { _ => true })
+    let rows = [(q.vertices[0].v * pixfolk.ATLAS_HEIGHT.to_f32() / pixfolk.CELL_HEIGHT.to_f32()).round().to_u64()
+                for q in batch.draws if q.texture == .Settlers]
+    assert rows.len() == people.len() * 2
+    for i in 0..people.len() {
+        let variant = rows[2 * i] % (pixfolk.VARIANTS + 1)
+        assert variant == pixfolk.body_variant(people[i].appearance).to_u64()
+        assert (variant == 2) == people[i].appearance.female()
+    }
+}

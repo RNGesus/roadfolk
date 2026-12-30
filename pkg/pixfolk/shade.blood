@@ -43,8 +43,12 @@ priv fn PixelImage.put(mut im: PixelImage, x: i32, y: i32, c: [u8; 3]) {
 
 priv const N4: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]
 
+priv fn Grid.contains(g: Grid, x: i32, y: i32) -> bool {
+    x >= 0 && y >= 0 && x < g.width.to_i32() && y < g.height.to_i32()
+}
+
 priv fn Grid.texel(g: Grid, x: i32, y: i32) -> Option<Texel> {
-    if x < 0 || y < 0 || x >= g.width.to_i32() || y >= g.height.to_i32() { return .None }
+    if !g.contains(x, y) { return .None }
     g.texels[y.to_u64() * g.width + x.to_u64()]
 }
 
@@ -206,7 +210,90 @@ pub fn render_person(sc: vox.Scene, facing: u64, trade: Trade, walk: bool) -> Ba
 
 priv fn paint_person(g: Grid, facing: u64, trade: Trade) -> Baked {
     let bodies: Vec<PixelImage> = []
-    for v in 0..VARIANTS { bodies.push(shade_grid(g, palette(trade, v), .Some(facing % FACINGS))) }
+    let f = facing % FACINGS
+    for v in 0..VARIANTS {
+        let p = palette(trade, v)
+        let im = shade_grid(g, p, .Some(f))
+        if v == 2 && g.head.is_some() { braided_head(mut im, g, f, p, trade) }
+        bodies.push(im)
+    }
     let shirt = mask(g, bodies[0], .Shirt)
     Baked { bodies, shirt: .Some(shirt) }
+}
+
+// A short plait behind the shoulder. The outline tapers into the hair
+// at the nape, and the ribbon stays visible above a swinging sleeve.
+priv const BRAID: [str; 11] = [
+    "   ####   ",
+    "  #+hmms  ",
+    " #hhmmsss ",
+    " #mshmss  ",
+    "  #hms#   ",
+    " #smhm#   ",
+    " #hmss#   ",
+    "  #gg#    ",
+    " #mms#    ",
+    " #ss#     ",
+    "  ##      ",
+]
+
+priv fn braided_head(mut im: PixelImage, g: Grid, f: u64, p: Palette, trade: Trade) {
+    let hx = g.ax.to_i32()
+    let hy = (g.ay - HEAD_Z * g.hh).round().to_i32() + g.gaze[1]
+    let hair = vox.Paint { mat: .Hair }
+    let shadow = shade(hair, 0, p)
+    let mid = shade(hair, 2, p)
+    let light = shade(hair, 3, p)
+    let sunward = f == 0 || f == 3
+    let strand = if sunward { mid } else { shade(hair, 1, p) }
+    let gleam = if sunward { rim(hair, light, p) } else { light }
+    let ribbon = shade(vox.Paint { mat: .Gold }, if sunward { 3 } else { 2 }, p)
+    // A swept lock frames the near cheek. Keep the existing eyes, brow
+    // and chin, including the moving gaze during a glance.
+    if f < 2 {
+        let skin = vox.Paint { mat: .Skin }
+        for dy in -3i32..=8 {
+            for dx in -6i32..=6 {
+                let x = face_x(hx, dx, f)
+                let y = hy + dy
+                if g.head_skin(x, y) {
+                    let side = dx - g.gaze[0].abs()
+                    if side <= -3 || (side == -2 && dy < -1) {
+                        im.put(x, y, if side <= -4 && dy < 1 { light } else if dy < 2 { mid } else { shadow })
+                    } else if dy == 2 && (side == -1 || side == 4) {
+                        im.put(x, y, [232, 148, 112])
+                    }
+                } else if trade == .Woodcutter && dy >= 2 && dx >= -1 && g.material(x, y) == .Some(.Hair) {
+                    // The shared sculpt has a beard. Continue the chin above
+                    // a folded wool collar in the same blue as the knit cap.
+                    let scarf = vox.Paint { mat: .Banner }
+                    let c = if dy <= 3 && dx <= 3 { shade(skin, MID_BAND, p) }
+                        else if dy == 4 && dx >= 0 && dx <= 2 { shade(skin, 1, p) }
+                        else { shade(scarf, if dy <= 5 && dx <= 3 { 2 } else { 0 }, p) }
+                    im.put(x, y, c)
+                }
+            }
+        }
+    }
+    // The plait follows the head lift while the eyes move independently.
+    // Both projections keep hands, sleeves, hats and tools in front.
+    for j in 0..BRAID.len() {
+        let row = BRAID[j]
+        let y = hy + j.to_i32() - 2
+        for i in 0..row.len() {
+            let x = face_x(hx, i.to_i32() - 11, f)
+            let c: [u8; 3] = match row.byte(i).to_u32() {
+                '#' => INK
+                '+' => gleam
+                'h' => if sunward { light } else { mid }
+                'm' => strand
+                's' => shadow
+                'g' => ribbon
+                _ => continue
+            }
+            if !g.contains(x, y) { continue }
+            if g.material(x, y) is .Some(m) && m != .Hair && !g.head_skin(x, y) { continue }
+            im.put(x, y, c)
+        }
+    }
 }

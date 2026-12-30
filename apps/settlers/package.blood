@@ -3,9 +3,11 @@ Package {
     name: "settlers"
     entry: "settlers.main"
     src: "."
-    caps: [.Fs]
+    caps: [.Fs, .Env, .Stdio]
     deps: [
         Dep { name: "image", source: .Blood }
+        Dep { name: "assets", caps: [.Fs] }
+        Dep { name: "sim" }
         Dep { name: "pixfolk" }
         Dep { name: "vox" }
     ]

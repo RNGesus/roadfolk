@@ -407,6 +407,10 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
 
+To [compare settler animation frames](docs/settler-fidelity.md#compare-settler-animations),
+run `tools/blood.py run settlers.main --release -- --compare` or download the
+**settler-comparisons** artifact on a pull request that changes settlers.
+
 ### Watching idle carriers
 
 With **Quiet greetings** off, tap **W** as soon as the first walk below opens.
@@ -427,7 +431,7 @@ leaving to fetch a load.
 
 To see [two neighbours exchange a glance](docs/concepts/settlers/gestures/neighbours.mp4),
 stand still in the walk below. About six seconds in, the carrier on the right
-looks over. The gold-capped carrier looks back a moment later. Both stay on
+looks over. The carrier on the left looks back a moment later. Both stay on
 their own roads. **Quiet greetings** can stay on.
 
 ```sh
@@ -435,7 +439,7 @@ ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 13 --war
     --walk --look-at 30,24 --circle 110,1.9 --look-up -6 --size 1280x800
 ```
 
-To see a [carrier wipe their brow](docs/concepts/settlers/gestures/wipe.mp4),
+To see a [carrier wipe their brow](docs/concepts/settlers/gestures/brow-wipe/wipe.mp4),
 stand still for about 21 seconds in the walk below. The gold-capped carrier
 makes ten deliveries, stops for less than half a second, then makes three more.
 After ten seconds of loaded walking, the first half-second rest at the middle
