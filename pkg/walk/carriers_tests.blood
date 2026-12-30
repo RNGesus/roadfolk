@@ -39,6 +39,8 @@ test "carrier life: only settled empty land carriers, and no reaction inherited 
     assert !idle(c, road)
     let survivor = life.roads[1].seed
     life.roads[0].cue = .Some(Cue { gesture: .Greet, toward: math.Vec2.ZERO, start: 0.0 })
+    life.roads[0].hauling = HAUL_TICKS
+    life.roads[1].hauling = 42
     life.roads[1].greet_after = 99.0
     let from = road.path[0]
     let to = road.path[road.path.len() - 1]
@@ -50,6 +52,10 @@ test "carrier life: only settled empty land carriers, and no reaction inherited 
     assert life.roads.len() == 2 && life.roads[0].seed == survivor
     assert life.roads[0].cue.is_none() && life.roads[0].greet_after == 99.0
     assert life.roads[1].cue.is_none()
+    assert life.roads[0].hauling == 42 && life.roads[1].hauling == 0
+    w.apply(.BuildRoad { from, to })?
+    life.sync(w)
+    assert life.roads[2].hauling == 0
 }
 
 priv fn street_camera(w: sim.World, n: u32, degrees: f32, o: Obstacles) -> Camera {
@@ -99,6 +105,10 @@ test "carrier life: a visible approach gets one chance and work interrupts every
     sailing.update(w, .None, o, 0.5, false)
     sailing.update(w, .Some(closer), o, 0.6, false)
     assert sailing.roads[i].cue.is_none()
+    let wiping = life.clone()
+    wiping.roads[i].cue = .Some(Cue { gesture: .Wipe, toward: cam.eye.truncate(), start: 0.5 })
+    wiping.update(w, .Some(closer), o, 1.0, false)
+    assert wiping.roads[i].cue is .Some(wipe) && wipe.gesture == .Wipe
     life.roads[i].cue = .Some(Cue { gesture: .Stretch, toward: cam.eye.truncate(), start: 0.5 })
     life.update(w, .Some(closer), o, 1.0, false)
     let .Some(q) = life.roads[i].cue else { fail NotFound {} }
@@ -112,7 +122,7 @@ test "carrier life: a visible approach gets one chance and work interrupts every
     life.update(w, .Some(far), o, 123.0, false)
     life.update(w, .Some(closer), o, 124.0, false)
     assert life.roads[i].visits == 2
-    for gesture in [pixfolk.Gesture.Greet, .Stretch, .Look] {
+    for gesture in pixfolk.GESTURES {
         life.roads[i].cue = .Some(Cue { gesture, ..q })
         w.carriers[4].job = .Fetch { end: 0, good: 0 }
         life.tick(w, 125.0)
@@ -241,4 +251,115 @@ test "carrier life: leaving while the carrier works rearms the next approach" {
     w.carriers[4].job = .Idle
     life.update(w, .Some(closer), o, 121.0, false)
     assert life.roads[i].visits == 2
+}
+
+/// Hold a single observed carrier state for a precise number of ticks.
+priv fn observe_ticks(mut r: Routine, w: sim.World, c: sim.Carrier, ticks: u32) {
+    for _ in 0..ticks { observe_carrier(mut r, c, w.roads[c.road], w.map, 0.0) }
+}
+
+test "carrier life: blocked flags, swaps and single-tick gaps keep only loaded movement" {
+    let w = repair_road()?
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let r = life.roads[0]
+    let mid = w.carriers[w.roads[0].carrier]
+    let c = mid.clone()
+    c.job = .Deliver(0)
+    c.carrying = .Some(1)
+    c.walker.next = .Some(w.roads[0].path[0])
+    observe_ticks(mut r, w, c, HAUL_TICKS - 2)
+    c.walker.pos = w.roads[0].path[0]
+    c.walker.next = .None
+    observe_ticks(mut r, w, c, HAUL_TICKS)
+    assert r.hauling == HAUL_TICKS - 2 && r.cue.is_none()
+    // Swap directly into a return delivery, then a short idle and an empty fetch.
+    c.carrying = .Some(2)
+    c.job = .Deliver(1)
+    c.walker.next = .Some(mid.walker.pos)
+    observe_ticks(mut r, w, c, 1)
+    observe_ticks(mut r, w, mid, 1)
+    let fetch = mid.clone()
+    fetch.job = .Fetch { end: 0, good: 3 }
+    fetch.walker.next = .Some(w.roads[0].path[0])
+    observe_ticks(mut r, w, fetch, BREAK_TICKS)
+    assert r.hauling == HAUL_TICKS - 1
+    c.carrying = .Some(3)
+    observe_ticks(mut r, w, c, 1)
+    observe_ticks(mut r, w, mid, BREAK_TICKS - 1)
+    assert r.cue.is_none()
+    let watching = r
+    watching.cue = .Some(Cue { gesture: .Look, repair: true, toward: math.Vec2.ZERO, start: 0.0 })
+    observe_ticks(mut watching, w, mid, 1)
+    assert watching.cue is .Some(glance) && glance.repair
+    observe_ticks(mut r, w, mid, 1)
+    assert r.cue is .Some(q) && q.gesture == .Wipe
+    observe_ticks(mut r, w, fetch, 1)
+    observe_ticks(mut r, w, mid, BREAK_TICKS)
+    assert r.cue.is_none()
+}
+
+test "carrier life: isolated errands, donkeys and boat crews never earn a wipe" {
+    let w = repair_road()?
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let r = life.roads[0]
+    let mid = w.carriers[w.roads[0].carrier].clone()
+    let c = mid.clone()
+    c.job = .Deliver(0)
+    c.carrying = .Some(1)
+    c.walker.next = .Some(w.roads[0].path[0])
+    for _ in 0..3 {
+        observe_ticks(mut r, w, c, HAUL_TICKS / 2)
+        observe_ticks(mut r, w, mid, BREAK_TICKS)
+        assert r.cue.is_none()
+    }
+    c.donkey = true
+    observe_ticks(mut r, w, c, HAUL_TICKS)
+    c.donkey = false
+    w.roads[0].boat = .Some(sim.Boat {})
+    observe_ticks(mut r, w, c, HAUL_TICKS)
+    assert r.hauling == 0
+}
+
+test "carrier life: thirteen demo deliveries earn one quiet wipe without changing replay" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    while w.tick < 3904 { w.tick() }
+    let unseen = w.clone()
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let o = Obstacles.new(w)
+    let id = w.roads[14].carrier
+    // Ten loads, an eight-tick lull, then three more loads at (35,37).
+    while w.tick < 4240 {
+        w.tick()
+        unseen.tick()
+        life.tick(w, 0.0)
+        assert life.roads[14].cue.is_none()
+    }
+    assert w.carriers[id].carrying.is_some()
+    let resumed = sim.World.from_bytes(w.to_bytes())?
+    let reentered = life.clone()
+    reentered.sync(resumed, true)
+    while w.tick < 4363 {
+        w.tick()
+        unseen.tick()
+        resumed.tick()
+        let now = (w.tick - 4240).to_f32() / sim.TICKS_PER_SECOND.to_f32()
+        life.tick(w, now)
+        life.update(w, .None, o, now, true)
+        reentered.tick(resumed, now)
+        assert reentered.roads[14].cue.is_none()
+        let cue = active_cue(life, w.carriers[id], w.roads[14])
+        if w.tick >= 4310 && w.tick < 4340 {
+            assert cue is .Some(q) && q.gesture == .Wipe
+            assert w.carriers[id].walker.pos == w.map.node(35, 37)
+        } else { assert cue.is_none() }
+    }
+    for other in [unseen, resumed] {
+        assert other.to_bytes() == w.to_bytes() && other.checksum() == w.checksum()
+        assert other.reserved == w.reserved && other.portals() == w.portals()
+        for i in 0..w.buildings.len() { assert other.buildings[i].incoming == w.buildings[i].incoming }
+    }
 }

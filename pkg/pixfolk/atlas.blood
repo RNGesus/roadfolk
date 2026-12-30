@@ -15,6 +15,7 @@ pub const ATLAS_HEIGHT: u64 = CELL_HEIGHT * (VARIANTS + 1) * 8
 pub struct WalkCells {
     pub left: u64
     pub width: u64
+    pub height: u64 = CELL_HEIGHT
     pub anchor: (u64, u64)
     pub body: u64
     pub shirt: u64
@@ -35,15 +36,18 @@ pub fn walk_cells(trade: Trade, id: u32, dir: [f32; 2], motion: Motion, carrying
 }
 
 @derive(Copy, Eq, Show, std.arena.Ordinal)
-pub enum Gesture { Greet, Stretch, Look }
+pub enum Gesture { Greet, Stretch, Look, Wipe }
+
+pub const GESTURES: [Gesture; 4] = [.Greet, .Stretch, .Look, .Wipe]
 
 /// Each five-row strip holds two facings side by side. Only the three
 /// wearable body variants and the two corresponding shirt masks are baked.
+/// Trim four blank texels above and six below so 40 rows fit the same sheet.
 pub fn WalkCells.gesture(id: u32, f: u64, gesture: Gesture, frame: u64) -> WalkCells {
     let col = f % 2 * GESTURE_FRAMES + frame
     let row = (gesture.index() * (FACINGS / 2) + f / 2) * (VARIANTS + 2)
     WalkCells {
-        left: GESTURE_LEFT + col * WALK_WIDTH, width: WALK_WIDTH, anchor: (16, 38)
+        left: GESTURE_LEFT + col * WALK_WIDTH, width: WALK_WIDTH, height: 38, anchor: (16, 34)
         body: row + id.to_u64() % VARIANTS, shirt: row + VARIANTS + Outfit.of(.Carrier, id).index()
     }
 }
@@ -77,15 +81,15 @@ pub fn bake_walk(group: u64, col: u64) -> (WalkCells, Baked) {
 /// Trim transparent margins and translate to the atlas foot anchor.
 pub fn WalkCells.fit(c: WalkCells, im: PixelImage) -> PixelImage {
     let out = PixelImage {
-        width: c.width.to_u32(), height: CELL_HEIGHT.to_u32(),
+        width: c.width.to_u32(), height: c.height.to_u32(),
         anchor_x: c.anchor.0.to_f32(), anchor_y: c.anchor.1.to_f32(),
-        rgba: Vec.filled(c.width * CELL_HEIGHT * 4, 0),
+        rgba: Vec.filled(c.width * c.height * 4, 0),
     }
     for i in 0..im.rgba.len() / 4 {
         if im.rgba[i * 4 + 3] == 0 { continue }
         let x = (c.anchor.0 + i % im.width.to_u64()).to_i32() - im.anchor_x.to_i32()
         let y = (c.anchor.1 + i / im.width.to_u64()).to_i32() - im.anchor_y.to_i32()
-        assert x >= 2 && x < c.width.to_i32() - 2 && y >= 2 && y < CELL_HEIGHT.to_i32() - 2
+        assert x >= 2 && x < c.width.to_i32() - 2 && y >= 2 && y < c.height.to_i32() - 2
         let dst = (y.to_u64() * c.width + x.to_u64()) * 4
         for j in 0..4 { out.rgba[dst + j] = im.rgba[i * 4 + j] }
     }

@@ -36,3 +36,27 @@ ROADFOLK_SAVE_DIR="$slot_dir" target/release/roadfolk --continue --walk \
     --warmup 75 --look-at 37,58 --circle 0,1.35 --look-up -6 --size 960x640 \
     --screenshot-frame 50 --screenshot-count 144 --screenshot target/repair.png
 ```
+
+## Brow wipe stand-in
+
+[Watch both outfits](wipe.mp4) after the last delivery. The economy demo
+on the left includes an eight-tick lull before the last three loads.
+The shortage demo on the right shows a bareheaded carrier. The walk starts
+after warmup, so earlier hauling contributes nothing. The two wipes start
+at ticks 4310 and 1783. Each lasts 1.5 real seconds unless work resumes.
+
+Record from the checkout root with the release game at normal speed.
+
+```sh
+out="$(mktemp -d)"
+target/release/roadfolk --demo economy --seed 7 --warmup 3904 --walk \
+    --look-at 35,37 --circle 257,0.54 --look-up -12 --size 960x640 \
+    --screenshot-frame 1180 --screenshot-count 150 --screenshot "$out/cap.png"
+target/release/roadfolk --demo shortage --seed 8 --warmup 1400 --walk \
+    --look-at 30,31 --circle 303,0.54 --look-up -12 --size 960x640 \
+    --screenshot-frame 1111 --screenshot-count 150 --screenshot "$out/bare.png"
+ffmpeg -framerate 60 -start_number 1 -i "$out/cap-%06d.png" \
+    -framerate 60 -start_number 1 -i "$out/bare-%06d.png" \
+    -filter_complex '[0:v]crop=400:420:280:100[a];[1:v]crop=400:420:280:100[b];[a][b]hstack,fps=30' \
+    -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart -an "$out/wipe.mp4"
+```

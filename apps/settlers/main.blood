@@ -3,8 +3,8 @@ namespace settlers
 
 priv fn put(mut sheet: image.Image, cell: pixfolk.WalkCells, row: u64, layer: pixfolk.PixelImage) {
     let im = cell.fit(layer)
-    for y in 0..pixfolk.CELL_HEIGHT {
-        let start = ((row * pixfolk.CELL_HEIGHT + y) * pixfolk.ATLAS_WIDTH + cell.left) * 4
+    for y in 0..cell.height {
+        let start = ((row * cell.height + y) * pixfolk.ATLAS_WIDTH + cell.left) * 4
         for i in 0..cell.width * 4 { sheet.pixels[start + i] = im.rgba[y * cell.width * 4 + i] }
     }
 }
@@ -23,7 +23,7 @@ pub fn main() fails { image.Error, std.sys.IoError } {
         }
     }
     for f in 0..pixfolk.FACINGS {
-        for gesture in [pixfolk.Gesture.Greet, .Stretch, .Look] {
+        for gesture in pixfolk.GESTURES {
             for frame in 0..pixfolk.GESTURE_FRAMES {
                 for outfit in [pixfolk.Outfit.CarrierCap, .CarrierBare] {
                     let baked = pixfolk.render_gesture(outfit, f, gesture, frame)

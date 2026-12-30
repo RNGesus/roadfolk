@@ -228,20 +228,20 @@ test "phase, direction, tint and pack alignment" {
     assert bottom >= 0.0 && bottom < im.height.to_f32()
 }
 
-test "walk gestures return to standing and keep facing, outfit and anchor" {
+test "walk gestures return to standing and keep facing, outfit and horizontal anchor" {
     let dirs: [[f32; 2]; 4] = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
     let used = Set.new<(u64, u64)>()
     for f in 0..FACINGS {
-        for gesture in [Gesture.Greet, .Stretch, .Look] {
+        for gesture in GESTURES {
             for id in 0..3u32 {
                 let stand = walk_cells(.Carrier, id, dirs[f], .Standing, false)
                 for end in [0.0f32, 1.0] { assert gesture_cells(id, dirs[f], gesture, end) == stand }
                 for p in [0.125f32, 0.25, 0.5] {
                     let c = gesture_cells(id, dirs[f], gesture, p)
                     assert c == gesture_cells(id + 3, dirs[f], gesture, 1.0 - p)
-                    assert c.anchor == stand.anchor && c.width == stand.width
+                    assert c.anchor.0 == stand.anchor.0 && c.width == stand.width
                     assert c.left >= GESTURE_LEFT && c.left + c.width <= ATLAS_WIDTH
-                    assert c.body < c.shirt && (c.shirt + 1) * CELL_HEIGHT <= ATLAS_HEIGHT
+                    assert c.body < c.shirt && (c.shirt + 1) * c.height <= ATLAS_HEIGHT
                     assert used.insert((c.left, c.body))
                     assert used.insert((c.left, c.shirt)) == (id != 2)
                 }

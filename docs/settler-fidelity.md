@@ -109,7 +109,7 @@ alongside the [animal atlas](../assets/walk-animals.png), and bakes every ware i
 | --- | --- | --- | --- |
 | Walking and carrying | 8 outfits × 40 poses on the left | 32 × 48 | (16, 38) |
 | Field work | 8 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
-| Carrier gestures | 3 gestures × 4 directions × 3 frames starting at x = 1856 | 32 × 48 | (16, 38) |
+| Carrier gestures | 4 gestures × 4 directions × 3 frames starting at x = 1856 | 32 × 38 | (16, 34) |
 
 Each walking group includes four directions, four strides and standing, with and
 without a load. Each action includes three frames in each direction. The wider
@@ -118,7 +118,10 @@ poses are baked offline. A woodcutter can swing an axe on the first frame of the
 walk even if the map has yet to finish its own bake.
 
 The [gesture lineup](concepts/settlers/gestures/lineup.png) shows standing and the three
-key poses in each facing. Each five-row strip holds the red cap, bare head and gold cap,
+key poses in each facing for greetings, stretches and glances. The
+[brow wipe](concepts/settlers/gestures/wipe.mp4) uses the same three frames per facing
+with a stand-in pose. Gesture cells omit four blank rows above the head and six
+below the feet so the strip fits the existing atlas. Each five-row strip holds the red cap, bare head and gold cap,
 then separate shirt masks for the two outfits. Both capped variants share a mask. Two
 facings fit side by side. The walk supplies the facing and progress, including the same
 glance for a road and a finished repair. The map bake queue stays unchanged.
