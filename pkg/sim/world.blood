@@ -75,12 +75,6 @@ pub struct Appearance { pub roll: u8 = 0 }
 
 pub fn Appearance.female(a: Appearance) -> bool { a.roll & 1 == 1 }
 
-/// Separate streams for building staff and road crews, without advancing World.rng.
-priv fn appearance(seed: u64, tick: u64, index: u64, carrier: bool) -> Appearance {
-    let key = (index << 1) | bit(carrier)
-    Appearance { roll: (mix64(seed ^ mix64(tick) ^ key) & 255).to_u8() }
-}
-
 pub struct Building {
     /// A recruit, the resident at the window and the field worker are one person.
     pub appearance: Appearance = Appearance {}
@@ -260,6 +254,15 @@ pub struct World {
     pub stored_now: Stock
     pub next_good: u32
     pub next_animal: u32
+    /// Independent of gameplay randomness and the simulation checksum.
+    priv next_appearance: u64 = 0
+}
+
+/// A new hire gets a fresh draw even if a slot was reused while paused.
+priv fn draw_appearance(mut w: World) -> Appearance {
+    let roll = mix64(mix64(w.seed) ^ w.next_appearance)
+    w.next_appearance = w.next_appearance.wrapping_add(1)
+    Appearance { roll: (roll & 255).to_u8() }
 }
 
 // ---------------------------------------------------------------- buildings

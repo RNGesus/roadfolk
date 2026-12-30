@@ -155,8 +155,10 @@ priv fn place_building(mut w: World, kind: BuildingKind, n: u32, dig: Option<Dig
     w.flags[flag].building = .Some(id)
     w.map.object.set(n, .Building(id))
     for x in w.footprint(kind.size(), n) { w.map.object.set(x, .Building(id)) }
+    // Trade workers get their appearance when they set out for the building.
+    let appearance = if kind.worker_walks_in() { Appearance {} } else { draw_appearance(mut w) }
     w.buildings.push(Building {
-        appearance: appearance(w.seed, w.tick, id.to_u64(), false)
+        appearance
         kind
         node: n
         flag
@@ -181,7 +183,7 @@ priv fn hire_carrier(mut w: World, r: u32) {
     let pos = w.roads[r].path[start]
     w.roads[r].carrier = w.carriers.len().to_u32()
     let c = new_carrier(r, pos, start, false)
-    c.appearance = appearance(w.seed, w.tick, w.carriers.len(), true)
+    c.appearance = draw_appearance(mut w)
     w.carriers.push(move c)
 }
 
