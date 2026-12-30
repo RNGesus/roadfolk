@@ -28,6 +28,7 @@ priv struct Grid {
     hh: f32
     texels: Vec<Option<Texel>>
     head: Option<u64> = .None
+    gaze: [i32; 2] = [0, 0]
 }
 
 priv fn Grid.blank(g: Grid) -> PixelImage {
@@ -89,8 +90,8 @@ priv fn face_x(hx: i32, dx: i32, f: u64) -> i32 { if f == 0 || f == 3 { hx + dx 
 
 /// Paint only the head primitive. A raised hand or tool can cover either eye.
 priv fn face(mut im: PixelImage, g: Grid, f: u64, p: Palette) {
-    let hx = g.ax.to_i32()
-    let hy = (g.ay - HEAD_Z * g.hh).round().to_i32()
+    let hx = g.ax.to_i32() + g.gaze[0]
+    let hy = (g.ay - HEAD_Z * g.hh).round().to_i32() + g.gaze[1]
     let skin = vox.Paint { mat: .Skin }
     let hair = vox.Paint { mat: .Hair }
     let brow = shade(skin, 0, p)
@@ -200,6 +201,10 @@ pub fn render_person(sc: vox.Scene, facing: u64, trade: Trade, walk: bool) -> Ba
             }
         }
     }
+    paint_person(g, facing, trade)
+}
+
+priv fn paint_person(g: Grid, facing: u64, trade: Trade) -> Baked {
     let bodies: Vec<PixelImage> = []
     for v in 0..VARIANTS { bodies.push(shade_grid(g, palette(trade, v), .Some(facing % FACINGS))) }
     let shirt = mask(g, bodies[0], .Shirt)

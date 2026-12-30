@@ -1,0 +1,12 @@
+/// Offline eye-level sprite bake.
+Package {
+    name: "settlers"
+    entry: "settlers.main"
+    src: "."
+    caps: [.Fs]
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "pixfolk" }
+        Dep { name: "vox" }
+    ]
+}

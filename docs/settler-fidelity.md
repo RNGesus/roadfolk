@@ -102,33 +102,41 @@ depth along the view to separate overlapping limbs. The original comparison
 covered outdoor walkers. The walk now also uses the lower camera for field work.
 
 When the walk builds the scene (`Trail.open` in `apps/native/trail.blood`) it loads the [settler atlas](../assets/walk-settlers.png)
-(404 poses in 1856 × 1536 pixels, each with three body variants and a shared shirt mask)
+(2048 × 1536 pixels)
 alongside the [animal atlas](../assets/walk-animals.png), and bakes every ware icon procedurally via `pixfolk.ware`. The map and walk use the same facing, trade and worker ID.
 
 | Group | Layout | Cell | Foot anchor |
 | --- | --- | --- | --- |
 | Walking and carrying | 8 outfits × 40 poses on the left | 32 × 48 | (16, 38) |
-| Field work | 7 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
+| Field work | 8 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
+| Carrier gestures | 3 gestures × 4 directions × 3 frames starting at x = 1856 | 32 × 48 | (16, 38) |
 
 Each walking group includes four directions, four strides and standing, with and
 without a load. Each action includes three frames in each direction. The wider
-cells leave space for the axe, pick, scythe, fishing rod and bow. All 84 field
+cells leave space for the axe, pick, scythe, fishing rod and bow. All 96 field
 poses are baked offline. A woodcutter can swing an axe on the first frame of the
 walk even if the map has yet to finish its own bake.
 
-The atlas is checked in as `assets/walk-settlers.png`. The Blood port can't export a new one yet, so a
-change to the figures, shading or outfit order needs that exporter first. `blood test pkg/pixfolk`
-draws every cell again and compares it with hashes recorded from the file.
+The [gesture lineup](concepts/settlers/gestures/lineup.png) shows standing and the three
+key poses in each facing. Each five-row strip holds the red cap, bare head and gold cap,
+then separate shirt masks for the two outfits. Both capped variants share a mask. Two
+facings fit side by side. The walk supplies the facing and progress, including the same
+glance for a road and a finished repair. The map bake queue stays unchanged.
+
+Rebuild the checked-in atlas from the repository root with `tools/blood.py run settlers.main --release`.
+The pixfolk tests compare the walking and field poses with the original pixel hashes.
+The exporter test checks the shipped gesture bodies and masks against the eye-level
+bake and compares each pair of boots with the standing frame.
 
 ## Verification commands
 
 ```sh
 # Figures, outfits, tools and the walk atlas against their recorded pixels
-blood test pkg/pixfolk pkg/vox
+tools/blood.py test pixfolk vox settlers
 
 # Overhead and first-person screenshot checks
 mkdir -p target/release
-blood build native.main --release -o target/release/roadfolk
+tools/blood.py build native.main --release -o target/release/roadfolk
 target/release/roadfolk --demo --warmup 12000 --screenshot target/demo.png --zoom 2.8
 target/release/roadfolk --walk --demo --seed 7 --warmup 12000 --screenshot target/walk.png
 ```

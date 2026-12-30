@@ -1,0 +1,43 @@
+/// Rebuild assets/walk-settlers.png from the same figures used on the map.
+namespace settlers
+
+priv fn put(mut sheet: image.Image, cell: pixfolk.WalkCells, row: u64, layer: pixfolk.PixelImage) {
+    let im = cell.fit(layer)
+    for y in 0..pixfolk.CELL_HEIGHT {
+        let start = ((row * pixfolk.CELL_HEIGHT + y) * pixfolk.ATLAS_WIDTH + cell.left) * 4
+        for i in 0..cell.width * 4 { sheet.pixels[start + i] = im.rgba[y * cell.width * 4 + i] }
+    }
+}
+
+pub fn main() fails { image.Error, std.sys.IoError } {
+    let sheet = image.Image {
+        w: pixfolk.ATLAS_WIDTH.to_u32(), h: pixfolk.ATLAS_HEIGHT.to_u32()
+        pixels: Vec.filled(pixfolk.ATLAS_WIDTH * pixfolk.ATLAS_HEIGHT * 4, 0)
+    }
+    for group in 0..pixfolk.OUTFITS.len() + vox.POSES.len() {
+        let count = if group < pixfolk.OUTFITS.len() { pixfolk.OUTFIT_SLOTS } else { pixfolk.WORK_SLOTS }
+        for col in 0..count {
+            let (cell, baked) = pixfolk.bake_walk(group, col)
+            for v in 0..pixfolk.VARIANTS { put(mut sheet, cell, cell.body + v, baked.bodies[v]) }
+            if baked.shirt is .Some(mask) { put(mut sheet, cell, cell.shirt, mask) }
+        }
+    }
+    for f in 0..pixfolk.FACINGS {
+        for gesture in [pixfolk.Gesture.Greet, .Stretch, .Look] {
+            for frame in 0..pixfolk.GESTURE_FRAMES {
+                for outfit in [pixfolk.Outfit.CarrierCap, .CarrierBare] {
+                    let baked = pixfolk.render_gesture(outfit, f, gesture, frame)
+                    for v in 0..pixfolk.VARIANTS {
+                        if pixfolk.Outfit.of(.Carrier, v.to_u32()) != outfit { continue }
+                        let cell = pixfolk.WalkCells.gesture(v.to_u32(), f, gesture, frame)
+                        put(mut sheet, cell, cell.body, baked.bodies[v])
+                        if baked.shirt is .Some(mask) { put(mut sheet, cell, cell.shirt, mask) }
+                    }
+                }
+            }
+        }
+    }
+    provide { std.sys.Host } {
+        std.sys.Fs.write_atomic("assets/walk-settlers.png", image.png_encode(sheet)?)?
+    }
+}
