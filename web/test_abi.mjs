@@ -1,4 +1,4 @@
-// Run from any directory with Node 22.7+, Python 3.10+ and Blood 0.0.26.
+// Run from any directory with Node 22.7+ and Blood 0.0.26.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ const root = join(here, "..");
 const selected = selectCases(["abi", "bakes", "gpu", "recovery", ...gameIds]);
 let binary;
 if (selected.includes("abi") || selected.includes("recovery")) {
-  const probe = execFileSync("python3", ["-I", join(here, "build_probe.py")], {
+  const probe = execFileSync(join(root, "tools/build"), ["--probe"], {
     encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
   }).trimEnd();
   binary = readFileSync(probe);

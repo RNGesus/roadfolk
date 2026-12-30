@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Optional Linux x86-64 release check of a committed tree. Do not mount the
+# checkout, the developer's home or their mutable compiler store in Casket.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 2 || ! $1 =~ ^(desktop|sheets)$ || $2 != /* ]]; then
+    echo 'Usage: tools/isolated desktop|sheets /absolute/new-output-directory' >&2
+    exit 2
+fi
+scratch=$(mktemp -d /tmp/roadfolk-isolated.XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+src=$scratch/src
+pkgs=$scratch/packages
+mkdir "$src" "$pkgs"
+ref=$(git rev-parse --verify HEAD)
+echo "Building commit $ref (not local edits)" >&2
+git archive "$ref" apps pkg workspace.blood package.blood package.lock assets/walk-settlers.png |
+    tar -xf - -C "$src"
+version=$(awk -F'"' '/^ *toolchain:/ {print $2; exit}' "$src/workspace.blood")
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Missing Blood pin' >&2; exit 1; }
+tool=${BLOOD_HOME:-$HOME/.blood}/toolchains/v$version
+[[ -x $tool/blood ]] || { echo "Install Blood $version first" >&2; exit 1; }
+cache=${BLOOD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/blood}
+packages=${BLOOD_PKG_CACHE:-$cache/v1/pkgs}
+# Blood --frozen needs both the content and the small provenance receipts.
+# Leave git mirrors and unrelated package sources outside the sandbox.
+while read -r hash; do
+    [[ $hash =~ ^[0-9a-f]{64}$ ]] || exit 1
+    cp -R "$packages/$hash" "$pkgs/"
+done < <(awk -F'"' '/hash: "blake3:/ {print substr($2,8)}' "$src/package.lock")
+for receipt in "$packages"/{.ws-*,.git-*,.tag-*}; do
+    [[ -f $receipt && ! -L $receipt && ${receipt##*/} =~ ^\.(ws|git|tag)-[0-9a-f]{64}$ ]] || continue
+    cp "$receipt" "$pkgs/"
+done
+
+jq -n --arg src "$src" --arg pkgs "$pkgs" --arg tool "$tool" --arg mode "$1" \
+   --arg jobs "${BLOOD_JOBS:-3}" -f tools/isolated.jq > "$scratch/action.json"
+casket run "$scratch/action.json" "$2"

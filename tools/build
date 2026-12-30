@@ -1,0 +1,8 @@
+#!/bin/sh
+# Bootstrap with the checkout's pinned compiler, not a globally installed tool.
+set -eu
+unset CDPATH
+cd "$(dirname "$0")/.."
+root=$(pwd -P)
+cd tools/builder
+exec blood run --release -- "$root" blood "$@"

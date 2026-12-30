@@ -8,11 +8,11 @@ on:
       - '!docs/**/*.mp4'
       # tools.yml tests these. web/ stays in: this workflow runs the host's ABI test.
       - '!tools/**/*.mjs'
+      - 'tools/builder/test.mjs'
       - '!tools/**/*.py'
       - 'tools/web-dev.py'
       - 'tools/blood.py'
       - 'tools/handoff.py'
-      - 'tools/release_cache.py'
       - 'tools/worktree_cache.py'
       - 'tools/capture.py'
       - 'tools/shots.py'
@@ -93,6 +93,8 @@ jobs:
           git diff --exit-code package.lock
       - run: blood check
       - run: blood lint
+      - name: Check standalone release builder
+        run: cd tools/builder && blood check && blood lint
 
   build:
     needs: scope
@@ -143,6 +145,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - if: matrix.check == 'web'
+        run: node --test tools/builder/test.mjs
       - if: matrix.check == 'web'
         run: python3 -I tools/web-dev.py --once
       - if: matrix.check == 'web'

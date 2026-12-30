@@ -1,0 +1,92 @@
+namespace builder
+
+fn relative(path: str) -> bool {
+    !path.is_empty() && !std.path.is_abs(path) && !path.split("/").contains("..") && path != "."
+}
+
+/// Resolve only runtime dependencies. Unknown inputs mean build without reuse.
+fn packages(b: Build) -> Vec<str> needs { std.sys.Process } {
+    if b.probe { return ["pkg/platform", "pkg/sim", "web/probe.blood"] }
+    let pending: Vec<str> = [b.entry.split(".")[0].clone()]
+    let dirs: Vec<str> = []
+    let i: u64 = 0
+    while i < pending.len() {
+        let response = compiler(b, b.root, ["pkg", "info", pending[i].clone(), "--json"]) ?? return []
+        let info = std.json.decode<PackageInfo>(response) ?? return []
+        if info.source.kind == "workspace" && relative(info.source.path) {
+            dirs.push(info.source.path)
+        } else if info.source.kind != "git" || info.source.hash.is_empty() { return [] }
+        for dep in info.deps { if !pending.contains(dep) { pending.push(dep.clone()) } }
+        i += 1
+    }
+    dirs.sort()
+    dirs
+}
+
+/// Ignore unrelated members only for the exact workspace grammar we know.
+/// Comments, extra fields and nonstandard layouts retain the entire input.
+fn workspace_input(text: str, dirs: Vec<str>) -> str {
+    let parts = text.split("\"")
+    if parts.len() < 5 || std.text.join(std.text.split_whitespace(parts[0]), "") != "Workspace{toolchain:" ||
+        std.text.join(std.text.split_whitespace(parts[2]), "") != "members:[" ||
+        std.text.join(std.text.split_whitespace(parts[parts.len()-1]), "") != "]}" { return text.clone() }
+    let selected: Vec<str> = [parts[1].clone()]
+    let i: u64 = 3
+    while i + 1 < parts.len() {
+        if i > 3 && !parts[i-1].trim().is_empty() { return text.clone() }
+        for ch in std.bytes.of_str(parts[i]) {
+            if !std.text.is_ascii_alnum(ch) && ch != '_' && ch != '-' && ch != '/' { return text.clone() }
+        }
+        if dirs.contains(parts[i]) { selected.push(parts[i].clone()) }
+        i += 2
+    }
+    if i != parts.len() { return text.clone() }
+    std.json.encode(selected)
+}
+
+fn sources(root: str, path: str, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for item in std.sys.Fs.list("$root/$path")? {
+        let name = item.name
+        let rel = "$path/$name"
+        if item.kind is .Dir { sources(root, rel, mut files)?; continue }
+        if name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood") { continue }
+        for suffix in [".blood", ".c", ".h", ".cc", ".cpp", ".hpp", ".inc", ".S", ".s", ".a", ".o"] {
+            if name.ends_with(suffix) { files.push(rel); break }
+        }
+    }
+}
+
+fn fingerprint(b: Build, dirs: Vec<str>) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let settings: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        if (k.starts_with("BLOOD_") && k != "BLOOD_JOBS" && k != "BLOOD_TOOLCHAIN_ACTIVE") ||
+            k == "CPATH" || k == "C_INCLUDE_PATH" || k == "LIBRARY_PATH" || k == "SDKROOT" { settings.push("$k=$v") }
+    }
+    settings.sort()
+    let arch = if std.os.uname_arch() is .Some(.Aarch64) { "arm64" } else { "x64" }
+    let parts: Vec<str> = [compiler(b, b.root, ["--version"])?, std.json.encode(arguments(b)),
+                           std.json.encode(dirs), std.json.encode(settings), arch]
+    let linker = if b.wasm { std.sys.Env.var_non_empty("BLOOD_WASM_LD") ?? "wasm-ld" }
+                 else { std.sys.Env.var_non_empty("BLOOD_LD") ?? "ld.lld" }
+    for tool in [std.sys.Env.var_non_empty("BLOOD_CC") ?? "clang", linker] {
+        if std.sys.which(tool, .BinaryOnly) is .Some(exe) {
+            let path = std.path.resolve(exe)?
+            parts.push("$path:${std.sys.Fs.stat(path)?.changed.ns}")
+        }
+    }
+    let files: Vec<str> = ["package.blood", "workspace.blood", "package.lock", "tools/build"]
+    sources(b.root, "tools/builder", mut files)?
+    for dir in dirs {
+        if std.sys.Fs.stat("${b.root}/$dir")?.kind is .File { files.push(dir.clone()) }
+        else { sources(b.root, dir, mut files)? }
+    }
+    files.sort()
+    for rel in files {
+        let path = "${b.root}/$rel"
+        let hash = if rel == "workspace.blood" { digest(workspace_input(read(path)?, dirs)) }
+                   else { digest(std.sys.Fs.read(path)?[..]) }
+        parts.push("$rel:$hash")
+    }
+    digest(std.json.encode(parts))
+}

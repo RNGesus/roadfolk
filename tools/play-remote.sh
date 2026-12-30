@@ -14,8 +14,7 @@ if [[ ! -f /usr/share/novnc/vnc.html ]]; then
     exit 1
 fi
 
-mkdir -p target/release
-tools/blood.py build native.main --release -o target/release/roadfolk
+tools/build native.main roadfolk >/dev/null
 
 size=${ROADFOLK_REMOTE_SIZE:-1024x640}
 umask 077

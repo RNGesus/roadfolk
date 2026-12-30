@@ -51,19 +51,19 @@ def main(args):
     os.execvp("blood", ["blood", *args])
 
 
-# Keep imports for the build cache off the startup path of every test, check and lint.
+# Compatibility for Python callers. The standalone Blood tool owns the build and cache.
 def release(entry, name, *, wasm=False):
     """Ensure target/release/NAME is current and return its absolute path."""
+    import subprocess
     from pathlib import Path
     if not name or name in (".", "..") or Path(name).name != name:
         raise ValueError(f"Expected an executable name, got {name!r}")
     root = Path(__file__).resolve().parents[1]
-    from release_cache import ensure
-    env = os.environ.copy()
-    reuse = is_local()
-    if reuse:
-        limit_workers(env)
-    return ensure(root, entry, name, env, reuse=reuse, flags=WASM_FLAGS if wasm else [])
+    command = [root / "tools/build", *(["--wasm"] if wasm else []), entry, name]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"Could not build {entry}")
+    return root / "target/release" / name
 
 
 if __name__ == "__main__":

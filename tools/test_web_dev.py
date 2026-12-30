@@ -431,7 +431,7 @@ class WatchedFilesTest(unittest.TestCase):
             with self.subTest(path=rel):
                 self.assertIn(root / rel, seen)
         for rel in ("assets/tune.txt", "pkg/sim/save_tests.blood", "apps/native/native_tests.blood",
-                    "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood", "web/build_probe.py"):
+                    "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood"):
             with self.subTest(path=rel):
                 self.assertNotIn(root / rel, seen)
 
@@ -451,7 +451,7 @@ class WatchedFilesTest(unittest.TestCase):
             for rel in ("pkg/sim/world_tests.blood", "pkg/sim/world_spec.blood",
                         "pkg/sim/tests.blood", "apps/native/native_tests.blood",
                         "web/test_abi.mjs", "web/mock_gl.mjs", "web/probe.blood",
-                        "web/build_probe.py", "pkg/sim/target/cache.blood", "web/.git/HEAD"):
+                        "pkg/sim/target/cache.blood", "web/.git/HEAD"):
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(rel)

@@ -1,0 +1,41 @@
+namespace builder
+
+fn pin(manifest: str) -> str {
+    for line in manifest.split("\n") {
+        let parts = line.trim().split("\"")
+        if parts.len() >= 3 && parts[0].trim() == "toolchain:" { return parts[1].clone() }
+    }
+    ""
+}
+
+fn prepare_probe(root: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let version = pin(read("$root/workspace.blood")?)
+    if version.is_empty() { fail invalid("Missing workspace toolchain pin") }
+    for pkg in ["platform", "sim"] {
+        let files: Vec<str> = []
+        sources("$root/pkg", pkg, mut files)?
+        for rel in files {
+            let to = "$dir/$rel"
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)?
+            let _ = std.sys.Fs.copy_file("$root/pkg/$rel", to)?
+        }
+    }
+    let _ = std.sys.Fs.copy_file("$root/package.lock", "$dir/package.lock")?
+    std.sys.write_text("$dir/workspace.blood", "Workspace { toolchain: \"$version\", members: [\"platform\", \"sim\", \"probe\"] }")?
+    let gpu = "$dir/platform/gpu.blood"
+    let hook = "\npub fn probe_stride(l: VertexLayout) -> u32 needs { Gpu } { Gpu.layout_stride(l.raw) }\n"
+    std.sys.write_text(gpu, "${read(gpu)?}$hook")?
+    std.sys.Fs.create_dir("$dir/probe")?
+    let _ = std.sys.Fs.copy_file("$root/web/probe.blood", "$dir/probe/probe.blood")?
+    std.sys.write_text("$dir/probe/package.blood", """
+        Package {
+            name: "probe"
+            src: "."
+            deps: [Dep { name: "platform", allow_ffi: true }, Dep { name: "sim" }]
+            ffi: Ffi {
+                symbols: ["roadfolk_*", "probe_*"]
+                common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+            }
+        }
+        """)?
+}

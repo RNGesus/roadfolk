@@ -9,5 +9,5 @@ set -euo pipefail
     wasm-ld --version
     printf '%s\n' "${ImageOS:-}" "${RUNNER_ARCH:-}"
     git ls-tree HEAD -- workspace.blood package.blood package.lock pkg apps assets fixtures web \
-        .github/ci-build-key.sh .github/workflows/ci.yml
+        tools/build tools/builder .github/ci-build-key.sh .github/workflows/ci.yml
 } | sha256sum | awk '{print "hash=" $1}'

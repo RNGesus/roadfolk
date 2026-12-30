@@ -48,8 +48,8 @@ export async function runGameTests(selected) {
   if (!jobs.length) return;
   const wasm = process.env.ROADFOLK_WASM || join(root, "target/release/nativeweb.wasm");
   if (!process.env.ROADFOLK_WASM) {
-    execFileSync(join(root, "tools/blood.py"), ["build", "nativeweb", "--target", "wasm32-unknown-unknown",
-      "--emit", "cdylib", "--release", "-o", wasm], { cwd: root, stdio: "inherit" });
+    execFileSync(join(root, "tools/build"), ["--wasm", "nativeweb", "nativeweb.wasm"],
+      { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
   }
   function run([id, job], module = wasm, figures) {
     return new Promise((resolve, reject) => {

@@ -1,0 +1,81 @@
+namespace builder
+
+const CACHE_LIMIT: u64 = 512 * 1024 * 1024
+
+fn shared_dir(b: Build) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if !(std.sys.Fs.exists("${b.root}/.git") ?? false) { return "" }
+    let base = std.sys.cache_dir() ?? return ""
+    if !std.path.is_abs(base) { return "" }
+    let git = std.sys.command("git")
+    git.cwd = b.root.clone()
+    git.args = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    let repo = std.sys.Process.run(git) ?? return ""
+    let parent = "$base/roadfolk/builds"
+    std.sys.Fs.make_dir_all(parent) ?? return ""
+    let dir = "$parent/${digest(repo.stdout.trim_bytes({ c => c == 10 }))}"
+    // A racing checkout may have just created it. Verify the actual directory below.
+    if (try std.sys.Fs.create_dir_mode(dir, 0o700)) is .Err(err) && err.kind != .Exists { return "" }
+    let info = std.sys.Fs.stat(dir) ?? return ""
+    let owner = std.sys.stat_uid(std.os.lstat_bytes(dir) ?? return "")
+    if info.kind != .Dir || info.mode & 0o077 != 0 || std.os.current_euid() != .Some(owner) { return "" }
+    dir
+}
+
+/// A slot is both the payload and the advisory lock. No lock files to
+/// accumulate and no global build lock. Never follow a symlink or hard link.
+fn lock_slot(path: str, prune: bool) -> std.os.Fd
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, if prune { .ReadWriteNoFollow } else { .ReadWriteCreateNoFollow })?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    let owner = std.sys.stat_uid(fd.fstat() catch { _ => fail invalid(path) })
+    if info.kind != .File || info.nlink != 1 || std.os.current_euid() != .Some(owner) { fail invalid(path) }
+    std.sys.Fs.lock(fd, if prune { .ExclusiveNonBlocking } else { .Exclusive })?
+    if std.sys.Fs.stat(path)?.file_id() != info.file_id() { fail invalid(path) }
+    move fd
+}
+
+fn trim(dir: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let files: Vec<(i64, str, u64)> = []
+    for item in std.sys.Fs.list(dir)? {
+        if item.kind != .File || item.name.len() != 64 || !std.enc.is_lower_hex(item.name) { continue }
+        let path = "$dir/${item.name}"
+        let info = std.sys.Fs.stat(path) ?? continue
+        files.push((info.modified.ns, path, info.len))
+    }
+    files.sort_by_key({ item => item.0 })
+    let total: u64 = 0
+    while !files.is_empty() {
+        let (modified, path, size) = files.pop() ?? break
+        total += size
+        if total <= CACHE_LIMIT { continue }
+        let fd = lock_slot(path, true) ?? continue
+        defer std.sys.Fs.close_quiet(move fd)
+        if std.sys.Fs.stat_fd(fd)?.modified.ns == modified { std.sys.Fs.remove(path)? }
+    }
+}
+
+fn checksum(key: str, data: [u8]) -> [u8; 32] {
+    let h = std.crypto.Sha256.new()
+    h.update(key)
+    h.update(data)
+    h.finish()
+}
+
+fn restore(fd: std.os.Fd, key: str, path: str, wasm: bool) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, CACHE_LIMIT)?
+    let raw = bytes.view_of()
+    if raw.len <= 32 || raw[..32] != checksum(key, raw[32..])[..] { return false }
+    let dest = std.sys.Fs.open(path, .ReadWriteCreateNew)?
+    defer std.sys.Fs.close_quiet(move dest)
+    std.sys.Fs.write_all(dest, raw[32..])?
+    if !wasm { std.sys.set_file_mode(dest, 0o700)? }
+    true
+}
+
+fn save(fd: std.os.Fd, key: str, data: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.truncate(fd, 0)?
+    std.sys.Fs.write_all(fd, checksum(key, data[..])[..])?
+    std.sys.Fs.write_all(fd, data[..])?
+}

@@ -38,7 +38,6 @@ OUT = ROOT / "target" / "web"
 WATCHED = [ROOT / path for path in ("pkg", "apps", "web", "assets", "workspace.blood", "package.blood", "package.lock")]
 IGNORED_DIRS = frozenset(("target", ".git"))
 TEST_SUFFIXES = ("_tests.blood", "_spec.blood")
-WEB_TEST_FILES = frozenset(("probe.blood", "build_probe.py"))
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TUNE = ROOT / "assets" / "tune.txt"
 VARIANTS = ROOT / "target" / "tune-variants"
@@ -89,7 +88,7 @@ def snapshot():
                     continue
                 if source and (name == "tests.blood" or name.endswith(TEST_SUFFIXES)):
                     continue
-                if directory == web and (name in WEB_TEST_FILES or name.endswith(".mjs")):
+                if directory == web and (name == "probe.blood" or name.endswith(".mjs")):
                     continue
                 if name in tune_names and directory == tune_dir:
                     continue

@@ -145,7 +145,7 @@ No map state, atlas coordinates, live mills or world-specific ruins are stored.
 
 ## Verification
 
-Run `node web/test_abi.mjs` with Node 22.7+, Python 3.10+ and Blood 0.0.26.
+Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.26.
 With no arguments this runs the ABI checks, bake cache, GPU, recovery and all
 17 game scenarios. To run just the affected checks from the checkout root, use
 
@@ -163,7 +163,7 @@ An empty or unmatched filter fails. Listing builds nothing. Only `abi` and
 The ABI checks match imports against the Blood declarations and native C
 implementation and exercise the probe with a mock GL driver.
 
-Local runs reuse `target/abi/probe.wasm` when the probe, [workspace generator](build_probe.py),
+Local runs reuse `target/abi/probe.wasm` when the probe, [workspace generator](../tools/builder/probe.blood),
 platform and sim sources, manifests, lockfile, toolchain and module still match.
 On a miss, the generator copies the packages into a temporary workspace, exposes
 the private layout helper only there and builds a debug probe. It removes the

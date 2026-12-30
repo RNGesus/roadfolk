@@ -1,0 +1,185 @@
+/// Release and ABI builds. This standalone package doesn't depend on a working
+/// game workspace: a broken package must not prevent the builder from starting.
+namespace builder
+
+struct Build {
+    root: str
+    compiler: str
+    env: Vec<str>
+    entry: str
+    name: str
+    wasm: bool
+    probe: bool
+}
+
+@derive(std.Json)
+struct Source { kind: str, path: str = "", hash: str = "" }
+@derive(std.Json)
+struct PackageInfo { source: Source, deps: Vec<str> }
+@derive(std.Json)
+struct Record { packages: Vec<str>, inputs: str, workspace: str, binary: str }
+
+fn invalid(message: str) -> std.sys.IoError { std.sys.io(.Invalid, message) }
+fn digest(data: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(data)) }
+fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read_text(path) catch { _ => fail invalid("Cannot read $path") }
+}
+
+fn in_ci() -> bool needs { std.sys.Env } {
+    let ci = std.text.ascii_lower_str(std.sys.Env.var("CI") ?? "")
+    ci == "true" || ci == "1"
+}
+
+fn arguments(b: Build) -> Vec<str> {
+    let args: Vec<str> = ["build", b.entry.clone()]
+    if b.wasm { args.append_move(["--target", "wasm32-unknown-unknown", "--emit", "cdylib"]) }
+    if !b.probe { args.push("--release") }
+    args
+}
+
+/// The launcher may have re-executed itself to honor workspace.blood. A
+/// child compiler needs to resolve that pin again (also in the probe copy).
+fn environment() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let env: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key == "BLOOD_TOOLCHAIN_ACTIVE" || (key == "BLOOD_JOBS" && value.is_empty()) { continue }
+        env.push("$key=$value")
+    }
+    if !in_ci() && std.sys.Env.var_non_empty("BLOOD_JOBS").is_none() {
+        let cpus = std.os.cpu_count()
+        let avg = read("/proc/loadavg") ?? ""
+        if !avg.is_empty() && (std.json.decode<f64>(avg.split(" ")[0]) ?? 0.0) * 2.0 >= cpus.to_f64() {
+            env.push("BLOOD_JOBS=${if cpus < 3 { cpus } else { 3u64 }}")
+        }
+    }
+    env
+}
+
+fn compiler(b: Build, cwd: str, args: Vec<str>) -> str
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(b.compiler)
+    cmd.args = args.clone()
+    cmd.cwd = cwd.clone()
+    cmd.env = .Some(b.env.clone())
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (.Code { code: 0 }) {
+        let reason = if result.stderr.is_empty() { result.stdout } else { result.stderr }
+        fail invalid("Could not ${args[0]} ${b.entry}: $reason")
+    }
+    result.stdout
+}
+
+fn output_hash(path: str, wasm: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let info = std.sys.Fs.stat(path)?
+    if info.kind != .File || (!wasm && info.mode & 0o100 == 0) { fail invalid("Invalid executable: $path") }
+    let bytes = std.sys.Fs.read(path)?
+    let magic: [u8; 8] = [0, 97, 115, 109, 1, 0, 0, 0]
+    if wasm && (bytes.len() < 8 || bytes[..8] != magic[..]) { fail invalid("Invalid Wasm: $path") }
+    digest(bytes[..])
+}
+
+fn current(b: Build, dest: str, stamp: str, workspace: str) -> bool
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let record = std.json.decode<Record>(read(stamp)?) ?? return false
+    if record.packages.is_empty() { return false }
+    for path in record.packages { if !relative(path) { return false } }
+    // A changed member list can shadow a locked dependency. Resolve it
+    // again before ignoring changes to unrelated workspace members.
+    if (b.probe || record.workspace != workspace) && packages(b) != record.packages { return false }
+    if fingerprint(b, record.packages)? != record.inputs || output_hash(dest, b.wasm)? != record.binary { return false }
+    if record.workspace != workspace {
+        if digest(read("${b.root}/workspace.blood")?) != workspace { return false }
+        record.workspace = workspace.clone()
+        std.sys.Fs.write_atomic(stamp, std.json.encode(record))?
+    }
+    true
+}
+
+fn compile(b: Build, stage: str, candidate: str)
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let cwd = b.root.clone()
+    if b.probe {
+        cwd = "$stage/workspace"
+        prepare_probe(b.root, cwd)?
+    }
+    let args = arguments(b)
+    args.push("-o")
+    args.push(candidate.clone())
+    let _ = compiler(b, cwd, args)?
+}
+
+/// Recheck inputs after compiling OR waiting for another checkout. Don't
+/// publish even to the shared slot if an edit raced the build.
+fn produce(b: Build, stage: str, candidate: str, record: Record, hit: bool) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !hit { compile(b, stage, candidate)? }
+    let hash = output_hash(candidate, b.wasm)?
+    if !record.inputs.is_empty() && (record.inputs != fingerprint(b, record.packages)? ||
+        record.workspace != digest(read("${b.root}/workspace.blood")?)) {
+        fail invalid("${b.entry} inputs changed during the build")
+    }
+    hash
+}
+
+fn cached(b: Build, stage: str, candidate: str, record: Record, dir: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+    let fd = lock_slot("$dir/${record.inputs}", false) ?? return produce(b, stage, candidate, record, false)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let hit = restore(fd, record.inputs, candidate, b.wasm) ?? false
+    let hash = produce(b, stage, candidate, record, hit)?
+    if !hit {
+        let data = std.sys.Fs.read(candidate)?
+        save(fd, record.inputs, data) ?? return hash
+        trim(dir) ?? return hash
+    }
+    hash
+}
+
+fn build(b: Build) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } fails { std.sys.IoError } {
+    let parent = if b.probe { "${b.root}/target/abi" } else { "${b.root}/target/release" }
+    let dest = "$parent/${b.name}"
+    let stamp = "$dest.build.json"
+    let reuse = !in_ci() && std.sys.Env.var("ROADFOLK_BUILD_CACHE") != .Some("0")
+    let workspace = if reuse { digest(read("${b.root}/workspace.blood")?) } else { "" }
+    if reuse && (current(b, dest, stamp, workspace) ?? false) { return dest }
+    let dirs: Vec<str> = if reuse { packages(b) } else { [] }
+    let key = if dirs.is_empty() { "" } else { fingerprint(b, dirs)? }
+    let record = Record { packages: dirs, inputs: key, workspace, binary: "" }
+    std.sys.Fs.make_dir_all(parent)?
+    let stage = std.r#test.TempDir.new_in(parent, "build-")?
+    defer stage.close_quiet()
+    let candidate = stage.join(b.name)?
+    let dir = if record.inputs.is_empty() { "" } else { shared_dir(b) }
+    record.binary = if dir.is_empty() { produce(b, stage.path(), candidate, record, false)? }
+                    else { cached(b, stage.path(), candidate, record, dir)? }
+    std.sys.Fs.rename(candidate, dest)?
+    if !record.inputs.is_empty() { std.sys.Fs.write_atomic(stamp, std.json.encode(record))? }
+    dest
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args = std.os.args()
+        let probe = args.len() == 3 && args[2] == "--probe"
+        let wasm = args.len() == 5 && args[2] == "--wasm"
+        if !probe && !wasm && args.len() != 4 {
+            std.sys.Stdio.eprintln("Usage: tools/build [--wasm] ENTRY NAME | --probe")
+            return 2
+        }
+        let name = if probe { "probe.wasm" } else { args[args.len()-1].clone() }
+        let entry = if probe { "probe" } else { args[args.len()-2].clone() }
+        if !relative(name) || name.contains("/") || entry.is_empty() || entry.starts_with("-") || entry.contains("/") {
+            std.sys.Stdio.eprintln("Expected a build entry and an output filename")
+            return 2
+        }
+        let b = Build { root: args[0].clone(), compiler: args[1].clone(), env: environment(),
+                        entry, name, wasm: wasm || probe, probe }
+        try {
+            let path = build(b)?
+            std.sys.Stdio.write_out("$path\n")?
+            0
+        } catch {
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("Build: $path ($kind)"); 1 }
+        }
+    }
+}

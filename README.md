@@ -9,15 +9,16 @@ and 27 data-driven building kinds (25 placeable, plus headquarters and restorati
 ## Getting started on Linux
 
 Install Blood 0.0.26, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
-and the X11 development headers. The browser build uses `wasm-ld` from LLD. Use Python
-3.10+ for the launchers and Node 22.7+ for JavaScript tests. The default toolchain works
+and the X11 development headers. The browser build uses `wasm-ld` from LLD.
+Release builds and the ABI probe need no Python. Use Python 3.10+ for the test launcher,
+capture scripts and web watcher, and Node 22.7+ for JavaScript tests. The default toolchain works
 without compiler or linker overrides. Run from the checkout root so the game finds `assets/`.
 
 ```sh
 blood --version
 tools/blood.py check
 tools/blood.py run native.main
-tools/blood.py build native.main --release -o target/release/roadfolk
+tools/build native.main roadfolk
 target/release/roadfolk --demo --seed 7
 target/release/roadfolk --headless --seed 7 --minutes 60
 target/release/roadfolk --help
@@ -397,7 +398,7 @@ works offline. Use the same frame count (4–120) and dimensions for both passes
 `tools/turntable.py` launches the [cached Blood packer](#release-builds).
 It streams one frame at a time and replaces the viewer only after all PNGs
 pass validation. To run the binary directly from the checkout root, build it
-with `tools/blood.py build turntable.main --release -o target/release/turntable`
+with `tools/build turntable.main turntable`
 and use the same arguments. Test it with `python3 -I apps/turntable/test_cli.py`.
 
 Use `--animals` for animal turntables or `--ruins` for [landmark studies](docs/ruins.md#reviewing-restoration). The variants tool needs
@@ -453,11 +454,13 @@ ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 7 --warm
 
 ## Release builds
 
-From the checkout root, use this command form for a native workspace executable.
-New tools need no cache registration. Give each output its own name.
+Run `tools/build ENTRY NAME` to produce `target/release/NAME`. The command prints
+the absolute path on success. Its shell shim starts a [standalone Blood
+package](tools/builder/) using the pinned compiler. Keep its toolchain pin in sync
+with `workspace.blood`. New executables need no registration; give each its own name.
 
 ```sh
-tools/blood.py build headless.main --release -o target/release/rf-headless
+tools/build headless.main rf-headless
 target/release/rf-headless --help
 ```
 
@@ -465,10 +468,15 @@ The standard browser target uses the same cache. To prepare just the module
 without publishing a site, use the following command.
 
 ```sh
-tools/blood.py build nativeweb --target wasm32-unknown-unknown --emit cdylib --release -o target/release/nativeweb.wasm
+tools/build --wasm nativeweb nativeweb.wasm
 ```
 
-In Python tools that already put the checkout's `tools/` directory on the
+Use `tools/build --probe` for the isolated debug [ABI probe](web/README.md#verification).
+For disposable offline builds of a committed revision, see [Casket and the
+Thorn evaluation](docs/isolated-builds.md). Neither tool is required for daily builds.
+
+The existing `tools/blood.py build ENTRY --release -o target/release/NAME`
+form still works. In Python tools that already put the checkout's `tools/` directory on the
 import path, use `from blood import release` and call
 `release("headless.main", "rf-headless")` or
 `release("nativeweb", "nativeweb.wasm", wasm=True)` once before the batch.
@@ -650,7 +658,7 @@ For [repeated comparisons](docs/performance.md#png-comparison), the directory
 command reuses the same binary automatically. Set `PNGDIFF_BIN` to override it.
 
 ```sh
-tools/blood.py build pngdiff.main --release -o target/release/pngdiff
+tools/build pngdiff.main pngdiff
 target/release/pngdiff BASE.png NEW.png
 tools/shots.sh compare target/before target/after
 ```
