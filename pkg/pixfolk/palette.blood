@@ -25,7 +25,7 @@ priv struct Palette {
 priv fn palette(trade: Trade, variant: u64) -> Palette {
     let v = variant % VARIANTS
     let skins: [[u8; 3]; 3] = [[250, 174, 112], [218, 146, 94], [252, 194, 148]]
-    let hair: [[u8; 3]; 3] = [[106, 60, 32], [58, 38, 28], [194, 146, 66]]
+    let hair: [[u8; 3]; 3] = [[106, 60, 32], [58, 38, 28], [164, 84, 40]]
     let accents: [[u8; 3]; 3] = match trade {
         .Carrier => [[196, 54, 44], [196, 54, 44], [214, 152, 48]]
         .Farm => [[196, 54, 44], [64, 118, 140], [74, 128, 62]]
