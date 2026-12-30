@@ -1,0 +1,208 @@
+namespace walk
+
+/// Seed 7 shrine, with a second carrier on the short spur by the yard.
+priv fn repair_road() -> sim.World fails { sim.Refused } {
+    let w = sim.World.new(7)
+    w.apply(.DiscoverRuin(3556))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: 3556 })?
+    w.apply(.BuildRoad { from: w.flags[w.buildings[1].flag].node, to: w.flags[w.hq_flag()].node })?
+    let path = w.roads[0].path.clone()
+    for i in 2..path.len() { if w.try_apply(.PlaceFlag(path[i])) { break } }
+    assert w.roads.len() == 2
+    w
+}
+
+test "carrier life: only settled empty land carriers, and no reaction inherited on a cut" {
+    let w = repair_road()?
+    w.tick()
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let id = w.roads[0].carrier
+    let c = w.carriers[id].clone()
+    let road = w.roads[0].clone()
+    assert idle(c, road)
+    for job in [sim.CarrierJob.Joining, .ToMiddle, .Fetch { end: 0, good: 0 }, .Deliver(0), .Sail { end: 1, passenger: .None }] {
+        c.job = job
+        assert !idle(c, road)
+    }
+    c.job = .Idle
+    c.walker.next = .Some(road.path[0])
+    assert !idle(c, road)
+    c.walker.next = .None
+    c.carrying = .Some(0)
+    assert !idle(c, road)
+    c.carrying = .None
+    c.donkey = true
+    assert !idle(c, road)
+    c.donkey = false
+    road.boat = .Some(sim.Boat {})
+    assert !idle(c, road)
+    let survivor = life.roads[1].seed
+    life.roads[0].cue = .Some(Cue { gesture: .Greet, toward: math.Vec2.ZERO, start: 0.0 })
+    life.roads[1].greet_after = 99.0
+    let from = road.path[0]
+    let to = road.path[road.path.len() - 1]
+    w.apply(.BuildRoad { from, to })?
+    life.sync(w)
+    assert w.roads.len() == 3 && life.roads[2].cue.is_none()
+    w.apply(.Demolish(road.path[1]))?
+    life.sync(w)
+    assert life.roads.len() == 2 && life.roads[0].seed == survivor
+    assert life.roads[0].cue.is_none() && life.roads[0].greet_after == 99.0
+    assert life.roads[1].cue.is_none()
+}
+
+priv fn street_camera(w: sim.World, n: u32, degrees: f32, o: Obstacles) -> Camera {
+    let p = WalkPose.enter(w, o, n)
+    assert p.circle(w.map, o, degrees, .Some(1.0))
+    p.camera(w.map, math.Vec2.ONE)
+}
+
+test "carrier life: a visible approach gets one chance and work interrupts every gesture" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    for _ in 0..3000 { w.tick() }
+    let o = Obstacles.new(w)
+    let n = w.map.node(33, 38)
+    let cam = street_camera(w, n, 180.0, o)
+    let closer = Camera { eye: cam.eye.add(cam.forward.scale(0.25)), ..cam }
+    let i = w.carriers[4].road
+    let life = CarrierLife {}
+    life.sync(w, true)
+    life.update(w, .Some(cam), o, 0.0, false)
+    life.update(w, .Some(cam), o, 0.1, false)
+    assert life.roads[i].visits == 0
+    // Approach with the carrier behind the camera, then from behind their back.
+    let away = Camera { forward: cam.forward.scale(-1.0), ..closer }
+    life.update(w, .Some(away), o, 0.15, false)
+    assert life.roads[i].visits == 0
+    let behind = street_camera(w, n, 0.0, o)
+    life.update(w, .Some(behind), o, 0.16, false)
+    life.update(w, .Some(Camera { eye: behind.eye.add(behind.forward.scale(0.25)), ..behind }), o, 0.17, false)
+    assert life.roads[i].visits == 0
+    life.update(w, .Some(cam), o, 0.18, false)
+    let blocked = Obstacles { buildings: [BuildingBox { node: n, origin: cam.eye.lerp(point(w.map, n), 0.5), half: 3.0, height: 10.0 }] }
+    life.update(w, .Some(closer), blocked, 0.2, false)
+    assert life.roads[i].visits == 0
+    life.update(w, .Some(cam), o, 0.3, false)
+    // Replay the same successful roll under each separate cooldown.
+    for village in [false, true] {
+        let waiting = life.clone()
+        if village { waiting.greet_after = 1.0 } else { waiting.roads[i].greet_after = 1.0 }
+        waiting.update(w, .Some(closer), o, 0.99, false)
+        assert waiting.roads[i].cue.is_none()
+    }
+    let quiet = life.clone()
+    quiet.update(w, .Some(closer), o, 0.4, true)
+    assert quiet.roads[i].cue.is_none()
+    let sailing = life.clone()
+    sailing.update(w, .None, o, 0.5, false)
+    sailing.update(w, .Some(closer), o, 0.6, false)
+    assert sailing.roads[i].cue.is_none()
+    life.roads[i].cue = .Some(Cue { gesture: .Stretch, toward: cam.eye.truncate(), start: 0.5 })
+    life.update(w, .Some(closer), o, 1.0, false)
+    let .Some(q) = life.roads[i].cue else { fail NotFound {} }
+    assert q.gesture == .Greet && q.toward == closer.eye.truncate()
+    assert life.greet_after == 16.0 && life.roads[i].greet_after == 121.0
+    assert cue_progress(q, 1.5) == 0.5
+    life.update(w, .Some(cam), o, 122.0, false)
+    life.update(w, .Some(closer), o, 122.1, false)
+    assert life.roads[i].visits == 1 && life.roads[i].cue.is_none()
+    let far = Camera { eye: cam.eye.sub(cam.forward.scale(2.0 * STEP)), ..cam }
+    life.update(w, .Some(far), o, 123.0, false)
+    life.update(w, .Some(closer), o, 124.0, false)
+    assert life.roads[i].visits == 2
+    for gesture in [pixfolk.Gesture.Greet, .Stretch, .Look] {
+        life.roads[i].cue = .Some(Cue { gesture, ..q })
+        w.carriers[4].job = .Fetch { end: 0, good: 0 }
+        life.tick(w, 125.0)
+        w.carriers[4].job = .Idle
+        assert active_cue(life, w.carriers[4], w.roads[i]).is_none()
+    }
+}
+
+test "carrier life: habits repeat with different pauses even with quiet greetings" {
+    let w = repair_road()?
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let o = Obstacles.new(w)
+    let cam = street_camera(w, w.carriers[0].walker.pos, 0.0, o)
+    life.update(w, .Some(cam), o, 0.0, true)
+    let first = life.roads[0].rest_until
+    assert first >= 5.0 && first <= 17.0 && life.roads[0].cue.is_none()
+    life.update(w, .Some(cam), o, first, true)
+    let .Some(a) = life.roads[0].cue else { fail NotFound {} }
+    life.update(w, .Some(cam), o, first + 2.0, true)
+    let second = life.roads[0].rest_until
+    assert life.roads[0].cue.is_none() && second - (first + 2.0) != first
+    life.update(w, .Some(cam), o, second, true)
+    let .Some(b) = life.roads[0].cue else { fail NotFound {} }
+    assert a.gesture == b.gesture && a.gesture != .Greet
+}
+
+test "carrier life: one glance on completion, none on delivery, reentry or reload, with replay parity" {
+    let w = repair_road()?
+    let unseen = w.clone()
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let o = Obstacles.new(w)
+    let cam = street_camera(w, w.carriers[0].walker.pos, 0.0, o)
+    while w.carriers[0].carrying.is_none() && w.tick < 500 {
+        w.tick()
+        unseen.tick()
+        life.tick(w, 0.0)
+    }
+    assert w.carriers[0].carrying.is_some()
+    let resumed = sim.World.from_bytes(w.to_bytes())?
+    assert resumed.buildings[1].incoming.total() > 0
+    assert resumed.reserved == w.reserved && resumed.buildings[1].incoming == w.buildings[1].incoming
+    let delivered = false
+    while !w.buildings[1].is_active() && w.tick < 4000 {
+        w.tick()
+        unseen.tick()
+        resumed.tick()
+        let now = w.tick.to_f32() / 20.0
+        life.tick(w, now)
+        life.update(w, .Some(cam), o, now, false)
+        if w.buildings[1].state is .Construction { progress, .. } && progress > 0 {
+            delivered = true
+            assert !life.roads.any({ r => r.cue is .Some(q) && q.repair })
+        }
+    }
+    assert delivered && w.restoration(3556).finished == 1
+    let reactions = [q.toward for r in life.roads if r.cue is .Some(q) && q.repair]
+    assert reactions == [point(w.map, 3556).truncate()]
+    for other in [unseen, resumed] {
+        assert other.to_bytes() == w.to_bytes() && other.checksum() == w.checksum()
+        assert other.reserved == w.reserved && other.buildings[1].incoming == w.buildings[1].incoming
+        assert other.restoration_site(3556) == w.restoration_site(3556) && other.portals() == w.portals()
+    }
+    let quiet = life.clone()
+    quiet.update(w, .Some(cam), o, w.tick.to_f32() / 20.0, true)
+    assert !quiet.roads.any({ r => r.cue is .Some(q) && q.repair })
+    let loaded = sim.World.from_bytes(w.to_bytes())?
+    for scene in [life, CarrierLife {}] {
+        let l = scene.clone()
+        l.sync(loaded, true)
+        l.tick(loaded, 200.0)
+        assert !l.roads.any({ r => r.cue.is_some() })
+    }
+}
+
+test "carrier life: a repair preempts a greeting, or passes silently when all carriers are busy" {
+    let w = repair_road()?
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let missed = life.clone()
+    let bill = sim.DigTier.of(1)
+    w.buildings[1].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+    w.tick()
+    for r in mut life.roads { r.cue = .Some(Cue { gesture: .Greet, toward: math.Vec2.ZERO, start: 0.0 }) }
+    life.tick(w, 0.1)
+    assert life.roads.any({ r => r.cue is .Some(q) && q.repair && q.gesture == .Look })
+    let busy = w.clone()
+    for c in mut busy.carriers { c.job = .ToMiddle }
+    missed.tick(busy, 0.1)
+    missed.tick(w, 0.2)
+    assert !missed.roads.any({ r => r.cue.is_some() })
+}

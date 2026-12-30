@@ -1,5 +1,5 @@
-/// Walk-only reactions. One human per land road. A road's end nodes survive
-/// flag and carrier renumbering, unlike either index.
+/// Walk-only reactions. One human per land road. The first interior tile
+/// distinguishes parallel roads and the end nodes change on a split.
 namespace walk
 
 @derive(Copy)
@@ -17,6 +17,7 @@ priv fn cue_progress(q: Cue, now: f32) -> f32 {
 
 @derive(Copy)
 priv struct Routine {
+    first: u32
     ends: u64
     seed: u32
     visits: u32 = 0
@@ -41,14 +42,15 @@ priv fn road_key(r: sim.Road) -> u64 { (r.path[0].to_u64() << 32) | r.path[r.pat
 pub fn CarrierLife.sync(mut life: CarrierLife, w: sim.World, entering: bool = false) {
     if entering { life.previous = .None }
     if entering || life.roads.len() != w.roads.len() {
-        let old: Map<u64, Routine> = Map.new()
-        for r in life.roads { old.insert(r.ends, r) }
+        let old: Map<u32, Routine> = Map.new()
+        for r in life.roads { old.insert(r.first, r) }
         life.roads.clear()
         for road in w.roads {
             let ends = road_key(road)
             let key = w.seed ^ ends
             let seed = (key ^ (key >> 32).wrapping_mul(65537)).to_u32()
-            let r = old.lookup(ends) ?? Routine { ends, seed }
+            let first = road.path[1]
+            let r = if old.lookup(first) is .Some(kept) && kept.ends == ends { kept } else { Routine { first, ends, seed } }
             if entering { r.cue = .None; r.rest_until = 0.0 }
             life.roads.push(r)
         }
@@ -97,12 +99,13 @@ pub fn CarrierLife.tick(mut life: CarrierLife, w: sim.World, now: f32) {
     life.working.retain { i => !w.buildings[i].is_active() }
 }
 
-priv fn Routine.approach(mut r: Routine, map: sim.Map, cam: Camera, o: Obstacles, previous: math.Vec2, at: math.Vec3, facing: math.Vec2) -> bool {
+priv fn Routine.approach(mut r: Routine, map: sim.Map, cam: Camera, o: Obstacles, previous: math.Vec2, at: math.Vec3, id: u32) -> bool {
     let toward = cam.eye.sub(at).truncate()
     let d = length(toward)
     if d > 2.25 * STEP { r.nearby = false }
-    if r.nearby || d > 2.0 * STEP || d < NEAREST || toward.dot(facing) <= 0.0 ||
-        length(previous.sub(at.truncate())) <= d { return false }
+    if r.nearby || d > 2.0 * STEP || d < NEAREST || length(previous.sub(at.truncate())) <= d { return false }
+    let facing = if r.cue is .Some(q) { q.toward.sub(at.truncate()) } else { standing_dir(id) }
+    if toward.dot(facing) <= 0.0 { return false }
     let head = at.add(math.Vec3.Z.scale(EYE))
     if cam.project(head).is_none() { return false }
     let ray = head.sub(cam.eye)
@@ -113,10 +116,9 @@ priv fn Routine.approach(mut r: Routine, map: sim.Map, cam: Camera, o: Obstacles
     scene.hash01(r.seed ^ r.visits.wrapping_mul(97)) < 0.30
 }
 
-pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, cam: Camera, o: Obstacles, now: f32, quiet: bool, sailing: bool) {
-    let pos = cam.eye.truncate()
-    let previous = life.previous ?? pos
-    life.previous = if sailing { .None } else { .Some(pos) }
+pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, sight: Option<Camera>, o: Obstacles, now: f32, quiet: bool) {
+    let previous = life.previous
+    life.previous = sight.map({ move cam => cam.eye.truncate() })
     for i in 0..w.roads.len() {
         let road = w.roads[i]
         let c = w.carriers[road.carrier]
@@ -124,18 +126,18 @@ pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, cam: Camera, o: O
         let r = life.roads[i]
         let at = point(w.map, c.walker.pos)
         if r.cue is .Some(q) {
-            if cue_progress(q, now) >= 1.0 || (quiet && (q.repair || q.gesture == .Greet)) || (sailing && q.gesture == .Greet) {
+            if cue_progress(q, now) >= 1.0 || (quiet && (q.repair || q.gesture == .Greet)) || (sight.is_none() && q.gesture == .Greet) {
                 r.cue = .None
                 r.rest_until = 0.0
             }
         }
-        let facing = if r.cue is .Some(q) { q.toward.sub(at.truncate()) } else { standing_dir(road.carrier) }
-        let greet = !sailing && r.approach(w.map, cam, o, previous, at, facing)
-        let watching = r.cue is .Some(q) && q.repair
-        if greet && !quiet && !watching && now >= r.greet_after && now >= life.greet_after {
-            r.cue = .Some(Cue { gesture: .Greet, toward: pos, start: now })
-            r.greet_after = now + 120.0
-            life.greet_after = now + 15.0
+        if sight is .Some(cam) && previous is .Some(from) && r.approach(w.map, cam, o, from, at, road.carrier) {
+            let watching = r.cue is .Some(q) && q.repair
+            if !quiet && !watching && now >= r.greet_after && now >= life.greet_after {
+                r.cue = .Some(Cue { gesture: .Greet, toward: cam.eye.truncate(), start: now })
+                r.greet_after = now + 120.0
+                life.greet_after = now + 15.0
+            }
         }
         if r.cue.is_none() {
             if r.rest_until == 0.0 {
@@ -155,9 +157,10 @@ pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, cam: Camera, o: O
 priv fn active_cue(life: CarrierLife, c: sim.Carrier, road: sim.Road) -> Option<Cue> {
     if !idle(c, road) || c.road.to_u64() >= life.roads.len() { return .None }
     let r = life.roads[c.road]
-    if r.ends == road_key(road) { r.cue } else { .None }
+    if r.first == road.path[1] && r.ends == road_key(road) { r.cue } else { .None }
 }
 
-pub fn WalkScene.update_carriers(mut s: WalkScene, w: sim.World, cam: Camera, now: f32, quiet: bool, sailing: bool) {
-    s.life.update(w, cam, s.obstacles, now, quiet, sailing)
+pub fn WalkScene.update_carriers(mut s: WalkScene, w: sim.World, pose: WalkPose, size: math.Vec2, now: f32, quiet: bool) {
+    let sight: Option<Camera> = if pose.sailing { .None } else { .Some(pose.camera(w.map, size)) }
+    s.life.update(w, sight, s.obstacles, now, quiet)
 }

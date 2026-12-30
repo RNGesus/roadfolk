@@ -254,9 +254,9 @@ pub fn Game.advance(mut g: Game, dt: f64, quiet_greetings: bool = false) {
     g.game_step = g.real_step * g.speed.to_f32()
     if g.on_foot {
         let pose = g.treks[0].player.pose
-        let camera = pose.camera(g.world.map, g.screen_size())
+        let size = g.screen_size()
         g.treks[0].scene.advance(g.world, g.real_step, g.game_step)
-        g.treks[0].scene.update_carriers(g.world, camera, g.time.to_f32(), quiet_greetings, pose.sailing)
+        g.treks[0].scene.update_carriers(g.world, pose, size, g.time.to_f32(), quiet_greetings)
     }
     let stale = g.world.tick.saturating_sub(g.overview_tick) >= OVERVIEW_TICKS
     if stale && (g.office_open || g.shows_office()) { g.refresh_overview() }

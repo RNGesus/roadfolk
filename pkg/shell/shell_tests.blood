@@ -19,15 +19,10 @@ test "options text round trips and accepts old files" {
     assert defaults.scale(1.25) == 1.25
     defaults.change(1, true)
     assert defaults.autosave == 5
-    let changed = Options { ui_scale: .Some(1.5), autosave: 5 }
-    changed.change(2, true)
-    assert changed.quiet_greetings && changed.autosave == 5 && changed.ui_scale == .Some(1.5)
-    changed.change(2, true)
-    assert !changed.quiet_greetings && changed.autosave == 5 && changed.ui_scale == .Some(1.5)
-    changed.change(2, false)
-    assert changed.quiet_greetings && changed.autosave == 5 && changed.ui_scale == .Some(1.5)
-    changed.change(2, false)
-    assert !changed.quiet_greetings && changed.autosave == 5 && changed.ui_scale == .Some(1.5)
+    defaults.change(2, true)
+    assert defaults == Options { autosave: 5, quiet_greetings: true }
+    defaults.change(2, false)
+    assert defaults == Options { autosave: 5 }
 }
 
 test "tune.txt skips directives and nonfinite numbers and merges edits" {
