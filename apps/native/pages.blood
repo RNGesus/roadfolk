@@ -101,7 +101,7 @@ priv fn Frame.add_page(mut f: Frame, app: App, l: shell.Layout) {
     }
     for b in l.buttons { page_button(mut f.hud, b, mouse, s) }
 
-    let (top, step, size): (f32, f32, f32) = if page == .Options { (206.0, 19.0, 14.0) } else { (142.0, 21.0, 16.0) }
+    let (top, step, size): (f32, f32, f32) = if page == .Options { (258.0, 19.0, 14.0) } else { (142.0, 21.0, 16.0) }
     for i in 0..l.lines.len() { write_sized(mut f.hud, l.lines[i], left, p.y + (top + i.to_f32() * step) * s, size * s, DIM) }
     if page == .New && l.buttons.len() > 2 { write_sized(mut f.hud, "Map size", left, l.buttons[2].rect.y - 7.0 * s, 15.0 * s, DIM) }
     for i in 0..l.values.len() {

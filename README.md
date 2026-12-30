@@ -264,7 +264,9 @@ save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Opt
   Delete asks twice. Roadfolk reads world formats 1 and 2 and writes format 2.
   Incompatible slots stay visible and protected from overwrite, including the autosave.
   See [save compatibility and recovery](docs/save-migrations.md).
-- **Options**: display scale and autosave interval, remembered between runs.
+- **Options**: display scale, autosave interval and quiet greetings, remembered between runs.
+  Quiet greetings hides acknowledgements and turns toward completed repairs. Carriers still
+  stretch, look along the road and show their work as usual.
 - The Linux game uses `ROADFOLK_SAVE_DIR`, then `$XDG_DATA_HOME/roadfolk`, then
   `~/.local/share/roadfolk`. The [world format](pkg/sim/save.blood) is versioned and
   checksummed. [Save tests](pkg/sim/save_tests.blood) check that play resumes identically.

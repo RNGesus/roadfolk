@@ -10,6 +10,7 @@ pub const AUTOSAVE_CHOICES: [u32; 5] = [0, 1, 2, 5, 10]
 pub struct Options {
     pub ui_scale: Option<f32> = .None
     pub autosave: u32 = 2
+    pub quiet_greetings: bool = false
     pub zoom: f32 = 1.6
     pub default_map_size: u32 = sim.DEFAULT_MAP_SIZE
 }
@@ -32,6 +33,10 @@ pub fn Options.parse(text: str) -> Options {
         match pair.0 {
             "scale" | "ui_scale" => { o.ui_scale = positive(v) }
             "autosave" => { o.autosave = std.num.parse_u32(v) ?? o.autosave }
+            "quiet_greetings" => {
+                if v == "true" { o.quiet_greetings = true }
+                else if v == "false" { o.quiet_greetings = false }
+            }
             "zoom" => { if positive(v) is .Some(z) { o.zoom = z.clamp(0.5, 3.5) } }
             "default_map_size" | "map_size" => {
                 let size = std.num.parse_u32(v) ?? 0
@@ -52,6 +57,7 @@ priv fn decimal(x: f32) -> str {
 pub fn Options.text(o: Options) -> str {
     let scale = if o.ui_scale is .Some(x) { decimal(x) } else { "auto" }
     let text = "scale=$scale\nautosave=${o.autosave}\n"
+    if o.quiet_greetings { text.push("quiet_greetings=true\n") }
     if o.zoom != 1.6 { text.push("zoom=${decimal(o.zoom)}\n") }
     if o.default_map_size != sim.DEFAULT_MAP_SIZE { text.push("default_map_size=${o.default_map_size}\n") }
     text
@@ -65,10 +71,12 @@ pub fn Options.change(mut o: Options, row: u64, forward: bool) {
         for j in 0..SCALES.len() { if SCALES[j] == o.ui_scale { i = j } }
         let n = SCALES.len()
         o.ui_scale = SCALES[(i + (if forward { 1 } else { n - 1 })) % n]
-    } else {
+    } else if row == 1 {
         for j in 0..AUTOSAVE_CHOICES.len() { if AUTOSAVE_CHOICES[j] == o.autosave { i = j } }
         let n = AUTOSAVE_CHOICES.len()
         o.autosave = AUTOSAVE_CHOICES[(i + (if forward { 1 } else { n - 1 })) % n]
+    } else if row == 2 {
+        o.quiet_greetings = !o.quiet_greetings
     }
 }
 

@@ -32,6 +32,18 @@ pub fn walk_cells(trade: Trade, id: u32, dir: [f32; 2], motion: Motion, carrying
     WalkCells.walker(Outfit.of(trade, id), person_slot(carrying, facing(dir), motion.person_frame()), id)
 }
 
+@derive(Copy, Eq, Show)
+pub enum Gesture { Greet, Stretch, Look }
+
+/// Stand-ins until the gesture atlas lands. Keep the carrier's outfit and
+/// foot anchor, shifting weight for a beat as they turn.
+pub fn gesture_cells(id: u32, dir: [f32; 2], gesture: Gesture, progress: f32) -> WalkCells {
+    let motion: Motion = if progress < 0.2 || progress > 0.8 { .Standing } else {
+        match gesture { .Greet => .Walking(0.25), .Stretch => .Walking(0.0), .Look => .Walking(0.75) }
+    }
+    walk_cells(.Carrier, id, dir, motion, false)
+}
+
 pub fn work_cells(pose: vox.Pose, id: u32, dir: [f32; 2], frame: u64) -> WalkCells {
     WalkCells.worker(pose, facing(dir) * vox.POSE_FRAMES + frame % vox.POSE_FRAMES, id)
 }

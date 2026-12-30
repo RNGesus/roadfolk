@@ -717,7 +717,8 @@ test "menu: pages, starting a demo, saving, loading and deleting" {
         live_key(mut app, .Escape)
         choose(mut app, .Open(.Options))
         choose(mut app, .Change { row: 1, forward: true })
-        assert read_options().autosave == 5
+        choose(mut app, .Change { row: 2, forward: true })
+        assert read_options().autosave == 5 && read_options().quiet_greetings
         live_key(mut app, .Escape)
         live_key(mut app, .Escape)
         assert app.menu.mode() == .Play

@@ -136,6 +136,7 @@ pub struct WalkScene {
     pub palette: Vec<Look>
     pub obstacles: Obstacles
     pub revision: u64 = 0
+    pub life: CarrierLife = CarrierLife {}
     pub herd: herds.Herds = herds.Herds.new()
     pub effects: fx.Fx = fx.Fx.new()
     pub sails: Vec<(f32, f32)> = []
