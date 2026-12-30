@@ -1,0 +1,107 @@
+namespace settlers
+
+priv const SCALE: u64 = 4
+priv const WIDTH: u64 = 52 * SCALE
+priv const HEIGHT: u64 = 56 * SCALE
+priv const FOOT: u64 = 45 * SCALE
+priv const LEFT: u64 = 128
+priv const TOP: u64 = 112
+priv const WHITE: [u8; 3] = [255, 255, 255]
+
+priv fn rect(mut im: image.Image, x: u64, y: u64, w: u64, h: u64, rgb: [u8; 3]) {
+    for dy in 0..h {
+        let start = ((y + dy) * im.w.to_u64() + x) * 4
+        for dx in 0..w {
+            for j in 0..3 { im.pixels[start + dx * 4 + j] = rgb[j] }
+        }
+    }
+}
+
+priv fn text(mut im: image.Image, font: assets.DecodedImage, x: u64, y: u64, s: str, rgb: [u8; 3]) {
+    for i in 0..s.len() {
+        let uv = assets.glyph_uv(s.byte(i))
+        let left = (uv.0 * font.width.to_f32()).round().to_u64()
+        let top = (uv.1 * font.height.to_f32()).round().to_u64()
+        for dy in 0..8 {
+            for dx in 0..8 {
+                if font.rgba[((top + dy) * font.width.to_u64() + left + dx) * 4 + 3] > 0 {
+                    rect(mut im, x + i * 16 + dx * 2, y + dy * 2, 2, 2, rgb)
+                }
+            }
+        }
+    }
+}
+
+/// All sprite layers have binary alpha. Draw only whole, unfiltered texels.
+priv fn draw(mut im: image.Image, x: u64, y: u64, src: pixfolk.PixelImage, tint: [u8; 3], label: str, lift: i32 = 0) fails { Problem } {
+    let ink = false
+    for i in 0..src.rgba.len() / 4 {
+        if src.rgba[i * 4 + 3] == 0 { continue }
+        ink = true
+        let sx = i % src.width.to_u64()
+        let sy = i / src.width.to_u64()
+        let dx = sx.to_i32() - src.anchor_x.to_i32() + (WIDTH / SCALE / 2).to_i32()
+        let dy = sy.to_i32() - src.anchor_y.to_i32() + (FOOT / SCALE).to_i32() - lift
+        if sx == 0 || sy == 0 || sx + 1 == src.width.to_u64() || sy + 1 == src.height.to_u64()
+            || dx <= 0 || dy <= 0 || dx >= (WIDTH / SCALE - 1).to_i32() || dy >= (HEIGHT / SCALE - 1).to_i32() {
+            fail Problem { why: "$label clipped at ($sx, $sy)" }
+        }
+        let rgb = WHITE
+        for j in 0..3 { rgb[j] = ((src.rgba[i * 4 + j].to_u64() * tint[j].to_u64() + 127) / 255).to_u8() }
+        rect(mut im, x + dx.to_u64() * SCALE, y + dy.to_u64() * SCALE, SCALE, SCALE, rgb)
+    }
+    if !ink { fail Problem { why: "empty $label" } }
+}
+
+priv fn render(p: Page, sheet: image.Image, q: pixfolk.PixBakeQueue, font: assets.DecodedImage, log: pixfolk.PixelImage) -> image.Image fails { Problem } {
+    let group = WIDTH * pixfolk.VARIANTS
+    let w = LEFT + group * pixfolk.FACINGS
+    let h = TOP + HEIGHT * (p.frames + 1)
+    let im = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h * 4, 255) }
+    rect(mut im, 0, 0, w, h, [35, 45, 54])
+    let note = if p.action == .Carry { "  + Log" } else if p.action == .Counter { "  / Bakery resident" } else { "" }
+    text(mut im, font, 16, 16, "${title(p)}$note   /   ${SCALE}x", [255, 209, 119])
+    let tint = tint(p)
+    for row in 0..=p.frames {
+        let y = TOP + row * HEIGHT
+        let caption = if row == 0 { "Stand" } else { "Key ${row - 1}" }
+        text(mut im, font, 16, y + HEIGHT / 2 - 8, caption, WHITE)
+        for f in 0..pixfolk.FACINGS {
+            let start = LEFT + f * group
+            if row == 0 {
+                let name = "$f  ${FACING_NAMES[f]}"
+                text(mut im, font, start + group / 2 - name.len() * 8, 52, name, WHITE)
+            }
+            for v in 0..pixfolk.VARIANTS {
+                let id = v.to_u32()
+                let x = start + v * WIDTH
+                if row == 0 {
+                    let outfit = if p.action == .Counter { pixfolk.Outfit.CarrierBare } else { pixfolk.Outfit.of(p.trade, id) }
+                    let kind = std.text.show(outfit).replace("Outfit.Carrier", "")
+                    let name = if p.trade == .Carrier && kind.len() < 10 { "V$v $kind" } else { "V$v" }
+                    text(mut im, font, x + WIDTH / 2 - name.len() * 8, 84, name, [168, 210, 224])
+                }
+                let bg: [u8; 3] = if row == 0 { [206, 223, 224] } else if row % 2 == 0 { [236, 232, 220] } else { [247, 244, 235] }
+                rect(mut im, x, y, WIDTH, HEIGHT, bg)
+                rect(mut im, x, y + FOOT, WIDTH, 1, [155, 160, 154])
+                if v == 0 { rect(mut im, x, y, 2, HEIGHT, [81, 96, 100]) }
+                let label = "${title(p)} facing $f $caption V$v"
+                if p.map {
+                    let job = job(p, f, row, id)
+                    let .Some(b) = q.get(job) else { fail Problem { why: "missing $label ($job)" } }
+                    check_person(b, label)?
+                    draw(mut im, x, y, b.body(id), WHITE, "$label body")?
+                    if b.shirt is .Some(mask) { draw(mut im, x, y, mask, tint, "$label shirt")? }
+                } else {
+                    let c = cells(p, f, row, id)
+                    draw(mut im, x, y, extract(sheet, c, c.body), WHITE, "$label body")?
+                    draw(mut im, x, y, extract(sheet, c, c.shirt), tint, "$label shirt")?
+                }
+                if p.action == .Carry {
+                    draw(mut im, x, y, log, WHITE, "$label log", (pixfolk.head_top(p.trade) * pixfolk.DENSITY).round().to_i32())?
+                }
+            }
+        }
+    }
+    im
+}

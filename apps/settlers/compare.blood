@@ -1,0 +1,98 @@
+namespace settlers
+
+priv const DIRECTIONS: [[f32; 2]; 4] = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+priv const FACING_NAMES: [str; 4] = ["Front right", "Front left", "Rear left", "Rear right"]
+
+@derive(Copy, Eq)
+priv enum Action { Walk, Carry, Work(vox.Pose), Gesture(pixfolk.Gesture), Counter }
+
+priv struct Page {
+    map: bool
+    trade: pixfolk.Trade
+    action: Action
+    name: str
+    frames: u64
+}
+
+priv fn pages() -> Vec<Page> {
+    let list: Vec<Page> = []
+    for map in [true, false] {
+        for trade in pixfolk.TRADES {
+            list.push(Page { map, trade, action: .Walk, name: "Walk", frames: vox.WALK_FRAMES })
+            list.push(Page { map, trade, action: .Carry, name: "Carry", frames: vox.WALK_FRAMES })
+        }
+        for pose in vox.POSES {
+            list.push(Page { map, trade: pixfolk.Trade.from_pose(pose), action: .Work(pose), name: "$pose", frames: vox.POSE_FRAMES })
+        }
+    }
+    for g in pixfolk.GESTURES {
+        list.push(Page { map: false, trade: .Carrier, action: .Gesture(g), name: "$g", frames: g.frames() })
+    }
+    // Residents use the map projection even in the first-person view.
+    let frames = 0u64
+    for job in pixfolk.jobs() {
+        if job is .Counter { facing: f, .. } && f == 0 { frames += 1 }
+    }
+    list.push(Page { map: true, trade: .Carrier, action: .Counter, name: "Counter", frames })
+    list
+}
+
+priv fn title(p: Page) -> str {
+    let view_name = if p.map { "Map" } else { "Eye" }
+    "$view_name-${p.trade}-${p.name}".replace("Trade.", "").replace("Pose.", "").replace("Gesture.", "")
+}
+
+priv fn tint(p: Page) -> [u8; 3] {
+    if p.action == .Counter { return pixfolk.shirt_tint(pixfolk.worker_shirt(.Bakery)) }
+    if p.action == .Work(.Gather) { return pixfolk.shirt_tint(pixfolk.worker_shirt(.WildSoybeanGatherer)) }
+    if p.trade == .Carrier { return pixfolk.shirt_tint(pixfolk.CARRIER_SHIRT) }
+    for kind in sim.KINDS {
+        if pixfolk.Trade.of(kind) == p.trade && kind != .WildSoybeanGatherer { return pixfolk.shirt_tint(pixfolk.worker_shirt(kind)) }
+    }
+    // The bow pose has no building. Use the default worker colour.
+    pixfolk.shirt_tint(pixfolk.worker_shirt(.Headquarters))
+}
+
+/// Row zero is always a planted reference. The loaded reference keeps its load.
+priv fn job(p: Page, f: u64, row: u64, id: u32) -> pixfolk.BakeJob {
+    if row > 0 {
+        if p.action is .Work(pose) { return .Worker { pose, facing: f, frame: row - 1 } }
+        if p.action == .Counter { return .Counter { facing: f, frame: row - 1 } }
+    }
+    let outfit = if p.action == .Counter { pixfolk.Outfit.CarrierBare } else { pixfolk.Outfit.of(p.trade, id) }
+    .Walker { outfit, carrying: p.action == .Carry, facing: f, frame: if row == 0 { pixfolk.STAND } else { row - 1 } }
+}
+
+priv fn cells(p: Page, f: u64, row: u64, id: u32) -> pixfolk.WalkCells {
+    if row > 0 {
+        if p.action is .Work(pose) { return pixfolk.work_cells(pose, id, DIRECTIONS[f], row - 1) }
+        if p.action is .Gesture(g) { return pixfolk.WalkCells.gesture(id, f, g, row - 1) }
+    }
+    let motion: pixfolk.Motion = if row == 0 { .Standing } else { .Walking { phase: (row.to_f32() - 0.5) / vox.WALK_FRAMES.to_f32() } }
+    pixfolk.walk_cells(p.trade, id, DIRECTIONS[f], motion, p.action == .Carry)
+}
+
+priv fn extract(atlas: image.Image, cell: pixfolk.WalkCells, row: u64) -> pixfolk.PixelImage {
+    let stride = cell.width * 4
+    let rgba: Vec<u8> = Vec.filled(stride * cell.height, 0)
+    for y in 0..cell.height {
+        let start = ((row * cell.height + y) * atlas.w.to_u64() + cell.left) * 4
+        for i in 0..stride { rgba[y * stride + i] = atlas.pixels[start + i] }
+    }
+    pixfolk.PixelImage {
+        width: cell.width.to_u32(), height: cell.height.to_u32(), rgba
+        anchor_x: cell.anchor.0.to_f32(), anchor_y: cell.anchor.1.to_f32()
+    }
+}
+
+priv fn compare(sheet: image.Image) needs { std.sys.Fs } fails { Problem, std.sys.IoError, image.Error } {
+    let q = pixfolk.PixBakeQueue.new()
+    q.drain()
+    let font = assets.build_font_atlas()
+    let .Some(load) = q.ware(.Log) else { fail Problem { why: "missing log" } }
+    std.sys.Fs.make_dir_all(OUTPUT)?
+    for p in pages() {
+        let canvas = render(p, sheet, q, font, load.body(0))?
+        std.sys.Fs.write_atomic("$OUTPUT/${title(p)}.png", image.png_encode(canvas)?)?
+    }
+}

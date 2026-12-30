@@ -407,6 +407,10 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
 
+To [compare settler animation frames](docs/settler-fidelity.md#compare-settler-animations),
+run `tools/blood.py run settlers.main --release -- --compare` or download the
+**settler-comparisons** artifact on a pull request that changes settlers.
+
 ### Watching idle carriers
 
 With **Quiet greetings** off, tap **W** as soon as the first walk below opens.
@@ -425,7 +429,7 @@ For an idle habit, use the first command with `--look-at 37,32 --circle 0,1`
 and stand still. Around 12 seconds in, the carrier shifts weight briefly before
 leaving to fetch a load.
 
-To see a [carrier wipe their brow](docs/concepts/settlers/gestures/wipe.mp4),
+To see a [carrier wipe their brow](docs/concepts/settlers/gestures/brow-wipe/wipe.mp4),
 stand still for about 21 seconds in the walk below. The gold-capped carrier
 makes ten deliveries, stops for less than half a second, then makes three more.
 After ten seconds of loaded walking, the first half-second rest at the middle
