@@ -305,7 +305,7 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             if load is .Some(kind) { out.draws.push(ware(kind).draw(kind, at.add(math.Vec3.Z.scale(FERRY_DECK)), v.right())) }
             continue
         }
-        out.figure(world, v, c.walker, i.to_u32(), pixfolk.body_variant(c.appearance), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible, active_cue(life, c, road))
+        out.figure(world, v, c.walker, i.to_u32(), pixfolk.body_variant(c.appearance), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible, active_cue(life, world, c, v.seconds))
     }
     for i in 0..world.workers.len() {
         let w = world.workers[i]

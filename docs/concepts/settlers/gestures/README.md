@@ -37,6 +37,23 @@ ROADFOLK_SAVE_DIR="$slot_dir" target/release/roadfolk --continue --walk \
     --screenshot-frame 50 --screenshot-count 144 --screenshot target/repair.png
 ```
 
+## Neighbours
+
+[Watch the exchange](neighbours.mp4). The roads meet at the flag at (32,24).
+The carrier at (30,23) turns first, then the one at (31,24) looks back
+0.4 seconds later. Each plays the existing 1.5-second glance. Record at
+normal speed with the player standing still.
+
+```sh
+out="$(mktemp -d)"
+ROADFOLK_SAVE_DIR="$out" tools/capture.py --demo economy --seed 13 --warmup 12000 \
+    --walk --look-at 30,24 --circle 110,1.9 --look-up -6 --size 1280x800 \
+    --screenshot-frame 340 --screenshot-count 192 --screenshot "$out/look.png"
+ffmpeg -framerate 60 -start_number 1 -i "$out/look-%06d.png" \
+    -vf 'crop=880:440:200:160,fps=30' -c:v libx264 -crf 18 -pix_fmt yuv420p \
+    -movflags +faststart -an "$out/neighbours.mp4"
+```
+
 ## Brow wipe
 
 [Watch the last delivery and the break](brow-wipe/wipe.mp4). The carrier

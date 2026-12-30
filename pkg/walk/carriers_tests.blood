@@ -127,7 +127,7 @@ test "carrier life: a visible approach gets one chance and work interrupts every
         w.carriers[4].job = .Fetch { end: 0, good: 0 }
         life.tick(w, 125.0)
         w.carriers[4].job = .Idle
-        assert active_cue(life, w.carriers[4], w.roads[i]).is_none()
+        assert active_cue(life, w, w.carriers[4], 125.0).is_none()
     }
 }
 
@@ -351,7 +351,7 @@ test "carrier life: thirteen demo deliveries earn one quiet wipe without changin
         life.update(w, .None, o, now, true)
         reentered.tick(resumed, now)
         assert reentered.roads[14].cue.is_none()
-        let cue = active_cue(life, w.carriers[id], w.roads[14])
+        let cue = active_cue(life, w, w.carriers[id], now)
         if w.tick >= 4310 && w.tick < 4340 {
             assert cue is .Some(q) && q.gesture == .Wipe
             assert w.carriers[id].walker.pos == w.map.node(35, 37)
@@ -362,4 +362,225 @@ test "carrier life: thirteen demo deliveries earn one quiet wipe without changin
         assert other.reserved == w.reserved && other.portals() == w.portals()
         for i in 0..w.buildings.len() { assert other.buildings[i].incoming == w.buildings[i].incoming }
     }
+}
+
+/// Two ordinary roads from the same HQ flag. Road 1's first habit falls
+/// just before 8.25 s, while the other carrier is still resting.
+priv fn neighbours() -> sim.World fails { sim.Refused } {
+    let w = sim.World.new(7)
+    let from = w.flags[w.hq_flag()].node
+    for to in [1953u32, 2019] { w.apply(.BuildRoad { from, to })? }
+    w
+}
+
+priv fn resting(w: sim.World) -> CarrierLife {
+    let life = CarrierLife {}
+    life.sync(w, true)
+    life.update(w, .None, Obstacles.new(w), 0.0, true)
+    life
+}
+
+test "carrier neighbours: actual waiting spots, delayed reply, overlap and a single exchange per lull" {
+    let w = neighbours()?
+    let o = Obstacles.new(w)
+    let life = resting(w)
+    let a = w.carriers[1]
+    let b = w.carriers[0]
+    let cam = street_camera(w, b.walker.pos, 90.0, o)
+    for t in [8.25f32, 8.64, 8.66, 9.74, 9.76, 10.16] {
+        life.update(w, .Some(cam), o, t, true)
+        let first = active_cue(life, w, a, t)
+        let reply = active_cue(life, w, b, t)
+        if t < 9.75 {
+            assert first is .Some(q) && q.gesture == .Look && q.start == 8.25 && q.toward == point(w.map, b.walker.pos).truncate()
+        } else { assert first.is_none() }
+        if t > 8.65 && t < 10.15 {
+            assert reply is .Some(q) && q.gesture == .Look && q.start == 8.65 && q.toward == point(w.map, a.walker.pos).truncate()
+        } else { assert reply.is_none() }
+    }
+    for t in 11..120 {
+        life.update(w, .Some(cam), o, t.to_f32(), true)
+        assert life.exchange.is_none()
+    }
+    assert life.roads[0].pauses > 2 && life.roads[1].pauses > 2
+    for c in mut w.carriers { c.job = .ToMiddle }
+    life.tick(w, 120.0)
+    for c in mut w.carriers { c.job = .Idle }
+    for t in 120..240 {
+        life.update(w, .Some(cam), o, t.to_f32(), true)
+        if life.exchange.is_some() { break }
+    }
+    assert life.exchange.is_some()
+}
+
+test "carrier neighbours: both midpoints must be close to one another and to a shared flag" {
+    let w = neighbours()?
+    w.apply(.Demolish(w.roads[0].path[1]))?
+    // In order: far from the flag, far from the carrier, close but on
+    // disjoint roads. Road 0 keeps the same chance to initiate each time.
+    for (from, to) in [(2209u32, 1825u32), (2209, 2207), (1953, 2082)] {
+        let other = w.clone()
+        other.apply(.BuildRoad { from, to })?
+        let life = resting(other)
+        life.update(other, .None, Obstacles.new(other), 8.25, true)
+        assert life.exchange.is_none() && life.roads[0].cue.is_some() && life.roads[1].cue.is_none()
+    }
+}
+
+test "carrier neighbours: an obstruction or unavailable partner leaves the solo habit alone" {
+    let w = neighbours()?
+    let a = point(w.map, w.carriers[1].walker.pos)
+    let b = point(w.map, w.carriers[0].walker.pos)
+    let wall = BuildingBox { node: 2082, origin: a.lerp(b, 0.5), half: 2.0, height: 10.0 }
+    let waiting = resting(w)
+    for i in 0..7 {
+        let life = waiting.clone()
+        let other = w.clone()
+        let o = Obstacles.new(w)
+        match i {
+            0 => o.buildings.push(wall)
+            1 => other.carriers[0].carrying = .Some(1)
+            2 => other.carriers[0].donkey = true
+            3 => other.roads[0].boat = .Some(sim.Boat {})
+            4 => other.carriers[0].walker.next = .Some(2209)
+            5 => other.carriers[0].job = .Fetch { end: 0, good: 0 }
+            _ => life.roads[0].hauling = HAUL_TICKS
+        }
+        life.update(other, .None, o, 8.25, true)
+        assert life.exchange.is_none() && life.roads[1].cue.is_some()
+    }
+    let o = Obstacles.new(w)
+    let cam = street_camera(w, w.carriers[0].walker.pos, 90.0, o)
+    for gesture in pixfolk.GESTURES {
+        let life = waiting.clone()
+        life.roads[0].cue = .Some(Cue { gesture, start: 8.0, toward: a.truncate(), repair: gesture == .Look })
+        life.update(w, .Some(cam), o, 8.25, false)
+        assert life.exchange.is_none() && life.roads[1].cue.is_some()
+        assert life.roads[0].cue is .Some(q) && q.gesture == gesture && q.start == 8.0
+    }
+}
+
+test "carrier neighbours: a single busy tick on either side, repair or greeting cancels both looks" {
+    let w = neighbours()?
+    let o = Obstacles.new(w)
+    let life = resting(w)
+    let cam = street_camera(w, w.carriers[0].walker.pos, 90.0, o)
+    life.update(w, .Some(cam), o, 8.25, false)
+    assert life.exchange.is_some()
+    for i in 0..2 {
+        for t in [8.3f32, 9.0] {
+            let busy = life.clone()
+            w.carriers[i].job = .Fetch { end: 0, good: 0 }
+            busy.tick(w, t)
+            w.carriers[i].job = .Idle
+            busy.tick(w, t)
+            busy.update(w, .Some(cam), o, 9.1, false)
+            for c in w.carriers { assert active_cue(busy, w, c, 9.1).is_none() }
+        }
+    }
+    let repair = life.clone()
+    repair.roads[1].cue = .Some(Cue { gesture: .Look, repair: true, toward: cam.eye.truncate(), start: 8.4 })
+    repair.update(w, .Some(cam), o, 8.7, false)
+    assert active_cue(repair, w, w.carriers[1], 8.7) is .Some(q) && q.repair
+    assert active_cue(repair, w, w.carriers[0], 8.7).is_none()
+    // The fourth encounter on road 0 earns a greeting before the reply.
+    life.roads[0].visits = 3
+    let closer = Camera { eye: cam.eye.add(cam.forward.scale(0.25)), ..cam }
+    life.update(w, .Some(closer), o, 8.5, false)
+    assert active_cue(life, w, w.carriers[0], 8.5) is .Some(q) && q.gesture == .Greet
+    assert active_cue(life, w, w.carriers[1], 8.5).is_none()
+}
+
+test "carrier neighbours: a split, a cut beside a parallel road, reentry and reload retire the reply" {
+    let w = neighbours()?
+    let o = Obstacles.new(w)
+    let life = resting(w)
+    life.update(w, .None, o, 8.25, true)
+    assert life.exchange.is_some()
+    let split = w.clone()
+    split.apply(.PlaceFlag(w.carriers[0].walker.pos))?
+    let divided = life.clone()
+    divided.sync(split)
+    assert divided.exchange.is_none() && !divided.roads[0].glanced
+    let loaded = sim.World.from_bytes(w.to_bytes())?
+    for scene in [life, CarrierLife {}] {
+        let back = scene.clone()
+        back.sync(loaded, true)
+        back.update(loaded, .None, o, 8.8, true)
+        for c in loaded.carriers { assert active_cue(back, loaded, c, 8.8).is_none() }
+    }
+    let from = w.flags[w.hq_flag()].node
+    w.apply(.BuildRoad { from, to: 1953 })?
+    let parallel = resting(w)
+    parallel.update(w, .None, Obstacles.new(w), 8.25, true)
+    assert parallel.exchange is .Some(e) && e.first == 1 && e.second == 0
+    assert !parallel.roads[2].glanced
+    w.apply(.Demolish(w.roads[0].path[1]))?
+    parallel.sync(w)
+    assert parallel.roads[0].glanced && !parallel.roads[1].glanced
+    for c in w.carriers { assert active_cue(parallel, w, c, 8.8).is_none() }
+}
+
+test "carrier neighbours: seed 13 economy exchange after warmup leaves a mid-job replay unchanged" {
+    let w = sim.World.new(13)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    while w.tick < 12000 { w.tick() }
+    assert w.carriers.any({ c => c.carrying.is_some() })
+    let unseen = w.clone()
+    let resumed = sim.World.from_bytes(w.to_bytes())?
+    let life = resting(w)
+    let o = Obstacles.new(w)
+    while w.tick < 12180 {
+        w.tick()
+        unseen.tick()
+        resumed.tick()
+        let now = (w.tick - 12000).to_f32() / 20.0
+        life.tick(w, now)
+        life.update(w, .None, o, now, true)
+        if w.tick >= 12126 && w.tick < 12164 {
+            assert life.exchange is .Some(e) && e.first == 7 && e.second == 4
+            assert w.carriers[7].walker.pos == w.map.node(30, 23)
+            assert w.carriers[5].walker.pos == w.map.node(31, 24)
+        }
+    }
+    for other in [unseen, resumed] {
+        assert other.to_bytes() == w.to_bytes() && other.checksum() == w.checksum()
+        assert other.reserved == w.reserved && other.portals() == w.portals()
+        for i in 0..w.buildings.len() { assert other.buildings[i].incoming == w.buildings[i].incoming }
+    }
+}
+
+test "carrier neighbours: work on the map ends an idle spell before reentry" {
+    let w = neighbours()?
+    let life = resting(w)
+    life.update(w, .None, Obstacles.new(w), 8.25, true)
+    assert life.exchange.is_some()
+    life.update(w, .None, Obstacles.new(w), 10.25, true)
+    // Build at each road's far flag in turn. Only the carrier making
+    // deliveries gets a new idle spell when we return to the walk.
+    let sites = [1888u32, 1955]
+    for i in 0..sites.len() {
+        w.apply(.PlaceBuilding { kind: .Well, node: sites[i] })?
+        life.sync(w)
+        let delivered = false
+        for _ in 0..1000 {
+            w.tick()
+            life.map_tick(w)
+            if w.carriers[i].carrying.is_some() {
+                assert life.roads[i].hauling == 0
+                delivered = true
+            }
+            if delivered && idle(w.carriers[i], w.roads[i]) { break }
+        }
+        assert delivered && idle(w.carriers[i], w.roads[i])
+        life.sync(w, true)
+        assert !life.roads[i].glanced
+        if i == 0 { assert life.roads[1].glanced }
+    }
+    let o = Obstacles.new(w)
+    for t in 111..231 {
+        life.update(w, .None, o, t.to_f32(), true)
+        if life.exchange.is_some() { break }
+    }
+    assert life.exchange.is_some()
 }

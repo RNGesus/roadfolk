@@ -233,7 +233,11 @@ pub fn Game.screen_of(g: Game, node: u32) -> math.Vec2 { g.view.to_screen(g.node
 pub fn Game.step(mut g: Game) {
     g.world.tick()
     g.metrics.observe(g.world)
-    if g.on_foot { g.treks[0].scene.life.tick(g.world, g.time.to_f32()) }
+    if g.on_foot {
+        g.treks[0].scene.life.tick(g.world, g.time.to_f32())
+    } else if !g.treks.is_empty() {
+        g.treks[0].scene.life.map_tick(g.world)
+    }
 }
 
 /// Lets `dt` real seconds pass: whole ticks at 20 a second times the speed, then what turns.
