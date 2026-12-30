@@ -1,0 +1,170 @@
+/// Walk-only reactions. One human per land road. The first interior tile
+/// distinguishes parallel roads and the end nodes change on a split.
+namespace walk
+
+@derive(Copy)
+priv struct Cue {
+    gesture: pixfolk.Gesture
+    toward: math.Vec2
+    start: f32
+    repair: bool = false
+}
+
+priv fn cue_progress(q: Cue, now: f32) -> f32 {
+    let duration: f32 = match q.gesture { .Greet => 1.0, .Stretch => 1.8, .Look => 1.5 }
+    ((now - q.start) / duration).clamp(0.0, 1.0)
+}
+
+@derive(Copy)
+priv struct Routine {
+    first: u32
+    ends: u64
+    seed: u32
+    visits: u32 = 0
+    nearby: bool = false
+    greet_after: f32 = 0.0
+    rest_until: f32 = 0.0
+    pauses: u32 = 0
+    cue: Option<Cue> = .None
+}
+
+pub struct CarrierLife {
+    priv roads: Vec<Routine> = []
+    priv working: Vec<u32> = []
+    priv previous: Option<math.Vec2> = .None
+    priv greet_after: f32 = 0.0
+}
+
+priv fn road_key(r: sim.Road) -> u64 { (r.path[0].to_u64() << 32) | r.path[r.path.len() - 1].to_u64() }
+
+/// Called on entry and after successful edits, including edits on the map.
+/// A cut followed by rebuilding the same road must still retire its old crew.
+pub fn CarrierLife.sync(mut life: CarrierLife, w: sim.World, entering: bool = false) {
+    if entering { life.previous = .None }
+    if entering || life.roads.len() != w.roads.len() {
+        let old: Map<u32, Routine> = Map.new()
+        for r in life.roads { old.insert(r.first, r) }
+        life.roads.clear()
+        for road in w.roads {
+            let ends = road_key(road)
+            let key = w.seed ^ ends
+            let seed = (key ^ (key >> 32).wrapping_mul(65537)).to_u32()
+            let first = road.path[1]
+            let r = if old.lookup(first) is .Some(kept) && kept.ends == ends { kept } else { Routine { first, ends, seed } }
+            if entering { r.cue = .None; r.rest_until = 0.0 }
+            life.roads.push(r)
+        }
+    }
+    life.working.clear()
+    for i in 0..w.buildings.len() {
+        let b = w.buildings[i]
+        if b.dig.is_some() && !b.is_active() { life.working.push(i.to_u32()) }
+    }
+}
+
+priv fn idle(c: sim.Carrier, road: sim.Road) -> bool {
+    !c.donkey && road.boat.is_none() && c.job == .Idle && c.carrying.is_none() &&
+        !c.walker.is_moving() && c.idx == road.path.len() / 2
+}
+
+priv fn CarrierLife.notice(mut life: CarrierLife, w: sim.World, ruin: u32, now: f32) {
+    let target = point(w.map, ruin).truncate()
+    let best = 5.0 * STEP
+    let nearest: Option<u32> = .None
+    for road in w.roads {
+        let c = w.carriers[road.carrier]
+        if !idle(c, road) { continue }
+        let d = length(target.sub(point(w.map, c.walker.pos).truncate()))
+        if d <= best { best = d; nearest = .Some(c.road) }
+    }
+    if nearest is .Some(i) {
+        life.roads[i].cue = .Some(Cue { gesture: .Look, toward: target, start: now, repair: true })
+    }
+}
+
+/// Observe each tick even at high speed. Do not defer a missed reaction
+/// until a courier comes free, or let a gesture resume after a short job.
+pub fn CarrierLife.tick(mut life: CarrierLife, w: sim.World, now: f32) {
+    for road in w.roads {
+        let c = w.carriers[road.carrier]
+        if !idle(c, road) {
+            life.roads[c.road].cue = .None
+            life.roads[c.road].rest_until = 0.0
+        }
+    }
+    for i in life.working {
+        let b = w.buildings[i]
+        if b.is_active() && b.dig is .Some(d) { life.notice(w, d.ruin, now) }
+    }
+    life.working.retain { i => !w.buildings[i].is_active() }
+}
+
+priv fn Routine.approach(mut r: Routine, map: sim.Map, cam: Camera, o: Obstacles, previous: math.Vec2, at: math.Vec3, id: u32) -> bool {
+    let toward = cam.eye.sub(at).truncate()
+    let d = length(toward)
+    if r.nearby || d > 2.0 * STEP || d < NEAREST || length(previous.sub(at.truncate())) <= d { return false }
+    let facing = if r.cue is .Some(q) { q.toward.sub(at.truncate()) } else { standing_dir(id) }
+    if toward.dot(facing) <= 0.0 { return false }
+    let head = at.add(math.Vec3.Z.scale(EYE))
+    if cam.project(head).is_none() { return false }
+    let ray = head.sub(cam.eye)
+    if o.hit(map, cam.eye, live3d.unit3(ray), ray.dot(ray).sqrt()).is_some() { return false }
+    // One roll per encounter, including quiet passes and cooldowns.
+    r.nearby = true
+    r.visits += 1
+    scene.hash01(r.seed ^ r.visits.wrapping_mul(97)) < 0.30
+}
+
+pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, sight: Option<Camera>, o: Obstacles, now: f32, quiet: bool) {
+    let previous = life.previous
+    life.previous = sight.map({ move cam => cam.eye.truncate() })
+    for i in 0..w.roads.len() {
+        let road = w.roads[i]
+        let c = w.carriers[road.carrier]
+        // A visit ends when the player leaves the waiting spot, even mid-delivery.
+        if life.roads[i].nearby && sight is .Some(cam) {
+            let midpoint = point(w.map, road.path[road.path.len() / 2]).truncate()
+            if length(cam.eye.truncate().sub(midpoint)) > 2.25 * STEP { life.roads[i].nearby = false }
+        }
+        if !idle(c, road) { continue }
+        let r = life.roads[i]
+        let at = point(w.map, c.walker.pos)
+        if r.cue is .Some(q) {
+            if cue_progress(q, now) >= 1.0 || (quiet && (q.repair || q.gesture == .Greet)) || (sight.is_none() && q.gesture == .Greet) {
+                r.cue = .None
+                r.rest_until = 0.0
+            }
+        }
+        if sight is .Some(cam) && previous is .Some(from) && r.approach(w.map, cam, o, from, at, road.carrier) {
+            let watching = r.cue is .Some(q) && q.repair
+            if !quiet && !watching && now >= r.greet_after && now >= life.greet_after {
+                r.cue = .Some(Cue { gesture: .Greet, toward: cam.eye.truncate(), start: now })
+                r.greet_after = now + 120.0
+                life.greet_after = now + 15.0
+            }
+        }
+        if r.cue.is_none() {
+            if r.rest_until == 0.0 {
+                r.pauses += 1
+                r.rest_until = now + 5.0 + 12.0 * scene.hash01(r.seed ^ r.pauses.wrapping_mul(31))
+            } else if now >= r.rest_until {
+                let stretch = scene.hash01(r.seed) < 0.5
+                let along = point(w.map, road.path[c.idx - 1]).truncate()
+                let toward = if stretch { at.truncate().add(standing_dir(road.carrier)) } else { along }
+                r.cue = .Some(Cue { gesture: if stretch { .Stretch } else { .Look }, toward, start: now })
+            }
+        }
+        life.roads[i] = r
+    }
+}
+
+priv fn active_cue(life: CarrierLife, c: sim.Carrier, road: sim.Road) -> Option<Cue> {
+    if !idle(c, road) || c.road.to_u64() >= life.roads.len() { return .None }
+    let r = life.roads[c.road]
+    if r.first == road.path[1] && r.ends == road_key(road) { r.cue } else { .None }
+}
+
+pub fn WalkScene.update_carriers(mut s: WalkScene, w: sim.World, pose: WalkPose, size: math.Vec2, now: f32, quiet: bool) {
+    let sight: Option<Camera> = if pose.sailing { .None } else { .Some(pose.camera(w.map, size)) }
+    s.life.update(w, sight, s.obstacles, now, quiet)
+}

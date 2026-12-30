@@ -3,7 +3,14 @@ namespace shell
 test "options text round trips and accepts old files" {
     let o = Options.parse("scale=1.25\nautosave=5\nzoom=2.5\ndefault_map_size=96\n")
     assert o == Options { ui_scale: .Some(1.25), autosave: 5, zoom: 2.5, default_map_size: 96 }
+    assert !o.quiet_greetings
     assert Options.parse(o.text()) == o
+    let quiet = Options.parse("scale=1.25\nautosave=5\nquiet_greetings=true\n")
+    assert quiet.quiet_greetings
+    assert quiet.text() == "scale=1.25\nautosave=5\nquiet_greetings=true\n"
+    assert Options.parse(quiet.text()) == quiet
+    let quiet_off = Options.parse("quiet_greetings=false\n")
+    assert !quiet_off.quiet_greetings && quiet_off.text() == "scale=auto\nautosave=2\n"
     let defaults = Options.parse("scale=NaN\nautosave=bad\nmap_size=1\nzoom=-2\n")
     assert defaults.text() == "scale=auto\nautosave=2\n"
     defaults.change(0, false)
@@ -12,6 +19,10 @@ test "options text round trips and accepts old files" {
     assert defaults.scale(1.25) == 1.25
     defaults.change(1, true)
     assert defaults.autosave == 5
+    defaults.change(2, true)
+    assert defaults == Options { autosave: 5, quiet_greetings: true }
+    defaults.change(2, false)
+    assert defaults == Options { autosave: 5 }
 }
 
 test "tune.txt skips directives and nonfinite numbers and merges edits" {

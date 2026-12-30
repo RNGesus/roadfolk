@@ -233,10 +233,11 @@ pub fn Game.screen_of(g: Game, node: u32) -> math.Vec2 { g.view.to_screen(g.node
 pub fn Game.step(mut g: Game) {
     g.world.tick()
     g.metrics.observe(g.world)
+    if g.on_foot { g.treks[0].scene.life.tick(g.world, g.time.to_f32()) }
 }
 
 /// Lets `dt` real seconds pass: whole ticks at 20 a second times the speed, then what turns.
-pub fn Game.advance(mut g: Game, dt: f64) {
+pub fn Game.advance(mut g: Game, dt: f64, quiet_greetings: bool = false) {
     g.time += dt
     if !g.paused {
         let tick = 1.0 / sim.TICKS_PER_SECOND.to_f64()
@@ -251,7 +252,12 @@ pub fn Game.advance(mut g: Game, dt: f64) {
     }
     g.real_step = if g.paused { 0.0 } else { dt.to_f32() }
     g.game_step = g.real_step * g.speed.to_f32()
-    if g.on_foot { g.treks[0].scene.advance(g.world, g.real_step, g.game_step) }
+    if g.on_foot {
+        let pose = g.treks[0].player.pose
+        let size = g.screen_size()
+        g.treks[0].scene.advance(g.world, g.real_step, g.game_step)
+        g.treks[0].scene.update_carriers(g.world, pose, size, g.time.to_f32(), quiet_greetings)
+    }
     let stale = g.world.tick.saturating_sub(g.overview_tick) >= OVERVIEW_TICKS
     if stale && (g.office_open || g.shows_office()) { g.refresh_overview() }
 }
@@ -376,6 +382,7 @@ pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
         // Record its actual neighbours before removing the junction.
         if target is .Some(.Flag(_)) { g.metrics.sync_roads(g.world) }
         g.world.apply(cmd)?
+        if !g.treks.is_empty() { g.treks[0].scene.life.sync(g.world) }
         if target is .Some(removed) { g.after_demolition(removed) }
         if cmd is .BuildRoad { .. } | .PlaceFlag(_) | .PlaceBuilding { .. } { g.removal = .None }
         g.edits += 1

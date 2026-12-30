@@ -237,7 +237,7 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
 priv fn actors(mut f: WalkFrame, mut s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose) {
     let v = FolkView { eye: f.camera.eye, forward: pose.forward(), alpha: input.alpha, seconds: input.seconds,
         contact_alpha: input.contact_alpha, contact_size: input.contact_size }
-    let people = folk(world, s.herd, v, { w => s.wares[w.idx()] }, { p => f.visible(p) })
+    let people = folk(world, s.herd, v, { w => s.wares[w.idx()] }, { p => f.visible(p) }, s.life)
     f.contact_strength = people.contacts.strength
     if !people.contacts.mesh.indices.is_empty() {
         let id = f.store(move people.contacts.mesh)

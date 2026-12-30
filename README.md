@@ -264,7 +264,9 @@ save), **Demos**, **New game**, **Load game**, **Save game** (in game) and **Opt
   Delete asks twice. Roadfolk reads world formats 1 and 2 and writes format 2.
   Incompatible slots stay visible and protected from overwrite, including the autosave.
   See [save compatibility and recovery](docs/save-migrations.md).
-- **Options**: display scale and autosave interval, remembered between runs.
+- **Options**: display scale, autosave interval and quiet greetings, remembered between runs.
+  Turn on **Quiet greetings** to hide greetings and glances toward completed repairs.
+  Carriers still stretch, look along the road and show their work as usual.
 - The Linux game uses `ROADFOLK_SAVE_DIR`, then `$XDG_DATA_HOME/roadfolk`, then
   `~/.local/share/roadfolk`. The [world format](pkg/sim/save.blood) is versioned and
   checksummed. [Save tests](pkg/sim/save_tests.blood) check that play resumes identically.
@@ -398,6 +400,24 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/live3d-style.md](docs/live3d-style.md),
 [docs/painting-to-model.md](docs/painting-to-model.md) and
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
+
+### Watching idle carriers
+
+With **Quiet greetings** off, tap **W** as soon as the first walk below opens.
+The second command captures a turn toward a repair around frame 181. Both use
+the regular walk rules, so a pickup ends a gesture immediately.
+
+```sh
+ROADFOLK_SAVE_DIR="$(mktemp -d)" tools/capture.py --demo economy --seed 7 --warmup 3000 \
+    --walk --look-at 33,38 --circle 180,1 --look-up -7
+tools/capture.py --demo economy --seed 61 --warmup 3000 --walk --dig-stage 1,3 \
+    --look-at 19,34 --circle 60,0.75 --look-up -8 --size 640x480 \
+    --screenshot-frame 155 --screenshot-count 140 --screenshot target/repair.png
+```
+
+For an idle habit, use the first command with `--look-at 37,32 --circle 0,1`
+and stand still. Around 12 seconds in, the carrier shifts weight briefly before
+leaving to fetch a load.
 
 ## Release builds
 

@@ -147,11 +147,13 @@ priv fn screen_dir(delta: math.Vec2, forward: math.Vec2) -> [f32; 2] {
     [delta.dot(perp(forward).scale(-1.0)), -delta.dot(forward) * 0.6]
 }
 
+priv fn standing_dir(id: u32) -> math.Vec2 { axis(scene.hash01(id) * std.f32.TAU) }
+
 pub fn actor(map: sim.Map, w: sim.Walker, id: u32, forward: math.Vec2, alpha: f32) -> Actor {
     let a = point(map, w.pos)
     let b = point(map, w.stop_node())
     let t = ((w.step.to_f32() + alpha) / sim.STEP_TICKS.to_f32()).min(1.0)
-    let delta = if w.is_moving() { b.sub(a).truncate() } else { axis(scene.hash01(id) * std.f32.TAU) }
+    let delta = if w.is_moving() { b.sub(a).truncate() } else { standing_dir(id) }
     Actor { at: a.lerp(b, t), yaw: angle(delta), direction: screen_dir(delta, forward), phase: pixfolk.walk_phase(w.ahead().len(), t) }
 }
 
@@ -216,7 +218,7 @@ pub struct FolkView {
 priv fn FolkView.right(v: FolkView) -> math.Vec3 { perp(v.forward).scale(-1.0).extend(0.0) }
 
 priv fn Folk.figure(mut out: Folk, world: sim.World, v: FolkView, w: sim.Walker, id: u32, trade: pixfolk.Trade,
-                    shirt: [u8; 3], load: Option<sim.Ware>, donkey: bool, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool) {
+                    shirt: [u8; 3], load: Option<sim.Ware>, donkey: bool, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool, cue: Option<Cue> = .None) {
     let a = actor(world.map, w, id, v.forward, v.alpha)
     if !visible(a.at) || length(a.at.sub(v.eye).truncate()) < NEAREST { return }
     out.contacts.walker(world, w, a.at, a.yaw, donkey)
@@ -225,7 +227,10 @@ priv fn Folk.figure(mut out: Folk, world: sim.World, v: FolkView, w: sim.Walker,
         out.draws.push(facing.draw(.PackDonkey, stride(w.is_moving(), a.phase), v.right(), ANIMAL_SCALE))
     } else {
         let motion: pixfolk.Motion = if w.is_moving() { .Walking(a.phase) } else { .Standing }
-        let cells = pixfolk.walk_cells(trade, id, a.direction, motion, load.is_some())
+        let cells = if cue is .Some(q) {
+            let dir = screen_dir(q.toward.sub(a.at.truncate()), v.forward)
+            pixfolk.gesture_cells(id, dir, q.gesture, cue_progress(q, v.seconds))
+        } else { pixfolk.walk_cells(trade, id, a.direction, motion, load.is_some()) }
         for quad in settler(cells, a.at, v.right(), shirt) { out.draws.push(quad.clone()) }
     }
     if load is .Some(kind) {
@@ -267,7 +272,7 @@ priv fn Folk.piles(mut out: Folk, map: sim.Map, b: sim.Building, at: math.Vec3, 
     }
 }
 
-pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool) -> Folk {
+pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool, life: CarrierLife = CarrierLife {}) -> Folk {
     let map = world.map
     let out = Folk { contacts: Contacts.new(v.eye.truncate(), sunlight.Light.at(world.tick), v.contact_alpha, v.contact_size) }
     let slots = [math.Vec2.ZERO; 8]
@@ -300,7 +305,7 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             if load is .Some(kind) { out.draws.push(ware(kind).draw(kind, at.add(math.Vec3.Z.scale(FERRY_DECK)), v.right())) }
             continue
         }
-        out.figure(world, v, c.walker, i.to_u32(), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible)
+        out.figure(world, v, c.walker, i.to_u32(), .Carrier, pixfolk.CARRIER_SHIRT, load, c.donkey, ware, visible, active_cue(life, c, road))
     }
     for i in 0..world.workers.len() {
         let w = world.workers[i]

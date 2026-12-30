@@ -94,6 +94,7 @@ pub fn Game.start_walking(mut g: Game) {
     // actual change of view, before the next button event goes to the walk.
     g.drag = .None
     g.words.key = .None
+    g.treks[0].scene.life.sync(g.world, true)
     g.on_foot = true
 }
 
