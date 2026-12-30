@@ -1,10 +1,16 @@
 # Female settlers · #254
 
+![Male and female carriers at the castle junction](settlement.png)
+
+The junction shows the current assignment in the economy demo on seed 7
+at tick 120. The map is centred on (33, 34) at zoom 3.
+
+## Matched comparisons
+
 A is the stand-in at `e6824627`. B uses the same assignment with the new
 braid and gold tie. Both captures predate the change to a separate
 cosmetic counter in `7002bb8b`, so a new game can show different people
-on the same road. The
-[original trade sheet](../../settlers-trades.png) is the style reference.
+on the same road. The [original trade sheet](../../settlers-trades.png) is the style reference.
 
 - [Gameplay](gameplay.png) pairs a map junction at zoom 2.8 with the same
   road at noon and dusk in the walk. The crops keep the original pixel scale.
