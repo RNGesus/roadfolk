@@ -715,118 +715,11 @@ test "a window opens, draws, reads back and closes" {
     }
 }
 
-/// Another program on the display, for the clipboard. `copy` and `latin` (which knows no UTF-8) hold a
-/// text, `mute` holds one but never answers. All three press the close button of the last owner's
-/// window first. `paste` prints what it gets, and how many formats there are.
-priv const OTHER_PROGRAM: str = r"
-import ctypes, os, sys, time
-mode, text = sys.argv[1], os.fsencode(sys.argv[2])
-x = ctypes.CDLL('libX11.so.6')
-L, P, I = ctypes.c_ulong, ctypes.c_void_p, ctypes.c_int
-def fn(name, result, *args):
-    f = getattr(x, name)
-    f.restype, f.argtypes = result, args
-    return f
-Event = L * 24
-display = fn('XOpenDisplay', P, ctypes.c_char_p)(None)
-intern = fn('XInternAtom', L, P, ctypes.c_char_p, I)
-clipboard, utf8, targets, prop, close, protocols = [intern(display, n, 0) for n in
-    (b'CLIPBOARD', b'UTF8_STRING', b'TARGETS', b'TEST_PROPERTY', b'WM_DELETE_WINDOW', b'WM_PROTOCOLS')]
-root = fn('XDefaultRootWindow', L, P)(display)
-window = fn('XCreateSimpleWindow', L, P, L, I, I, I, I, I, L, L)(display, root, 0, 0, 8, 8, 0, 0, 0)
-send = fn('XSendEvent', I, P, L, I, ctypes.c_long, P)
-owner = fn('XGetSelectionOwner', L, P, L)
-sync = fn('XSync', I, P, I)
-pending = fn('XPending', I, P)
-next_event = fn('XNextEvent', I, P, P)
-change = fn('XChangeProperty', I, P, L, L, L, I, I, ctypes.c_char_p, I)
-def ask(target):
-    fn('XConvertSelection', I, P, L, L, L, L, L)(display, clipboard, target, prop, window, 0)
-    e = Event()
-    while (e[0] & 0xffffffff) != 31:
-        next_event(display, e)
-    if not e[7]:
-        sys.exit('refused')
-    kind, form, count, left, data = L(), I(), L(), L(), P()
-    fn('XGetWindowProperty', I, P, L, L, ctypes.c_long, ctypes.c_long, I, L, P, P, P, P, P)(display, window, prop,
-        0, 9999, 1, 0, *map(ctypes.byref, (kind, form, count, left, data)))
-    return count.value, ctypes.string_at(data, count.value) if form.value == 8 else b''
-if mode == 'paste':
-    formats, _ = ask(targets)
-    sys.stdout.buffer.write(b'%d ' % formats + ask(utf8)[1])
-    sys.exit()
-if mode == 'paste_latin':
-    formats, _ = ask(targets)
-    fn('XConvertSelection', I, P, L, L, L, L, L)(display, clipboard, 31, prop, window, 0)
-    e = Event()
-    while (e[0] & 0xffffffff) != 31:
-        next_event(display, e)
-    if not e[7]:
-        sys.stdout.buffer.write(b'%d refused' % formats)
-        sys.exit()
-    kind, form, count, left, data = L(), I(), L(), L(), P()
-    fn('XGetWindowProperty', I, P, L, L, ctypes.c_long, ctypes.c_long, I, L, P, P, P, P, P)(display, window, prop,
-        0, 9999, 1, 0, *map(ctypes.byref, (kind, form, count, left, data)))
-    raw = ctypes.string_at(data, count.value) if form.value == 8 else b''
-    sys.stdout.buffer.write(b'%d ' % formats + raw.hex().encode())
-    sys.exit()
-if mode == 'type_unicode':
-    import select, struct
-    target = owner(display, clipboard)
-    get_map = fn('XGetKeyboardMapping', ctypes.POINTER(L), P, ctypes.c_ubyte, I, ctypes.POINTER(I))
-    change_map = fn('XChangeKeyboardMapping', I, P, I, I, P, I)
-    xfree = fn('XFree', I, P)
-    per = I()
-    orig = get_map(display, 245, 3, ctypes.byref(per))
-    saved = (L * (3 * per.value))(*[orig[i] for i in range(3 * per.value)]) if orig and per.value > 0 else None
-    if orig:
-        xfree(orig)
-    pairs = ((245, 0x07e1), (246, 0x06c1), (247, 0x01002605))
-    arr = (L * 3)(*(sym for _, sym in pairs))
-    try:
-        change_map(display, 245, 1, arr, 3)
-        sync(display, 0)
-        for kc, _ in pairs:
-            raw = bytearray(192)
-            struct.pack_into('=i', raw, 0, 2)
-            struct.pack_into('=QQQQ', raw, 32, target, root, 0, 0)
-            struct.pack_into('=II', raw, 80, 0, kc)
-            buf = (ctypes.c_char * 192).from_buffer(raw)
-            send(display, target, 0, 1, buf)
-        sync(display, 0)
-        select.select([sys.stdin], [], [], 5.0)
-    finally:
-        if saved is not None:
-            change_map(display, 245, per.value, saved, 3)
-            sync(display, 0)
-    sys.exit()
-e = Event()
-e[0], e[4], e[5], e[6], e[7] = 33, owner(display, clipboard), protocols, 32, close
-send(display, e[4], 0, 0, e)
-fn('XSetSelectionOwner', I, P, L, L, L)(display, clipboard, window, 0)
-sync(display, 0)
-print('ready', flush=True)
-end = time.time() + 20
-while time.time() < end:
-    if mode == 'mute' or not pending(display):
-        time.sleep(0.002)
-        continue
-    next_event(display, e)
-    if (e[0] & 0xffffffff) != 30:
-        continue
-    known = e[7] == 31 if mode == 'latin' else e[7] == utf8
-    if known:
-        data = text.decode().encode('latin-1') if mode == 'latin' else text
-        change(display, e[5], e[8], e[7], 8, 0, data, len(data))
-    answer = Event()
-    answer[0], answer[4], answer[5], answer[6], answer[7], answer[8] = 31, e[5], e[6], e[7], e[8] if known else 0, e[9]
-    send(display, e[5], 0, 0, answer)
-    sync(display, 0)
-"
-
-priv fn other_program(mode: str, text: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    let command = std.sys.command("python3")
-    for a in ["-I", "-c", OTHER_PROGRAM, mode.clone(), text.clone()] { command.args.push(a.clone()) }
+/// A separate Xlib client holds, requests and refuses selections without
+/// depending on the game's own clipboard conversion or event loop.
+priv fn other_program(peer: str, mode: str, text: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(peer)
+    command.args = [mode.clone(), text.clone()]
     std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
 }
 
@@ -836,6 +729,13 @@ test "the clipboard goes to other programs and comes from them" {
             std.sys.Stdio.write_out("no DISPLAY: there is no clipboard to test\n")?
             return
         }
+        let scratch = std.r#test.TempDir.with_prefix("clipboard")?
+        defer scratch.close_quiet()
+        let peer = scratch.join("peer")?
+        let cc = std.sys.command(std.sys.Env.var_non_empty("BLOOD_CC") ?? "clang")
+        cc.args = ["-std=c11", "pkg/platform/clipboard_peer.c", "-o", peer.clone(), "-lX11"]
+        cc.stderr = .Inherit
+        let _ = std.sys.Process.run(cc)?
         let ctx = Context.window("Roadfolk clipboard test", 64, 48, 1, true)?
         for text in ["Amber harbour", "Zoë 7 ☼"] {
             ctx.clipboard_set(text)
@@ -844,7 +744,7 @@ test "the clipboard goes to other programs and comes from them" {
 
         // Non-Latin-1 text advertises only TARGETS + UTF8_STRING and refuses XA_STRING.
         let events: Vec<Event> = []
-        let reader = other_program("paste", "")?
+        let reader = other_program(peer, "paste", "")?
         defer std.sys.IoChild.abort(move reader)
         let exit: Option<std.sys.Exit> = .None
         while exit.is_none() {
@@ -855,7 +755,7 @@ test "the clipboard goes to other programs and comes from them" {
         while reader.read_stdout_some(mut pasted)? > 0 {}
         assert pasted.to_str()? == "2 Zoë 7 ☼"
 
-        let refuse = other_program("paste_latin", "")?
+        let refuse = other_program(peer, "paste_latin", "")?
         defer std.sys.IoChild.abort(move refuse)
         let rexit: Option<std.sys.Exit> = .None
         while rexit.is_none() {
@@ -868,7 +768,7 @@ test "the clipboard goes to other programs and comes from them" {
 
         // Latin-1 representable accented text advertises XA_STRING and converts UTF-8 to Latin-1.
         ctx.clipboard_set("Zoë")
-        let latin = other_program("paste_latin", "")?
+        let latin = other_program(peer, "paste_latin", "")?
         defer std.sys.IoChild.abort(move latin)
         let lexit: Option<std.sys.Exit> = .None
         while lexit.is_none() {
@@ -881,7 +781,7 @@ test "the clipboard goes to other programs and comes from them" {
 
         // Non-Latin-1 keyboard keysyms (Greek alpha, Cyrillic a, Unicode star) arrive as EV_CHAR,
         // and the helper restores the original X11 keyboard mapping once stdin closes.
-        let typer = other_program("type_unicode", "")?
+        let typer = other_program(peer, "type_unicode", "")?
         defer std.sys.IoChild.abort(move typer)
         let chars: Vec<u32> = []
         let typed_at = now_ns()
@@ -901,7 +801,7 @@ test "the clipboard goes to other programs and comes from them" {
             ctx.clipboard_set("mine")
             events.clear()
             ctx.poll_events(mut events)
-            let holder = other_program(mode, "Überall 42")?
+            let holder = other_program(peer, mode, "Überall 42")?
             defer std.sys.IoChild.abort(move holder)
             let said = std.bytes.Bytes.new()
             while !said.to_str()?.contains("ready") { assert holder.read_stdout_some(mut said)? > 0 }
