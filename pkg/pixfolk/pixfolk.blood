@@ -15,6 +15,12 @@ priv const SLEEVE: u8 = 1
 pub const HEAD_TOP: f32 = (CAP_TOP - 0.3) * MODEL_H / PX_PER_WORLD
 pub const LOAD_TOP: f32 = vox.DONKEY_LOAD_Z * MODEL_H / PX_PER_WORLD - 0.4
 
+/// Body 2 (blond, no moustache) stands in for female settlers until #254.
+/// Keep the trade, tools and animation independent of the body.
+pub fn body_variant(a: sim.Appearance) -> u32 {
+    if a.female() { 2 } else { (a.roll.to_u32() >> 1) & 1 }
+}
+
 /// Effective zoom after snapping texels to whole device pixels.
 pub fn zoom(z: f32, dpi: f32) -> f32 {
     let device = z / DENSITY * dpi

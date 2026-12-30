@@ -68,7 +68,22 @@ pub fn Priority.label(p: Priority) -> str {
     }
 }
 
+/// Cosmetic only. Keep the roll with the person when roads split or indices shift.
+/// Bit zero is an independent coin flip. Other bits can vary the artwork.
+@derive(Copy, Eq, Show)
+pub struct Appearance { pub roll: u8 = 0 }
+
+pub fn Appearance.female(a: Appearance) -> bool { a.roll & 1 == 1 }
+
+/// Separate streams for building staff and road crews, without advancing World.rng.
+priv fn appearance(seed: u64, tick: u64, index: u64, carrier: bool) -> Appearance {
+    let key = (index << 1) | bit(carrier)
+    Appearance { roll: (mix64(seed ^ mix64(tick) ^ key) & 255).to_u8() }
+}
+
 pub struct Building {
+    /// A recruit, the resident at the window and the field worker are one person.
+    pub appearance: Appearance = Appearance {}
     pub priority: Priority = .Normal
     /// Eligible assignments lost since the last win, independently per ware.
     priv missed: Stock = NO_STOCK
@@ -170,6 +185,7 @@ pub enum CarrierJob {
 }
 
 pub struct Carrier {
+    pub appearance: Appearance = Appearance {}
     pub road: u32
     pub walker: Walker
     /// Index into the road path where the carrier last stopped.

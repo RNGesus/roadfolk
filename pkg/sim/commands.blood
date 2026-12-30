@@ -156,6 +156,7 @@ priv fn place_building(mut w: World, kind: BuildingKind, n: u32, dig: Option<Dig
     w.map.object.set(n, .Building(id))
     for x in w.footprint(kind.size(), n) { w.map.object.set(x, .Building(id)) }
     w.buildings.push(Building {
+        appearance: appearance(w.seed, w.tick, id.to_u64(), false)
         kind
         node: n
         flag
@@ -174,12 +175,14 @@ priv fn place_building(mut w: World, kind: BuildingKind, n: u32, dig: Option<Dig
     id
 }
 
-/// A carrier waiting in the middle of road `r`.
+/// A carrier starts halfway along a land road or at the first dock.
 priv fn hire_carrier(mut w: World, r: u32) {
-    let mid = w.roads[r].path.len() / 2
-    let pos = w.roads[r].path[mid]
+    let start = if w.roads[r].boat.is_some() { 0 } else { w.roads[r].path.len() / 2 }
+    let pos = w.roads[r].path[start]
     w.roads[r].carrier = w.carriers.len().to_u32()
-    w.carriers.push(new_carrier(r, pos, mid, false))
+    let c = new_carrier(r, pos, start, false)
+    c.appearance = appearance(w.seed, w.tick, w.carriers.len(), true)
+    w.carriers.push(move c)
 }
 
 priv fn add_road(mut w: World, move path: Vec<u32>, fa: u32, fb: u32) {
@@ -190,9 +193,8 @@ priv fn add_road(mut w: World, move path: Vec<u32>, fa: u32, fb: u32) {
     w.roads.push(Road { path, ends: [fa, fb], carrier: 0, donkey: .None, load: 0 })
     if w.map.terrain[w.roads[r].path[1]] == .Water {
         w.roads[r].boat = .Some(Boat {})
-        w.roads[r].carrier = w.carriers.len().to_u32()
-        w.carriers.push(new_carrier(r, w.flags[fa].node, 0, false))
-    } else { hire_carrier(mut w, r) }
+    }
+    hire_carrier(mut w, r)
 }
 
 /// While a road is being split: no carrier yet.

@@ -15,6 +15,7 @@
 ///    unstaffed building still staff it on arrival, as they did before.
 /// 5. Delivery preferences and missed assignments for buildings with non-default dispatch state.
 /// 6. Transport boats under construction or in service and their outstanding plank orders.
+/// 7. Cosmetic rolls in building and carrier order. Older saves use the seed and original indices.
 namespace sim
 
 /// Only the current writer and one previous reader. See docs/save-migrations.md.
@@ -460,7 +461,8 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
     let digs = w.buildings.count({ b => b.dig is .Some(_) })
     let boats = w.roads.count({ road => road.boat.is_some() })
     let priorities = w.buildings.count(has_dispatch_state)
-    let recruiting = !w.recruits.is_empty() || priorities > 0 || boats > 0
+    let looks = w.buildings.len() > 1 || !w.carriers.is_empty()
+    let recruiting = !w.recruits.is_empty() || priorities > 0 || boats > 0 || looks
     let cooling = w.portal_cooldown > 0 || recruiting
     let digging = !w.found.is_empty() || digs > 0 || cooling
     // Section 1: queues at full flags, as (flag, carriers in arrival order).
@@ -494,7 +496,7 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
             put_walker(mut out, k.walker)
         }
     }
-    if priorities > 0 || boats > 0 {
+    if priorities > 0 || boats > 0 || looks {
         put(mut out, priorities)
         for i in 0..w.buildings.len() {
             let b = w.buildings[i]
@@ -509,7 +511,7 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
             put_stock(mut out, b.missed)
         }
     }
-    if boats > 0 {
+    if boats > 0 || looks {
         put(mut out, boats)
         for i in 0..w.roads.len() {
             let .Some(b) = w.roads[i].boat else { continue }
@@ -521,6 +523,10 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
         for i in 0..w.goods.len() {
             if w.goods.vals[i].boat_order is .Some(road) { put(mut out, i); put32(mut out, road) }
         }
+    }
+    if looks {
+        for b in w.buildings { out.push(b.appearance.roll) }
+        for c in w.carriers { out.push(c.appearance.roll) }
     }
 }
 
@@ -870,6 +876,13 @@ priv fn read_world(mut r: SaveReader) -> (World, Vec<(u64, u32)>) fails { LoadEr
         next_animal
     }
     read_sections(mut r, mut w)?
+    let looks = r.more() && !r.legacy_hunts
+    for i in 0..w.buildings.len() {
+        w.buildings[i].appearance = if looks { Appearance { roll: r.byte()? } } else { appearance(seed, 0, i, false) }
+    }
+    for i in 0..w.carriers.len() {
+        w.carriers[i].appearance = if looks { Appearance { roll: r.byte()? } } else { appearance(seed, 0, i, true) }
+    }
     validate_world(w)?
     (w, hunts)
 }
@@ -942,7 +955,7 @@ priv fn read_sections(mut r: SaveReader, mut w: World) fails { LoadError } {
 /// Section 6. Good slots refer to the ordered list just read.
 priv fn read_boats(mut r: SaveReader, mut w: World) fails { LoadError } {
     let boats = r.count()?
-    if boats == 0 { fail corrupt("boats") }
+    if boats == 0 && r.legacy_hunts { fail corrupt("boats") }
     for _ in 0..boats {
         let i = r.num()?
         let planks = r.num()?
@@ -952,7 +965,9 @@ priv fn read_boats(mut r: SaveReader, mut w: World) fails { LoadError } {
         w.roads[i].boat = .Some(Boat { planks, progress })
     }
     let ordered = Vec.filled(w.roads.len(), 0u32)
-    for _ in 0..r.count()? {
+    let orders = r.count()?
+    if boats == 0 && (!r.more() || orders != 0) { fail corrupt("boats") }
+    for _ in 0..orders {
         let i = r.num()?
         let road = r.num()?
         if i >= w.goods.len() || road >= w.roads.len() || w.goods.vals[i].ware != .Plank ||
