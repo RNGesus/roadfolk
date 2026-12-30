@@ -146,11 +146,11 @@ test "Rust RGBA: foal" { check_group(23) }
 test "RGBA: wares" { check_group(24) }
 
 test "walk atlas positions and eye-level lighting" {
-    assert ATLAS_WIDTH == 1856 && ATLAS_HEIGHT == 1536
+    assert ATLAS_WIDTH == 2048 && ATLAS_HEIGHT == 1536
     let bare = walk_cells(.Carrier, 1, [1.0, 0.0], .Standing, true)
     assert bare.body == 5 && bare.shirt == 7 && bare.left == 24 * WALK_WIDTH
     let shot = work_cells(.Shoot, 5, [1.0, -1.0], 5)
-    assert shot.left + shot.width == ATLAS_WIDTH && shot.body == 26 && shot.shirt == 27
+    assert shot.left + shot.width == GESTURE_LEFT && shot.body == 26 && shot.shirt == 27
 }
 
 /// Each group hashes the shipped walk-settlers.png cells in column order.
@@ -179,17 +179,7 @@ priv fn check_walk(group: u64) {
     let walking = group < OUTFITS.len()
     let count = if walking { OUTFIT_SLOTS } else { WORK_SLOTS }
     for col in 0..count {
-        let (cell, b) = if walking {
-            let outfit = OUTFITS[group]
-            let f = col / PERSON_FRAMES % FACINGS
-            let sc = walker(col % PERSON_FRAMES, col >= OUTFIT_SLOTS / 2, outfit)
-            (WalkCells.walker(outfit, col, 0), render_person(sc.turned(f.to_u32()), f, outfit.trade(), true))
-        } else {
-            let pose = vox.POSES[group - OUTFITS.len()]
-            let f = col / vox.POSE_FRAMES
-            let sc = worker(pose, col % vox.POSE_FRAMES)
-            (WalkCells.worker(pose, col, 0), render_person(sc.turned(f.to_u32()), f, Trade.from_pose(pose), true))
-        }
+        let (cell, b) = bake_walk(group, col)
         assert cell.body == (if walking { group } else { group - OUTFITS.len() }) * 4
         assert cell.left == (if walking { 0 } else { WORK_LEFT }) + col * cell.width
         for body in b.bodies { d.layer(cell.fit(body)) }
@@ -236,4 +226,26 @@ test "phase, direction, tint and pack alignment" {
     assert im.anchor_x == 13.0 && im.anchor_y == 22.0
     let bottom = im.anchor_y + im.pack_lift() * im.density
     assert bottom >= 0.0 && bottom < im.height.to_f32()
+}
+
+test "walk gestures return to standing and keep facing, outfit and anchor" {
+    let dirs: [[f32; 2]; 4] = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+    let used = Set.new<(u64, u64)>()
+    for f in 0..FACINGS {
+        for gesture in [Gesture.Greet, .Stretch, .Look] {
+            for id in 0..3u32 {
+                let stand = walk_cells(.Carrier, id, dirs[f], .Standing, false)
+                for end in [0.0f32, 1.0] { assert gesture_cells(id, dirs[f], gesture, end) == stand }
+                for p in [0.125f32, 0.25, 0.5] {
+                    let c = gesture_cells(id, dirs[f], gesture, p)
+                    assert c == gesture_cells(id + 3, dirs[f], gesture, 1.0 - p)
+                    assert c.anchor == stand.anchor && c.width == stand.width
+                    assert c.left >= GESTURE_LEFT && c.left + c.width <= ATLAS_WIDTH
+                    assert c.body < c.shirt && (c.shirt + 1) * CELL_HEIGHT <= ATLAS_HEIGHT
+                    assert used.insert((c.left, c.body))
+                    assert used.insert((c.left, c.shirt)) == (id != 2)
+                }
+            }
+        }
+    }
 }

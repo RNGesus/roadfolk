@@ -7,7 +7,17 @@ priv fn lerp(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
 }
 
-priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, lifted: Option<u64>, outfit: Outfit) {
+/// Offsets in the unturned carrier's frame. All other figures use the resting pose.
+@derive(Copy)
+priv struct UpperBody {
+    forward: f32 = 0.0
+    lift: f32 = 0.0
+    tip: f32 = 0.0
+    turn: f32 = 0.0
+    elbows: Option<[[f32; 3]; 2]> = .None
+}
+
+priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, lifted: Option<u64>, outfit: Outfit, pose: UpperBody = UpperBody {}) {
     for k in 0..2 {
         let y: f32 = if k == 0 { 1.40 } else { 2.60 }
         let st = if k == 0 { -stride } else { stride }
@@ -85,7 +95,9 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
         let shoulder: [f32; 3] = [2.0, 2.0 + side * 1.09, 4.62]
         // The elbow bends out from the torso. A high grip on an axe
         // reaches in front of the cheek, a load rests beside the temple.
-        let elbow: [f32; 3] = if hand[2] > 5.8 && hand[0] > 3.0 {
+        let elbow: [f32; 3] = if pose.elbows is .Some(pair) {
+            pair[i]
+        } else if hand[2] > 5.8 && hand[0] > 3.0 {
             [3.24, 2.0 + side * 1.18, 5.28]
         } else if hand[2] > 6.8 {
             [2.64, 2.0 + side * 1.55, 5.58]
@@ -105,27 +117,31 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
         s.ellipsoid(.Plaster, offset(off, cuff), [0.50, 0.48, 0.44])
         s.ellipsoid(.Skin, offset(off, hand), [0.44, 0.42, 0.49])
     }
-    // Keep the eye line and top of the head fixed. Extend the lower
-    // face one texel into the collar so the jaw can round into a chin.
-    s.ellipsoid(.Skin, offset(off, [2.16, 2.0, HEAD_Z - 0.15]), [1.20, 1.30, 1.47])
-    s.ellipsoid(.Hair, offset(off, [1.68, 2.0, 6.25]), [1.15, 1.31, 1.19])
+    let dx = pose.forward
+    let dz = pose.lift
+    s.ellipsoid(.Skin, offset(off, [2.16 + dx, 2.0, HEAD_Z - 0.15 + dz]), [1.20, 1.30, 1.47])
+    s.ellipsoid(.Hair, offset(off, [1.68 + dx, 2.0 + pose.turn * 0.32, 6.25 + dz]), [1.15, 1.31, 1.19])
+    if pose.turn != 0.0 {
+        // The nose breaks the silhouette as the face turns into profile.
+        s.ellipsoid(.Skin, offset(off, [3.20 + dx, 2.0 - pose.turn * 0.79, 5.78 + dz]), [0.34, 0.30, 0.32])
+    }
     // Per-outfit headgear (crowns sit near CAP_TOP so carried wares align, brims stay above brow/eyes).
     match outfit {
         .CarrierCap => {
             // A tapered felt crown, leather band and a thin projecting brim.
             // One brass pin on the satchel side keeps the turn legible.
-            let brim: f32 = 7.06
-            let crown: f32 = CAP_TOP + 0.15
-            s.frustum(.Banner, (1.81 + off, 2.0 + off), brim, crown, 1.20, 0.85)
-            s.ellipsoid(.Beam, offset(off, [1.81, 2.0, brim + 0.25]), [1.30, 1.31, 0.22])
-            s.ellipsoid(.Gold, offset(off, [2.12, 3.22, brim + 0.25]), [0.20, 0.15, 0.18])
-            s.ellipsoid(.Banner, offset(off, [1.93, 2.0, brim]), [1.60, 1.51, 0.14])
+            let brim = 7.06 + dz + pose.tip
+            let crown: f32 = CAP_TOP + 0.15 + dz + pose.tip
+            s.frustum(.Banner, (1.81 + dx + off, 2.0 + off), brim, crown, 1.20, 0.85)
+            s.ellipsoid(.Beam, offset(off, [1.81 + dx, 2.0, brim + 0.25]), [1.30, 1.31, 0.22])
+            s.ellipsoid(.Gold, offset(off, [2.12 + dx, 3.22, brim + 0.25]), [0.20, 0.15, 0.18])
+            s.ellipsoid(.Banner, offset(off, [1.93 + dx, 2.0, brim]), [1.60, 1.51, 0.14])
         }
         .CarrierBare => {
             // Bare-headed tousled hair: fuller crown and top tuft, leaving brow & eyes clear.
-            s.ellipsoid(.Hair, offset(off, [1.75, 2.0, 7.10]), [1.21, 1.34, 0.64])
-            s.ellipsoid(.Hair, offset(off, [2.18, 1.82, 7.51]), [0.86, 0.95, 0.37])
-            s.ellipsoid(.Hair, offset(off, [2.71, 2.33, 7.37]), [0.56, 0.55, 0.32])
+            s.ellipsoid(.Hair, offset(off, [1.75 + dx, 2.0, 7.10 + dz]), [1.21, 1.34, 0.64])
+            s.ellipsoid(.Hair, offset(off, [2.18 + dx, 1.82, 7.51 + dz]), [0.86, 0.95, 0.37])
+            s.ellipsoid(.Hair, offset(off, [2.71 + dx, 2.33, 7.37 + dz]), [0.56, 0.55, 0.32])
         }
         .Farm => {
             // Wide-brimmed golden straw hat with a coloured hatband, sitting high enough to clear the brow.

@@ -1,0 +1,64 @@
+/// Eye-level poses only. Use the same boots, belt, face paint and shirt
+/// masks as the walk bake, without adding work to the map bake queue.
+namespace pixfolk
+
+pub fn render_gesture(outfit: Outfit, f: u64, gesture: Gesture, frame: u64) -> Baked {
+    let pose = UpperBody {}
+    let hands = [swing(0.80, 0.0), swing(3.20, 0.0)]
+    // Whole texel steps keep the thin brim and the hair highlights
+    // on the same samples as the standing pose.
+    let up = PX_PER_WORLD / (MODEL_H * DENSITY)
+    let across = PX_PER_WORLD / (4.0 * DENSITY)
+    let glance: i32 = 0
+    match gesture {
+        .Greet if outfit == .CarrierCap => {
+            // Sweep a hand up past the cheek, catch the brim, then tip it.
+            let hand: [f32; 3] = match frame {
+                0 => [3.18, 0.54, 4.52]
+                1 => [3.15, 0.85, 6.62]
+                _ => [3.21, 0.87, 7.24]
+            }
+            // The outside sleeve keeps the near eye clear in either profile.
+            if f == 0 || f == 3 { hands[0] = hand }
+            else { hands[1] = [hand[0], 4.0 - hand[1], hand[2]] }
+            if frame == 2 { pose = UpperBody { lift: -up, tip: 2.0 * up } }
+        }
+        .Greet => {
+            // Tuck the chin into the collar.
+            pose.forward = if frame == 0 { 0.0 } else { across }
+            pose.lift = -up * (frame + 1).to_f32()
+        }
+        .Stretch => {
+            // Roll the shoulders back, elbows out, hands behind the neck.
+            let (x, spread, z, elbow, height): (f32, f32, f32, f32, f32) = match frame {
+                0 => (1.94, 1.94, 3.78, 1.64, 3.87)
+                1 => (1.45, 1.78, 5.13, 2.12, 4.58)
+                _ => (1.32, 0.89, 5.50, 2.42, 5.32)
+            }
+            hands = [[x, 2.0 - spread, z], [x, 2.0 + spread, z]]
+            pose.elbows = .Some([[1.92, 2.0 - elbow, height], [1.92, 2.0 + elbow, height]])
+        }
+        .Look => {
+            // Lead with the eyes, then raise the chin toward the road.
+            glance = (frame + 1).to_i32()
+            if frame > 0 {
+                let side: f32 = if f % 2 == 0 { 1.0 } else { -1.0 }
+                pose.turn = side * (if frame == 1 { 0.55 } else { 1.0 })
+                pose.forward = across
+            }
+            if frame == 2 { pose.lift = up }
+        }
+    }
+    // Cancel the walk projection's vertical shift as the head moves forward.
+    let shift = (pose.forward / across).round().to_i32() + glance
+    let rise = up / across * 0.125
+    pose.lift += pose.forward * (if f < 2 { rise } else { -rise })
+    // Leave room beyond the standing footprint for elbows and the brim.
+    let s = vox.Scene.new(6, 6, 9)
+    figure(mut s, 1.0, hands, 0.0, .None, outfit, pose)
+    let grid = march_view(s.turned(f.to_u32()), 1.0, true)
+    grid.gaze = [if f == 0 || f == 3 { shift } else { -shift }, -(pose.lift * grid.hh).round().to_i32()]
+    // The near eye comes into view even when the shoulders face away.
+    let face = if pose.turn != 0.0 && f >= 2 { 3 - f } else { f }
+    paint_person(grid, face, .Carrier)
+}
