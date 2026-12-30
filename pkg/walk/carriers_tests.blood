@@ -206,3 +206,39 @@ test "carrier life: a repair preempts a greeting, or passes silently when all ca
     missed.tick(w, 0.2)
     assert !missed.roads.any({ r => r.cue.is_some() })
 }
+
+test "carrier life: leaving while the carrier works rearms the next approach" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    for _ in 0..3000 { w.tick() }
+    let o = Obstacles.new(w)
+    let n = w.map.node(33, 38)
+    let cam = street_camera(w, n, 180.0, o)
+    let closer = Camera { eye: cam.eye.add(cam.forward.scale(0.25)), ..cam }
+    let i = w.carriers[4].road
+    let life = CarrierLife {}
+    life.sync(w, true)
+    life.update(w, .Some(cam), o, 0.0, false)
+    life.update(w, .Some(closer), o, 0.1, false)
+    assert life.roads[i].visits == 1
+
+    // A pickup takes the carrier away. Only the player leaving ends the visit.
+    let end = w.roads[i].path[0]
+    let middle = point(w.map, n)
+    let away = live3d.unit2(middle.sub(point(w.map, end)).truncate())
+    let near = Camera { eye: middle.add(away.scale(1.75 * STEP).extend(EYE)), ..cam }
+    w.carriers[4].job = .Fetch { end: 0, good: 0 }
+    w.carriers[4].walker.pos = end
+    life.tick(w, 1.0)
+    life.update(w, .Some(near), o, 1.0, false)
+    assert life.roads[i].nearby
+    let far = Camera { eye: cam.eye.sub(cam.forward.scale(2.0 * STEP)), ..cam }
+    life.update(w, .Some(far), o, 2.0, false)
+    w.carriers[4].walker.pos = n
+    life.update(w, .Some(cam), o, 3.0, false)
+    assert life.roads[i].visits == 1 && life.roads[i].cue.is_none()
+
+    w.carriers[4].job = .Idle
+    life.update(w, .Some(closer), o, 121.0, false)
+    assert life.roads[i].visits == 2
+}

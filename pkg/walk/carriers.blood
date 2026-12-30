@@ -102,7 +102,6 @@ pub fn CarrierLife.tick(mut life: CarrierLife, w: sim.World, now: f32) {
 priv fn Routine.approach(mut r: Routine, map: sim.Map, cam: Camera, o: Obstacles, previous: math.Vec2, at: math.Vec3, id: u32) -> bool {
     let toward = cam.eye.sub(at).truncate()
     let d = length(toward)
-    if d > 2.25 * STEP { r.nearby = false }
     if r.nearby || d > 2.0 * STEP || d < NEAREST || length(previous.sub(at.truncate())) <= d { return false }
     let facing = if r.cue is .Some(q) { q.toward.sub(at.truncate()) } else { standing_dir(id) }
     if toward.dot(facing) <= 0.0 { return false }
@@ -122,6 +121,11 @@ pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, sight: Option<Cam
     for i in 0..w.roads.len() {
         let road = w.roads[i]
         let c = w.carriers[road.carrier]
+        // A visit ends when the player leaves the waiting spot, even mid-delivery.
+        if life.roads[i].nearby && sight is .Some(cam) {
+            let midpoint = point(w.map, road.path[road.path.len() / 2]).truncate()
+            if length(cam.eye.truncate().sub(midpoint)) > 2.25 * STEP { life.roads[i].nearby = false }
+        }
         if !idle(c, road) { continue }
         let r = life.roads[i]
         let at = point(w.map, c.walker.pos)
