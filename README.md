@@ -386,20 +386,20 @@ game=tools/capture.py
 "$game" --walk-lineup target/views --kinds Mill,Bakery,Well
 "$game" --walk-lineup target/spin --kinds Well --turntable 8 --size 640x480
 "$game" --walk-lineup target/parts --kinds Well --turntable 8 --size 640x480 --debug-parts
-python3 -I tools/turntable.py Well target/spin --parts target/parts --out target/well.html
+tools/turntable Well target/spin --parts target/parts --out target/well.html
 "$game" --walk-lineup target/repairs --ruins watchtower --ruin-stages --size 2800x1280
 "$game" --walk-lineup target/crown --ruins watchtower --dig-stage 3,4 --ruin-variant 1 --turntable 12 --size 800x800
-python3 -I tools/turntable.py Watchtower target/crown --out target/crown.html
+tools/turntable Watchtower target/crown --out target/crown.html
 python3 -I tools/variants.py committed assets/tune.txt --out target/variants.png
 ```
 
 The [turntable viewer](docs/art-review.md#compare-two-models-through-a-full-turn)
 works offline. Use the same frame count (4–120) and dimensions for both passes.
-`tools/turntable.py` launches the [cached Blood packer](#release-builds).
+`tools/turntable` launches the [cached Blood packer](#release-builds).
 It streams one frame at a time and replaces the viewer only after all PNGs
 pass validation. To run the binary directly from the checkout root, build it
 with `tools/build turntable.main turntable`
-and use the same arguments. Test it with `python3 -I apps/turntable/test_cli.py`.
+and use the same arguments. Test it with `node --test apps/turntable/test_cli.mjs`.
 
 Use `--animals` for animal turntables or `--ruins` for [landmark studies](docs/ruins.md#reviewing-restoration). The variants tool needs
 ffmpeg with drawtext support.

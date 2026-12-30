@@ -1062,7 +1062,7 @@ game=target/release/roadfolk
 "$game" --walk-lineup target/mending --ruins watchtower --dig-stage 2,2 --ruin-variant 1 --size 1600x1280
 "$game" --walk-lineup target/stone --ruins watchtower --dig-stage 3,4 --turntable 12 --size 800x800
 "$game" --walk-lineup target/parts --ruins watchtower --dig-stage 3,4 --turntable 12 --size 800x800 --debug-parts
-python3 -I tools/turntable.py Watchtower target/stone --parts target/parts --out target/stone.html
+tools/turntable Watchtower target/stone --parts target/parts --out target/stone.html
 ```
 
 The first command fixes the camera, scale and clock across seven columns. Read from left to right

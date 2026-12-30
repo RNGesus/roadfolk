@@ -87,7 +87,7 @@ target/release/roadfolk --walk-lineup target/ore-v1 \
 blood build native.main --release -o target/release/roadfolk
 target/release/roadfolk --walk-lineup target/ore-v2 \
     --kinds IronMine,CoalMine --turntable 24 --size 960x800 --seed 7
-python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 --out target/iron.html
+tools/turntable IronMine target/ore-v1 target/ore-v2 --out target/iron.html
 ```
 
 Open `target/iron.html` directly. Both views move together. Drag to turn, scroll over a
@@ -100,7 +100,7 @@ into a separate directory. Pass these directories in the same order as the lit v
 The **Parts** button keeps the angle, pan and zoom while switching both views.
 
 ```sh
-python3 -I tools/turntable.py IronMine target/ore-v1 target/ore-v2 \
+tools/turntable IronMine target/ore-v1 target/ore-v2 \
     --parts target/parts-v1 target/parts-v2 --out target/iron.html
 ```
 
@@ -113,7 +113,7 @@ This captures the walk's standing and grazing poses without a pen, trees or a ca
 ```sh
 target/release/roadfolk --walk-lineup target/herds \
     --animals --turntable 24 --size 960x800 --seed 7
-python3 -I tools/turntable.py PackDonkey target/herds --out target/donkey.html
+tools/turntable PackDonkey target/herds --out target/donkey.html
 ```
 
 Choose `Stag`, `Doe`, `GrazingStag`, `GrazingDoe`, `PackDonkey`, `Donkey`, `Foal`,
@@ -127,7 +127,7 @@ a second directory. Animals drawn as meshes give the same picture in both modes.
 ```sh
 target/release/roadfolk --walk-lineup target/sculpts \
     --animals --sculpts --turntable 24 --size 960x800 --seed 7
-python3 -I tools/turntable.py PackDonkey target/sculpts target/herds --out target/pack.html
+tools/turntable PackDonkey target/sculpts target/herds --out target/pack.html
 ```
 
 The front is 0°. At 24 frames each step covers 15°. The native capture accepts 4–120 frames.

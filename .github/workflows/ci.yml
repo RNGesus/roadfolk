@@ -16,7 +16,7 @@ on:
       - 'tools/worktree_cache.py'
       - 'tools/capture.py'
       - 'tools/shots.py'
-      - 'tools/turntable.py'
+      - 'tools/turntable'
   push:
     branches: [main]
     paths: *build-inputs
@@ -201,7 +201,7 @@ jobs:
         run: python3 -I apps/pngdiff/test_cli.py
       - &turntable
         name: Test native turntable packing
-        run: python3 -I apps/turntable/test_cli.py
+        run: node --test apps/turntable/test_cli.mjs
 
   gameplay:
     needs: scope

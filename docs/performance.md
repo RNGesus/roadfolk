@@ -182,7 +182,7 @@ with the release binary already built. Peak memory is Linux resident set size.
 | Packer | CPU | Elapsed | Peak memory |
 |---|---:|---:|---:|
 | Previous Python viewer generator | 0.44 s | 0.46 s | 325 MiB |
-| `python3 -I tools/turntable.py` | 0.08 s | 0.11 s | 17 MiB |
+| `tools/turntable` | 0.08 s | 0.11 s | 17 MiB |
 | `target/release/turntable` | 0.06 s | 0.07 s | 3.8 MiB |
 
 The launcher includes the build freshness check. The native packer streams
