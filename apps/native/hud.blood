@@ -11,6 +11,7 @@ priv const START_RING: scene.Rgba = scene.Rgba { r: 255, g: 255, b: 102, a: 230 
 pub fn Frame.add_hud(mut f: Frame, g: Game, art: Art) {
     if g.on_foot {
         f.add_notices(g)
+        f.add_board(g)
     } else {
         f.add_markers(g)
         if g.show_regions { f.add_regions(g) }
@@ -356,4 +357,55 @@ priv fn Frame.add_lines(mut f: Frame, g: Game, lines: [str], x: f32, top: f32) {
     let y = std.f32.min(top, g.view.screen_h - (scene.BOTTOM_BAR + 10.0) * s - h)
     fill(mut f.hud, Rect { x, y, w: w + 20.0 * s, h }, PANEL)
     for i in 0..lines.len() { write(mut f.hud, lines[i], x + 10.0 * s, y + (16.0 + i.to_f32() * 20.0) * s, s, if is_warning(lines[i]) { WARN } else { TEXT }) }
+}
+
+/// Read the sign just above its face, leaving the mouse and pick ray alone.
+priv fn Frame.add_board(mut f: Frame, g: Game) {
+    if g.tool != .Inspect || g.palette_open || g.stock_open || g.office_open || g.site_open.is_some() { return }
+    let trek = g.treks[0]
+    if trek.player.travel_menu() || trek.player.pose.sailing { return }
+    let .Some(w) = f.walk else { return }
+    let .Some((id, at)) = trek.scene.read_board(g.world.map, w.camera, f.time) else { return }
+    if f.board.key != .Some((id, g.world.tick, g.edits)) { f.board = board_words(g, id) }
+    let board = f.board
+    let width = text_width(board.title, 1.0).max(288.0)
+    let height: f32 = if board.status.is_empty() { 58.0 } else { 82.0 }
+    for row in board.rows {
+        width = width.max(text_width(row.detail, 1.0))
+        height += if row.detail.is_empty() { 22.0 } else { 42.0 }
+    }
+    width += 28.0
+    let v = g.view
+    let top = if pin_layout(g) is .Some(pin) { pin.rect.bottom() + 6.0 * v.ui } else { (scene.TOP_BAR + 6.0) * v.ui }
+    let room = v.screen_h - top - (scene.BOTTOM_BAR + 6.0) * v.ui
+    if room <= 0.0 || v.screen_w <= 8.0 { return }
+    let s = v.ui.max(1.0).min((v.screen_w - 8.0) / width).min(room / height)
+    let x = (at.x - width * s * 0.5).clamp(0.0, v.screen_w - width * s)
+    let y = (at.y - (height + 9.0) * s).max(top)
+    let r = Rect { x, y, w: width * s, h: height * s }
+    fill(mut f.hud, r, ROW)
+    outline(mut f.hud, r, s, BUTTON_EDGE)
+    write(mut f.hud, board.title, x + 14.0 * s, y + 17.0 * s, s, TITLE)
+    let left = x + 14.0 * s
+    let missing = r.right() - 44.0 * s
+    let gap = (missing - left - 32.0 * s) / 3.0
+    let incoming = missing - gap
+    let here = incoming - gap
+    let line = y + 41.0 * s
+    write(mut f.hud, "Material", left, line, s, DIM)
+    write_centred(mut f.hud, "Here", here, line, s, DIM)
+    write_centred(mut f.hud, "Incoming", incoming, line, s, DIM)
+    write_centred(mut f.hud, "Missing", missing, line, s, DIM)
+    for row in board.rows {
+        line += 22.0 * s
+        write(mut f.hud, row.ware, left, line, s, TEXT)
+        write_centred(mut f.hud, row.here, here, line, s, TEXT)
+        write_centred(mut f.hud, row.incoming, incoming, line, s, TEXT)
+        write_centred(mut f.hud, row.missing, missing, line, s, if row.missing == "0" { TEXT } else { WARN })
+        if !row.detail.is_empty() {
+            line += 20.0 * s
+            write(mut f.hud, row.detail, left, line, s, if is_warning(row.detail) { WARN } else { DIM })
+        }
+    }
+    if !board.status.is_empty() { write(mut f.hud, board.status, left, line + 24.0 * s, s, if is_warning(board.status) { WARN } else { TITLE }) }
 }

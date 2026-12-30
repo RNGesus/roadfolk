@@ -1,0 +1,115 @@
+namespace native
+
+test "site board distinguishes waiting for dispatch, no stock, transit and a full flag" {
+    let g = game_of("--seed 7")
+    assert g.order(.PlaceBuilding { kind: .Woodcutter, node: g.world.map.node(30, 34) })
+    let cut = board_words(g, 1)
+    assert cut.title == "Woodcutter" && cut.status == "Not connected to a storehouse!"
+    assert cut.rows.len() == 1 && cut.rows[0].missing == "2"
+    assert g.order(.BuildRoad { from: g.world.flags[g.world.hq_flag()].node, to: g.world.flags[1].node })
+    let waiting = board_words(g, 1)
+    assert waiting.status.is_empty() && waiting.rows[0].detail.is_empty()
+    g.world.buildings[g.world.hq].stock.put(.Plank, 0)
+    assert board_words(g, 1).rows[0].detail == "None in storehouse stock"
+
+    let busy = game_of("--seed 7 --demo economy --warmup 120")
+    let .Some(saw) = busy.building_at(busy.world.map.node(29, 32)) else { fail NotFound {} }
+    let moving = board_words(busy, saw)
+    assert moving.rows[0].incoming == "2" && moving.rows[0].detail == "On the road (~4s away)"
+    let .Some(gatherer) = busy.building_at(busy.world.map.node(35, 32)) else { fail NotFound {} }
+    let delayed = board_words(busy, gatherer)
+    assert delayed.rows[0].incoming == "1" && delayed.rows[0].missing == "1"
+    assert delayed.rows[0].detail.contains("Headquarters flag (33,34) (full)")
+}
+
+test "site board uses the posted restoration bill, including supplied and partially supplied rows" {
+    let g = game_of("--seed 7 --dig-stage 3,2")
+    let bill = g.world.buildings[1].cost()
+    let delivered = bill
+    delivered.put(.Plank, 3)
+    g.world.buildings[1].state = .Construction { delivered, progress: 0 }
+    g.world.buildings[1].incoming.put(.Plank, 2)
+    let mixed = board_words(g, 1)
+    assert mixed.title.starts_with("Restoring ") && mixed.title.ends_with("Stage 3")
+    assert mixed.rows.len() == 5
+    let plank = mixed.rows[0]
+    assert plank.ware == "Planks" && plank.here == "3" && plank.incoming == "2" && plank.missing == "3"
+    let stone = mixed.rows[1]
+    assert stone.ware == "Stones" && stone.here == "8" && stone.incoming == "0" && stone.missing == "0"
+    g.world.buildings[1].incoming = sim.NO_STOCK
+    g.world.buildings[1].state = .Construction { delivered: bill, progress: sim.DigTier.of(3).ticks / 2 }
+    let ready = board_words(g, 1)
+    assert ready.status == "Work underway · 50%" && ready.rows.len() == 5
+}
+
+priv fn face_board(mut g: Game, id: u32) {
+    let centre = walk.board_centre(g.world.map, g.world.buildings[id])
+    let p = g.treks[0].player.pose
+    p.pos = centre.truncate().add(walk.perp(walk.axis(walk.MODEL_YAW)).scale(10.0))
+    p.look_at(g.world.map, centre)
+    g.treks[0].player.pose = p
+}
+
+priv fn board_frame(mut f: Frame, mut g: Game) {
+    let art = Art.new()
+    f.prepare(mut g, art, Life {})
+    f.add_hud(g, art)
+}
+
+@tag("slow")
+test "site board follows the walk camera, same-tick road edits, demolition, reload and completion" {
+    let g = game_of("--seed 7")
+    let site = g.world.map.node(30, 34)
+    assert g.order(.PlaceBuilding { kind: .Woodcutter, node: site })
+    assert g.order(.PlaceBuilding { kind: .Well, node: g.world.map.node(35, 32) })
+    let bytes = g.world.to_bytes()
+    g.start_walking()
+    let f = Frame.new()
+    face_board(mut g, 1)
+    let centre = g.screen_size().scale(0.5)
+    let pick = g.pick(centre)
+    g.tool = .Road
+    board_frame(mut f, mut g)
+    assert f.board.key.is_none()
+    g.tool = .Inspect
+    g.stock_open = true
+    board_frame(mut f, mut g)
+    assert f.board.key.is_none()
+    g.stock_open = false
+    board_frame(mut f, mut g)
+    assert f.board.title == "Woodcutter" && f.board.status.starts_with("Not connected")
+    assert g.pick(centre) == pick && g.world.to_bytes() == bytes
+    face_board(mut g, 2)
+    board_frame(mut f, mut g)
+    assert f.board.title == "Well"
+    face_board(mut g, 1)
+    board_frame(mut f, mut g)
+    assert f.board.title == "Woodcutter"
+    assert g.order(.BuildRoad { from: g.world.flags[g.world.hq_flag()].node, to: g.world.flags[1].node })
+    board_frame(mut f, mut g)
+    assert f.board.status.is_empty()
+    let pose = g.treks[0].player.pose
+    g.stop_walking()
+    assert g.order(.Demolish(site))
+    g.start_walking()
+    g.treks[0].player.pose = pose
+    f.board = Board {}
+    board_frame(mut f, mut g)
+    assert f.board.key.is_none()
+    face_board(mut g, 1)
+    board_frame(mut f, mut g)
+    assert f.board.title == "Well"
+    g.reset(sim.World.from_bytes(bytes)?)
+    g.start_walking()
+    g.treks[0].player.pose = pose
+    board_frame(mut f, mut g)
+    assert f.board.title == "Woodcutter" && f.board.status.starts_with("Not connected")
+    let cost = g.world.buildings[1].cost()
+    let ticks = g.world.buildings[1].build_ticks()
+    g.world.buildings[1].state = .Construction { delivered: cost, progress: ticks - 1 }
+    g.step()
+    assert g.world.buildings[1].is_active()
+    f.board = Board {}
+    board_frame(mut f, mut g)
+    assert f.board.key.is_none()
+}

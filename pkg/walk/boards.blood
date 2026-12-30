@@ -1,0 +1,53 @@
+/// Walk-only signs. The foundation and its reading point share the lifetime
+/// of the layout, including for restoration yards without a building model.
+namespace walk
+
+priv const BOARD_HALF_WIDTH: f32 = 2.0
+priv const BOARD_HALF_HEIGHT: f32 = 1.25
+
+/// Leave the flag approach and both rows of Folk.piles clear. A dig's
+/// supplies sit on the yard tile itself, well inside the usual scaffold.
+pub fn board_centre(map: sim.Map, b: sim.Building) -> math.Vec3 {
+    let half = live3d.footprint_half(b.size_on(map))
+    let local = if b.kind == .DigSite { math.Vec2.new(0.0, 4.0) } else { math.Vec2.new(-0.54 * half, half + 0.85) }
+    grounded(map, point(map, b.node).truncate().add(rotate(axis(MODEL_YAW), local)), 3.6)
+}
+
+/// Signs are deliberately absent from the picking ray, but a closer face
+/// can still hide a more central one. All boards share the same orientation.
+priv fn behind_board(layout: Layout, eye: math.Vec3, ray: math.Vec3, id: u32) -> bool {
+    let across = axis(MODEL_YAW).extend(0.0)
+    let front = math.Vec3.Z.cross(across)
+    for (other, centre) in layout.boards {
+        if other == id { continue }
+        let delta = centre.sub(eye)
+        let t = delta.dot(front) / ray.dot(front)
+        if t <= 0.0 || t >= 1.0 { continue }
+        let hit = ray.scale(t).sub(delta)
+        if hit.dot(across).abs() <= BOARD_HALF_WIDTH && hit.z.abs() <= BOARD_HALF_HEIGHT { return true }
+    }
+    false
+}
+
+/// Prefer the most centred readable sign. Trace only nearby candidates,
+/// against the same stone surfaces and obstacles used for walk picking.
+pub fn WalkScene.read_board(s: WalkScene, map: sim.Map, cam: Camera, seconds: f32) -> Option<(u32, math.Vec2)> {
+    let best: Option<(u32, math.Vec2)> = .None
+    let radius = cam.size.y * 0.16
+    for (id, centre) in s.layout.boards {
+        let ray = centre.sub(cam.eye)
+        let distance = ray.dot(ray).sqrt()
+        if distance < 0.5 || distance > STEP * 1.5 { continue }
+        let .Some(pixel) = cam.project(centre) else { continue }
+        let offset = length(pixel.sub(cam.size.scale(0.5)))
+        if offset >= radius { continue }
+        let dir = live3d.unit3(ray)
+        if dir.truncate().dot(perp(axis(MODEL_YAW))).abs() < 0.24 { continue }
+        if behind_board(s.layout, cam.eye, ray, id) { continue }
+        if first_hit(s.obstacles, map, cam.eye, dir, distance, .Some(s.models), seconds).is_some() { continue }
+        radius = offset
+        let top = cam.project(centre.add(math.Vec3.Z.scale(BOARD_HALF_HEIGHT))) ?? pixel
+        best = .Some((id, top))
+    }
+    best
+}

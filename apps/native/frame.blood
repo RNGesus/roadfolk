@@ -45,6 +45,7 @@ pub struct Frame {
     pub indices: Vec<u16> = []
 
     pub hud: Batch
+    priv board: Board = Board {}
 
     // Scratch space.
     priv items: Vec<scene.DrawItem> = []

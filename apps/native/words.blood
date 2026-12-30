@@ -468,3 +468,48 @@ pub fn pin_text(g: Game, n: u32) -> str {
     }
     text
 }
+
+/// Only the words are cached. Sight and projection follow every walk frame.
+/// Edits include road changes, demolition (which can renumber sites) and load.
+priv struct Board {
+    key: Option<(u32, u64, u64)> = .None
+    title: str = ""
+    rows: Vec<BoardRow> = []
+    status: str = ""
+}
+
+priv struct BoardRow {
+    ware: str
+    here: str
+    incoming: str
+    missing: str
+    detail: str = ""
+}
+
+priv fn board_words(g: Game, id: u32) -> Board {
+    let b = g.world.buildings[id]
+    let .Construction { delivered, .. } = b.state else { return Board {} }
+    let board = Board { key: .Some((id, g.world.tick, g.edits)), title: building_name(g, id) }
+    if b.dig is .Some(dig) { board.title.push(" · Stage ${dig.tier}") }
+    let needs = g.metrics.diagnose_building(g.world, id.to_u64())
+    if needs.is_empty() { board.status = "Work underway · ${(b.build_fraction() * 100.0).to_u32()}%" }
+    // Diagnosis omits delivered wares. Start with the entire current bill.
+    let cost = b.cost()
+    for ware in sim.WARES {
+        if cost.at(ware) == 0 { continue }
+        let row = BoardRow { ware: ware.name(), here: "${delivered.at(ware)}", incoming: "0", missing: "0" }
+        for d in needs {
+            if d.ware != ware { continue }
+            row.incoming = "${d.incoming}"
+            row.missing = "${d.missing}"
+            match d.issue {
+                .RouteDisconnected => { board.status = issue_text(g, d.issue, "") }
+                // Reachable stock waiting for dispatch is not a shipment.
+                .OnTheRoad(0) if d.incoming == 0 => {}
+                _ => { row.detail = issue_text(g, d.issue, "") }
+            }
+        }
+        board.rows.push(move row)
+    }
+    board
+}
