@@ -109,7 +109,8 @@ alongside the [animal atlas](../assets/walk-animals.png), and bakes every ware i
 | --- | --- | --- | --- |
 | Walking and carrying | 8 outfits × 40 poses on the left | 32 × 48 | (16, 38) |
 | Field work | 8 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
-| Carrier gestures | 4 gestures × 4 directions × 3 frames starting at x = 1856 | 32 × 38 | (16, 34) |
+| Greeting, stretch, glance | 4 directions × 3 frames each starting at x = 1856 | 32 × 38 | (16, 34) |
+| Brow wipe | 4 directions × 4 frames in the same strip width | 24 × 38 | (12, 34) |
 
 Each walking group includes four directions, four strides and standing, with and
 without a load. Each action includes three frames in each direction. The wider
@@ -119,17 +120,47 @@ walk even if the map has yet to finish its own bake.
 
 The [gesture lineup](concepts/settlers/gestures/lineup.png) shows standing and the three
 key poses in each facing for greetings, stretches and glances. The
-[brow wipe](concepts/settlers/gestures/wipe.mp4) uses the same three frames per facing
-with a stand-in pose. Gesture cells omit four blank rows above the head and six
+[brow wipe](concepts/settlers/gestures/brow-wipe/wipe.mp4) uses four narrower frames
+per facing. The low sleeve pose plays again as the arm falls. Gesture cells omit
+four blank rows above the head and six
 below the feet so the strip fits the existing atlas. Each five-row strip holds the red cap, bare head and gold cap,
 then separate shirt masks for the two outfits. Both capped variants share a mask. Two
 facings fit side by side. The walk supplies the facing and progress, including the same
 glance for a road and a finished repair. The map bake queue stays unchanged.
 
-Rebuild the checked-in atlas from the repository root with `tools/blood.py run settlers.main --release`.
-The pixfolk tests compare the walking and field poses with the original pixel hashes.
-The exporter test checks the shipped gesture bodies and masks against the eye-level
-bake and compares each pair of boots with the standing frame.
+## Compare settler animations
+
+From the checkout root, run
+
+```sh
+tools/blood.py run settlers.main --release -- --compare
+```
+
+Open the PNGs in `target/settler-comparisons/`. On pull requests that touch
+settler sprites, models, animation selection or the exporter, download
+**settler-comparisons** from the CI run's **Artifacts** section within seven days.
+The sheets are generated locally or in CI and stay out of version control.
+
+- Start with a file such as `Eye-Carrier-Wipe.png`, `Map-Carrier-Carry.png` or
+  `Eye-Woodcutter-Chop.png`. Read across each facing to compare appearance IDs
+  (V0, V1, …), then down from the blue standing row through the numbered keys.
+  The line marks the foot anchor. Each source texel fills a 4 × 4 square.
+- **Eye** uses the shipped first-person atlas. **Map** uses the overhead bake
+  jobs, including the bare-headed counter poses used by first-person residents.
+  Gestures use the eye-level projection only. Shirt masks use the game's tint
+  for the trade, with a bakery example at the counter and the default worker
+  colour for the hunter. A log shows load placement on every carrying sheet.
+- Check for hair or clothing that disappears, hands that miss a tool or load,
+  cropped silhouettes and shifting feet. The sheets show individual keys.
+  Keep [in-game motion captures and independent art review](art-review.md)
+  for judging timing, contact and how the poses read during play.
+
+Comparison checks each shipped body and shirt mask against a fresh eye-level
+bake before drawing. It fails on missing, stale or clipped layers and leaves
+the atlas alone. After an intentional art change, rebuild the checked-in atlas
+with `tools/blood.py run settlers.main --release`, then rerun the comparison.
+The pixfolk tests also check recorded pixel hashes. The exporter tests compare
+gesture boots with standing, check pose coverage and verify repeatable output.
 
 ## Verification commands
 

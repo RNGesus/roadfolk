@@ -91,6 +91,12 @@ pub fn bake_walk(group: u64, col: u64) -> (WalkCells, Baked) {
 
 /// Trim transparent margins and translate to the atlas foot anchor.
 pub fn WalkCells.fit(c: WalkCells, im: PixelImage) -> PixelImage {
+    let .Some(out) = c.try_fit(im) else { assert false; return im.clone() }
+    out
+}
+
+/// Let the exporter identify the offending pose when the two-texel guard is lost.
+pub fn WalkCells.try_fit(c: WalkCells, im: PixelImage) -> Option<PixelImage> {
     let out = PixelImage {
         width: c.width.to_u32(), height: c.height.to_u32(),
         anchor_x: c.anchor.0.to_f32(), anchor_y: c.anchor.1.to_f32(),
@@ -100,9 +106,9 @@ pub fn WalkCells.fit(c: WalkCells, im: PixelImage) -> PixelImage {
         if im.rgba[i * 4 + 3] == 0 { continue }
         let x = (c.anchor.0 + i % im.width.to_u64()).to_i32() - im.anchor_x.to_i32()
         let y = (c.anchor.1 + i / im.width.to_u64()).to_i32() - im.anchor_y.to_i32()
-        assert x >= 2 && x < c.width.to_i32() - 2 && y >= 2 && y < c.height.to_i32() - 2
+        if x < 2 || x >= c.width.to_i32() - 2 || y < 2 || y >= c.height.to_i32() - 2 { return .None }
         let dst = (y.to_u64() * c.width + x.to_u64()) * 4
         for j in 0..4 { out.rgba[dst + j] = im.rgba[i * 4 + j] }
     }
-    out
+    .Some(out)
 }
