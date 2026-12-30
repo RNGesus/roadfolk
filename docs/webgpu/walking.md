@@ -140,11 +140,11 @@ blocks about an hour apart. The alternation balances renderer order within
 a build, while the before/after comparison can include machine drift.
 
 ```sh
-python3 -I tools/web-dev.py --once
-python3 -I tools/webgpu/run.py play --runs 2 --scenes walk forest traverse >target/walk.jsonl
-python3 -I tools/webgpu/report.py target/walk.jsonl --csv target/walk.csv
-python3 -I tools/webgpu/run.py captures --scenes walk forest tower side noonwalk nightwalk --output target/stills
-python3 -I tools/webgpu/run.py motion --scenes traverse --output target/motion
+tools/web-dev --once
+node tools/webgpu/run.mjs play --runs 2 --scenes walk forest traverse >target/walk.jsonl
+tools/webgpu/report target/walk.jsonl --csv target/walk.csv
+node tools/webgpu/run.mjs captures --scenes walk forest tower side noonwalk nightwalk --output target/stills
+node tools/webgpu/run.mjs motion --scenes traverse --output target/motion
 ```
 
 Each cell gives the median before and after the change. Entry means time

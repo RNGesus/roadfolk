@@ -22,7 +22,7 @@ are separate.
 
 ## Try it
 
-Run `python3 -I tools/web-dev.py --host 127.0.0.1` and open
+Run `tools/web-dev --host 127.0.0.1` and open
 `/?demo&seed=7&warmup=12000&zoom=2.8` on the printed origin.
 Press **F** to walk or add `&walk`. The default matches `?backend=auto`.
 Append `&backend=webgpu` to require WebGPU or `&backend=webgl2` for the control.
@@ -194,7 +194,7 @@ series are preserved with the raw evidence and excluded from the medians.
 
 ## Reproduce
 
-For iteration, `python3 -I tools/webgpu/run.py all --quick --plan` counts the
+For iteration, `node tools/webgpu/run.mjs all --quick --plan` counts the
 navigations without building, acquiring the browser lock or opening a page.
 Drop `--plan` to run. The quick timing suites keep round zero and two measured
 rounds, alternating backend order. Play defaults to the map. Add `--scenes walk`
@@ -202,7 +202,7 @@ for a different scene. Use `captures --scenes map` for a single pair of stills.
 Keep the full runs below for comparisons you intend to publish.
 
 Use the [pinned native prerequisites](../../README.md#testing), Blood 0.0.26,
-Python 3 (standard library only), Node, agent-browser with Chromium, and a hardware
+Node 22.7+, util-linux `flock`, agent-browser with Chromium, and a hardware
 WebGPU adapter. The example pins the two driver strings for the machine
 used here. Supply the identifiers of the same physical GPU on your own
 system. A matching vendor alone cannot distinguish adapters on every
@@ -212,12 +212,12 @@ multi-GPU machine.
 blood --version
 tools/sync-blood-skill.sh --strict
 blood pkg fetch
-python3 -I tools/web-dev.py --once
+tools/web-dev --once
 ROADFOLK_WASM="$PWD/target/web/native.wasm" node web/test_abi.mjs
 
 mkdir -p target/comparison
 run_roadfolk_comparison() {
-  python3 -I tools/webgpu/run.py "$@" --expect-gl 'radeonsi renoir' --expect-webgpu gcn-5
+  node tools/webgpu/run.mjs "$@" --expect-gl 'radeonsi renoir' --expect-webgpu gcn-5
 }
 run_roadfolk_comparison smoke >target/comparison/smoke.jsonl
 run_roadfolk_comparison interrupt >target/comparison/interrupt.jsonl
@@ -237,11 +237,11 @@ scenes=(map walk far forest traverse)
 run_roadfolk_comparison diagnostics --scenes "${scenes[@]}" >target/comparison/diagnostics.jsonl
 run_roadfolk_comparison first --runs 4 >target/comparison/first.jsonl
 run_roadfolk_comparison all --runs 4 --scenes "${scenes[@]}" >target/comparison/all.jsonl
-python3 -I tools/webgpu/report.py target/comparison/{first,all}.jsonl --csv target/comparison/timings.csv
+tools/webgpu/report target/comparison/{first,all}.jsonl --csv target/comparison/timings.csv
 
 # Isolate the workloads that coincided with background CPU activity.
 run_roadfolk_comparison all --runs 2 --scenes map >target/comparison/targeted.jsonl
-python3 -I tools/webgpu/report.py target/comparison/targeted.jsonl --csv target/comparison/targeted.csv
+tools/webgpu/report target/comparison/targeted.jsonl --csv target/comparison/targeted.csv
 ```
 
 The `captures`, `staged`, `sampling` and `motion` suites build `target/release/pixels`
@@ -263,7 +263,7 @@ their largest absolute RGB channel difference and writes an 8× amplified
 (1, 4, …, 178). For lattice and noise probes, see [ground sampling](ground-and-picking.md).
 The [timings](../performance.md#webgpu-capture-comparison) exclude capture time.
 
-[The runner](../../tools/webgpu/run.py) holds
+[The runner](../../tools/webgpu/run.mjs) holds
 `/tmp/roadfolk-browser-perf.lock` across each series. It opens a private
 Chromium session on a disposable loopback origin, serves the packaged game
 and calls the normal host. It checks the input digest on every page. Leave

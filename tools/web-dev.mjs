@@ -1,0 +1,143 @@
+// The browser host keeps serving the last good release while Blood compiles.
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
+import { join, relative } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs, promisify, stripVTControlCharacters } from 'node:util';
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const exec = promisify(execFile);
+
+export function snapshot(root) {
+  const files = new Map();
+  function visit(path, entry) {
+    const full = join(root, path);
+    const stat = statSync(full, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return;
+    if (!stat.isDirectory()) {
+      files.set(path, stat.mtimeNs);
+      return;
+    }
+    if (entry?.isSymbolicLink()) return;
+    for (const child of readdirSync(full, { withFileTypes: true })) {
+      const name = child.name;
+      if (child.isDirectory() && ['target', '.git'].includes(name)) continue;
+      if (path === 'web' && (name === 'probe.blood' || name.endsWith('.mjs'))) continue;
+      if (path === 'assets' && ['tune.txt', 'tune.txt.tmp'].includes(name)) continue;
+      if (/^(pkg|apps)(\/|$)/.test(path) && /^(tests|.*_(tests|spec))\.blood$/.test(name)) continue;
+      visit(join(path, name), child);
+    }
+  }
+  for (const path of ['pkg', 'apps', 'web', 'assets', 'workspace.blood', 'package.blood', 'package.lock']) visit(path);
+  return files;
+}
+
+export function changedPaths(before, after) {
+  const paths = new Set([...before.keys(), ...after.keys()]);
+  return [...paths].filter(name => before.get(name) !== after.get(name));
+}
+
+const hostPath = path => /^web\/(?:[^/]+\.(?:html|js)|gpu\/)/.test(path);
+function moduleTimes(out) {
+  const times = ['native.wasm', 'native.wasm.gz'].map(name =>
+    statSync(join(out, name), { bigint: true, throwIfNoEntry: false })?.ctimeNs);
+  return times.includes(undefined) ? null : times.join(':');
+}
+
+export class Builds {
+  constructor(root = ROOT, watch = false) {
+    this.root = root;
+    this.out = join(root, 'target/web');
+    mkdirSync(this.out, { recursive: true });
+    this.state = {watch, id: null, ok: false, building: false, error: null};
+  }
+  update(change) {
+    Object.assign(this.state, change);
+    const dest = join(this.out, 'build.json');
+    writeFileSync(dest + '.tmp', JSON.stringify(this.state));
+    renameSync(dest + '.tmp', dest);
+  }
+  async publish(mode) {
+    const { stdout } = await exec(join(this.root, 'tools/build'), ['--web', mode], {cwd: this.root, maxBuffer: 8 << 20});
+    if (stdout.trim()) console.log(stdout.trim());
+  }
+  async build(changed = []) {
+    const host = this.state.watch && this.state.ok && changed.length && changed.every(hostPath)
+      && this.times && this.times === moduleTimes(this.out);
+    this.update({building: true});
+    try {
+      await this.publish(host ? 'host' : 'full');
+      for (const path of changed) {
+        if (hostPath(path) && path !== 'web/gpu-version.js' && !existsSync(join(this.root, path))) {
+          rmSync(join(this.out, relative('web', path)), {force: true});
+        }
+      }
+      if (!host) this.times = moduleTimes(this.out);
+      const id = String(Math.max(Date.now(), Number(this.state.id) + 1));
+      this.update({id, ok: true, building: false, error: null});
+      return true;
+    } catch (err) {
+      const error = stripVTControlCharacters(err.stderr || err.message).trim().slice(-8000);
+      console.error(`Build failed: ${error}`);
+      this.update({building: false, ok: false, error});
+      return false;
+    }
+  }
+}
+
+function addresses(host, port) {
+  if (!['', '::', '0.0.0.0'].includes(host)) return [`http://${host.includes(':') ? `[${host}]` : host}:${port}/`];
+  const ips = Object.values(networkInterfaces()).flat().filter(i => i.family === 'IPv4' && !i.internal).map(i => i.address);
+  try {
+    const status = execFileSync('tailscale', ['status', '--json'], {timeout: 5000, stdio: ['ignore', 'pipe', 'ignore']});
+    const name = JSON.parse(status).Self?.DNSName?.replace(/\.$/, '');
+    if (name) ips.push(name);
+  } catch { /* Optional network alias. */ }
+  return ['localhost', ...ips].map(ip => `http://${ip}:${port}/`);
+}
+
+async function main() {
+  const {values: args} = parseArgs({options: {
+    once: {type: 'boolean'}, host: {type: 'string', default: process.env.ROADFOLK_WEB_HOST ?? '0.0.0.0'},
+    port: {type: 'string', default: process.env.ROADFOLK_WEB_PORT ?? '8080'}, 'tune-origin': {type: 'string'},
+    help: {type: 'boolean', short: 'h'},
+  }});
+  if (args.help) return console.log('Usage: tools/web-dev [--once] [--host HOST] [--port PORT] [--tune-origin ORIGIN]');
+  const tuneOrigin = args['tune-origin'];
+  if (tuneOrigin !== undefined && !/^https?:\/\/[^/\s?#@]+$/.test(tuneOrigin)) throw Error('Expected HTTP(S) origin with no path or trailing slash');
+  if (!/^\d+$/.test(args.port) || Number(args.port) > 65535) throw Error('Invalid port');
+  const builds = new Builds(ROOT, !args.once);
+  if (args.once) {
+    if (!await builds.build()) process.exitCode = 1;
+    return;
+  }
+  const {createDevServer} = await import('./web-server.mjs');
+  if (!existsSync(join(builds.out, 'index.html'))) await builds.publish('initial');
+  builds.update({building: true});
+  const server = createDevServer({root: ROOT, tuneOrigin});
+  await new Promise((ok, fail) => server.once('error', fail).listen(Number(args.port), args.host, ok));
+  try {
+    const urls = addresses(args.host, server.address().port);
+    urls.forEach((url, i) => console.log(`${i ? 'Network' : 'Local'}: ${url}`));
+    console.log(`Options: ${urls[0]}?demo&seed=7&zoom=2.8`);
+    console.log(`Private tuning link: ${tuneOrigin ? tuneOrigin + '/' : urls[0]}tune.html#key=${server.tuneKey}`);
+    let seen = snapshot(ROOT);
+    await builds.build();
+    const pending = new Set();
+    for (;;) {
+      await delay(1000);
+      if (!changedPaths(seen, snapshot(ROOT)).length) continue;
+      await delay(300);
+      const next = snapshot(ROOT);
+      for (const path of changedPaths(seen, next)) pending.add(path);
+      seen = next;
+      if (pending.size && await builds.build([...pending])) pending.clear();
+    }
+  } finally { server.close(); }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => { console.error(error.message); process.exitCode = 1; });
+}

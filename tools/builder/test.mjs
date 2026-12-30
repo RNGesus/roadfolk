@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { Builds } from "../web-dev.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -43,7 +45,7 @@ function fakeCompiler() {
   if (args[0] === "pkg") {
     const name = args[2];
     const source = name === "image" ? {kind: "git", hash: "locked"} :
-      {kind: "workspace", path: name === "demo" ? "apps/demo" : `pkg/${name}`};
+      {kind: "workspace", path: ["demo", "nativeweb"].includes(name) ? "apps/demo" : `pkg/${name}`};
     const deps = name === "demo" ? ["image", "platform", ...(EXTRA ? ["extra"] : [])] : [];
     return console.log(JSON.stringify({source, deps}));
   }
@@ -317,4 +319,77 @@ if [ "$EDIT" = "$1" ]; then echo edit >> assets/a; fi
   }
   env.EDIT = "check";
   assert.match(run(other, "--fresh").stderr, /inputs changed/);
+});
+
+test("browser publication validates both files, shares gzip and recovers after failure", async t => {
+  const {root, env, command, count} = fixture(t);
+  execFileSync("git", ["init", "-q", root]);
+  const path = name => join(root, name);
+  for (const name of ["web/index.html", "web/host.js", "web/gpu/layout.js", "web/gpu/nested/map.js",
+                      "assets/icon.svg", "assets/gen/tmp", "assets/tune.txt.tmp"]) put(path(name), name);
+  const modes = [];
+  function watcher() {
+    const w = new Builds(root, true);
+    w.publish = async mode => {
+      modes.push(mode);
+      const result = command(["--web", mode]);
+      if (result.status) throw Error(result.stderr);
+    };
+    return w;
+  }
+  let w = watcher();
+  assert.ok(await w.build());
+  const raw = path("target/web/native.wasm");
+  const gz = raw + ".gz";
+  const version = path("target/web/gpu-version.js");
+  const original = readFileSync(gz);
+  const gpu = read(version);
+  const same = () => assert.deepEqual(gunzipSync(readFileSync(gz)), readFileSync(raw));
+  same();
+  assert.equal(count(), 1);
+  assert.ok(!existsSync(path("target/web/assets/gen")));
+  assert.ok(!existsSync(path("target/web/assets/tune.txt.tmp")));
+  assert.ok(existsSync(path("target/web/icon.svg")));
+  const modified = statSync(gz).mtimeMs;
+  put(path("web/gpu/layout.js"), "layout");
+  rmSync(path("web/host.js"));
+  assert.ok(await w.build(["web/host.js", "web/gpu/layout.js"]));
+  assert.equal(modes.at(-1), "host");
+  assert.notEqual(read(version), gpu);
+  assert.ok(!existsSync(path("target/web/host.js")));
+  w = watcher();
+  assert.ok(await w.build(["web/index.html"]));
+  assert.equal(modes.at(-1), "full");
+  assert.equal(statSync(gz).mtimeMs, modified);
+  assert.ok(await w.build(["web/index.html", "assets/icon.svg"]));
+  assert.equal(modes.at(-1), "full");
+  put(gz, "damaged");
+  assert.ok(await w.build(["web/index.html"]));
+  assert.equal(modes.at(-1), "full");
+  assert.deepEqual(readFileSync(gz), original);
+  put(raw, "damaged");
+  assert.ok(await w.build(["web/index.html"]));
+  same();
+  const slots = join(env.XDG_CACHE_HOME, "roadfolk/builds");
+  const shared = join(slots, readdirSync(slots)[0]);
+  const gzipSlot = readdirSync(shared).map(name => join(shared, name)).find(file =>
+    readFileSync(file).subarray(32).equals(original));
+  assert.ok(gzipSlot);
+  put(gzipSlot, "torn");
+  rmSync(gz);
+  assert.ok(await w.build());
+  assert.deepEqual(readFileSync(gzipSlot).subarray(32), original);
+  const id = w.state.id;
+  put(path("apps/demo/main.blood"), "broken");
+  assert.equal(await w.build(), false);
+  assert.equal(w.state.id, id);
+  assert.equal(w.state.ok, false);
+  same();
+  assert.deepEqual(readFileSync(gz), original);
+  put(path("apps/demo/main.blood"), "fixed");
+  assert.ok(await w.build(["web/index.html"]));
+  assert.equal(modes.at(-1), "full");
+  assert.notEqual(w.state.id, id);
+  assert.notDeepEqual(readFileSync(gz), original);
+  same();
 });

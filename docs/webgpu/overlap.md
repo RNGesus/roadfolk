@@ -8,8 +8,8 @@ ID change alone does not establish that the seam is visible.
 ## Run the check
 
 ```sh
-python3 -I tools/web-dev.py --once
-python3 -I tools/webgpu/run.py verify --seams >target/overlap.jsonl
+tools/web-dev --once
+node tools/webgpu/run.mjs verify --seams >target/overlap.jsonl
 node --test tools/test_overlap.mjs
 ```
 
@@ -35,19 +35,18 @@ To list the largest group in each pose and flag any other group whose
 rectangle has more changed RGB pixels above eight levels, run
 
 ```sh
-python3 -I - <<'PY'
-import json
-with open('target/overlap.jsonl') as source:
-    poses = next(p['seams'] for p in map(json.loads, source)
-                 if p['mode'] == 'catalogue' and p['backend'] == 'webgpu')
-for p in sorted(poses, key=lambda x: -x['coplanar']):
-    if p['pairs']:
-        pair = p['pairs'][0]
-        print(p['name'], p['changed'], p['coplanar'], pair['ids'], pair['bounds'], pair['colour'])
-        visible = max(p['pairs'], key=lambda q: q['colour']['over8'])
-        if visible is not pair:
-            print('    Most pixels over 8', visible['ids'], visible['bounds'], visible['colour'])
-PY
+node --input-type=module <<'JS'
+import fs from 'node:fs';
+const rows = fs.readFileSync('target/overlap.jsonl','utf8').trim().split('\n').map(JSON.parse);
+const poses = rows.find(p => p.mode === 'catalogue' && p.backend === 'webgpu').seams;
+for (const pose of poses.sort((a,b) => b.coplanar - a.coplanar)) {
+  const pair = pose.pairs[0];
+  if (!pair) continue;
+  console.log(pose.name, pose.changed, pose.coplanar, pair.ids, pair.bounds, pair.colour);
+  const visible = pose.pairs.reduce((a,b) => b.colour.over8 > a.colour.over8 ? b : a);
+  if (visible !== pair) console.log('    Most pixels over 8', visible.ids, visible.bounds, visible.colour);
+}
+JS
 ```
 
 ## From a pixel to the model
@@ -144,19 +143,18 @@ The table includes unaffected poses and the largest pair by raw sample
 count in each affected pose. For other pairs, see the JSONL output.
 
 ```sh
-python3 -I - <<'PY'
-import csv, json
-with open('target/overlap.jsonl') as source:
-    poses = next(p['seams'] for p in map(json.loads, source)
-                 if p['mode'] == 'catalogue' and p['backend'] == 'webgpu')
-with open('target/overlap-poses.csv', 'w') as dest:
-    out = csv.writer(dest, lineterminator='\n')
-    out.writerow(['model', 'pose', 'width', 'height', 'id_changes', 'both_covered',
-                  'coplanar_candidates', 'largest_pair_samples', 'id_a', 'id_b',
-                  'left', 'top', 'right', 'bottom'])
-    for p in sorted(poses, key=lambda pose: pose['name']):
-        pair = p['pairs'][0] if p['pairs'] else {'samples': 0, 'ids': ['', ''], 'bounds': [''] * 4}
-        out.writerow([*p['name'].rsplit('/', 1), p['w'], p['h'], p['changed'], p['covered'],
-                      p['coplanar'], pair['samples'], *pair['ids'], *pair['bounds']])
-PY
+node --input-type=module <<'JS'
+import fs from 'node:fs';
+const rows = fs.readFileSync('target/overlap.jsonl','utf8').trim().split('\n').map(JSON.parse);
+const poses = rows.find(p => p.mode === 'catalogue' && p.backend === 'webgpu').seams;
+const lines = ['model,pose,width,height,id_changes,both_covered,coplanar_candidates,largest_pair_samples,id_a,id_b,left,top,right,bottom'];
+for (const pose of poses.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+  const pair = pose.pairs[0] ?? {samples:0, ids:['',''], bounds:Array(4).fill('')};
+  const at = pose.name.lastIndexOf('/');
+  const row = [pose.name.slice(0,at), pose.name.slice(at+1), pose.w, pose.h, pose.changed,
+    pose.covered, pose.coplanar, pair.samples, ...pair.ids, ...pair.bounds];
+  lines.push(row.map(v => /[",\n]/.test(v) ? '"' + v.replaceAll('"','""') + '"' : v).join(','));
+}
+fs.writeFileSync('target/overlap-poses.csv', lines.join('\n') + '\n');
+JS
 ```

@@ -1,4 +1,4 @@
-// Injected before host.js by bench-web.py. No instrumentation in the shipped game.
+// Injected before host.js by bench.mjs. No instrumentation in the shipped game.
 (() => {
   if (location.protocol !== "http:") return;
   const request = window.requestAnimationFrame;

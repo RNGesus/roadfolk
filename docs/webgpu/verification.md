@@ -16,7 +16,7 @@ following checks are in [checks.jsonl](checks.jsonl).
 
 Rows labelled `packaged` came from one-off agent-browser checks of the
 static index page. They include the missing-image case and clicking the
-actual recovery link. The [repository runner](../../tools/webgpu/run.py)
+actual recovery link. The [repository runner](../../tools/webgpu/run.mjs)
 now includes packaged-page checks in the [`interrupt` suite](README.md#reproduce).
 It hides the WebGPU API for the unavailable-browser cases and checks that
 a synchronous render trap offers the Load menu. The suite also uses a
@@ -245,8 +245,8 @@ For [#191](https://github.com/RNGesus/roadfolk/issues/191), build the browser
 game and run the GL-only check on a hardware device.
 
 ```sh
-python3 -I tools/web-dev.py --once
-python3 -I tools/webgpu/run.py sampling --output target/sampling >target/sampling.jsonl
+tools/web-dev --once
+node tools/webgpu/run.mjs sampling --output target/sampling >target/sampling.jsonl
 ```
 
 This loads the seed 7 economy at tick 12,000 with a frozen game clock and

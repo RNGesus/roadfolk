@@ -9,8 +9,8 @@ Use the [browser build](../README.md#playing-in-the-browser-live-build) and `age
 Chromium installed. Run these commands from the repository root.
 
 ```sh
-python3 -I tools/web-dev.py --once
-python3 -I tools/bench-web.py --runs 3 > target/browser-timings.jsonl
+tools/web-dev --once
+node tools/bench.mjs --runs 3 > target/browser-timings.jsonl
 ```
 
 The runner serves that build on a free loopback port and starts a fresh, named browser session
@@ -64,7 +64,7 @@ heavy background builds while collecting timings.
 ## Check WebKit separately
 
 This optional check uses an existing Playwright setup with WebKit and its Linux runtime libraries.
-Start `python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081`. Once the build succeeds,
+Start `tools/web-dev --host 127.0.0.1 --port 8081`. Once the build succeeds,
 run this ES module from the repository root. Stop the development server when finished.
 
 ```js

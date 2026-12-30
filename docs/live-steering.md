@@ -8,11 +8,11 @@ Use this when a bug still needs a repro, the order or duration of inputs matters
 
 In a trusted checkout, invoke `/skill:live-steer` in Pi with the suspected bug and a stopping condition. To select the cheap model for **just this run**, start `pi --model opencode-go/deepseek-v4.1-flash --thinking max`. No project model or thinking override is needed. Normal threads see only the skill description and path until it is selected. `pi --list-models deepseek-v4.1-flash` reports image input for OpenCode Go; a Pi print-mode PNG probe also identified a green shape. Use JSON for steering regardless: images are for visual evidence, not polling.
 
-Prerequisites: the [browser build](../README.md#playing-in-the-browser-live-build) including `wasm32-unknown-unknown`, Python 3, Node 22+, agent-browser with Chromium, and ImageMagick for crops. Start at the repo root, in a shell that will keep the background process alive:
+Prerequisites: the [browser build](../README.md#playing-in-the-browser-live-build) including `wasm32-unknown-unknown`, Node 22.7+, agent-browser with Chromium, and ImageMagick for crops. Start at the repo root, in a shell that will keep the background process alive:
 
 ```sh
 mkdir -p target/steer
-python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081 >/dev/null 2>&1 </dev/null & server=$!
+tools/web-dev --host 127.0.0.1 --port 8081 >/dev/null 2>&1 </dev/null & server=$!
 name=roadfolk-$$
 ab() { agent-browser --session "$name" "$@"; }
 state() { node tools/game-state.mjs --session "$name" "$@"; }

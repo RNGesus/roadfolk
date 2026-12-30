@@ -1,0 +1,102 @@
+namespace builder
+
+fn publish_tree(src: str, dst: str, assets: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dst)?
+    let kept: Vec<str> = []
+    for item in std.sys.Fs.list(src)? {
+        let name = item.name
+        if assets && (name == "gen" || name == "tune.txt.tmp") { continue }
+        let from = "$src/$name"
+        let to = "$dst/$name"
+        if item.kind == .Dir { publish_tree(from, to, assets)? }
+        else { std.sys.Fs.write_atomic(to, std.sys.Fs.read(from)?[..])? }
+        kept.push(name.clone())
+    }
+    for item in std.sys.Fs.list(dst)? {
+        if kept.contains(item.name) { continue }
+        let path = "$dst/${item.name}"
+        if item.kind == .Dir { std.sys.Fs.remove_tree(path)? }
+        else { std.sys.Fs.remove(path)? }
+    }
+}
+
+fn publish_files(root: str, out: str, host_only: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in std.sys.Fs.list("$root/web")? {
+        if file.name.ends_with(".js") || file.name.ends_with(".html") {
+            std.sys.Fs.write_atomic("$out/${file.name}", std.sys.Fs.read("$root/web/${file.name}")?[..])?
+        }
+    }
+    let gpu = "$root/web/gpu"
+    publish_tree(gpu, "$out/gpu", false)?
+    let names: Vec<str> = []
+    for file in std.sys.Fs.list("$out/gpu")? { if file.name.ends_with(".js") { names.push(file.name.clone()) } }
+    names.sort()
+    let hash = std.crypto.Sha256.new()
+    for name in names {
+        hash.update("$name\0")
+        hash.update(std.sys.Fs.read("$out/gpu/$name")?[..])
+        hash.update("\0")
+    }
+    let version = "export default \"${std.enc.hex_32(hash.finish())}\";\n"
+    std.sys.Fs.write_atomic("$out/gpu-version.js", std.bytes.of_str(version))?
+    if !host_only {
+        publish_tree("$root/assets", "$out/assets", true)?
+        std.sys.Fs.write_atomic("$out/icon.svg", std.sys.Fs.read("$root/assets/icon.svg")?[..])?
+    }
+}
+
+fn web_gzip(b: Build, bytes: Vec<u8>, path: str, key: str, reuse: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
+    if reuse && !in_ci() {
+        let dir = shared_dir(b)
+        if !dir.is_empty() && (try lock_slot("$dir/$key", false)) is .Ok(fd) {
+            defer std.sys.Fs.close_quiet(move fd)
+            if restore(fd, key, path, true)? { return }
+            let gz = std.compress.gzip.compress_level(bytes[..], 6)
+            std.sys.Fs.write(path, gz)?
+            save(fd, key, gz) ?? return
+            trim(dir) ?? return
+            return
+        }
+    }
+    std.sys.Fs.write(path, std.compress.gzip.compress_level(bytes[..], 6))?
+}
+
+/// Finish both files before publishing either. If replacement of the gzip
+/// sidecar fails, clients must get the new raw module, not a stale sidecar.
+fn publish_web(b: Build, mode: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    let out = "${b.root}/target/web"
+    std.sys.Fs.make_dir_all(out)?
+    if mode == "host" || mode == "initial" { publish_files(b.root, out, mode == "host")?; return }
+    if mode != "full" { fail invalid("Invalid web publication mode: $mode") }
+    let module = build(Build { root: b.root.clone(), compiler: b.compiler.clone(), env: b.env.clone(),
+                               entry: "nativeweb", name: "nativeweb.wasm", wasm: true, probe: false })?
+    let bytes = std.sys.Fs.read(module)?
+    let sha = digest(bytes[..])
+    let reuse = std.sys.Env.var("ROADFOLK_BUILD_CACHE") != .Some("0")
+    let raw = "$out/native.wasm"
+    let gz = "$raw.gz"
+    let stamp = "${b.root}/target/web-wasm.sha256"
+    let raw_ok = (std.sys.Fs.read(raw) ?? []) == bytes
+    let old = read(stamp) ?? ""
+    let gzip_ok = reuse && old.starts_with(sha) && std.sys.Fs.exists(gz)? && old == "$sha${digest(std.sys.Fs.read(gz)?[..])}"
+    let tmp = std.r#test.TempDir.new_in("${b.root}/target", "publish")?
+    defer tmp.close_quiet()
+    let wasm_tmp = tmp.join("native.wasm")?
+    let gz_tmp = tmp.join("native.wasm.gz")?
+    if !raw_ok { std.sys.Fs.write(wasm_tmp, bytes)? }
+    if !gzip_ok { web_gzip(b, bytes, gz_tmp, digest("wasm-blood-gzip-level6-v1:$sha"), reuse)? }
+    publish_files(b.root, out, false)?
+    if !raw_ok {
+        if !gzip_ok && std.sys.Fs.exists(gz)? { std.sys.Fs.remove(gz)? }
+        std.sys.Fs.rename(wasm_tmp, raw)?
+    }
+    if !gzip_ok {
+        let pair = "$sha${digest(std.sys.Fs.read(gz_tmp)?[..])}"
+        std.sys.Fs.rename(gz_tmp, gz)?
+        std.sys.Fs.write_atomic(stamp, std.bytes.of_str(pair))?
+    }
+    let status = if raw_ok && gzip_ok { "reused Wasm and gzip" } else { "published Wasm" }
+    std.sys.Stdio.write_out("$status (${bytes.len()} bytes)\n")?
+}

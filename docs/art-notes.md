@@ -106,12 +106,12 @@ building themes can be found in [the project history](https://github.com/RNGesus
 
 **New models and effects go through [art-review.md](art-review.md):** stages with gates, an independent
 reviewer before you show anything, variant sheets to pick from (`tools/variants`), and live knobs
-(`assets/tune.txt`, the `/tune.html` page of `tools/web-dev.py`).
+(`assets/tune.txt`, the `/tune.html` page of `tools/web-dev`).
 
 - **In a settlement:** `target/release/roadfolk --demo --seed 7 --warmup 12000 --zoom 2.8`.
   For a native capture add `--screenshot /path/to/shot.png`. It draws off screen
   on the GPU, without a display, and waits for the art to bake.
-- **In the browser:** start `python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081` and open
+- **In the browser:** start `tools/web-dev --host 127.0.0.1 --port 8081` and open
   `http://127.0.0.1:8081/?demo&seed=7&warmup=12000&zoom=2.8`. Allow time for the bake to finish.
   For smoke, moving parts and pen activity, record a clip at 1× speed
   rather than judging a still.

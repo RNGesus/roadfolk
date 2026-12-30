@@ -1,4 +1,4 @@
-// Installed before the packaged index loads, only in run.py's private session.
+// Installed before the packaged index loads, only in run.mjs's private session.
 // Use the real host, event listeners, storage, recovery anchor and page navigation.
 (() => {
   if (location.hostname !== "127.0.0.1" || location.pathname !== "/target/web/") return;

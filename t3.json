@@ -3,7 +3,7 @@
   "scripts": [
     {
       "name": "Play in browser (live)",
-      "command": "python3 -I tools/web-dev.py",
+      "command": "tools/web-dev",
       "icon": "play",
       "previewUrl": "http://localhost:8080/?demo&seed=7&warmup=12000&zoom=2.8",
       "autoOpenPreview": true,

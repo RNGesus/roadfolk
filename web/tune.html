@@ -6,7 +6,7 @@
   <title>Roadfolk knobs</title>
   <link rel="icon" href="icon.svg">
   <!--
-    The art-knob page of tools/web-dev.py (see docs/art-review.md): the running game beside sliders for
+    The art-knob page of tools/web-dev (see docs/art-review.md): the running game beside sliders for
     assets/tune.txt. A slider rewrites that file through the dev server; the game, opened with ?tune,
     picks the change up within half a second. Variants are saved sets of knobs to flip between; notes
     go to target/tune-notes.md together with the knobs as they stand.
@@ -311,10 +311,10 @@ async function refresh() {
     await listVariants();
     $("save").disabled = $("send").disabled = !tuneKey;
     status(tuneKey ? "Move a slider: the game changes within half a second."
-      : "Read only: open the private tuning link printed by tools/web-dev.py to edit.");
+      : "Read only: open the private tuning link printed by tools/web-dev to edit.");
     refresh();
   } catch (e) {
-    status(`This page needs tools/web-dev.py (${e.message})`, "bad");
+    status(`This page needs tools/web-dev (${e.message})`, "bad");
   }
 })();
   </script>

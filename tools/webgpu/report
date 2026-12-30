@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case $0 in
+    */*) self=$0 ;;
+    *) self=$(command -v "$0") || exit 127 ;;
+esac
+dir=${self%/*}
+[ -n "$dir" ] || dir=/
+if [ "$dir" = "$self" ]; then dir=.; fi
+dir=$(CDPATH= cd "$dir" && pwd -P)
+exec blood run "$dir/report.blood" -- "$@"

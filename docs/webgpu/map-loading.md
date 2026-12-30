@@ -108,13 +108,13 @@ settings. The browser default changed between the two revisions. These
 commands select each renderer explicitly.
 
 ```sh
-python3 -I tools/web-dev.py --once
-python3 -I tools/webgpu/run.py first --runs 4 >target/first.jsonl
-python3 -I tools/webgpu/run.py play --runs 4 --scenes map far >target/maps.jsonl
-python3 -I tools/webgpu/report.py target/first.jsonl target/maps.jsonl --csv target/maps.csv
-python3 -I tools/webgpu/run.py verify
-python3 -I tools/webgpu/run.py staged --scenes map far --output target/staged
-python3 -I tools/webgpu/run.py diagnostics --scenes map far >target/transfers.jsonl
+tools/web-dev --once
+node tools/webgpu/run.mjs first --runs 4 >target/first.jsonl
+node tools/webgpu/run.mjs play --runs 4 --scenes map far >target/maps.jsonl
+tools/webgpu/report target/first.jsonl target/maps.jsonl --csv target/maps.csv
+node tools/webgpu/run.mjs verify
+node tools/webgpu/run.mjs staged --scenes map far --output target/staged
+node tools/webgpu/run.mjs diagnostics --scenes map far >target/transfers.jsonl
 ```
 
 The `first` series stops the game after one frame, with the sprite cache

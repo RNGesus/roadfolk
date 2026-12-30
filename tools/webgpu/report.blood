@@ -1,0 +1,778 @@
+/// Check matched JSONL timing series, retain every page in CSV and print medians.
+namespace report
+
+priv const USAGE_LINE: str = "usage: report [-h] [--csv CSV] paths [paths ...]\n"
+priv const HELP_TEXT: str = "usage: report [-h] [--csv CSV] paths [paths ...]\n\nCheck matched JSONL timing series, retain every page in CSV and print medians.\n\npositional arguments:\n  paths\n\noptions:\n  -h, --help  show this help message and exit\n  --csv CSV   write each page including warm-ups\n"
+priv const TABLE_HEADER: str = "Workload / cache / metric         WebGL 2      WebGPU    Change\n"
+priv const CSV_HEADER: str = "run,mode,scene,cache,backend,open,first,nextRefresh,firstFence,walk,ready,frames,pendingAtReady,snapshotsDrained,prepare,submit,complete,fromNavigation,hits_models,stored_models,hits_figures,stored_figures,loading_n,loading_p50,loading_p95,loading_p99,loading_max,loading_over25,loading_over33,loading_fps,steady_n,steady_p50,steady_p95,steady_p99,steady_max,steady_over25,steady_over33,steady_fps\n"
+
+struct Failure {
+    message: str,
+    code: u8,
+}
+
+struct Options {
+    paths: Vec<str>,
+    csv: Option<str>,
+}
+
+enum Cell {
+    Missing,
+    Bool { value: bool },
+    Int { value: i64 },
+    Float { value: f64 },
+    Str { value: str },
+}
+
+struct Group {
+    mode: str,
+    scene: str,
+    cache: str,
+    pages: Vec<std.json.Value>,
+}
+
+priv fn failure(message: str) -> Failure {
+    Failure { message: message.clone(), code: 1 }
+}
+
+priv fn usage_error(message: str) -> Failure {
+    Failure { message: "${USAGE_LINE}report: error: ${message}", code: 2 }
+}
+
+priv fn io_failure(kind: std.sys.IoKind, path: str) -> Failure {
+    match kind {
+        .NotFound => failure("FileNotFoundError: [Errno 2] No such file or directory: '$path'"),
+        .Denied => failure("PermissionError: [Errno 13] Permission denied: '$path'"),
+        .IsDir => failure("IsADirectoryError: [Errno 21] Is a directory: '$path'"),
+        .NotDir => failure("NotADirectoryError: [Errno 20] Not a directory: '$path'"),
+        .Exists => failure("FileExistsError: [Errno 17] File exists: '$path'"),
+        _ => failure("OSError: ${kind.message()}: '$path'"),
+    }
+}
+
+priv fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail io_failure(kind, path),
+        std.Malformed {} => fail failure("UnicodeDecodeError: '$path'"),
+    }
+}
+
+priv fn emit_stdout(text: str) needs { std.sys.Stdio } fails { Failure } {
+    std.sys.Stdio.write_out(text) catch {
+        std.sys.IoError { kind, .. } => fail io_failure(kind, "stdout"),
+    }
+}
+
+priv fn get_required(obj: std.json.Value, key: str) -> std.json.Value fails { Failure } {
+    match obj {
+        .Object { .. } => {
+            if obj.get_view(key) is .Some(v) { v.to_owned() } else { fail failure("KeyError: '$key'") }
+        },
+        _ => fail failure("TypeError: expected an object containing '$key'"),
+    }
+}
+
+priv fn truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { value } => {
+            let n = std.num.parse_f64(value.text) catch { std.Malformed {} => return true }
+            n != 0.0
+        },
+        .Str { value } => !value.is_empty(),
+        .List { items } => items.len() > 0,
+        .Object { keys, values } => std.num.min(keys.len(), values.len()) > 0,
+    }
+}
+
+priv fn num_equal(v: std.json.Value, target: f64) -> bool {
+    match v {
+        .Number { value } => {
+            let n = std.num.parse_f64(value.text) catch { std.Malformed {} => return false }
+            n == target
+        },
+        .Bool { value } => {
+            let n: f64 = if value { 1.0 } else { 0.0 }
+            n == target
+        },
+        .Null | .Str { .. } | .List { .. } | .Object { .. } => false,
+    }
+}
+
+priv fn round4(x: f64) -> f64 {
+    let text = std.text.fmt_f64_fixed_ties_even(x, 4)
+    std.num.parse_f64(text) ?? x
+}
+
+priv fn cell_from(v: std.json.Value) -> Cell fails { Failure } {
+    match v {
+        .Null => Cell.Missing,
+        .Bool { value } => Cell.Bool { value },
+        .Str { value } => Cell.Str { value: value.clone() },
+        .Number { value } => {
+            let t = value.text
+            if t.contains(".") || t.contains("e") || t.contains("E") {
+                let f = std.num.parse_f64(t) catch {
+                    _ => fail failure("ValueError: could not convert number '$t'"),
+                }
+                Cell.Float { value: round4(f) }
+            } else {
+                let n = std.num.parse_i64(t) catch {
+                    _ => fail failure("OverflowError: integer '$t' is out of range"),
+                }
+                Cell.Int { value: n }
+            }
+        },
+        .List { .. } | .Object { .. } => fail failure("TypeError: unsupported row value"),
+    }
+}
+
+priv fn required_cell(obj: std.json.Value, key: str) -> Cell fails { Failure } {
+    match obj {
+        .Object { .. } => {
+            if obj.get_view(key) is .Some(v) { cell_from(v)? } else { fail failure("KeyError: '$key'") }
+        },
+        _ => fail failure("TypeError: expected an object containing '$key'"),
+    }
+}
+
+priv fn optional_cell(obj: std.json.Value, key: str) -> Cell fails { Failure } {
+    match obj {
+        .Object { .. } => {
+            if obj.get_view(key) is .Some(v) { cell_from(v)? } else { Cell.Missing }
+        },
+        _ => Cell.Missing,
+    }
+}
+
+priv fn value_type_name(v: std.json.Value) -> str {
+    match v {
+        .Null => "NoneType",
+        .Bool { .. } => "bool",
+        .Number { value } => {
+            let text = value.text
+            if text.contains(".") || text.contains("e") || text.contains("E") { "float" } else { "int" }
+        },
+        .Str { .. } => "str",
+        .List { .. } => "list",
+        .Object { .. } => "dict",
+    }
+}
+
+priv fn stored_cell(page: std.json.Value, slot: str) -> Cell fails { Failure } {
+    if page.get_view("committed") is .Some(c) {
+        match c {
+            .Object { .. } => optional_cell(c, slot)?,
+            _ => fail failure("AttributeError: '${value_type_name(c)}' object has no attribute 'get'"),
+        }
+    } else {
+        Cell.Missing
+    }
+}
+
+priv fn push_pacing(mut row: Vec<Cell>, page: std.json.Value, key: str) fails { Failure } {
+    let handled = false
+    if page.get_view(key) is .Some(v) {
+        if truthy(v) {
+            match v {
+                .Object { .. } => {
+                    for name in ["n", "p50", "p95", "p99", "max", "over25", "over33", "fps"] {
+                        row.push(optional_cell(v, name)?)
+                    }
+                    handled = true
+                },
+                _ => fail failure("AttributeError: object has no attribute 'get'"),
+            }
+        }
+    }
+    if !handled {
+        for _ in 0..8u64 { row.push(Cell.Missing) }
+    }
+}
+
+priv fn record(page: std.json.Value) -> Vec<Cell> fails { Failure } {
+    let row: Vec<Cell> = []
+    row.push(required_cell(page, "run")?)
+    row.push(required_cell(page, "mode")?)
+    row.push(required_cell(page, "scene")?)
+    row.push(required_cell(page, "cache")?)
+    let backend_v = get_required(page, "backend")?
+    row.push(cell_from(backend_v)?)
+    for name in ["open", "first", "nextRefresh", "firstFence", "walk", "ready", "frames",
+                 "pendingAtReady", "snapshotsDrained", "prepare", "submit", "complete", "fromNavigation"] {
+        row.push(optional_cell(page, name)?)
+    }
+    let hits = get_required(page, "hits")?
+    let backend = match backend_v.as_str() {
+        .Some(s) => s.clone(),
+        .None => fail failure("TypeError: backend must be a string"),
+    }
+    row.push(required_cell(hits, "models")?)
+    row.push(stored_cell(page, backend)?)
+    row.push(required_cell(hits, "figures")?)
+    row.push(stored_cell(page, "figures")?)
+    push_pacing(mut row, page, "loading")?
+    push_pacing(mut row, page, "steady")?
+    row
+}
+
+priv fn find_group(groups: [Group], mode: str, scene: str, cache: str) -> Option<u64> {
+    for i in 0..groups.len() {
+        let g = groups[i]
+        if g.mode == mode && g.scene == scene && g.cache == cache { return .Some(i) }
+    }
+    .None
+}
+
+priv fn group_repr(g: Group) -> str {
+    "('${g.mode}', '${g.scene}', '${g.cache}')"
+}
+
+priv fn json_decode_failure(bad: std.json.Bad, line: str) -> Failure {
+    let msg = if bad.expected == "a JSON value" {
+        if bad.found is .End && bad.at < line.len() && line.byte(bad.at) == '"' {
+            "Unterminated string starting at"
+        } else if (bad.found is .CloseList) && bad.at > 0 && line.byte(bad.at - 1) == ',' {
+            "Illegal trailing comma before end of array"
+        } else {
+            "Expecting value"
+        }
+    } else if bad.expected == "str" {
+        "Expecting property name enclosed in double quotes"
+    } else if bad.expected == "the end of the input" {
+        "Extra data"
+    } else if bad.expected == "`:`" {
+        "Expecting ':' delimiter"
+    } else if bad.expected == "`,` or `}`" || bad.expected == "`,` or `]" {
+        "Expecting ',' delimiter"
+    } else {
+        bad.expected.clone()
+    }
+    let position = if msg == "Illegal trailing comma before end of array" && bad.at > 0 { bad.at - 1 } else { bad.at }
+    failure("json.decoder.JSONDecodeError: ${msg}: line 1 column ${position + 1} (char ${position})")
+}
+
+priv fn run_i64(v: std.json.Value) -> i64 fails { Failure } {
+    match v {
+        .Number { value } => {
+            let t = value.text
+            if t.contains(".") || t.contains("e") || t.contains("E") {
+                fail failure("TypeError: run must be an integer")
+            }
+            std.num.parse_i64(t) catch {
+                _ => fail failure("TypeError: run must be an integer"),
+            }
+        },
+        _ => fail failure("TypeError: run must be an integer"),
+    }
+}
+
+priv fn samples(paths: [str]) -> Vec<Group> needs { std.sys.Fs } fails { Failure } {
+    let groups: Vec<Group> = []
+    let have_inputs = false
+    let input_uniform = true
+    let first_input = ""
+    let first_wasm = ""
+    let first_browser = ""
+    let have_webgl2_driver = false
+    let webgl2_driver = ""
+    let have_webgpu_driver = false
+    let webgpu_driver = ""
+
+    for path in paths {
+        let text = read_text_file(path)?
+        for line in text.lines() {
+            let page = std.json.Value.parse(line) catch {
+                bad => fail json_decode_failure(bad, line),
+            }
+            let backend_v = get_required(page, "backend")?
+            let mode_v = get_required(page, "mode")?
+            let mode = match mode_v.as_str() {
+                .Some(s) => s.clone(),
+                .None => fail failure("ValueError: ${path} contains a non-timing trial"),
+            }
+            if !(mode == "first" || mode == "play" || mode == "catalogue") {
+                fail failure("ValueError: ${path} contains a non-timing trial")
+            }
+            let diagnostic = get_required(page, "diagnostic")?
+            if truthy(diagnostic) {
+                fail failure("ValueError: ${path} contains a non-timing trial")
+            }
+            let input_v = get_required(page, "inputs")?
+            let wasm_v = get_required(page, "wasm")?
+            let browser_v = get_required(page, "browser")?
+            let input = std.json.Value.encode(input_v)
+            let wasm = std.json.Value.encode(wasm_v)
+            let browser = std.json.Value.encode(browser_v)
+            if !have_inputs {
+                first_input = input
+                first_wasm = wasm
+                first_browser = browser
+                have_inputs = true
+            } else if first_input != input || first_wasm != wasm || first_browser != browser {
+                input_uniform = false
+            }
+            let engine = match backend_v.as_str() {
+                .Some(s) => {
+                    if s == "webgl2" || s == "webgpu" { s } else { fail failure("ValueError: ${path} changed renderer or device") }
+                },
+                .None => fail failure("ValueError: ${path} changed renderer or device"),
+            }
+            let contexts = get_required(page, "contexts")?
+            let contexts_ok = match contexts {
+                .List { items } => {
+                    if items.len() != 1 {
+                        false
+                    } else {
+                        match items.get(0) {
+                            .Str { value } => value == engine,
+                            _ => false,
+                        }
+                    }
+                },
+                _ => false,
+            }
+            if !contexts_ok {
+                fail failure("ValueError: ${path} changed renderer or device")
+            }
+            let devices = get_required(page, "devices")?
+            let wanted_devices = if engine == "webgpu" { 1.0 } else { 0.0 }
+            if !num_equal(devices, wanted_devices) {
+                fail failure("ValueError: ${path} changed renderer or device")
+            }
+            let driver_v = get_required(page, "driver")?
+            let driver = std.json.Value.encode(driver_v)
+            if engine == "webgl2" {
+                if have_webgl2_driver {
+                    if webgl2_driver != driver { fail failure("ValueError: ${path} changed renderer or device") }
+                } else {
+                    have_webgl2_driver = true
+                    webgl2_driver = driver
+                }
+            } else {
+                if have_webgpu_driver {
+                    if webgpu_driver != driver { fail failure("ValueError: ${path} changed renderer or device") }
+                } else {
+                    have_webgpu_driver = true
+                    webgpu_driver = driver
+                }
+            }
+            if mode == "play" {
+                let steady = get_required(page, "steady")?
+                let steady_n = get_required(steady, "n")?
+                if !num_equal(steady_n, 300.0) {
+                    fail failure("ValueError: ${path} contains an incomplete play trial")
+                }
+                let counters = get_required(page, "counters")?
+                let pending = get_required(counters, "pending")?
+                if truthy(pending) {
+                    fail failure("ValueError: ${path} contains an incomplete play trial")
+                }
+                let cache_v = get_required(page, "cache")?
+                let cache_name = match cache_v.as_str() {
+                    .Some(s) => s.clone(),
+                    .None => "",
+                }
+                if cache_name == "cold" {
+                    let hits = get_required(page, "hits")?
+                    match hits {
+                        .Object { values, .. } => {
+                            for i in 0..values.len() {
+                                if truthy(values.get(i)) { fail failure("ValueError: Cold page had cache hits") }
+                            }
+                        },
+                        _ => fail failure("AttributeError: object has no attribute 'get'"),
+                    }
+                }
+                if cache_name == "warm" {
+                    let hits = get_required(page, "hits")?
+                    match hits {
+                        .Object { values, .. } => {
+                            for i in 0..values.len() {
+                                if !truthy(values.get(i)) { fail failure("ValueError: Warm page missed an entire cache") }
+                            }
+                        },
+                        _ => fail failure("AttributeError: object has no attribute 'get'"),
+                    }
+                }
+            }
+            let scene_v = get_required(page, "scene")?
+            let scene = match scene_v.as_str() {
+                .Some(s) => s.clone(),
+                .None => fail failure("TypeError: scene must be a string"),
+            }
+            let cache_v = get_required(page, "cache")?
+            let cache = match cache_v.as_str() {
+                .Some(s) => s.clone(),
+                .None => fail failure("TypeError: cache must be a string"),
+            }
+            let group_index = match find_group(groups, mode, scene, cache) {
+                .Some(i) => i,
+                .None => {
+                    groups.push(Group { mode: mode.clone(), scene: scene.clone(), cache: cache.clone(), pages: [] })
+                    groups.len() - 1
+                },
+            }
+            groups[group_index].pages.push(page)
+        }
+    }
+    if !have_inputs || !input_uniform {
+        fail failure("ValueError: Expected one browser and one release build")
+    }
+    let rounds: i64 = 0
+    let have_round = false
+    for g in groups {
+        for p in g.pages {
+            let r = run_i64(get_required(p, "run")?)?
+            if !have_round || r > rounds {
+                rounds = r
+                have_round = true
+            }
+        }
+    }
+    if rounds == 0 || rounds % 2 != 0 {
+        fail failure("ValueError: Use an even number of measured rounds after round zero")
+    }
+    for g in groups {
+        let expected_len: u64 = if rounds >= 0 { (rounds + 1).to_u64() * 2 } else { 0 }
+        let unbalanced = g.pages.len() != expected_len
+        let seen: Vec<(i64, u8)> = []
+        for p in g.pages {
+            let r = run_i64(get_required(p, "run")?)?
+            let backend_v = get_required(p, "backend")?
+            let backend = match backend_v.as_str() {
+                .Some(s) => s.clone(),
+                .None => fail failure("ValueError: Unpaired or unbalanced series ${group_repr(g)}"),
+            }
+            let b: u8 = if backend == "webgl2" { 0 } else if backend == "webgpu" { 1 } else { 2 }
+            if b > 1 || r < 0 || r > rounds {
+                unbalanced = true
+            } else {
+                let pair = (r, b)
+                if seen.contains(pair) {
+                    unbalanced = true
+                } else {
+                    seen.push(pair)
+                }
+            }
+        }
+        if unbalanced {
+            fail failure("ValueError: Unpaired or unbalanced series ${group_repr(g)}")
+        }
+        let webgpu_tail: i64 = 0
+        let at: u64 = 2
+        while at < g.pages.len() {
+            let backend_v = get_required(g.pages[at], "backend")?
+            let is_gpu = match backend_v.as_str() {
+                .Some(s) => s == "webgpu",
+                .None => false,
+            }
+            if is_gpu { webgpu_tail += 1 }
+            at += 2
+        }
+        if webgpu_tail * 2 != rounds {
+            fail failure("ValueError: Unpaired or unbalanced series ${group_repr(g)}")
+        }
+        if g.mode == "play" {
+            let has_cold = find_group(groups, "play", g.scene, "cold") is .Some(_)
+            let has_warm = find_group(groups, "play", g.scene, "warm") is .Some(_)
+            if !has_cold || !has_warm {
+                fail failure("ValueError: Unpaired cache conditions for ${g.scene}")
+            }
+        }
+    }
+    groups
+}
+
+priv fn push_python_float(mut out: str, x: f64) {
+    let text: str = ""
+    text.push_f64_shortest(x)
+    if !text.contains("e") {
+        out.push(text)
+        return
+    }
+    let ep = text.find("e") ?? 0
+    out.push(text[0..ep])
+    out.push("e")
+    let exp = text[ep + 1..text.len()]
+    let negative = exp.starts_with("-")
+    if negative {
+        out.push("-")
+    } else {
+        out.push("+")
+    }
+    let digits = if exp.starts_with("-") || exp.starts_with("+") { exp[1..exp.len()] } else { exp }
+    if digits.len() < 2 { out.push("0") }
+    out.push(digits)
+}
+
+priv fn append_csv_str(mut out: str, s: str) {
+    let quote = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == ',' || b == '"' || b == '\n' || b == '\r' { quote = true }
+    }
+    if !quote {
+        out.push(s)
+        return
+    }
+    out.push("\"")
+    out.push(s.replace("\"", "\"\""))
+    out.push("\"")
+}
+
+priv fn append_csv_cell(mut out: str, c: Cell) {
+    match c {
+        .Missing => {},
+        .Bool { value } => out.push(if value { "True" } else { "False" }),
+        .Int { value } => out.push_i64(value),
+        .Float { value } => push_python_float(mut out, value),
+        .Str { value } => append_csv_str(mut out, value),
+    }
+}
+
+priv fn write_csv(path: str, groups: [Group]) needs { std.sys.Fs } fails { Failure } {
+    let out: str = CSV_HEADER.clone()
+    for g in groups {
+        for page in g.pages {
+            let row = record(page)?
+            let first = true
+            for cell in row {
+                if !first { out.push(",") }
+                append_csv_cell(mut out, cell)
+                first = false
+            }
+            out.push("\n")
+        }
+    }
+    std.sys.write_text(path, out) catch {
+        std.sys.IoError { kind, .. } => fail io_failure(kind, path),
+    }
+}
+
+priv fn cell_truthy(c: Cell) -> bool {
+    match c {
+        .Missing => false,
+        .Bool { value } => value,
+        .Int { value } => value != 0,
+        .Float { value } => value != 0.0,
+        .Str { value } => !value.is_empty(),
+    }
+}
+
+priv fn cell_number(c: Cell) -> f64 fails { Failure } {
+    match c {
+        .Int { value } => value.to_f64(),
+        .Float { value } => value,
+        .Bool { value } => if value { 1.0 } else { 0.0 },
+        .Missing => fail failure("TypeError: unsupported median value None"),
+        .Str { .. } => fail failure("TypeError: unsupported median value string"),
+    }
+}
+
+priv fn median_for(rows: [Vec<Cell>], backend: str, column: u64) -> f64 fails { Failure } {
+    let values: Vec<f64> = []
+    for row in rows {
+        let .Some(run_cell) = row.get_view(0) else { fail failure("IndexError: row is too short") }
+        let .Some(backend_cell) = row.get_view(4) else { fail failure("IndexError: row is too short") }
+        let matches = match backend_cell {
+            .Str { value } => value == backend,
+            _ => false,
+        }
+        if cell_truthy(run_cell) && matches {
+            let .Some(cell) = row.get_view(column) else { fail failure("IndexError: row is too short") }
+            values.push(cell_number(cell)?)
+        }
+    }
+    if values.len() == 0 {
+        fail failure("statistics.StatisticsError: no median for empty data")
+    }
+    values.sort()
+    let n = values.len()
+    if n % 2 == 1 {
+        return values[n / 2]
+    }
+    (values[n / 2 - 1] + values[n / 2]) / 2.0
+}
+
+priv fn fields_for(mode: str) -> Vec<str> {
+    let fields: Vec<str> = []
+    if mode == "first" {
+        fields.push("first")
+        fields.push("firstFence")
+    } else if mode == "catalogue" {
+        fields.push("submit")
+        fields.push("complete")
+    } else {
+        fields.push("first")
+        fields.push("ready")
+        fields.push("loading_p95")
+        fields.push("loading_max")
+        fields.push("steady_p50")
+        fields.push("steady_p95")
+        fields.push("steady_p99")
+        fields.push("steady_over25")
+    }
+    fields
+}
+
+priv fn column_index(field: str) -> u64 {
+    match field {
+        "first" => 6,
+        "firstFence" => 8,
+        "submit" => 15,
+        "complete" => 16,
+        "ready" => 10,
+        "loading_p95" => 24,
+        "loading_max" => 26,
+        "steady_p50" => 31,
+        "steady_p95" => 32,
+        "steady_p99" => 33,
+        "steady_over25" => 35,
+        _ => 0,
+    }
+}
+
+priv fn push_spaces(mut out: str, count: u64) {
+    for _ in 0..count { out.push(" ") }
+}
+
+priv fn push_left(mut out: str, text: str, width: u64) {
+    out.push(text)
+    let chars = std.text.char_count(text)
+    if width > chars { push_spaces(mut out, width - chars) }
+}
+
+priv fn push_right(mut out: str, text: str, width: u64) {
+    let chars = std.text.char_count(text)
+    if width > chars { push_spaces(mut out, width - chars) }
+    out.push(text)
+}
+
+priv fn change_text(gl: f64, gpu: f64) -> str {
+    if gl == 0.0 { return "—" }
+    let percent = (gpu / gl - 1.0) * 100.0
+    let fixed = std.text.fmt_f64_fixed_ties_even(percent, 1)
+    if fixed.starts_with("-") { return "${fixed}%" }
+    "+${fixed}%"
+}
+
+priv fn parse_cli(args: [str]) -> Options fails { Failure } {
+    let opts = Options { paths: [], csv: .None }
+    let flags = true
+    let unknown: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if flags && arg == "--" {
+            flags = false
+            continue
+        }
+        if flags {
+            let eq: i64 = -1
+            for at in 0..arg.len() {
+                if arg.byte(at) == '=' && eq < 0 { eq = at.to_i64() }
+            }
+            let name = if arg.starts_with("--") && eq >= 0 { arg[0..eq.to_u64()] } else { arg }
+            let inline: Option<str> = if arg.starts_with("--") && eq >= 0 { Option.Some(arg[(eq.to_u64() + 1)..].clone()) } else { Option.None }
+            if name == "-h" || name == "--help" || (name.starts_with("--") && name.len() > 2 && "--help".starts_with(name)) {
+                fail Failure { message: HELP_TEXT.clone(), code: 0 }
+            }
+            if name == "--csv" || (name.starts_with("--") && name.len() > 2 && "--csv".starts_with(name)) {
+                if inline is .Some(value) {
+                    opts.csv = .Some(value)
+                    continue
+                }
+                if i >= args.len() || (args[i].starts_with("-") && args[i] != "-") {
+                    fail usage_error("argument --csv: expected one argument")
+                }
+                opts.csv = .Some(args[i].clone())
+                i += 1
+                continue
+            }
+            if arg.starts_with("-") && arg != "-" {
+                unknown.push(arg)
+                continue
+            }
+        }
+        opts.paths.push(arg)
+    }
+    if opts.paths.len() == 0 {
+        fail usage_error("the following arguments are required: paths")
+    }
+    if unknown.len() > 0 {
+        let joined = std.text.join(unknown, " ")
+        fail usage_error("unrecognized arguments: $joined")
+    }
+    opts
+}
+
+priv fn run(raw_args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let opts = parse_cli(raw_args)?
+    let groups = samples(opts.paths)?
+    if opts.csv is .Some(path) { write_csv(path, groups)? }
+    emit_stdout(TABLE_HEADER)?
+    for g in groups {
+        let gl_rows: Vec<Vec<Cell>> = []
+        let gpu_rows: Vec<Vec<Cell>> = []
+        for page in g.pages {
+            let run_v = get_required(page, "run")?
+            if !truthy(run_v) { continue }
+            let backend_v = get_required(page, "backend")?
+            let backend = match backend_v.as_str() {
+                .Some(s) => s,
+                .None => "",
+            }
+            if backend == "webgl2" {
+                gl_rows.push(record(page)?)
+            } else if backend == "webgpu" {
+                gpu_rows.push(record(page)?)
+            }
+        }
+        let title = if g.mode == "play" { "${g.scene} ${g.cache}" } else { g.mode.clone() }
+        let title_chars = std.text.char_count(title)
+        if title_chars > 31 {
+            fail failure("ValueError: Sign not allowed in string format specifier")
+        }
+        let width = 31 - title_chars
+        for field in fields_for(g.mode) {
+            let column = column_index(field)
+            let gl = median_for(gl_rows, "webgl2", column)?
+            let gpu = median_for(gpu_rows, "webgpu", column)?
+            let gl_text = std.text.fmt_f64_fixed_ties_even(gl, 2)
+            let gpu_text = std.text.fmt_f64_fixed_ties_even(gpu, 2)
+            let change = change_text(gl, gpu)
+            let line: str = ""
+            line.push(title)
+            line.push(" ")
+            push_left(mut line, field, width)
+            push_right(mut line, gl_text, 9)
+            line.push(" ")
+            push_right(mut line, gpu_text, 11)
+            line.push(" ")
+            push_right(mut line, change, 9)
+            line.push("\n")
+            emit_stdout(line)?
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run(std.os.args())?
+        } catch {
+            Failure { message, code } => {
+                if code == 0 {
+                    std.sys.Stdio.write_out(message) ?? ()
+                } else {
+                    std.sys.Stdio.eprintln(message)
+                }
+                code
+            }
+        }
+    }
+}

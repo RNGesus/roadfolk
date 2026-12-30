@@ -371,9 +371,9 @@ function sample(e, id) {
 }
 
 async function run() {
-  // Only run on run.py's private loopback origin. A checkout server may
+  // Only run on run.mjs's private loopback origin. A checkout server may
   // have a real player's saves and cache on it.
-  require(location.hostname === "127.0.0.1" && location.pathname === "/renderer-check/", "Use tools/webgpu/run.py");
+  require(location.hostname === "127.0.0.1" && location.pathname === "/renderer-check/", "Use tools/webgpu/run.mjs");
   require(!document.hidden && devicePixelRatio === 1 && innerWidth >= 1280 && innerHeight >= 720, "Hidden or wrong viewport");
   if (mode === "clear") {
     const drop = indexedDB.deleteDatabase("roadfolk-bakes");

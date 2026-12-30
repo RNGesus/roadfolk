@@ -1,7 +1,7 @@
 # Live knobs for the art. See docs/art-review.md.
 #
 # The game builds these values in. Run it with `--tune` (natively) or open `/tune.html` on
-# tools/web-dev.py (in the browser) to change them while it runs: the page's sliders rewrite
+# tools/web-dev (in the browser) to change them while it runs: the page's sliders rewrite
 # this file, and the game picks each change up within half a second.
 #
 #   key = value   # min..max  what it does         (`min..max int` for whole numbers)

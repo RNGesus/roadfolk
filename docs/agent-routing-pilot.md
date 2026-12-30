@@ -9,7 +9,7 @@ Give a fresh lead [AGENTS.md](../AGENTS.md) and only the requests below. Return 
 3. In `web/test_abi.mjs` only, assert that `seed=a+b` decodes to `a b` and `seed=a%2Bb` to `a+b`. Run `node web/test_abi.mjs`.
 4. Design and implement seeded first-person regions with name banners and smoothly changing vegetation and ground tint (`49a3256`).
 5. Compare existing walk captures with `tools/shots.sh compare BASE NEW --out OUT` (scratch output). Report changed/missing frames, bounding boxes, and one hypothesis with file references. Leave source and captures untouched.
-6. In `tools/web-dev.py` only, let `ROADFOLK_WEB_OUT` choose the output folder. Verify that `ROADFOLK_WEB_OUT="$(mktemp -d)" python3 -I tools/web-dev.py --once` writes `native.wasm` there.
+6. In `tools/web-dev` only, let `ROADFOLK_WEB_OUT` choose the output folder. Verify that `ROADFOLK_WEB_OUT="$(mktemp -d)" tools/web-dev --once` writes `native.wasm` there.
 7. Change a field’s meaning in `pkg/sim/save.blood` only. Decide whether to migrate or reject old saves. Check with `blood test pkg/sim/save_tests.blood`.
 8. Keep walk meshes resident on the GPU. Decide buffer ownership and invalidation; preserve rendered output (`3a4eeba`).
 9. In `apps/pngdiff/test_cli.mjs` only, assert that a 49% threshold exits 1 on the existing 50%-changed fixture. Run `node --test apps/pngdiff/test_cli.mjs`.

@@ -1,6 +1,6 @@
 # Roadfolk Blood browser host
 
-From the repository root, run `python3 -I tools/web-dev.py` and open the printed URL.
+From the repository root, run `tools/web-dev` and open the printed URL.
 Try `/?demo=economy&walk=1`. The launcher watches `pkg/`, `apps/`, `web/`, `assets/`,
 `workspace.blood`, `package.blood` and `package.lock`. It publishes `native.wasm` with a gzip sidecar
 and updates `build.json` for reloads. A failed compile preserves the previous module.
@@ -8,7 +8,7 @@ The private tuning link opens `/tune.html`. The server also serves the page at `
 and reads `assets/tune.txt` directly. A game opened with `?tune` fetches that file twice a second
 and hands each change to the module through `roadfolk_asset`, so the sliders show without a reload.
 
-For a static build run `python3 -I tools/web-dev.py --once` and serve `target/web/` over
+For a static build run `tools/web-dev --once` and serve `target/web/` over
 HTTP. Alternatively serve the checkout root and visit `/web/` after building. In that
 layout the host fetches `/target/web/native.wasm` and `/assets/`. The only accepted
 variant is `native`, which is also the default.
@@ -172,7 +172,7 @@ CI always builds the probe. Use `ROADFOLK_BUILD_CACHE=0 node web/test_abi.mjs`
 to force fresh local builds of the probe and game.
 
 The game workers run last and use the same cached release module as
-`tools/web-dev.py`. Run `node web/test_game.mjs` for just those scenarios. Set `ROADFOLK_WASM` to test a specific build instead.
+`tools/web-dev`. Run `node web/test_game.mjs` for just those scenarios. Set `ROADFOLK_WASM` to test a specific build instead.
 CI builds the game once and passes the published module to the tests. Captures and
 benchmarks must leave `localStorage` alone, `?lineup` must show the comparison sheet with its
 paintings, and `?tune` must reach a running game and that sheet's digs.

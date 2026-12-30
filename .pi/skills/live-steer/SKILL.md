@@ -11,7 +11,7 @@ Use the repo root. Stay evidence-only as a scout: no edits, installs, dispatch o
 
    ```sh
    mkdir -p target/steer
-   python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081 >/dev/null 2>&1 </dev/null & server=$!
+   tools/web-dev --host 127.0.0.1 --port 8081 >/dev/null 2>&1 </dev/null & server=$!
    name=roadfolk-$$
    echo "$server $name"
    ```

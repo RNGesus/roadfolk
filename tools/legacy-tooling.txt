@@ -1,16 +1,4 @@
 # Migration debt (#265). Remove entries when porting; never add exceptions.
-.github/workflows/ci.yml: run: python3 -I tools/web-dev.py --once
 .github/workflows/tools.yml: - run: python3 -I -m unittest discover -s tools -p 'test_*.py'
-t3.json: "command": "python3 -I tools/web-dev.py",
-tools/bench-web.py
-tools/blood.py
-tools/test_browser_lock.py
 tools/test_token_report.py
-tools/test_web_dev.py
-tools/test_webgpu.py
-tools/test_worktree_cache.py
 tools/token-report.py
-tools/web-dev.py
-tools/webgpu/report.py
-tools/webgpu/run.py
-tools/worktree_cache.py

@@ -10,8 +10,8 @@ and 27 data-driven building kinds (25 placeable, plus headquarters and restorati
 
 Install Blood 0.0.26, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
 and the X11 development headers. The browser build uses `wasm-ld` from LLD.
-Builds, test launchers and capture commands use Blood. Use Python 3.10+ for the
-web watcher and Node 22.7+ for JavaScript tests. The default toolchain works
+Builds, test launchers and capture commands use Blood. Use Node 22.7+ for the
+browser host and JavaScript tests, and util-linux `flock` for browser benchmarks. The default toolchain works
 without compiler or linker overrides. Run from the checkout root so the game finds `assets/`.
 
 ```sh
@@ -32,16 +32,16 @@ See the [migration report](docs/blood-migration-experiment.md) for the port and 
 ### Playing in the browser (live build)
 
 The browser build runs the same game in WebAssembly and renders on your machine's GPU.
-`tools/web-dev.py` builds it and serves it. The watcher and `--once` reuse the
+`tools/web-dev` builds it and serves it. The watcher and `--once` reuse the
 verified Wasm module and gzip file across runs. Changes to the browser host or
 runtime assets republish those files without recompiling the game. Live tuning
 still updates in place. Changes to the game's source, dependencies or toolchain
 trigger a rebuild.
 Open pages reload on success. A failed compile shows the error while the last good build keeps running.
 ```
-python3 -I tools/web-dev.py                   # serves on every interface, prints Local and Network URLs
-python3 -I tools/web-dev.py --host 127.0.0.1 --port 8081   # this machine only, another port
-python3 -I tools/web-dev.py --once            # build target/web once (static files, serve anywhere)
+tools/web-dev                   # serves on every interface, prints Local and Network URLs
+tools/web-dev --host 127.0.0.1 --port 8081   # this machine only, another port
+tools/web-dev --once            # build target/web once (static files, serve anywhere)
 ```
 The build writes both `native.wasm` and a precompressed `native.wasm.gz`. The development
 server negotiates gzip automatically. On a static host, enable precompressed delivery for
@@ -60,8 +60,8 @@ This is also what `?backend=auto` does. Use `?backend=webgpu` to require WebGPU 
 `?backend=webgl2` to skip WebGPU. If the device is lost during play, the page offers
 a WebGL 2 restart and lets you continue from a successful autosave.
 
-For repeatable [WebGL 2 timings](docs/browser-performance.md), run `python3 -I tools/web-dev.py --once`
-then `python3 -I tools/bench-web.py`. The benchmark uses a private Chromium session on the GPU and
+For repeatable [WebGL 2 timings](docs/browser-performance.md), run `tools/web-dev --once`
+then `node tools/bench.mjs`. The benchmark uses a private Chromium session on the GPU and
 reports WASM transfer, time to the first game frame, and frame pacing on the map and on foot.
 
 ### Playing on a headless Debian host
@@ -475,12 +475,9 @@ Use `tools/build --probe` for the isolated debug [ABI probe](web/README.md#verif
 For disposable offline builds of a committed revision, see [Casket and the
 Thorn evaluation](docs/isolated-builds.md). Neither tool is required for daily builds.
 
-The existing `tools/blood build ENTRY --release -o target/release/NAME`
-form still works. In Python tools that already put the checkout's `tools/` directory on the
-import path, use `from blood import release` and call
-`release("headless.main", "rf-headless")` or
-`release("nativeweb", "nativeweb.wasm", wasm=True)` once before the batch.
-Each returns an absolute path.
+The longer `tools/blood build ENTRY --release -o target/release/NAME` form
+still works. For a batch, resolve the binary once with
+`game=$(tools/build native.main roadfolk)`, then invoke `"$game"`.
 
 On a cache miss the launcher asks Blood for the entry package's dependencies.
 It records the local packages and hashes of the inputs and executable in
@@ -539,9 +536,10 @@ tools/test-walk.sh
 # Optional PNGs using the same build, before editing any inputs
 tools/test-walk.sh --full target/walk-test
 tools/shots.sh capture target/reference
-python3 -I tools/web-dev.py --once
+tools/web-dev --once
 node --test apps/pngdiff/test_cli.mjs
-python3 -I -m unittest discover -s tools -p 'test_*.py'
+tools/blood run tools/check-tooling.blood
+node --test tools/check-tooling.test.mjs tools/builder/*.mjs
 node --test tools/test_*.mjs
 ```
 

@@ -14,13 +14,13 @@ uses a disposable origin and one renderer per page. These are untimed
 diagnostics. The game itself has no probe mode.
 
 ```sh
-python3 -I tools/web-dev.py --once
-python3 -I tools/webgpu/run.py verify >target/edges.jsonl
-python3 -I tools/webgpu/run.py captures --output target/ground \
+tools/web-dev --once
+node tools/webgpu/run.mjs verify >target/edges.jsonl
+node tools/webgpu/run.mjs captures --output target/ground \
   --scenes animals walk forest lattice-animals noise-animals \
   lattice-walk noise-walk lattice-forest noise-forest picks
 target/release/pixels target/ground --ground
-python3 -I tools/webgpu/run.py motion --scenes traverse --output target/motion
+node tools/webgpu/run.mjs motion --scenes traverse --output target/motion
 target/release/pixels target/motion
 ```
 

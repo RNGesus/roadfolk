@@ -180,7 +180,7 @@ Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live 
 code. Each line is `key = value   # min..max  what it does`. The same values are built into the game as defaults; it
 reads the file only when asked to, and then again whenever it changes:
 
-- **In the browser:** run `python3 -I tools/web-dev.py` and open the **Private tuning link** printed at startup.
+- **In the browser:** run `tools/web-dev` and open the **Private tuning link** printed at startup.
   The link's fragment grants write access for that server run. Keep it private; `/tune.html` without the key is
   read-only in a fresh tab. For a different direct address, copy the fragment onto that address's `/tune.html`.
   Use loopback or a trusted encrypted connection when tuning remotely (for HTTPS behind a proxy, pass

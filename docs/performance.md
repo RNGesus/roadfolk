@@ -255,7 +255,7 @@ and run `python3 -I target/pixels-old.py` with the same arguments. We used Blood
 
 ## Unchanged Wasm builds
 
-On this checkout, `python3 -I tools/web-dev.py --once` took 2,007 ms elapsed
+On this checkout, `tools/web-dev --once` took 2,007 ms elapsed
 and 2,542 ms of CPU time at `9595ee08`. With [release reuse](../README.md#release-builds)
 it took 104 ms elapsed and 100 ms of CPU time. These are medians of three
 unchanged runs after one warm-up per version with Blood 0.0.26. The timing
