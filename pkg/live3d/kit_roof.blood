@@ -291,7 +291,10 @@ priv fn thatch(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, half_len:
             let o = top.add(down.scale(start)).add(r.scale(a0)).sub(up.scale(0.05))
             let reach: f32 = l + rng.range(-0.18, 0.12)
             let first = g.vertices.len()
-            cuboid(mut g, .Thatch, jitter(mut rng, 0.1), o, r.scale((a - a0 + 0.05)), along.scale(reach), thick.scale(t), 0.34)
+            // Keep the bottom course and ridge cap full length. Step the
+            // courses between them back so their overlapping ends don't fight.
+            let end = a.min(len - row.to_f32() * 0.0001)
+            cuboid(mut g, .Thatch, jitter(mut rng, 0.1), o, r.scale(end - a0 + 0.05), along.scale(reach), thick.scale(t), 0.34)
             tuck(mut g, first, o, along, reach)
         }
     }

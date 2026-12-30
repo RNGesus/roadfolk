@@ -575,7 +575,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[10].0 == .Farm
     rust_building(
         all[10].1,
-        (104762, 146076, (-10.957385, -11.182959, -0.029999971), (11.07511, 10.504993, 11.028471)),
+        (104570, 145812, (-10.957385, -11.182959, -0.029999971), (11.07511, 10.504993, 11.028471)),
         [],
         .Some((math.Vec3.new(-3.5000002, -4.0, 3.0), 0.9)),
     )
