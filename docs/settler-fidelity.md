@@ -135,7 +135,7 @@ glance for a road and a finished repair. The map bake queue stays unchanged.
 From the checkout root, run
 
 ```sh
-tools/blood.py run settlers.main --release -- --compare
+tools/blood run settlers.main --release -- --compare
 ```
 
 Open the PNGs in `target/settler-comparisons/`. On pull requests that touch
@@ -160,7 +160,7 @@ The sheets are generated locally or in CI and stay out of version control.
 Comparison checks each shipped body and shirt mask against a fresh eye-level
 bake before drawing. It fails on missing, stale or clipped layers and leaves
 the atlas alone. After an intentional art change, rebuild the checked-in atlas
-with `tools/blood.py run settlers.main --release`, then rerun the comparison.
+with `tools/blood run settlers.main --release`, then rerun the comparison.
 The pixfolk tests also check recorded pixel hashes. The exporter tests compare
 gesture boots with standing, check pose coverage and verify repeatable output.
 
@@ -168,11 +168,11 @@ gesture boots with standing, check pose coverage and verify repeatable output.
 
 ```sh
 # Figures, outfits, tools and the walk atlas against their recorded pixels
-tools/blood.py test pixfolk vox settlers
+tools/blood test pixfolk vox settlers
 
 # Overhead and first-person screenshot checks
 mkdir -p target/release
-tools/blood.py build native.main --release -o target/release/roadfolk
+tools/blood build native.main --release -o target/release/roadfolk
 target/release/roadfolk --demo --warmup 12000 --screenshot target/demo.png --zoom 2.8
 target/release/roadfolk --walk --demo --seed 7 --warmup 12000 --screenshot target/walk.png
 ```

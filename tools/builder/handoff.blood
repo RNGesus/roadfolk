@@ -1,0 +1,124 @@
+namespace builder
+
+fn tree_files(root: str, dir: str, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.stat("$root/$dir")?.kind != .Dir { fail invalid(dir) }
+    for item in std.sys.Fs.list("$root/$dir")? {
+        let rel = "$dir/${item.name}"
+        if item.kind is .Dir { tree_files(root, rel, mut files)? }
+        else if item.kind != .File { fail invalid(rel) }
+        else if !rel.ends_with(".pyc") { files.push(rel) }
+    }
+}
+
+/// Results for host-dependent tests must never outlive a boot, toolchain,
+/// driver or configuration change. Unknown workspace layouts run uncached.
+fn handoff_key(b: Build) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let gpu = std.sys.command("eglinfo")
+    gpu.args = ["-B", "-p", "surfaceless"]
+    gpu.timeout_ns = 10000000000
+    let gl = std.sys.Process.run(gpu) ?? return ""
+    if !gl.stdout.contains("OpenGL ES profile renderer:") { return "" }
+    let parts: Vec<str> = [gl.stdout, compiler(b, b.root, ["--version"])?]
+    let settings: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        for prefix in ["BLOOD_", "ROADFOLK_", "MESA_", "GL", "EGL_", "LD_", "XDG_", "LIBGL_", "DRI_"] {
+            if key.starts_with(prefix) { settings.push("$key=$value"); break }
+        }
+        for name in ["PATH", "HOME", "DISPLAY", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT"] {
+            if key == name { settings.push("$key=$value"); break }
+        }
+    }
+    settings.sort()
+    parts.push(std.json.encode(settings))
+    let tools: Vec<str> = [b.compiler.clone(), std.sys.Env.var_non_empty("BLOOD_CC") ?? "clang",
+                           std.sys.Env.var_non_empty("BLOOD_LD") ?? "ld.lld"]
+    if std.sys.Env.var_non_empty("DISPLAY").is_none() { tools.append_move(["Xvfb", "xvfb-run"]) }
+    let host: Vec<str> = ["/proc/sys/kernel/random/boot_id", "/var/lib/dpkg/status", "/etc/ld.so.cache"]
+    for tool in tools { host.push(std.path.resolve(std.sys.which(tool, .BinaryOnly) ?? return "")?) }
+    for path in host {
+        let data = std.sys.Fs.read(path)?
+        if data.is_empty() { return "" }
+        parts.push("$path:${digest(data[..])}")
+    }
+    let manifest = read("${b.root}/workspace.blood")?
+    let members = manifest.split("members:")
+    if members.len() != 2 || !members[1].trim().starts_with("[") { return "" }
+    let list = members[1].split("]")
+    if list.len() < 2 { return "" }
+    let names = list[0].split("\"")
+    if names.len() < 3 || names.len() % 2 == 0 { return "" }
+    for i in 0..names.len() {
+        if i % 2 == 0 {
+            if !names[i].replace("[", "").replace(",", "").trim().is_empty() { return "" }
+        } else {
+            let pair = names[i].split("/")
+            if pair.len() != 2 || (pair[0] != "apps" && pair[0] != "pkg") || !relative(pair[1]) { return "" }
+        }
+    }
+    let files: Vec<str> = ["package.blood", "workspace.blood", "package.lock", "tools/blood", "tools/build"]
+    for dir in ["apps", "pkg", "assets", "fixtures", "tools/builder"] { tree_files(b.root, dir, mut files)? }
+    if std.sys.Fs.exists("${b.root}/blood-lint.json")? { files.push("blood-lint.json") }
+    if std.sys.Fs.exists("${b.root}/docs/concepts/ruins")? {
+        for file in std.sys.Fs.list("${b.root}/docs/concepts/ruins")? {
+            if file.name.ends_with("-front.png") { files.push("docs/concepts/ruins/${file.name}") }
+        }
+    }
+    files.sort()
+    for file in files { parts.push("$file:${digest(std.sys.Fs.read("${b.root}/$file")?[..])}") }
+    digest(std.json.encode(parts))
+}
+
+fn checks(b: Build) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let xvfb = std.sys.Env.var_non_empty("DISPLAY").is_none() && std.sys.which("xvfb-run", .AllowScripts).is_some()
+    let env = b.env.clone()
+    if std.sys.Env.var("BLOOD_TEST_TIMEOUT_MS").is_none() { env.push("BLOOD_TEST_TIMEOUT_MS=300000") }
+    for step in ["check", "lint", "debug", "release"] {
+        let suite = step == "debug" || step == "release"
+        let argv: Vec<str> = []
+        if suite && xvfb { argv.append_move(["xvfb-run", "-a"]) }
+        argv.push("tools/blood")
+        if suite {
+            argv.append_move(["test", "--all-reaching"])
+            if step == "release" { argv.push("--release") }
+        } else { argv.push(step.clone()) }
+        std.sys.Stdio.write_out("+ ${std.text.join(argv, " ")}\n")?
+        let cmd = std.sys.argv_command(argv)
+        cmd.env = .Some(env.clone())
+        cmd.cwd = b.root.clone()
+        let code = inherit(mut cmd)?
+        if code != 0 { return code }
+    }
+    0
+}
+
+fn handoff(b: Build, fresh: bool) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    if in_ci() { return checks(b)? }
+    let key = handoff_key(b) ?? ""
+    if key.is_empty() {
+        std.sys.Stdio.eprintln("Running without handoff reuse (could not verify inputs or host)")
+        return checks(b)?
+    }
+    let dir = shared_dir(b, "handoffs")
+    if dir.is_empty() { return checks(b)? }
+    let fd = lock_slot("$dir/$key", false) ?? return checks(b)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if fresh { std.sys.Fs.truncate(fd, 0)? }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 1024) ?? std.bytes.Bytes.new()
+    let raw = bytes.view_of()
+    let hit = raw.len > 32 && raw[..32] == checksum(key, raw[32..])[..]
+    if !hit {
+        let code = checks(b)?
+        if code != 0 { return code }
+    }
+    if handoff_key(b)? != key { fail invalid("Handoff inputs changed. Repeat on the final revision.") }
+    if hit {
+        let when = std.text.from_utf8_lossy(raw[32..])
+        std.sys.Stdio.write_out("Reused native check, lint, debug and release passes from $when (${key[..12]})\n")?
+    } else {
+        let stamp = std.time.format_rfc3339(std.sys.Clock.wall())
+        save(fd, key, std.bytes.of_str(stamp)) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not cache the successful handoff") }
+        std.sys.Stdio.write_out("Native handoff passed (${key[..12]})\n")?
+    }
+    0
+}

@@ -3,6 +3,6 @@ Package {
     entry: "builder.main"
     src: "."
     toolchain: "0.0.26"
-    caps: [.Fs, .Env, .Stdio, .Process]
+    caps: [.Fs, .Env, .Stdio, .Process, .Clock]
     ffi: Ffi {}
 }

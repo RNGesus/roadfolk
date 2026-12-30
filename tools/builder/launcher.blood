@@ -1,0 +1,65 @@
+namespace builder
+
+fn shell_status(exit: std.sys.Exit) -> u8 {
+    match exit {
+        .Code { code } => code
+        .Signal { number } => 128 + number
+        .Unknown => 1
+    }
+}
+
+fn override(env: Vec<str>, key: str, value: str) -> Vec<str> {
+    let next: Vec<str> = []
+    for item in env { if !item.starts_with("$key=") { next.push(item.clone()) } }
+    if !value.is_empty() { next.push("$key=$value") }
+    next
+}
+
+fn inherit(mut cmd: std.sys.Command) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    shell_status(std.sys.Process.run_status(cmd)?.status)
+}
+
+fn standard_release(root: str, args: Vec<str>) -> bool {
+    let n = args.len()
+    if (n != 5 && n != 9) || args[0] != "build" || args[n-3] != "--release" || args[n-2] != "-o" { return false }
+    if n == 9 && (args[2] != "--target" || args[3] != "wasm32-unknown-unknown" || args[4] != "--emit" || args[5] != "cdylib") { return false }
+    for part in args[1].split(".") {
+        if part.is_empty() || std.text.is_ascii_digit(part.byte(0)) { return false }
+        for c in std.bytes.of_str(part) { if !std.text.is_ascii_alnum(c) && c != '_' { return false } }
+    }
+    let out = std.path.normalize(std.path.join(root, args[n-1]))
+    (std.path.parent(out) ?? "") == "$root/target/release"
+}
+
+fn launch(b: Build, cwd: str, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc }
+    fails { std.sys.IoError } {
+    if args.get_cloned(0) == .Some("handoff") {
+        if args.len() > 2 || (args.len() == 2 && args[1] != "--fresh") {
+            std.sys.Stdio.eprintln("Usage: tools/blood handoff [--fresh]")
+            return if args[1] == "--help" || args[1] == "-h" { 0 } else { 2 }
+        }
+        return handoff(b, args.len() == 2)?
+    }
+    if !in_ci() && cwd == b.root && standard_release(cwd, args) {
+        let name = std.path.file_name(args[args.len()-1]) ?? return 2
+        let _ = build(Build { root: b.root.clone(), compiler: b.compiler.clone(), env: b.env.clone(),
+                              entry: args[1].clone(), name, wasm: args.len() == 9, probe: false })?
+        return 0
+    }
+    let cmd = std.sys.command(b.compiler)
+    cmd.cwd = cwd.clone()
+    cmd.args = args.clone()
+    let env = b.env.clone()
+    if !in_ci() && args.get_cloned(0) == .Some("test") {
+        env = override(env, "ROADFOLK_TEST_PROFILE", if args.contains("--release") { "release" } else { "dev" })
+        if std.sys.Env.var("BLOOD_NO_VERDICT_CACHE") == .Some("1") {
+            env = override(env, "BLOOD_NO_VERDICT_CACHE", "")
+            std.sys.Stdio.eprintln("Roadfolk: verdict caching enabled. Invoke blood directly for an uncached profile.")
+        }
+    }
+    cmd.env = .Some(move env)
+    inherit(mut cmd)?
+}

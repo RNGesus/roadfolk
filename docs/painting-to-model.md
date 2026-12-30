@@ -167,7 +167,7 @@ run `python3 -I tools/shots.py capture target/before` before the edit and repeat
 `target/after` afterwards. Use `python3 -I tools/shots.py compare target/before target/after
 --out target/diffs` to highlight the pixels that changed. For a close-up of one baked model, capture the same
 `--lineup --kinds <Kind> --zoom 6 --screenshot PATH` on both revisions and run
-`tools/blood.py run pngdiff.main --release -- BASE NEW --out DIFF.png`. Check every side with native
+`tools/blood run pngdiff.main --release -- BASE NEW --out DIFF.png`. Check every side with native
 `--walk-lineup DIR [--kinds …]`: one PNG per kind, four views round it. The command creates
 the output directory if it is missing.
 For problems that hide between those views, [rotate the two versions together](art-review.md#compare-two-models-through-a-full-turn).

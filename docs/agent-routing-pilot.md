@@ -33,7 +33,7 @@ applies the same lint to shell scripts under `tools/` through `node --test tools
 To check a command without running it or sending a brief, pipe it to the linter.
 
 ```sh
-printf '%s\n' 'tools/blood.py test pkg/walk -k smoke' | node tools/lint-agent-commands.mjs
+printf '%s\n' 'tools/blood test pkg/walk -k smoke' | node tools/lint-agent-commands.mjs
 ```
 
 Exit 0 means no finding. Exit 1 means the command needs attention.
@@ -44,7 +44,7 @@ Exit 0 means no finding. Exit 1 means the command needs attention.
 - Keep `BLOOD_NO_VERDICT_CACHE=1` out of routine tests. Run intentional fresh measurements
   separately from patch acceptance.
 
-The lint recognizes both `tools/blood.py test` and `blood test`, including common prefixes, pipelines and
+The lint recognizes both `tools/blood test` and `blood test`, including common prefixes, pipelines and
 chained checks. It does not evaluate shell variables, aliases, nested script strings or
 commands assembled at runtime. It does not intercept terminal commands or change
 the lead's final checks, manual workspace test shortcut or CI's full-suite jobs.
@@ -59,7 +59,7 @@ All harnesses use the same checker (`tools/roadfolk-brief-check.mjs`, Node.js 22
 
   ```sh
   node tools/check-patch-brief.mjs <<'JSON'
-  {"task":"Add a query parser test.","expectedBehavior":"Assert that %2B decodes to a literal plus; do not change production code.","editableFiles":["example/web.blood"],"acceptanceCommand":"tools/blood.py test example -k query_plus"}
+  {"task":"Add a query parser test.","expectedBehavior":"Assert that %2B decodes to a literal plus; do not change production code.","editableFiles":["example/web.blood"],"acceptanceCommand":"tools/blood test example -k query_plus"}
   JSON
   ```
 

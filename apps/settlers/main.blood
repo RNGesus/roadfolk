@@ -18,7 +18,7 @@ priv fn put(mut sheet: image.Image, verify: bool, cell: pixfolk.WalkCells, row: 
         let line = im.rgba[y * width..(y + 1) * width]
         if verify {
             if !sheet.pixels[start..start + width].eq(line) {
-                fail Problem { why: "$ATLAS stale or missing $label at x=${cell.left}, y=${top + y}. Rebuild with tools/blood.py run settlers.main --release" }
+                fail Problem { why: "$ATLAS stale or missing $label at x=${cell.left}, y=${top + y}. Rebuild with tools/blood run settlers.main --release" }
             }
         } else {
             for i in 0..width { sheet.pixels[start + i] = line[i] }

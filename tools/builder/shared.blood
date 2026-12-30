@@ -2,7 +2,7 @@ namespace builder
 
 const CACHE_LIMIT: u64 = 512 * 1024 * 1024
 
-fn shared_dir(b: Build) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+fn shared_dir(b: Build, group: str = "builds") -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
     if !(std.sys.Fs.exists("${b.root}/.git") ?? false) { return "" }
     let base = std.sys.cache_dir() ?? return ""
     if !std.path.is_abs(base) { return "" }
@@ -10,7 +10,7 @@ fn shared_dir(b: Build) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs,
     git.cwd = b.root.clone()
     git.args = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
     let repo = std.sys.Process.run(git) ?? return ""
-    let parent = "$base/roadfolk/builds"
+    let parent = "$base/roadfolk/$group"
     std.sys.Fs.make_dir_all(parent) ?? return ""
     let dir = "$parent/${digest(repo.stdout.trim_bytes({ c => c == 10 }))}"
     // A racing checkout may have just created it. Verify the actual directory below.

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Keep the caller's working directory for arbitrary Blood commands.
+set -eu
+exec "$(dirname "$0")/build" --cli "$(pwd -P)" "$@"

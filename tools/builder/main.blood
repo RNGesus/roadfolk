@@ -37,6 +37,11 @@ fn arguments(b: Build) -> Vec<str> {
     args
 }
 
+fn worker_limit(avg: str, cpus: u64) -> str {
+    if avg.is_empty() || (std.json.decode<f64>(avg.split(" ")[0]) ?? 0.0) * 2.0 < cpus.to_f64() { return "" }
+    "${if cpus < 3 { cpus } else { 3u64 }}"
+}
+
 /// The launcher may have re-executed itself to honor workspace.blood. A
 /// child compiler needs to resolve that pin again (also in the probe copy).
 fn environment() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
@@ -46,11 +51,8 @@ fn environment() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
         env.push("$key=$value")
     }
     if !in_ci() && std.sys.Env.var_non_empty("BLOOD_JOBS").is_none() {
-        let cpus = std.os.cpu_count()
-        let avg = read("/proc/loadavg") ?? ""
-        if !avg.is_empty() && (std.json.decode<f64>(avg.split(" ")[0]) ?? 0.0) * 2.0 >= cpus.to_f64() {
-            env.push("BLOOD_JOBS=${if cpus < 3 { cpus } else { 3u64 }}")
-        }
+        let limit = worker_limit(read("/proc/loadavg") ?? "", std.os.cpu_count())
+        if !limit.is_empty() { env.push("BLOOD_JOBS=$limit") }
     }
     env
 }
@@ -160,6 +162,13 @@ fn build(b: Build) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let args = std.os.args()
+        if args.len() >= 4 && args[2] == "--cli" {
+            let b = Build { root: args[0].clone(), compiler: args[1].clone(), env: environment(),
+                            name: "", entry: "", wasm: false, probe: false }
+            return launch(b, args[3], args.slice(4, args.len())) catch {
+                std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("Roadfolk: $path ($kind)"); 1 }
+            }
+        }
         let probe = args.len() == 3 && args[2] == "--probe"
         let wasm = args.len() == 5 && args[2] == "--wasm"
         if !probe && !wasm && args.len() != 4 {

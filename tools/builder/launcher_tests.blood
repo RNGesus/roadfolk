@@ -1,0 +1,18 @@
+namespace builder
+
+test "busy hosts limit workers at half the available CPU count" {
+    assert worker_limit("5.99 4.30 3.90 5/600 42", 12) == ""
+    assert worker_limit("6.00 4.30 3.90 5/600 42", 12) == "3"
+    assert worker_limit("6.00", 2) == "2"
+    assert worker_limit("", 12) == ""
+}
+
+test "only ordinary release commands go through the cache" {
+    let root = "/repo"
+    assert standard_release(root, ["build", "demo.main", "--release", "-o", "target/release/demo"])
+    assert standard_release(root, ["build", "nativeweb", "--target", "wasm32-unknown-unknown", "--emit", "cdylib",
+                                   "--release", "-o", "/repo/target/release/demo.wasm"])
+    assert !standard_release(root, ["build", "demo.main", "--release", "-o", "other/demo"])
+    assert !standard_release(root, ["build", "demo.main", "--symbols", "--release", "-o", "target/release/demo"])
+    assert !standard_release(root, ["build", "../demo", "--release", "-o", "target/release/demo"])
+}

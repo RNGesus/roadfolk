@@ -26,6 +26,11 @@ test("builder and workspace pin the same Blood release", () => {
 function fakeCompiler() {
   const args = process.argv.slice(2);
   const { ROOT, LOG, VERSION, EXTRA } = process.env;
+  if (args[0] === "test" || args[0] === "check") {
+    const {BLOOD_JOBS, ROADFOLK_TEST_PROFILE, BLOOD_NO_VERDICT_CACHE, BLOOD_TEST_TIMEOUT_MS} = process.env;
+    console.log(JSON.stringify({args, BLOOD_JOBS, ROADFOLK_TEST_PROFILE, BLOOD_NO_VERDICT_CACHE, BLOOD_TEST_TIMEOUT_MS}));
+    process.exit(Number(process.env.FAKE_EXIT || 0));
+  }
   if (args[0] === "--version") {
     // Change the checkout at the recheck after a shared hit, without a timing race.
     if (process.env.EDIT_ON_RECHECK) {
@@ -247,4 +252,69 @@ test("shared hits recheck inputs before publication; writes trim only old build 
   assert.ok(!existsSync(old));
   assert.equal(read(join(dir, "keep")), "not a slot");
   assert.ok(existsSync(first));
+});
+
+test("launcher forwards flags, status and explicit limits; only local tests set a profile", t => {
+  const {root, env, command} = fixture(t);
+  env.BLOOD_JOBS = "5";
+  env.BLOOD_NO_VERDICT_CACHE = "1";
+  env.BLOOD_TEST_TIMEOUT_MS = "90000";
+  delete env.ROADFOLK_TEST_PROFILE;
+  const launch = (...args) => command(["--cli", root, ...args]);
+  const args = ["test", "example", "-k", "two words"];
+  const result = launch(...args);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /verdict caching enabled/);
+  const expected = {args, BLOOD_JOBS: "5", BLOOD_TEST_TIMEOUT_MS: "90000"};
+  assert.deepEqual(JSON.parse(result.stdout), {...expected, ROADFOLK_TEST_PROFILE: "dev"});
+  assert.equal(JSON.parse(launch(...args, "--release").stdout).ROADFOLK_TEST_PROFILE, "release");
+  assert.equal(JSON.parse(launch("check").stdout).ROADFOLK_TEST_PROFILE, undefined);
+  env.CI = "true";
+  assert.deepEqual(JSON.parse(launch(...args).stdout), {...expected, BLOOD_NO_VERDICT_CACHE: "1"});
+  env.FAKE_EXIT = "17";
+  assert.equal(launch(...args).status, 17);
+});
+
+test("handoff shares matching inputs and invalidates receipts before a failed refresh", t => {
+  const {root, base, env, command} = fixture(t);
+  execFileSync("git", ["init", "-q", root]);
+  for (const file of ["assets/a", "fixtures/b", "docs/concepts/ruins/tower-front.png"]) put(join(root, file), "one");
+  const script = join(root, "tools/blood");
+  put(script, `#!/bin/sh
+echo "$*:$BLOOD_TEST_TIMEOUT_MS" >> "$LOG"
+if [ "$FAIL_STEP" = "$1" ]; then exit 13; fi
+if [ "$EDIT" = "$1" ]; then echo edit >> assets/a; fi
+`);
+  chmodSync(script, 0o700);
+  const other = join(base, "copy");
+  cpSync(root, other, {recursive: true});
+  rmSync(join(other, ".git"), {recursive: true});
+  put(join(other, ".git"), `gitdir: ${root}/.git\n`);
+  env.DISPLAY = ":fixture";
+  delete env.BLOOD_TEST_TIMEOUT_MS;
+  const run = (dir, ...flags) => command(["--cli", dir, "handoff", ...flags], dir);
+  const first = run(root);
+  assert.equal(first.status, 0, first.stderr);
+  const steps = "check:300000\nlint:300000\ntest --all-reaching:300000\ntest --all-reaching --release:300000\n";
+  assert.equal(read(env.LOG), steps);
+  env.CI = "true";
+  assert.equal(run(root).status, 0);
+  assert.equal(read(env.LOG), steps.repeat(2));
+  env.CI = "";
+  if (first.stderr.includes("without handoff reuse")) {
+    t.diagnostic("Host identity unavailable; verified uncached sequence only");
+    return;
+  }
+  assert.match(run(other).stdout, /Reused native/);
+  assert.equal(read(env.LOG), steps.repeat(2));
+  env.FAIL_STEP = "lint";
+  assert.equal(run(root, "--fresh").status, 13);
+  delete env.FAIL_STEP;
+  assert.match(run(other).stdout, /Native handoff passed/);
+  for (const file of ["assets/a", "fixtures/b", "docs/concepts/ruins/tower-front.png", "pkg/sim/new_tests.blood"]) {
+    put(join(other, file), "two");
+    assert.match(run(other).stdout, /Native handoff passed/);
+  }
+  env.EDIT = "check";
+  assert.match(run(other, "--fresh").stderr, /inputs changed/);
 });

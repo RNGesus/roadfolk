@@ -357,7 +357,7 @@ as many steps as fit in `BAKE_BUDGET` (`0.02` s = 20 ms a frame in `apps/native/
 frame waits for a whole model. The lineups keep `models()` order. Native
 `--lineup --screenshot` finishes all the required bakes first and uses a fixed frame clock,
 including for `--nature`. For a filtered before/after pair, use the same `--kinds`, `--zoom`
-and `--screenshot-frame` on both revisions, then run `tools/blood.py run pngdiff.main --release -- BASE NEW`.
+and `--screenshot-frame` on both revisions, then run `tools/blood run pngdiff.main --release -- BASE NEW`.
 
 ## 8. Nature: trees, stone heaps and fields (`pkg/live3d/nature.blood`)
 

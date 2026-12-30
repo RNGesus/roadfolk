@@ -12,13 +12,10 @@ tools/films/shrine/export/mineral.py
 tools/films/shrine/export/pack.py
 tools/films/shrine/export/regenerate.sh: python3 -I "$here/mineral.py"
 tools/films/shrine/export/regenerate.sh: python3 -I "$here/pack.py"
-tools/handoff.py
 tools/shots.py
 tools/shots.sh: exec python3 -I "$(dirname "$0")/shots.py" "$@"
-tools/test_blood.py
 tools/test_browser_lock.py
 tools/test_capture.py
-tools/test_handoff.py
 tools/test_token_report.py
 tools/test_web_dev.py
 tools/test_webgpu.py

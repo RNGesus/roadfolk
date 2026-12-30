@@ -38,7 +38,7 @@ Build each revision with its own walk atlas. Use the economy demo with seed
 --circle 0,1.35 --look-up -6` and 9600 or 12000 warmup ticks.
 
 ```sh
-tools/blood.py build native.main --release -o target/release/roadfolk
+tools/blood build native.main --release -o target/release/roadfolk
 mkdir -p target/road
 tools/capture.py --demo --seed 7 --ui-scale 1 --size 1280x800 \
     --walk --look-at 33,33 --circle 0,1.35 --look-up -6 --warmup 9600 \

@@ -16,8 +16,8 @@ without compiler or linker overrides. Run from the checkout root so the game fin
 
 ```sh
 blood --version
-tools/blood.py check
-tools/blood.py run native.main
+tools/blood check
+tools/blood run native.main
 tools/build native.main roadfolk
 target/release/roadfolk --demo --seed 7
 target/release/roadfolk --headless --seed 7 --minutes 60
@@ -409,7 +409,7 @@ See [docs/art-notes.md](docs/art-notes.md),
 [docs/settler-fidelity.md](docs/settler-fidelity.md).
 
 To [compare settler animation frames](docs/settler-fidelity.md#compare-settler-animations),
-run `tools/blood.py run settlers.main --release -- --compare` or download the
+run `tools/blood run settlers.main --release -- --compare` or download the
 **settler-comparisons** artifact on a pull request that changes settlers.
 
 ### Watching idle carriers
@@ -475,7 +475,7 @@ Use `tools/build --probe` for the isolated debug [ABI probe](web/README.md#verif
 For disposable offline builds of a committed revision, see [Casket and the
 Thorn evaluation](docs/isolated-builds.md). Neither tool is required for daily builds.
 
-The existing `tools/blood.py build ENTRY --release -o target/release/NAME`
+The existing `tools/blood build ENTRY --release -o target/release/NAME`
 form still works. In Python tools that already put the checkout's `tools/` directory on the
 import path, use `from blood import release` and call
 `release("headless.main", "rf-headless")` or
@@ -512,7 +512,7 @@ with build inputs outside their packages.
 
 ## Testing
 
-The local `tools/blood.py` launcher wraps the installed Blood CLI.
+The local `tools/blood` launcher wraps the installed Blood CLI.
 At startup it limits Blood to three workers (or fewer if fewer CPUs are available)
 when the one-minute load average reaches half the CPU count available to the process.
 Otherwise Blood chooses its usual parallelism. An explicit `BLOOD_JOBS` takes precedence.
@@ -521,8 +521,8 @@ This applies per invocation, without a shared lock. Local tests ignore an inheri
 measurements. The launcher preserves CI settings.
 
 While editing, start with the affected package or case, for example
-`tools/blood.py test pkg/walk -k "economy 64"`. For a wider local check, run
-`tools/blood.py test --all-reaching --skip-tag slow`. Use `--tag slow` to run only the slow
+`tools/blood test pkg/walk -k "economy 64"`. For a wider local check, run
+`tools/blood test --all-reaching --skip-tag slow`. Use `--tag slow` to run only the slow
 tests. Both selections include GPU tests. Run a relevant slow case directly even
 if you skip the rest.
 
@@ -534,7 +534,7 @@ Run these from the checkout root with access to a hardware EGL device. The defau
 debug and optimized suites both include GPU readback and the full model bank.
 
 ```sh
-tools/blood.py handoff
+tools/blood handoff
 tools/test-walk.sh
 # Optional PNGs using the same build, before editing any inputs
 tools/test-walk.sh --full target/walk-test
@@ -547,7 +547,7 @@ node --test tools/test_*.mjs
 
 The [native handoff](docs/performance.md#native-handoff) checks and lints the workspace,
 then runs both unfiltered test suites. Linked checkouts can reuse a matching pass.
-Use `tools/blood.py handoff --fresh` to run the four commands again.
+Use `tools/blood handoff --fresh` to run the four commands again.
 
 Tests that need the GPU are tagged `gpu`. [CI](.github/workflows/ci.yml) runs on machines without one,
 so it skips them with `--skip-tag gpu`, plays the gameplay scenarios and draws a frame on Mesa's CPU
@@ -594,7 +594,7 @@ headquarters, `portal-home.png` (looking at the headquarters' arch), `portal-hom
 `portal-home-close.png`, `portal-home-menu.png`, `portal-cooldown.png`, `portal-ruin.png`,
 `portal-ruin-wide.png`, `portal-ruin-close.png`, `portal-ruin-menu.png` and `portal.png`.
 
-Run `tools/blood.py test -k 'personal boat'` for the reward, shore, input and steering checks. To try the
+Run `tools/blood test -k 'personal boat'` for the reward, shore, input and steering checks. To try the
 crossing in a preview with the first repairs complete, run
 `target/release/roadfolk --seed 2 --walk --look-at 17,6 --circle -90,1 --look-up -5 --dig-stage 1,4`.
 Press **Q**, hold **W** across the water, then press **Q** at the far bank and keep walking.
@@ -644,7 +644,7 @@ and reports missing files and pixel differences by relative path. For one pair,
 run the tool directly.
 
 ```sh
-tools/blood.py run pngdiff.main --release -- BASE.png NEW.png --out DIFF.png --threshold 0
+tools/blood run pngdiff.main --release -- BASE.png NEW.png --out DIFF.png --threshold 0
 ```
 
 Use non-interlaced 8-bit RGB or RGBA PNGs up to 40 million pixels. The report

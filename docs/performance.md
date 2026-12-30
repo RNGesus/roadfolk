@@ -5,9 +5,9 @@ idle while timing. Don't compare the timing line as part of the simulation outpu
 
 ## Native handoff
 
-Run `tools/blood.py handoff` at the checkout root. It runs `tools/blood.py check`,
-`tools/blood.py lint`, `tools/blood.py test --all-reaching` and
-`tools/blood.py test --all-reaching --release` in order. The default timeout is
+Run `tools/blood handoff` at the checkout root. It runs `tools/blood check`,
+`tools/blood lint`, `tools/blood test --all-reaching` and
+`tools/blood test --all-reaching --release` in order. The default timeout is
 300 seconds per test. With no display it uses `xvfb-run -a` when available.
 An ordinary test command never consults a handoff result.
 
@@ -19,7 +19,7 @@ boot, system package state and the surfaceless EGL driver. Only identical keys w
 for one another. The launcher checks again after waiting or running. It prints the
 timestamp and key prefix on reuse. CI and machines without a verifiable host
 (including missing `eglinfo` or Debian package state) run the checks directly. Use
-`tools/blood.py handoff --fresh` to invalidate a previous pass and repeat the
+`tools/blood handoff --fresh` to invalidate a previous pass and repeat the
 sequence. Blood's own per-test verdict cache stays enabled.
 
 ## Development workflow measurements
@@ -109,9 +109,9 @@ GNU linker script. The platform C code doesn't use libm. Removing the explicit
 To check reuse, run each command twice and look for `cached=1` on the second run.
 
 ```sh
-tools/blood.py test platform -k "raw events"
-tools/blood.py test bake -k "sky and camera fitting"
-tools/blood.py test native -k "web cache: play catalogue"
+tools/blood test platform -k "raw events"
+tools/blood test bake -k "sky and camera fitting"
+tools/blood test native -k "web cache: play catalogue"
 ```
 
 These three cases reported `Pure` and `cached: true` with `--json`. The
@@ -369,7 +369,7 @@ target/release/roadfolk --demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8
   --size 1600x1000 --screenshot-frame 100 --screenshot target/map.png
 ```
 
-Use `tools/blood.py run pngdiff.main --release -- BASE NEW` on the two captures, and `tools/test-walk.sh` for camera changes,
+Use `tools/blood run pngdiff.main --release -- BASE NEW` on the two captures, and `tools/test-walk.sh` for camera changes,
 construction and travel. For CPU profiling, time terrain projection, road preparation (not
 drawing), and sprite-list assembly through sorting separately with `Clock.now_ns()`.
 Discard the first 20 frames. On the same host, the median times over 80 stationary frames

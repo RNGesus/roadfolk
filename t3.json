@@ -11,7 +11,7 @@
     },
     {
       "name": "Test workspace",
-      "command": "tools/blood.py test --all-reaching",
+      "command": "tools/blood test --all-reaching",
       "icon": "test"
     },
     {
@@ -21,7 +21,7 @@
     },
     {
       "name": "Lint workspace",
-      "command": "tools/blood.py lint",
+      "command": "tools/blood lint",
       "icon": "lint"
     },
     {

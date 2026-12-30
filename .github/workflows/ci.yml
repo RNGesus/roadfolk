@@ -11,8 +11,7 @@ on:
       - 'tools/builder/test.mjs'
       - '!tools/**/*.py'
       - 'tools/web-dev.py'
-      - 'tools/blood.py'
-      - 'tools/handoff.py'
+      - 'tools/blood'
       - 'tools/worktree_cache.py'
       - 'tools/capture.py'
       - 'tools/shots.py'
@@ -94,7 +93,7 @@ jobs:
       - run: blood check
       - run: blood lint
       - name: Check standalone release builder
-        run: cd tools/builder && blood check && blood lint
+        run: cd tools/builder && blood check && blood lint && blood test builder
 
   build:
     needs: scope
@@ -179,7 +178,7 @@ jobs:
       - &settler-sheets
         name: Verify the shipped atlas and render settler comparisons
         if: github.event_name == 'pull_request' && needs.scope.outputs.settlers == 'true'
-        run: tools/blood.py run settlers.main --release -- --compare
+        run: tools/blood run settlers.main --release -- --compare
       - &upload-settlers
         name: Save settler comparison sheets
         if: github.event_name == 'pull_request' && needs.scope.outputs.settlers == 'true'

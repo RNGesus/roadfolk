@@ -16,7 +16,7 @@ sees the host's read-only `/usr` and libraries. Use only with trusted sources.
 
 ```sh
 # Once, outside isolation: seed Blood's locked packages for this revision.
-tools/blood.py pkg fetch
+tools/blood pkg fetch
 mkdir -p target
 # Each destination must be absent, with an existing parent.
 tools/isolated desktop "$PWD/target/clean-desktop"

@@ -47,7 +47,7 @@ game's camera and in the game's look:
 3. Keep the capture and the paintover side by side in `docs/concepts/<set>/`, named
    `<subject>-<view>-paintover-<topic>.png`, with the prompt in `prompts.md` as usual.
 4. Build towards the paintover and compare at the same camera: a side-by-side tile on the variant sheet
-   (`tools/variants.py --with`), and `tools/blood.py run pngdiff.main --release -- BASE NEW` for a pixel diff.
+   (`tools/variants.py --with`), and `tools/blood run pngdiff.main --release -- BASE NEW` for a pixel diff.
 
 A paintover of the game shows what the engine can reach. If the paintover itself needs something the renderer can't
 draw, that comes out before anything is built (see section 6 for the limits of soft-dot vapour).
