@@ -40,15 +40,22 @@ options:
   --claude-projects CLAUDE_PROJECTS
 "#
 
-const T3_QUERY: str = r#"select pj.project_id as project_id, p.provider as provider, t.thread_id as thread_id, t.title as title,
+// Include each matching project even when it has no qualifying turns. The
+// ID-only rows participate in title disambiguation, never in usage totals.
+const T3_QUERY: str = r#"with projects as (
+    select distinct pj.project_id from projection_projects pj where @PROJECT@
+)
+select pj.project_id as project_id, p.provider as provider, t.thread_id as thread_id, t.title as title,
        coalesce(json_extract(t.payload_json, '$.modelSelection.model'), '?') as model,
        substr(pt.started_at, 1, 10) as day,
        json_extract(pt.payload_json, '$.turnTokenUsage') as usage
 from orchestration_v2_projection_provider_turns pt
 join orchestration_v2_projection_provider_threads p on p.provider_thread_id = pt.provider_thread_id
 join orchestration_v2_projection_threads t on t.thread_id = pt.thread_id
-join projection_projects pj on pj.project_id = t.project_id
-where @PROJECT@ and p.provider is not 'pi' and json_extract(pt.payload_json, '$.turnTokenUsage') is not null"#
+join projects pj on pj.project_id = t.project_id
+where p.provider is not 'pi' and json_extract(pt.payload_json, '$.turnTokenUsage') is not null
+union all
+select project_id, null, null, null, null, null, null from projects"#
 
 struct Problem { why: str }
 

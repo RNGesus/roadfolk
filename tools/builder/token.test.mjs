@@ -214,8 +214,15 @@ test('installed token-report discovers the same project from either worktree', t
   assert.equal(call(root, '--project-id', 'p').status, 2);
   assert.equal(inputs(report(root, '--project', 'atlas')).codex, 1000);
   sql("UPDATE projection_projects SET title='atlas' WHERE project_id='q'");
-  const ambiguous = call(main);
-  assert.equal(ambiguous.status, 1);
-  assert.match(ambiguous.stderr, /--project-id/);
-  assert.deepEqual(report(main, '--project-id', 'q'), byId);
+  function checkAmbiguous() {
+    const result = call(main);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--project-id/);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(report(main, '--project-id', 'q'), byId);
+  }
+  checkAmbiguous();
+  sql("DELETE FROM orchestration_v2_projection_provider_turns WHERE thread_id='t'");
+  checkAmbiguous();
+  assert.deepEqual(inputs(report(main, '--project-id', 'p')), {pi:513});
 });
