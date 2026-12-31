@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
+import { CATALOGUE } from "../tools/webgpu/measure.js";
 import { bakeBridge } from "./bridge.js";
 import { mockGL } from "./mock_gl.mjs";
 
@@ -203,6 +204,14 @@ const cases = {
       page.leave();
     }
     return "staged map sprites keep their slots when the grain stages finish together or separately";
+  },
+  async catalogue({ wasm, search }) {
+    let planned;
+    const observe = { open(e, id) { planned = e.roadfolk_catalogue(id, 1); } };
+    const page = await openPage(search, { wasm, slots: new Map(), observe });
+    page.leave();
+    assert.equal(planned, CATALOGUE.models);
+    return `${search} queues ${planned} models before its first frame`;
   },
   async tofu({ wasm }) {
     const search = "?seed=7&demo=economy&warmup=3600&agent";
