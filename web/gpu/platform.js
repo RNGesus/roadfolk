@@ -38,7 +38,7 @@ async function compile(device, source) {
 
 export async function prepare(canvas, mem, stop, versionURL) {
   if (globalThis.isSecureContext === false)
-    throw Error("WebGPU requires HTTPS or localhost. Download your saves here before changing address.");
+    throw Error("WebGPU requires HTTPS or localhost. Changing the site address won’t move your saves.");
   if (!globalThis.navigator?.gpu)
     throw Error("WebGPU is unavailable. Try a current browser with hardware acceleration enabled.");
   const [adapter, source, revision] = await Promise.all([navigator.gpu.requestAdapter(), sources(), import(versionURL)]);

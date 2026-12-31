@@ -158,8 +158,6 @@ jobs:
             cmp "$file" "target/web/${file##*/}"
           done
           grep -Eq '^export default "[0-9a-f]{64}";$' target/web/gpu-version.js
-          test -s target/web/saves.html
-          test -s target/web/saves.js
           test ! -e target/web/rf_webgl2.js
           if grep -aEq 'gl_FragColor|gl_Position|uniform sampler2D|rf_target_read_raw|rf_shader_create|rf_wgpu_active' target/web/native.wasm; then
             echo "Native GL shader or readback leaked into browser Wasm"

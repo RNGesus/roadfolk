@@ -276,45 +276,6 @@ const cases = {
     assert.equal(slots.get(manual), future.toString("base64"));
     return "a lost device keeps pending input, pins the quit save and never restarts over a changed or protected slot";
   },
-  async restore({ wasm }) {
-    const { savedGames, restoreSave } = await import("./saves.js");
-    const old = ORIGINAL.toString("base64");
-    const [download] = savedGames({ getItem: key => key === AUTOSAVE ? old : null });
-    const file = new File([download.bytes], download.file);
-    const slots = new Map([["roadfolk/slot1.sav", ""], ["roadfolk/options.txt", "c2NhbGU9Mg=="]]);
-    const storage = {
-      getItem: key => slots.get(key) ?? null,
-      setItem(key, value) {
-        assert.match(key, /^roadfolk\/slot[1-8]\.sav$/);
-        assert(!slots.has(key));
-        slots.set(key, value);
-      },
-    };
-    globalThis.fetch = async url => {
-      assert.match(url.pathname, /\/native\.wasm$/);
-      return new Response(readFileSync(wasm));
-    };
-    await assert.rejects(restoreSave(storage, new Blob()), /nonempty/);
-    await assert.rejects(restoreSave(storage, { size: 9 << 20 }), /8 MiB/);
-    await assert.rejects(restoreSave(storage, file.slice(0, -1)), /cannot load/);
-    await assert.rejects(restoreSave({ ...storage, setItem() { throw Error("full"); } }, file), /full/);
-    assert.equal(slots.size, 2);
-    assert.equal(await restoreSave(storage, file), "2");
-    assert.equal(slots.get("roadfolk/slot2.sav"), old);
-    const occupied = { getItem: () => old, setItem: assert.fail };
-    await assert.rejects(restoreSave(occupied, file), /occupied/);
-    const page = await openPage("?continue&agent", { wasm, slots });
-    await page.next();
-    const state = window.roadfolk.state();
-    assert.equal(state.seed, "5");
-    assert(state.tick >= 7100);
-    page.leave();
-    assert(slots.has(AUTOSAVE));
-    assert.equal(slots.get("roadfolk/slot1.sav"), "");
-    assert.equal(slots.get("roadfolk/slot2.sav"), old);
-    assert.equal(slots.get("roadfolk/options.txt"), "c2NhbGU9Mg==");
-    return "a downloaded v1 save validates without a renderer and resumes from a free manual slot";
-  },
   async sampling({ wasm }) {
     const { fieldSchedule } = await import("../tools/webgpu/sampling.js");
     const { counts } = await import("../tools/webgpu/measure.js");

@@ -1,8 +1,7 @@
 // Installed before the packaged index loads, only in run.mjs's private session.
 // Use the real host, event listeners, storage, recovery anchor and navigation.
 (() => {
-  if (location.hostname !== "127.0.0.1" ||
-      !["/target/web/", "/target/web/saves.html"].includes(location.pathname)) return;
+  if (location.hostname !== "127.0.0.1" || location.pathname !== "/target/web/") return;
   const scenario = location.hash.slice(1);
   const slot = "roadfolk/autosave.sav";
   const previous = localStorage.getItem(slot);
@@ -75,8 +74,7 @@
       return device;
     };
   }
-  const exportPage = location.pathname.endsWith("/saves.html");
-  if (exportPage || scenario.startsWith("disabled"))
+  if (scenario.startsWith("disabled"))
     Object.defineProperty(navigator, "gpu", { value: undefined });
   if (scenario === "insecure") Object.defineProperty(window, "isSecureContext", { value: false });
   if (scenario === "missing") {
@@ -96,12 +94,7 @@
     const { identity } = await import("/renderer-check/measure.js");
     const unavailable = mode.startsWith("disabled") || mode === "insecure";
     const startup = mode === "missing" || unavailable;
-    if (exportPage) {
-      check(mode === "export" && !navigator.gpu, "Unexpected export page");
-      await until(() => document.querySelector('a[download="slot1.sav"]'));
-      check(!performance.getEntriesByType("resource").some(r => /native\.wasm|\/gpu\/|\/host\.js/.test(r.name)),
-        "Save downloads depend on the game");
-    } else if (startup) {
+    if (startup) {
       await until(link);
       if (mode === "missing") {
         await until(() => closed);
@@ -160,13 +153,10 @@
         check(!window.roadfolk, "Closed game still listening");
       }
     }
-    if (link()) {
-      check(document.querySelector("#saves")?.getClientRects().length, "No save download link");
-      report.link = link().search;
-    }
+    if (link()) report.link = link().search;
     check(!hidden && !unexpected, unexpected || "Hidden page");
-    check(JSON.stringify(report.contexts) === JSON.stringify(startup || exportPage ? [] : ["webgpu"]), "Unexpected canvas context");
-    check(report.devices === Number(!unavailable && !exportPage), "Unexpected device count");
+    check(JSON.stringify(report.contexts) === JSON.stringify(startup ? [] : ["webgpu"]), "Unexpected canvas context");
+    check(report.devices === Number(!unavailable), "Unexpected device count");
     if (report.devices) identity({ backend: "webgpu", bakeDriver: report.driver });
     return { ...report, mode };
   };

@@ -456,44 +456,7 @@ export async function packaged(origin, browser, args, build, options = {}) {
   ]) {
     await browser("open", site + query + "#" + mode);
     await verify(mode);
-    if (mode === "disabled") {
-      await browser("click", "#saves");
-      await browser("wait", "--url", "**/target/web/saves.html");
-      await verify("export");
-      const dir = mkdtempSync(join(tmpdir(), "roadfolk-download-"));
-      try {
-        const path = join(dir, "slot1.sav");
-        await browser("download", 'a[download="slot1.sav"]', path);
-        if (!readFileSync(path).equals(fixture)) throw new Error("Save download changed the original bytes");
-        // A second loopback port gives the restored game a fresh store.
-        const other = await startStaticServer(WEB);
-        try {
-          await browser("open", other.origin + "/saves.html");
-          await browser("upload", "#restore input", path);
-          await browser("click", "#restore button");
-          await browser("wait", "--fn", "document.querySelector('#result').textContent !== 'Checking the save…'");
-          const message = (await browser("eval", "document.querySelector('#result').textContent")).result;
-          if (!message.startsWith("Restored to Slot 1.")) throw Error(message);
-          const listed = (await browser("eval", `!!document.querySelector('a[download="slot1.sav"]') &&
-            !document.querySelector('#message').textContent &&
-            !document.querySelector('#restore input').files.length && !document.querySelector('#restore button').disabled &&
-            !performance.getEntriesByType("resource").some(r => /\\/gpu\\//.test(r.name))`)).result;
-          if (!listed) throw Error("Restore did not list the new slot independently of the renderer");
-          // Opt the disposable page into observation, follow the real link
-          // and confirm the only occupied slot with the normal menu key.
-          const route = (await browser("eval", `document.querySelector('#load').search`)).result;
-          if (route !== "?menu=load") throw Error("Restore did not offer Load game");
-          await browser("eval", "document.querySelector('#load').search += '&agent'");
-          await browser("click", "#load");
-          await browser("wait", "--fn", "window.roadfolk?.state()?.panel === 'load'");
-          await browser("press", "Enter");
-          await browser("wait", "--fn", "window.roadfolk?.state()?.mode === 'map'");
-          const restored = (await browser("eval", "window.roadfolk.state()")).result;
-          if (restored.mode !== "map" || restored.seed !== "5" || restored.tick < 7100) throw Error("Wrong restored game");
-          out.write(`${JSON.stringify({ ...build, suite: "packaged", mode: "restore", tick: restored.tick })}\n`);
-        } finally { await other.close(); }
-      } finally { rmSync(dir, { recursive: true, force: true }); }
-    } else if (["loss", "quota", "trap", "missing"].includes(mode)) {
+    if (["loss", "quota", "trap", "missing"].includes(mode)) {
       // A live interruption already replaced the address with a safe menu.
       // Wait for a new document even when the link points to the same URL.
       await browser("eval", "window.leavingFailure = true");

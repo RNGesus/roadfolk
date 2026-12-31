@@ -15,11 +15,6 @@ Older links including `?backend=webgl2` use WebGPU automatically.
 A failed launch offers a manual retry. A live interruption offers
 [recovery on a fresh page](../../web/README.md#startup-and-recovery).
 
-Players who cannot start the game can [transfer their saves](../save-migrations.md#transfer-a-browser-save)
-through `saves.html` at the original address. Export works without a
-graphics device or the Wasm file. Do this before switching from HTTP to
-HTTPS or changing browser profiles.
-
 ## Support and limits
 
 - The project is experimental. [#206](https://github.com/RNGesus/roadfolk/issues/206)
@@ -77,7 +72,7 @@ supply your own. A matching vendor alone cannot identify a physical device.
 
 - `interrupt` exercises the published index, including legacy links, a late
   device, disabled WebGPU, a simulated insecure context, cache upgrade,
-  a real download and restore on another origin, and recovery clicks.
+  loading an older save and recovery clicks.
   It also interrupts crop, baking and picking on a controlled page.
 - `smoke` checks input, picking, walking, resizing, placement and saves.
   `verify` checks the offline catalogue and compares cold and warm atlas

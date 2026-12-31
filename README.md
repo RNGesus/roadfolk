@@ -53,14 +53,8 @@ server negotiates gzip automatically. On a static host, enable precompressed del
 
 Open the printed local URL for the menu, or add `?demo&seed=7&zoom=2.8` to start
 a settlement. In T3 Code, import **Play in browser (live)** from `t3.json`.
-Remote play needs HTTPS or a tunnel to localhost. A plain HTTP network address,
-including a tailnet address, can still serve the save downloads.
-
-**Moving to a new address, browser or device?** Visit `saves.html` beside the game
-at the original address in the original browser profile. Download the slots you
-want to keep. Open `saves.html` at the new address to restore one file to an empty
-manual slot, or [resume on Linux](docs/save-migrations.md#transfer-a-browser-save).
-The address includes the scheme, host and port. Clearing site data deletes saves.
+Remote play needs HTTPS or a tunnel to localhost. Browser saves stay in the
+original profile and site origin (scheme, host and port). Clearing site data deletes them.
 
 Old links, including `?backend=webgl2`, now open the same scene on WebGPU.
 If the device is lost, the page offers Continue only for a confirmed quit autosave.

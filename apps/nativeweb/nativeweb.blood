@@ -39,13 +39,6 @@ priv struct Tab {
 @export("roadfolk_create")
 pub fn create() -> u64 { std.hot.box_new(Tab { files: page.new_files() }) }
 
-/// A file chosen on the saves page must pass the same decoder as Load.
-/// This export has no authority over the page, renderer or save store.
-@export("roadfolk_valid_save")
-pub fn valid_save(bytes: [u8]) -> i32 {
-    if (try contracts.decode_save(bytes)).is_ok() { 1 } else { 0 }
-}
-
 @export("roadfolk_asset")
 pub fn asset(id: u64, name: [u8], data: [u8]) -> i32 {
     let .Some(tab) = std.hot.try_box_take<Tab>(id) else { return 0 }

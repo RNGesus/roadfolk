@@ -37,11 +37,6 @@ If a later refresh changes the autosave, the old recovery link opens Load
 and explains why. The host reads trap details from memory without calling
 a failed instance again.
 
-[Download and restore saves](../docs/save-migrations.md#transfer-a-browser-save)
-at `saves.html`. This page can list and download slots even on an old HTTP
-origin, with no WebGPU or Wasm. Only an explicit import loads Wasm to run
-the normal save decoder. See [measurements and limitations](../docs/webgpu/README.md).
-
 Keep `gpu/` and the generated `gpu-version.js` beside the published host and Wasm.
 The source copy of that module exports `null`. The build replaces it with a
 fingerprint so a static package can live even at `/web/` without being
@@ -77,10 +72,6 @@ the sheet says so. The argv slice holds UTF-8 strings separated by
 NUL bytes with no trailing NUL or executable name. An empty slice means no arguments.
 The host strips `variant`, `backend` and `agent` and translates `walk=1` to the bare flag `--walk`.
 All borrowed slices expire when the export returns.
-
-The saves page calls `roadfolk_valid_save(bytes: [u8]) -> i32` in a separate
-instance with every host operation disabled. A return value of 1 means the
-game decoded the file. The decoder cannot access the player's slots.
 
 Use `Context.poll_events` for all input including resize and close via
 `rf_poll_events`. Coordinates and dimensions are framebuffer pixels. The agent API converts

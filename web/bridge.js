@@ -2,7 +2,7 @@
 // observer, window.roadfolk (docs/live-steering.md).
 const encoder = new TextEncoder();
 export const AUTOSAVE = "roadfolk/autosave.sav";
-export function base64(bytes) {
+function base64(bytes) {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 32768)
     binary += String.fromCharCode(...bytes.subarray(i, i + 32768));

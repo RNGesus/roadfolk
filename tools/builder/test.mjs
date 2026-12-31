@@ -337,7 +337,8 @@ test("browser publication validates both files, shares gzip and recovers after f
     };
     return w;
   }
-  const retired = ["rf_webgl2.js", "rf_webgl2.js.gz", "rf_webgl2.js.br"].map(file => path("target/web/" + file));
+  const retired = ["rf_webgl2.js", "saves.html", "saves.js"].flatMap(file =>
+    ["", ".gz", ".br"].map(suffix => path("target/web/" + file + suffix)));
   for (const name of retired) put(name, "obsolete");
   let w = watcher();
   assert.ok(await w.build());

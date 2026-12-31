@@ -114,7 +114,8 @@ async function main() {
     return;
   }
   const {createDevServer} = await import('./web-server.mjs');
-  if (!existsSync(join(builds.out, 'index.html')) || existsSync(join(builds.out, 'rf_webgl2.js')))
+  if (!existsSync(join(builds.out, 'index.html')) ||
+      ['rf_webgl2.js', 'saves.html'].some(file => existsSync(join(builds.out, file))))
     await builds.publish('initial');
   builds.update({building: true});
   const server = createDevServer({root: ROOT, tuneOrigin});
@@ -122,7 +123,7 @@ async function main() {
   try {
     const urls = addresses(args.host, server.address().port);
     urls.forEach((url, i) => console.log(`${i ? 'Network' : 'Local'}: ${url}`));
-    console.log("WebGPU play needs HTTPS or localhost. On a remote HTTP address, use saves.html to download old games.");
+    console.log("WebGPU play needs HTTPS or localhost.");
     console.log(`Options: ${urls[0]}?demo&seed=7&zoom=2.8`);
     console.log(`Private tuning link: ${tuneOrigin ? tuneOrigin + '/' : urls[0]}tune.html#key=${server.tuneKey}`);
     let seen = snapshot(ROOT);

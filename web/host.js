@@ -161,18 +161,6 @@ async function fetchBytes(path, options) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-// The standalone save page loads Wasm only on an explicit import. Run
-// the game's decoder in a fresh instance with all host calls forbidden.
-export async function validSave(bytes) {
-  const module = await WebAssembly.compile(await fetchBytes(wasmURL));
-  const denied = () => { throw Error("Unexpected host call during save validation"); };
-  const env = Object.fromEntries(WebAssembly.Module.imports(module).map(i => [i.name, denied]));
-  validateImports(module, env);
-  const e = (await WebAssembly.instantiate(module, { env })).exports;
-  e.__wasm_call_ctors?.();
-  return withBytes(e, bytes, e.roadfolk_valid_save) === 1;
-}
-
 export async function renderer(canvas, mem, stop) {
   try {
     const { prepare } = await import("./gpu/platform.js");

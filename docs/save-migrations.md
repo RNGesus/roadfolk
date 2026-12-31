@@ -27,36 +27,6 @@ Roadfolk refuses to overwrite a slot it cannot decode, including the autosave.
 Use another manual slot. After making a backup, you can explicitly delete the
 blocked slot in Load game to free it. See [save locations](../README.md#menu-saves-and-seeds).
 
-## Transfer a browser save
-
-1. In the **original browser profile**, open **Download saved games** on the
-   startup screen, or open `saves.html` beside the game. Keep the original
-   scheme, host, port and path. An HTTP address and its HTTPS replacement
-   have separate storage. Close other game tabs and refresh the list.
-2. Download each slot you want to keep. This requires neither WebGPU nor
-   the game module. Each download contains the original slot bytes, including
-   the camera and game metadata when present. Keep the files until you have
-   checked the restored games. Options and sprite caches stay on the old site.
-3. On the destination, use either route below.
-
-**Browser** — open `saves.html` at the new game address over HTTPS or
-localhost. With other Roadfolk tabs closed, choose one file and press
-**Restore save**. The game's Wasm decoder checks the file locally. The
-page copies it into the first empty manual slot and shows its number.
-Choose **Load game** and select that slot. Import accepts files up to
-8 MiB and needs enough free site storage for the encoded copy.
-
-**Native Linux** — close Roadfolk. Copy the file to an unused manual slot
-named exactly `slot1.sav` through `slot8.sav` in the
-[save directory](../README.md#menu-saves-and-seeds). Start Roadfolk,
-choose **Load game** and select that slot. For an isolated test from a
-checkout, set `ROADFOLK_SAVE_DIR` to a new directory containing only the
-copied slot and run `tools/blood run native.main -- --continue`.
-
-If the list is empty, check the original address and profile before
-clearing anything. If the browser denies access, allow storage there and
-reload. Files already removed from site storage cannot be recovered here.
-
 ## On disk
 
 The [slot wrapper](../pkg/contracts/saves.blood) still contains metadata lines
