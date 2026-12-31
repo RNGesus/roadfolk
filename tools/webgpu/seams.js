@@ -1,6 +1,7 @@
 // Untimed catalogue only. Copy the actual part IDs before the baker
 // reuses the target. Leave the game and its renderer imports unchanged
 // outside the disposable diagnostic pages.
+import { CATALOGUE } from "./measure.js";
 import { placements } from "./atlas.js";
 import { inspect, colourIn } from "./overlap.js";
 import { wrap } from "./diagnostics.js";
@@ -108,7 +109,7 @@ export function audit({ env, mem, platform }, active) {
       if (!slot || slot.w * 2 !== pose.w || slot.h * 2 !== pose.h) throw Error("Unexpected pose at " + pose.at);
       names.delete(pose.at);
     }
-    if (slots.size !== 151 || names.size) throw Error("Incomplete comparison");
+    if (slots.size !== CATALOGUE.poses || names.size) throw Error("Incomplete comparison");
     if (!gpu) {
       await records(poses);
       return { reference: poses.length };
