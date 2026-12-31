@@ -24,6 +24,7 @@ const games = {
   "lineup:screenshot": { name: "lineup", search: "?lineup&kinds=Well&screenshot=x", wanted: ["well"] },
   "capture:screenshot": { name: "capture", search: "?seed=7&screenshot=x" },
   "capture:benchmark": { name: "capture", search: "?seed=7&bench-frames=1" },
+  "catalogue": { name: "catalogue", search: "?demo&seed=7&map-size=128" },
 };
 export const gameIds = Object.keys(games);
 

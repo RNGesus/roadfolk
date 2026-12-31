@@ -1,3 +1,6 @@
+// Pin the offline workload independently of the smaller live play catalogue.
+export const CATALOGUE = { models: 96, poses: 152 };
+
 // Exclude the first frame from gap statistics. Do not trim slow samples.
 export function summarize(values) {
   if (!values.length) return null;

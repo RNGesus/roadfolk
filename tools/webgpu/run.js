@@ -1,6 +1,6 @@
 // One real launch per navigation. Use the same release module, host and
 // assets as /web/. Never combine hardware timings with pixel diagnostics.
-import { counts, identity, summarize } from "./measure.js";
+import { CATALOGUE, counts, identity, summarize } from "./measure.js";
 
 const query = new URLSearchParams(location.search);
 const backend = query.get("backend") ?? "webgpu";
@@ -166,7 +166,7 @@ let clockStart, lastClock, captureClock, fieldSchedule, schedule;
 async function catalogue(e, id) {
   const setup = now();
   const planned = e.roadfolk_catalogue(id, 1);
-  require(planned === 95, "Unexpected catalogue size " + planned);
+  require(planned === CATALOGUE.models, "Unexpected catalogue size " + planned);
   await drain();
   report.prepare = now() - setup;
   inspect?.reset();
@@ -199,7 +199,7 @@ async function done() {
   if (cache !== "off") report.committed = await storedSlots();
   if (readAtlas) {
     report.atlas = await readAtlas();
-    if (batch) require(report.atlas.poses === 151, "Missing poses");
+    if (batch) require(report.atlas.poses === CATALOGUE.poses, "Unexpected pose count " + report.atlas.poses);
     if (verify === "identical") {
       require(!report.atlas.moved, "Cache changed atlas placement");
       require(!report.atlas.colour.changed && !report.atlas.surface.changed, "Cache changed sprite pixels");

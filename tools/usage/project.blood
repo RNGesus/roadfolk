@@ -1,0 +1,49 @@
+namespace tokenreport
+
+struct Project {
+    title: str,
+    id: Option<str>,
+    pi: Set<str>,
+    claude: Set<str>,
+}
+
+// An explicit title keeps the original transcript substring filter. Never
+// apply that broad filter to a guessed (possibly very short) project name.
+fn matches_folder(name: str, title: str, folders: Set<str>) -> bool {
+    if name.starts_with(".") { return false }
+    if folders.is_empty() { return name.contains(title) }
+    folders.contains(name)
+}
+
+fn claude_folder(path: str) -> str {
+    let folder = ""
+    for c in path.chars() {
+        if c < 128 && std.text.is_ascii_alnum(c.to_u8()) { folder.push_scalar(c) }
+        else { folder.push("-") }
+    }
+    folder
+}
+
+fn select_project(cwd: str, title: Option<str>, id: Option<str>) -> Option<Project> needs { std.sys.Process } {
+    let project = Project { title: (title ?? "").clone(), id: id.clone(), pi: Set.new(), claude: Set.new() }
+    if title.is_some() {
+        if project.title.trim().is_empty() { return .None }
+        return .Some(project)
+    }
+    // The main checkout is always first, even from a linked worktree.
+    let git = std.sys.command("git")
+    git.cwd = cwd.clone()
+    git.args = ["worktree", "list", "--porcelain", "-z"]
+    let output = std.sys.Process.run(git) ?? return .None
+    for field in output.stdout.split("\0") {
+        if field == "bare" { return .None }
+        if !field.starts_with("worktree /") { continue }
+        let path = field[9..].clone()
+        if project.pi.is_empty() { project.title = std.path.file_name(path) ?? return .None }
+        let pi = path[1..].clone().replace("/", "-").replace("\\", "-").replace(":", "-")
+        let _ = project.pi.insert("--$pi--")
+        let _ = project.claude.insert(claude_folder(path))
+    }
+    if project.pi.is_empty() { return .None }
+    .Some(project)
+}

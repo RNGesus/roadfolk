@@ -293,9 +293,11 @@ Normal players use their browser's own support.
   the test origin's sprite database before each cold/warm pair. Both
   paths use the same release inputs. The server serves raw Wasm over
   local HTTP. These numbers cannot predict network download time.
-- The catalogue queues both HQs, all ruin kinds, animals and the normal
-  models. It allocates the sheets and drains setup before timing geometry
-  through pose generation, post-processing, shadow transfer, atlas filing
+- The current offline catalogue has 96 models and 152 poses, including the
+  Harbour added since the historical runs above. It queues both HQs, all
+  ruin kinds, animals and the normal models. It allocates the sheets and
+  drains setup before timing geometry through pose generation,
+  post-processing, shadow transfer, atlas filing
   and mips. The final fence is a one-pixel GL read or WebGPU queue
   completion. The page data includes separate setup, submission and
   navigation-through-completion times.
