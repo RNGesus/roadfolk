@@ -4,15 +4,15 @@
 
 ## One device from the baker to the screen
 
-Both renderers load the same `nativeweb` Wasm, assets and Blood simulation.
-By default the host loads the [GPU platform](../../web/gpu/platform.js),
-asks for a hardware adapter and requests one device. If preparation fails
-before the game opens, the host selects WebGL 2. The strict `?backend=webgpu`
-option disables this fallback. With WebGPU the game claims one `webgpu` canvas. The
-staged game, screenshots and review sheets use the same path. A common JS
-module handles Wasm memory views and the raw event queue. Native Linux
-still links the GLES implementation. The extra imports in
-[platform](../../pkg/platform/resident.blood) are reached only on Wasm.
+The browser loads the [WebGPU platform](../../web/gpu/platform.js),
+requests a hardware adapter and one device, and claims one `webgpu` canvas.
+The staged game, screenshots and review sheets use the same path.
+The platform supplies Wasm memory views and a raw event queue.
+Blood selects graphics operations at build time. Native Linux compiles
+GLSL with GLES. Wasm imports `rf_wgpu_program` for named WGSL programs
+and [resident operations](../../pkg/platform/resident.blood) for the baker.
+[Startup and recovery](../../web/README.md#startup-and-recovery)
+never require another graphics API.
 
 1. **Bake.** Blood still builds meshes, fits cameras, selects the sun and
    the 24 sky directions, evaluates poses, and constructs shadow data.
@@ -69,12 +69,12 @@ The renderer does not retain Wasm views across allocations or promises.
 | Path | Direction and purpose |
 | --- | --- |
 | Meshes and scene | CPU → GPU for indexed mesh buffers, streamed vertices and indices, draw uniforms, generated shadow maps, figures, glyphs, menu maps and artwork such as sailcloth. |
-| New poses | GPU → GPU for sky tiles and padded pictures into the two sheets. Post-processing and mip generation execute on the device. Raw framebuffer read imports throw on this path. |
+| New poses | GPU → GPU for sky tiles and padded pictures into the two sheets. Post-processing and mip generation execute on the device. Wasm has no raw framebuffer read imports. |
 | Mill at rest | GPU → CPU once for four 32-bit bounds. A compute pass unpremultiplies and crops on the GPU. |
 | Picking | GPU → CPU for one bit per newly needed texel at alpha ≥128. The mask batch deduplicates instances, includes each pose and pads storage offsets to the adapter's alignment. Cached CPU pictures can supply their own masks. |
 | Optional persistence | GPU → CPU for cacheable missing model interiors. Transfers have 256-byte row pitches. Blood encodes the compact pixels with the existing metadata and checksum. The drawing bank continues to use its original device pictures. |
 | Cache hits | CPU → GPU from a previously stored sprite through the normal shelf upload. A repack may upload these again. Late, unavailable or rejected records take the ordinary bake path. |
-| Verification only | Final sheets, mips, screenshots and film frames leave the GPU for comparison. GL timings use a four-byte completion read. WebGPU uses queue completion. |
+| Verification only | Final sheets, mips, screenshots and film frames leave the GPU for comparison. WebGPU timings use queue completion. |
 
 [Persistence](../../web/gpu/persistence.js) uses at most three active
 transfers and 24 MiB of staging buffers. Busy slots leave keys queued
@@ -109,16 +109,15 @@ shared memory or busy polling is required.
 - **Cache history.** A skipped bake can leave differently sized targets
   in the rig and change interpolation in a later soil picture. WebGPU
   allocates the exact required dimensions for each job and reuses an
-  exact fit. All renderers now file each completed model before advancing
+  exact fit. The staged baker files each completed model before advancing
   the staged queue. This keeps the same shelf positions and repack points
   even when more jobs fit into a frame. Captures and full repacks still
   sort the complete batch by height with landmarks last.
   See the [WebGL scheduling regression](verification.md#staged-map-sampling).
 - **Depth and materials.** Keep the painted material, coverage and
   depth rules. Coplanar parts can still exchange a few pixels and
-  change ink lines. [Castle sill work](https://github.com/RNGesus/roadfolk/pull/190)
-  is open and outside this branch. The [wider geometry audit](https://github.com/RNGesus/roadfolk/issues/192)
-  is also open. No geometry, light direction, global depth bias or
+  change ink lines. See the [castle sill changes](https://github.com/RNGesus/roadfolk/pull/190)
+  and [wider geometry audit](https://github.com/RNGesus/roadfolk/issues/192). No geometry, light direction, global depth bias or
   simulation rules changed to improve the comparison.
 - **Floating-point noise.** The same `fract`-based material function appears
   in both languages. At the lattice point (−1, −1, 0), evaluating the

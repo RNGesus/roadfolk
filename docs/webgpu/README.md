@@ -1,6 +1,112 @@
 # WebGPU in the Roadfolk browser game
 
-**The browser tries WebGPU first and falls back to WebGL 2 during setup.**
+The browser requires **WebGPU**. Serve the whole [web build](../../web/README.md)
+over HTTPS or loopback. A browser must expose a hardware adapter, create
+a device and compile the WGSL programs. The game uses one WebGPU canvas
+for the map, first-person view, menus, tuning, captures and lineups.
+Native Linux still uses EGL and GLES. The Blood simulation, assets and
+save format are shared.
+
+## Try it
+
+Run `tools/web-dev --host 127.0.0.1` and open the printed URL.
+Try `/?demo&seed=7&warmup=12000&zoom=2.8` and press **F** to walk.
+Older links including `?backend=webgl2` use WebGPU automatically.
+A failed launch offers a manual retry. A live interruption offers
+[recovery on a fresh page](../../web/README.md#startup-and-recovery).
+
+Players who cannot start the game can [transfer their saves](../save-migrations.md#transfer-a-browser-save)
+through `saves.html` at the original address. Export works without a
+graphics device or the Wasm file. Do this before switching from HTTP to
+HTTPS or changing browser profiles.
+
+## Support and limits
+
+- The project is experimental. [#206](https://github.com/RNGesus/roadfolk/issues/206)
+  retires browser WebGL 2 on the available evidence. The broader questions
+  about devices and memory in [#197](https://github.com/RNGesus/roadfolk/issues/197)
+  remain open. No multi-device qualification or default-browser benchmark
+  is implied.
+- The hardware checks here use Linux, Chromium 159, one AMD Radeon Renoir
+  (`amd / gcn-5`), loopback HTTP, 1280 × 720, scale 1 and the local test flags
+  below. Four fixed-frame WebGPU PNGs (map, walk, menu and lineup) matched
+  the pre-removal build byte for byte. The [last paired map results](283cf522/README.md)
+  cover that earlier build. No new speedup is claimed for deleting the adapter.
+- Device limits, browser policy, drivers and low graphics memory can prevent
+  setup or interrupt play. Two staged model sheets alone reached about
+  [149 MiB including mips](verification.md#the-gpu-path-and-the-cache)
+  in an earlier run. That excludes the rest of the scene and transient
+  allocations. Peak memory and other devices remain unmeasured here.
+- The renderer keeps the [sky sampling rule](design.md#why-the-pictures-match-as-closely-as-they-do)
+  for three boundary cells. Ground noise, alpha cutoffs, coplanar faces
+  and depth rounding can give different results across drivers. See the
+  [ground and picking study](ground-and-picking.md) and [overlap audit](overlap.md).
+  Loading the walking scene can still cause long frames.
+
+## Reproduce
+
+From the checkout root use the [native prerequisites](../../README.md#testing),
+Node 22.7+, agent-browser with Chromium, util-linux `flock` and hardware WebGPU.
+
+```sh
+tools/web-dev --once
+ROADFOLK_WASM="$PWD/target/web/native.wasm" node web/test_abi.mjs
+node tools/webgpu/run.mjs all --plan
+node tools/webgpu/run.mjs interrupt
+node tools/webgpu/run.mjs smoke
+node tools/webgpu/run.mjs verify
+node tools/webgpu/run.mjs sampling --scenes map
+node tools/webgpu/run.mjs captures --scenes map walk menu lineup --output target/current
+node tools/webgpu/run.mjs captures --save fixtures/saves/dig-economy-0c73355.sav --scenes map walk
+node tools/webgpu/run.mjs staged --scenes map --output target/staged
+node tools/webgpu/run.mjs motion --scenes repair --output target/film
+node tools/webgpu/run.mjs diagnostics --scenes map
+node tools/webgpu/run.mjs first --quick >target/first.jsonl
+node tools/webgpu/run.mjs all --quick >target/all.jsonl
+tools/webgpu/report target/first.jsonl target/all.jsonl --csv target/timings.csv
+```
+
+The [runner](../../tools/webgpu/run.mjs) uses a private session, disposable
+loopback origins and the same hardware lock as [live timing](../browser-performance.md).
+It rejects hidden pages, extra contexts and unidentified or software adapters.
+On this Linux host it uses `--use-angle=gl-egl --use-gl=angle --ignore-gpu-blocklist
+--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=native`.
+These Chromium test flags are separate from normal browser settings.
+Use `--expect-webgpu gcn-5` to check the recorded adapter substring, or
+supply your own. A matching vendor alone cannot identify a physical device.
+
+- `interrupt` exercises the published index, including legacy links, a late
+  device, disabled WebGPU, a simulated insecure context, cache upgrade,
+  a real download and restore on another origin, and recovery clicks.
+  It also interrupts crop, baking and picking on a controlled page.
+- `smoke` checks input, picking, walking, resizing, placement and saves.
+  `verify` checks the offline catalogue and compares cold and warm atlas
+  positions, pixels and mips. `sampling` forces three grain filing schedules.
+  The optional [depth-tie diagnostic](overlap.md#webgpu-depth-ties) runs
+  the offline catalogue twice with different depth comparisons.
+- Captures are validated as nonblank 1280 × 720 frames. To compare two
+  WebGPU builds, run the same scenes into separate directories, then use
+  `target/release/pixels --reference target/previous target/current`.
+  It writes amplified still differences in the second directory. The same
+  command compares motion directories. For ground probes add `--ground`
+  with the [same scene list](ground-and-picking.md#reproduce) in both runs.
+- The first-frame test waits for GPU completion in isolation. Catalogue
+  timings separate preparation, submission and completion. Live play
+  uses the normal staged bake budget and pairs a cold and warm page per
+  scene. The report retains warm-up round zero in CSV and omits it from
+  medians. Quick runs measure two rounds and default to the map. For a
+  performance claim follow the [comparison checks](../browser-performance.md#reviewing-performance-changes)
+  with matching builds, hardware, scenes and cache conditions.
+
+## Historical WebGL 2 comparisons
+
+The records below describe earlier code and workloads. For a paired run,
+use the [last dual-renderer revision](https://github.com/RNGesus/roadfolk/tree/283cf52229b83c6da67e7d77a7ace1aee78446c1)
+and its [original instructions](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce).
+The [#194 verification commit](https://github.com/RNGesus/roadfolk/tree/3f49ebe8d2754078e92b2ac04eb72d32752687ae)
+preserves the original catalogue, evidence and toolchain. See also the
+[final paired map run and raw data](283cf522/README.md).
+
 The measurements below are from [#194](https://github.com/RNGesus/roadfolk/pull/194),
 before the default changed. WebGPU passed the full bake target and sped up
 map loading on this machine. First-frame completion and walking startup fell
@@ -19,24 +125,6 @@ and [frame pacing by scene](verification.md#loading-and-pacing-by-scene).
 The [page measurements](timings.csv) keep every original round, including
 the warm-up and a period of background CPU load. [Targeted results](targeted.csv)
 are separate.
-
-## Try it
-
-Run `tools/web-dev --host 127.0.0.1` and open
-`/?demo&seed=7&warmup=12000&zoom=2.8` on the printed origin.
-Press **F** to walk or add `&walk`. The default matches `?backend=auto`.
-Append `&backend=webgpu` to require WebGPU or `&backend=webgl2` for the control.
-Check `document.querySelector("canvas").dataset.backend` in the browser console.
-On device loss the page offers to continue a successful autosave on
-WebGL 2. If the save failed, the link opens the menu. A synchronous
-rendering failure during play offers the Load menu so the player can
-choose an earlier save without replaying the launch seed.
-
-The same Blood simulation, saves, assets and release Wasm drive both
-renderers. One WebGPU device bakes, files and samples the colour and
-surface atlases, draws the map or walk, composites the UI and presents
-to one WebGPU canvas. See the [rendering and transfer design](design.md)
-for colour, alpha, depth, cache, failure handling and the Bloodshot shader review.
 
 ## Catalogue and first frame
 
@@ -149,19 +237,19 @@ was stopped. It recorded 593.4 ms versus 538.7 ms to GPU completion,
 a 9.2% reduction. Two completed catalogue warm-ups from that stopped
 series are preserved with the raw evidence and excluded from the medians.
 
-## Follow-up work
+## Follow-up studies
 
-- [#195](https://github.com/RNGesus/roadfolk/issues/195) tracks first-frame
+- [#195](https://github.com/RNGesus/roadfolk/issues/195) covered first-frame
   GPU completion and the cold map loading stalls. See the [map loading
   profiles and updated timings](map-loading.md).
-- [#196](https://github.com/RNGesus/roadfolk/issues/196) covers the time
+- [#196](https://github.com/RNGesus/roadfolk/issues/196) covered the time
   to enter first person and long walking frames. The profile supports
   batching stream uploads. It gives little evidence for reordering
   solid meshes or replacing Blood's visibility logic.
 - [#197](https://github.com/RNGesus/roadfolk/issues/197) covers additional
   browsers, hardware, device scales, memory pressure and the compatibility
   choice for the three sky cells.
-- [#198](https://github.com/RNGesus/roadfolk/issues/198) covers ground
+- [#198](https://github.com/RNGesus/roadfolk/issues/198) covered ground
   shading, silhouette thresholds and the remaining local differences.
   See the [ground probes and pointer checks](ground-and-picking.md) for
   the recorded poses, screen positions and matched motion crops.
@@ -169,8 +257,7 @@ series are preserved with the raw evidence and excluded from the medians.
   [WebGL scheduling](https://github.com/RNGesus/roadfolk/issues/191)
   and [overlapping faces](https://github.com/RNGesus/roadfolk/issues/192)
   remain separate.
-- [#206](https://github.com/RNGesus/roadfolk/issues/206) tracks eventual
-  removal of the WebGL 2 browser renderer.
+- [#206](https://github.com/RNGesus/roadfolk/issues/206) records removal of the WebGL 2 browser renderer.
 
 ## Scope and evidence
 
@@ -192,7 +279,10 @@ series are preserved with the raw evidence and excluded from the medians.
   mask read. A pending speed change must appear in the autosave. A
   failed initial crop or full storage must leave an earlier save untouched.
 
-## Reproduce
+## Reproduce the historical comparison
+
+Run the following commands in [283cf522](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce).
+The current runner is WebGPU-only.
 
 For iteration, `node tools/webgpu/run.mjs all --quick --plan` counts the
 navigations without building, acquiring the browser lock or opening a page.
@@ -255,7 +345,7 @@ The validator checks 1280×720 dimensions and rejects blank stills. Sampling
 hashes the decoded RGB bytes with SHA-256. Motion checks that the first and
 last frames differ in RGB.
 
-The [Blood comparator](../../apps/pngdiff/pixels.blood) reads the captured
+The [Blood comparator](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/apps/pngdiff/pixels.blood) reads the captured
 PNGs without a browser or GPU. It writes one JSON record per pair, sorted
 by filename with stills before motion. It ignores alpha, counts pixels by
 their largest absolute RGB channel difference and writes an 8× amplified
@@ -263,7 +353,7 @@ their largest absolute RGB channel difference and writes an 8× amplified
 (1, 4, …, 178). For lattice and noise probes, see [ground sampling](ground-and-picking.md).
 The [timings](../performance.md#webgpu-capture-comparison) exclude capture time.
 
-[The runner](../../tools/webgpu/run.mjs) holds
+[The paired runner](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/tools/webgpu/run.mjs) holds
 `/tmp/roadfolk-browser-perf.lock` across each series. It opens a private
 Chromium session on a disposable loopback origin, serves the packaged game
 and calls the normal host. It checks the input digest on every page. Leave

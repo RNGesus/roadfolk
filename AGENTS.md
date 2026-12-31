@@ -59,9 +59,9 @@ See the [migration report](docs/blood-migration-experiment.md).
 - Linked worktrees automatically reuse finished binaries, Wasm, gzip and the ABI probe. Keep using this checkout's own paths. Use `ROADFOLK_BUILD_CACHE=0` for fresh build measurements or cache investigations. Blood reuses eligible debug verdicts locally. Individual test commands still run GPU and other host-dependent cases.
 - Use `tools/test-walk.sh` for scripted play. Select one case with `--scenario settlement`, `dig` or `portal`. Append `--full DIR` only for PNGs. For references use `tools/shots.sh capture DIR --only demo walk-lineup` in an empty directory. Omit `--only` for the full set. These scripts and `tools/variants` reuse the game automatically. Set `ROADFOLK_BIN` only to select a specific build and bypass validation.
 - Use `tools/capture` for individual captures. See the [art review examples](README.md#game-views-and-art) for `--debug-parts` and `tools/turntable`. Linked worktrees share validated bakes for byte-identical games. Different builds have separate caches. Group views by build, use `--screenshot-count` for consecutive frames and pass variants together to `tools/variants` so identical settings render once. Use `--jobs 1` under load.
-- Keep one `tools/web-dev` watcher per checkout during browser edits (WebGPU with WebGL 2 fallback). The watcher and `--once` reuse verified Wasm and gzip across runs. Use `--once` to publish `target/web/`. For a module alone use `tools/build --wasm nativeweb nativeweb.wasm`. The browser game tests use that cache automatically.
+- Keep one `tools/web-dev` watcher per checkout during browser edits (WebGPU on HTTPS or loopback). The watcher and `--once` reuse verified Wasm and gzip across runs. Use `--once` to publish `target/web/`. For a module alone use `tools/build --wasm nativeweb nativeweb.wasm`. The browser game tests use that cache automatically.
 - During browser test iteration, use `node web/test_abi.mjs --list` and `node web/test_abi.mjs -k <case>` (for example `-k lineup:missing` or `-k gpu`). Run without arguments for the full suite. See [case selection](web/README.md#verification).
-- Check GPU trial counts with `node tools/webgpu/run.mjs all --plan`. Use `play --quick` or `captures --scenes map` for iteration. Keep full paired runs for [performance claims](docs/webgpu/README.md#reproduce).
+- Check GPU trial counts with `node tools/webgpu/run.mjs all --plan`. Use `play --quick` or `captures --scenes map` for iteration. Use matched before/after runs for [performance claims](docs/webgpu/README.md#reproduce).
 
 ## Context cost
 
@@ -97,7 +97,7 @@ These come from a 2026-12-12 review of failed tool calls across roadfolk session
 - **Don't write to finished processes.** Before sending input to a background process (Codex `write_stdin`, for example), check that it's still running.
 - **Render on the GPU.** Never set `LIBGL_ALWAYS_SOFTWARE=1`; native captures already use the iGPU.
 - **Use the installed tools.** Use Blood's `image` package for PNGs in project tooling. ImageMagick and mise's ffmpeg work in any shell. Don't hand-roll PNG readers or prepend PATH entries.
-- **Browser.** For game screenshots and timings, use agent-browser on the iGPU (`--args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist"`) with its own `--session NAME`. The T3 preview pane works, but it renders WebGL in software (SwiftShader), so it's only good for non-GPU pages.
+- **Browser.** For game screenshots and timings, use agent-browser on the iGPU (`--args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native"`) with its own `--session NAME`. Use the hardware runner to verify the adapter. Keep T3 preview for non-GPU pages.
 
 **T3 Code tools.** These rules depend on how T3 Code behaves today and may only be needed for now. T3 ships nightly builds, so drop a rule once T3 handles the case itself.
 

@@ -19,12 +19,12 @@ Use the repo root. Stay evidence-only as a scout: no edits, installs, dispatch o
 2. Wait for `http://127.0.0.1:8081/build.json` to show `ok:true` and `building:false`. Use this same `--session NAME` throughout. **Prefer first person for new trials.** Start with `&walk` on a fresh HQ-only world (below); add `&demo` for a settlement. The overhead map remains available with `F` or by omitting `walk`.
 
    ```sh
-   agent-browser --session "$name" --args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist" open 'http://127.0.0.1:8081/?seed=7&walk&agent'
+   agent-browser --session "$name" --args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native" open 'http://127.0.0.1:8081/?seed=7&walk&agent'
    state() { node tools/game-state.mjs --session "$name" "$@"; }
    state player --wait 'state.mode === "walk"' --timeout 30000
    ```
 
-3. Step once, then read the result. Check the selected renderer as shown in [Live steering](../../../docs/live-steering.md#start-a-scout). The `radeonsi` check applies only to WebGL 2. Snapshots update at most four times a second. Use bounded predicates, not screenshots or fixed waits for readiness. A dotted path with `--wait` prints **only that field** after the full-state predicate holds: `state paused --wait '!state.paused'` prints `false`. Leave short waits between speed keys and confirm `speed` after each press; four quick `=` presses gave ×8 instead of ×16.
+3. Step once, then read the result. Check for a WebGPU canvas as shown in [Live steering](../../../docs/live-steering.md#start-a-scout). Snapshots update at most four times a second. Use bounded predicates, not screenshots or fixed waits for readiness. A dotted path with `--wait` prints **only that field** after the full-state predicate holds: `state paused --wait '!state.paused'` prints `false`. Leave short waits between speed keys and confirm `speed` after each press; four quick `=` presses gave ×8 instead of ×16.
 
 4. **First-person actions** (worked commands and every flag in `docs/live-steering.md`). Use the helpers; don't write your own:
    - **Walk:** `node tools/walk-to.mjs --session NAME COL,ROW --run --within 0` routes round obstacles; `--face COL,ROW` turns without moving. `--ruin N` walks to ruin N's viewpoint and looks at it; `--region N` walks into region N (indices into `state ruins` and `state regions`).
