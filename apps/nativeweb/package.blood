@@ -8,6 +8,7 @@ Package {
         Dep { name: "page", caps: [.Fs, .Env, .Clock], allow_ffi: true }
         Dep { name: "platform", allow_ffi: true }
         Dep { name: "contracts" }
+        Dep { name: "shell" }
         Dep { name: "sim" }
         Dep { name: "math", source: .Blood }
         Dep { name: "assets", caps: [.Fs] }

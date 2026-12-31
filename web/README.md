@@ -58,7 +58,7 @@ in JavaScript, including opaque handles whose high bit is set.
 | --- | --- |
 | `roadfolk_create() -> u64` | Create the state, typically with `std.hot.box_new`. Zero signals failure. |
 | `roadfolk_asset(id: u64, name: [u8], data: [u8]) -> i32` | Called once per file before opening. With `?tune` also called with a newer `assets/tune.txt` between frames, which replaces the last. Copy or decode both borrowed slices before return. Return 1 on success, 0 on failure. |
-| `roadfolk_open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8], recover: u32) -> i32` | Open the window. Pass 0 for ordinary launches, 1 to load the verified autosave or 2 to explain a stale link on Load. Return 1 for play, 2 for a read-only scene or 0 on failure. |
+| `roadfolk_open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8], recover: u32) -> i32` | Open the window. Pass 0 for ordinary launches or 1 to request the verified autosave from Load. Return 1 for play, 2 for a read-only scene or 0 on failure. |
 | `roadfolk_ready(id: u64) -> i32` | Finish opening after the host obtains the cropped mill bounds. Return 1 on success. |
 | `roadfolk_frame(id: u64, now_ns: u64) -> i32` | Advance and present one frame. Return 1 to continue, 0 to close or a negative value on failure. |
 | `roadfolk_close(id: u64)` | Close the context and release the handle, including after a rejected asset or open. |
@@ -92,7 +92,8 @@ The normal host never calls these three exports.
 Use these names with `extern service`. Lengths and status codes return i32. A take
 operation returns 1 for a successful copy or 0 for missing data or insufficient space.
 
-- `rf_web_storage_read(key: [u8]) -> i32` caches a slot and returns its length or -1.
+- `rf_web_storage_read(key: [u8], confirmed: u32) -> i32` caches a slot and returns its length or -1.
+  Only automatic recovery sets `confirmed` to 1. It requires the exact quit autosave.
   `rf_web_storage_take(mut out: [u8]) -> i32` consumes it. Keys are UTF-8, prefixed
   with `roadfolk/` in localStorage. Values are base64.
 - `rf_web_storage_write(key: [u8], data: [u8]) -> i32` and

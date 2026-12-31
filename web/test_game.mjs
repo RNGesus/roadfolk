@@ -236,12 +236,9 @@ const cases = {
     // The slot changes after the host takes its snapshot but before
     // Blood reads it. The replacement must survive this page's exit.
     const raced = new Map(slots);
-    let first = true;
+    let remaining = 1;
     raced.get = key => {
-      if (first && key === AUTOSAVE) {
-        first = false;
-        return saved;
-      }
+      if (key === AUTOSAVE && remaining-- > 0) return saved;
       return Map.prototype.get.call(raced, key);
     };
     const changing = await openPage(href, { wasm, slots: raced });
@@ -250,10 +247,10 @@ const cases = {
     changing.leave();
     assert.equal(raced.get(AUTOSAVE), replaced);
 
-    // The replacement is still a valid slot. It must remain available
-    // for a deliberate Load, even if it arrived during the digest.
+    // Change even later, between the menu's scan and automatic Load.
+    // The replacement must still be selectable with Enter.
     raced.delete(manual);
-    first = true;
+    remaining = 2;
     const choose = await openPage(href, { wasm, slots: raced });
     await choose.next();
     assert.equal(window.roadfolk.state().panel, "load");

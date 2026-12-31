@@ -187,12 +187,12 @@ async function testAbi(binary) {
   mem.bytes(p + 800, 3).set([0, 255, 42]);
   assert.equal(web.rf_web_storage_write(p, key, p + 800, 3), 1);
   assert.equal(slots.get("roadfolk/test"), "AP8q");
-  assert.equal(web.rf_web_storage_read(p, key), 3);
+  assert.equal(web.rf_web_storage_read(p, key, 0), 3);
   assert.equal(web.rf_web_storage_take(p + 900, 2), 0);
   assert.equal(web.rf_web_storage_take(p + 900, 3), 1);
   assert.deepEqual([...mem.bytes(p + 900, 3)], [0, 255, 42]);
   web.rf_web_storage_remove(p, key);
-  assert.equal(web.rf_web_storage_read(p, key), -1);
+  assert.equal(web.rf_web_storage_read(p, key, 0), -1);
   assert.deepEqual(autosaves, []);
   const auto = write("autosave.sav");
   assert.equal(web.rf_web_storage_write(p, auto, p + 800, 3), 1);
@@ -205,11 +205,11 @@ async function testAbi(binary) {
   // The slot could change even after the host's last check, while the
   // game is still opening. Never pass the new bytes to automatic Load.
   recovery.expected = "b2xk";
-  assert.equal(web.rf_web_storage_read(p, auto), -1);
+  assert.equal(web.rf_web_storage_read(p, auto, 1), -1);
   assert.equal(web.rf_web_storage_take(p + 900, 3), 0);
-  recovery.expected = undefined;
-  assert.equal(web.rf_web_storage_read(p, auto), 3);
+  assert.equal(web.rf_web_storage_read(p, auto, 0), 3);
   assert.equal(web.rf_web_storage_take(p + 900, 3), 1);
+  recovery.expected = undefined;
   web.rf_web_storage_remove(p, auto);
   send(win, "paste", { clipboardData: { getData: () => "é" } });
   assert.equal(web.rf_web_paste_len(), 2);

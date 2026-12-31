@@ -11,7 +11,7 @@ pub shareable extern service Bridge {
     priv fn bake_read(path: [u8]) -> i32 = "rf_web_bake_read"
     priv fn bake_take(mut out: [u8]) -> u32 = "rf_web_bake_take"
     priv fn bake_write(path: [u8], data: [u8]) = "rf_web_bake_write"
-    priv fn storage_read(key: [u8]) -> i32 = "rf_web_storage_read"
+    priv fn storage_read(key: [u8], recovery: u32) -> i32 = "rf_web_storage_read"
     priv fn storage_take(mut out: [u8]) -> i32 = "rf_web_storage_take"
     priv fn storage_write(key: [u8], data: [u8]) -> i32 = "rf_web_storage_write"
     priv fn storage_remove(key: [u8]) -> i32 = "rf_web_storage_remove"
@@ -28,8 +28,8 @@ pub shareable extern service Bridge {
 // ---------------------------------------------------------------- storage
 
 /// What the browser keeps under `key`, such as `slot1.sav`. None if there is nothing.
-pub fn load(key: str) -> Option<Vec<u8>> needs { Bridge } {
-    let len = Bridge.storage_read(key)
+pub fn load(key: str, recovery: bool = false) -> Option<Vec<u8>> needs { Bridge } {
+    let len = Bridge.storage_read(key, if recovery { 1 } else { 0 })
     if len < 0 { return .None }
     let out: Vec<u8> = Vec.filled(len.to_u64(), 0)
     if Bridge.storage_take(mut out) == 0 { return .None }

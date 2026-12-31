@@ -110,16 +110,17 @@ export function browserBridge(canvas, mem, agent, signal, bakes, recovery = {}) 
   return {
     ...bakeBridge(mem, bakes),
     rf_web_epoch_ms: () => BigInt(Date.now()),
-    rf_web_storage_read(p, n) {
+    rf_web_storage_read(p, n, confirmed) {
       found = null;
       try {
         const path = key(p, n);
         const data = win.localStorage.getItem(path);
-        // A tab can replace the slot while we are hashing or opening.
-        // Never feed a different world to the recovery load.
-        if (path === AUTOSAVE && recovery.expected && data !== recovery.expected) return -1;
+        if (confirmed && (path !== AUTOSAVE || !recovery.expected || data !== recovery.expected)) return -1;
         if (data !== null) found = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-      } catch { found = new Uint8Array(); } // An unreadable slot is occupied. Only null means empty.
+      } catch {
+        if (confirmed) return -1;
+        found = new Uint8Array(); // An unreadable slot is occupied. Only null means empty.
+      }
       return found?.length ?? -1;
     },
     rf_web_storage_take(p, cap) {

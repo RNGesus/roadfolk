@@ -304,10 +304,8 @@ export async function launch(canvas, status, search, observe, prepare = renderer
     if (recover) {
       try {
         const value = window.localStorage.getItem(AUTOSAVE);
-        // A different tab can replace the slot before the click or while
-        // hashing. Leave Load open with the replacement available to select.
-        if (value && await digest(encoder.encode(value)) === recover &&
-            window.localStorage.getItem(AUTOSAVE) === value) recovery.expected = value;
+        // The bridge checks this snapshot against the actual recovery read.
+        if (value && await digest(encoder.encode(value)) === recover) recovery.expected = value;
       } catch { /* Leave Load open. */ }
     }
     if (stopped) return;
@@ -316,9 +314,7 @@ export async function launch(canvas, status, search, observe, prepare = renderer
     trapPtr = e.__blood_last_trap_ptr?.();
     if (!imports.some(i => i.name === "rf_poll_events")) throw Error("Missing browser input queue");
     let [width, height, dpi] = size();
-    // No recovery, verified autosave, or a stale link that needs an explanation on Load.
-    const action = recover === undefined ? 0 : recovery.expected ? 1 : 2;
-    const opened = open(e, files, argv, width, height, dpi, platform, action);
+    const opened = open(e, files, argv, width, height, dpi, platform, Number(recover !== undefined));
     recovery.expected = undefined;
     id = opened.id;
     const photo = platform.takePending?.();
