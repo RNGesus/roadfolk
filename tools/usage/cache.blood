@@ -12,7 +12,8 @@ fn cache_directory() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc
     let fallback = std.path.join(home, ".cache")
     let base = if env_nonempty("XDG_CACHE_HOME") is .Some(x) { x } else { fallback }
     if !std.path.is_abs(base) { return .None }
-    let parent = std.path.join(base, "roadfolk")
+    let parent = env_nonempty("TOKEN_REPORT_CACHE_HOME") ?? base
+    if !std.path.is_abs(parent) { return .None }
     let directory = std.path.join(parent, "token-report")
     std.sys.Fs.make_dir_all(parent) ?? return .None
     let made_ok = try {

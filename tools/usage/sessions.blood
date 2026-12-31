@@ -74,12 +74,13 @@ fn extract_pi(text: str) -> Vec<Event> {
     events
 }
 
-fn t3_query(project: str) -> str {
-    let escaped = project.replace("'", "''")
-    std.text.replace(T3_QUERY, "@PROJECT@", escaped)
+fn t3_query(project: Project) -> str {
+    let field = if project.id.is_some() { "pj.project_id" } else { "pj.title" }
+    let escaped = (project.id ?? project.title).replace("'", "''")
+    std.text.replace(T3_QUERY, "@PROJECT@", "$field = '$escaped'")
 }
 
-fn t3_rows(db_path: str, project: str) -> Vec<Row> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+fn t3_rows(db_path: str, project: Project) -> Vec<Row> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let exists = std.sys.Fs.exists(db_path) ?? false
     if !exists { return [] }
     let cmd = std.sys.command("sqlite3")
@@ -147,18 +148,12 @@ fn t3_rows(db_path: str, project: str) -> Vec<Row> needs { std.sys.Fs, std.sys.P
     rows
 }
 
-fn glob_dir_match(name: str, project: str) -> bool {
-    if name.starts_with(".") { return false }
-    if project.is_empty() { return true }
-    name.contains(project)
-}
-
-fn list_pi_paths(sessions_dir: str, project: str) -> Vec<str> needs { std.sys.Fs } {
+fn list_pi_paths(sessions_dir: str, project: Project) -> Vec<str> needs { std.sys.Fs } {
     let paths: Vec<str> = []
     let entries = std.sys.Fs.list(sessions_dir) ?? return paths
     for entry in entries {
         if !(entry.kind is .Dir) { continue }
-        if !glob_dir_match(entry.name, project) { continue }
+        if !matches_folder(entry.name, project.title, project.pi) { continue }
         let folder = std.path.join(sessions_dir, entry.name)
         let files = std.sys.Fs.list(folder) ?? continue
         for fe in files {
@@ -184,19 +179,19 @@ fn collect_jsonl(dir: str, mut paths: Vec<str>) needs { std.sys.Fs } {
     }
 }
 
-fn list_claude_paths(projects_dir: str, project: str) -> Vec<str> needs { std.sys.Fs } {
+fn list_claude_paths(projects_dir: str, project: Project) -> Vec<str> needs { std.sys.Fs } {
     let paths: Vec<str> = []
     let entries = std.sys.Fs.list(projects_dir) ?? return paths
     for entry in entries {
         if !(entry.kind is .Dir) { continue }
-        if !glob_dir_match(entry.name, project) { continue }
+        if !matches_folder(entry.name, project.title, project.claude) { continue }
         collect_jsonl(std.path.join(projects_dir, entry.name), mut paths)
     }
     paths.sort()
     paths
 }
 
-fn pi_rows(sessions_dir: str, project: str, cache: Option<str>)
+fn pi_rows(sessions_dir: str, project: Project, cache: Option<str>)
     -> Vec<Row> needs { std.sys.Fs } fails { Problem } {
     let rows: Vec<Row> = []
     let seen: Set<str> = Set.new()
@@ -238,7 +233,7 @@ fn pi_rows(sessions_dir: str, project: str, cache: Option<str>)
 
 // Claude images report
 
-fn claude_images(projects_dir: str, project: str, since: Option<str>, cache: Option<str>)
+fn claude_images(projects_dir: str, project: Project, since: Option<str>, cache: Option<str>)
     -> ImageReport needs { std.sys.Fs } fails { Problem } {
     let stats: Vec<KindStat> = []
     let stat_index: Map<str, u64> = Map.new()

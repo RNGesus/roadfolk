@@ -1,0 +1,21 @@
+#!/bin/sh
+# Build before replacing the installed binary. No runtime link to this checkout.
+set -eu
+unset CDPATH
+if [ "$#" -gt 1 ] || [ "${1:-}" = --help ]; then
+    echo 'usage: install [BIN_DIR]  (default: $HOME/.local/bin)' >&2
+    exit 2
+fi
+bin=${1:-"${HOME:?}/.local/bin"}
+mkdir -p "$bin"
+bin=$(cd "$bin" && pwd -P)
+if [ -d "$bin/token-report" ]; then
+    echo "$bin/token-report is a directory" >&2
+    exit 1
+fi
+stage=$(mktemp -d "$bin/.token-report.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cd "$(dirname "$0")"
+blood build -o "$stage/token-report"
+"$stage/token-report" --help >/dev/null
+mv -f "$stage/token-report" "$bin/token-report"

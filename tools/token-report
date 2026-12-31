@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 unset CDPATH
-ROADFOLK_REPORT_CWD=$(pwd -P)
-export ROADFOLK_REPORT_CWD
+TOKEN_REPORT_CWD=$(pwd -P)
+TOKEN_REPORT_CACHE_HOME=${XDG_CACHE_HOME:-"${HOME:-}/.cache"}/roadfolk
+export TOKEN_REPORT_CWD TOKEN_REPORT_CACHE_HOME
 cd "$(dirname "$0")/usage"
-exec blood run --release -- "$@"
+exec blood run --release -- --project roadfolk "$@"

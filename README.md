@@ -603,7 +603,10 @@ crossing in a preview with the first repairs complete, run
 Press **Q**, hold **W** across the water, then press **Q** at the far bank and keep walking.
 The preview leaves your saves alone.
 
-`tools/token-report` (Blood plus the `sqlite3` CLI for T3) summarises agent token usage for this project from T3 Code's
+For a single `token-report` command across projects and worktrees, run
+`tools/usage/install` (see [installation and project selection](tools/usage/README.md)).
+The compatibility launcher `tools/token-report` still defaults to `--project roadfolk`.
+It summarises agent token usage for this project from T3 Code's
 database and Pi's transcripts, by provider and model, with the heaviest threads. Use `--since`,
 `--by day|thread`, `--json`, or `--images` (slower) to see what images cost in Claude sessions.
 The report always queries T3. It caches summaries of unchanged Pi and Claude

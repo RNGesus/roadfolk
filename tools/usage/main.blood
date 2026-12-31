@@ -8,25 +8,27 @@ namespace tokenreport
 
 const DEFAULT_T3_DB: str = "/opt/t3code/userdata/statev2.sqlite"
 
-const USAGE: str = r#"usage: token-report [-h] [--project PROJECT] [--since SINCE]
+const USAGE: str = r#"usage: token-report [-h] [--project PROJECT] [--project-id ID] [--since SINCE]
                     [--by {provider,day,thread}] [--top TOP] [--images]
                     [--no-cache] [--json] [--t3-db T3_DB]
                     [--pi-sessions PI_SESSIONS]
                     [--claude-projects CLAUDE_PROJECTS]
 "#
 
-const HELP: str = r#"usage: token-report [-h] [--project PROJECT] [--since SINCE]
+const HELP: str = r#"usage: token-report [-h] [--project PROJECT] [--project-id ID] [--since SINCE]
                     [--by {provider,day,thread}] [--top TOP] [--images]
                     [--no-cache] [--json] [--t3-db T3_DB]
                     [--pi-sessions PI_SESSIONS]
                     [--claude-projects CLAUDE_PROJECTS]
 
 Summarise agent token usage for one project across T3 Code, Claude Code, Codex
-and Pi.
+and Pi. Defaults to the main Git checkout's name and transcript directories
+for that checkout and its linked worktrees. Outside Git, supply --project.
 
 options:
   -h, --help            show this help message and exit
-  --project PROJECT     T3 project title and transcript folder match
+  --project PROJECT     T3 project title and transcript folder substring
+  --project-id ID       match T3 by ID instead of title (transcripts unchanged)
   --since SINCE         only usage on or after YYYY-MM-DD
   --by {provider,day,thread}
   --top TOP             heaviest threads to list (0 hides them)
@@ -46,7 +48,7 @@ from orchestration_v2_projection_provider_turns pt
 join orchestration_v2_projection_provider_threads p on p.provider_thread_id = pt.provider_thread_id
 join orchestration_v2_projection_threads t on t.thread_id = pt.thread_id
 join projection_projects pj on pj.project_id = t.project_id
-where pj.title = '@PROJECT@' and p.provider is not 'pi' and json_extract(pt.payload_json, '$.turnTokenUsage') is not null"#
+where @PROJECT@ and p.provider is not 'pi' and json_extract(pt.payload_json, '$.turnTokenUsage') is not null"#
 
 struct Problem { why: str }
 
@@ -128,7 +130,7 @@ struct LiveKind { kind: str, amount: u64 }
 enum By { Provider, Day, Thread }
 
 struct Options {
-    project: str,
+    project: Project,
     since: Option<str>,
     by: By,
     top: i64,
@@ -157,8 +159,9 @@ fn parse_top(text: str) -> Option<i64> {
     .Some(v)
 }
 
-fn parse_args(args: Vec<str>) -> ArgResult needs { std.sys.Env } {
-    let project = "roadfolk"
+fn parse_args(args: Vec<str>) -> ArgResult needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let title: Option<str> = .None
+    let project_id: Option<str> = .None
     let since: Option<str> = .None
     let by = By.Provider
     let top = 10i64
@@ -192,7 +195,7 @@ fn parse_args(args: Vec<str>) -> ArgResult needs { std.sys.Env } {
                 name = arg[0..eq].clone()
                 attached = .Some(arg[eq + 1u64..arg.len()].clone())
             }
-            if name == "--project" || name == "--since" || name == "--by" || name == "--top"
+            if name == "--project" || name == "--project-id" || name == "--since" || name == "--by" || name == "--top"
                 || name == "--t3-db" || name == "--pi-sessions" || name == "--claude-projects" {
                 let value = match attached {
                     .Some(v) => v,
@@ -204,7 +207,8 @@ fn parse_args(args: Vec<str>) -> ArgResult needs { std.sys.Env } {
                         args[i].clone()
                     },
                 }
-                if name == "--project" { project = value }
+                if name == "--project" { title = .Some(value) }
+                else if name == "--project-id" { project_id = .Some(value) }
                 else if name == "--since" { since = .Some(value) }
                 else if name == "--by" {
                     if value == "provider" { by = .Provider }
@@ -240,7 +244,10 @@ fn parse_args(args: Vec<str>) -> ArgResult needs { std.sys.Env } {
         }
         return ArgResult.Error { message: "${USAGE}token-report: error: unrecognized arguments: $arg" }
     }
-    let cwd = std.sys.Env.var("ROADFOLK_REPORT_CWD") ?? "."
+    let cwd = env_nonempty("TOKEN_REPORT_CWD") ?? (std.path.resolve(".") ?? return ArgResult.Error { message: "token-report: cannot resolve current directory" })
+    let .Some(project) = select_project(cwd, title, project_id) else {
+        return ArgResult.Error { message: "token-report: supply --project NAME or run inside a Git checkout" }
+    }
     ArgResult.Run {
         opts: Options {
             project: project,
@@ -286,7 +293,7 @@ fn run(opts: Options) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, st
     }
     rows = filtered
     if rows.len() == 0u64 {
-        std.sys.Stdio.eprintln("No usage found for project ${py_repr_string(opts.project)}.")
+        std.sys.Stdio.eprintln("No usage found for project ${py_repr_string(opts.project.title)}.")
         return 1u8
     }
     let totals = group_rows(rows, [Col.Provider])
@@ -329,7 +336,7 @@ fn run(opts: Options) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, st
         }
     }
     days.sort()
-    let out = "Token usage for ${opts.project}, ${days[0]} to ${days[days.len() - 1u64]}"
+    let out = "Token usage for ${opts.project.title}, ${days[0]} to ${days[days.len() - 1u64]}"
         .clone()
     out.push(" (input includes cached; Pi from its transcripts, the rest from T3)\n")
     out.push(render_table("Totals", totals, [0u64]))
