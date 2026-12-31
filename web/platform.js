@@ -1,4 +1,4 @@
-// Blood 0.0.26 wasm32. Slice lengths are size_t (i32), explicit u64s are BigInt.
+// Blood 0.0.28 wasm32. Slice lengths are size_t (i32), explicit u64s are BigInt.
 // Keep views private. A Blood allocation can detach every view between two imports.
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();

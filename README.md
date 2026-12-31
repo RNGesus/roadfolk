@@ -8,7 +8,7 @@ and 27 data-driven building kinds (25 placeable, plus headquarters and restorati
 
 ## Getting started on Linux
 
-Install Blood 0.0.26, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
+Install Blood 0.0.28, Clang and LLD (tested with LLVM 22), Mesa EGL and OpenGL ES 3,
 and the X11 development headers. The browser build uses `wasm-ld` from LLD.
 Builds, test launchers and capture commands use Blood. Use Node 22.7+ for the
 browser host and JavaScript tests, and util-linux `flock` for browser benchmarks. The default toolchain works
