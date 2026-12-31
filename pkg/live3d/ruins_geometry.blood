@@ -182,8 +182,7 @@ priv fn layered_lump(
                 let k: u64 = (i + 1) % a.len()
                 // The sides, outward: counter-clockwise seen from outside.
                 let material = wall(layer, i)
-                let out = b[k].sub(b[i]).cross(a[k].sub(b[i]))
-                if convex && a[i].sub(b[i]).dot(out) > 0.0 {
+                if convex && lump_flip_diagonal(b[k].sub(b[i]), a[k].sub(b[i]), a[i].sub(b[i])) {
                     layered_lump_tri(mut g, b[i], b[k], a[i], 0.0, material)
                     layered_lump_tri(mut g, b[k], a[k], a[i], 0.0, material)
                 } else {
@@ -194,6 +193,14 @@ priv fn layered_lump(
         }
         layered_lump_close(mut g, rings[rings.len() - 1], keel, -1.0, mat, shade)
     })
+}
+
+// Match the Rust mesh's f32 products before subtraction. Vec3.cross widens
+// them to f64, which can change the diagonal and vertex colour order
+// on nearly coplanar stone faces.
+priv fn lump_flip_diagonal(a: math.Vec3, b: math.Vec3, opposite: math.Vec3) -> bool {
+    let out = math.Vec3.new(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+    opposite.dot(out) > 0.0
 }
 
 priv fn layered_lump_tri(mut g: Geo, a: math.Vec3, second: math.Vec3, third: math.Vec3, up: f32, material: (Mat, f32)) {
