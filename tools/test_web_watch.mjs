@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { changedPaths, snapshot } from './web-dev.mjs';
 
 test('watch inputs track changes to the host, manifests, sources and assets, not tests or live edits', t => {
@@ -29,4 +31,52 @@ test('watch inputs track changes to the host, manifests, sources and assets, not
   put('pkg/test/new.h');
   assert.deepEqual(changedPaths(before, snapshot(root)).sort(),
     ['assets/alias', 'assets/icon.svg', 'pkg/test/new.h', 'web/gpu/a.js', 'web/index.html', 'web/test.js']);
+});
+
+test('a checkout and a static package can both live under /web/', async t => {
+  const checkout = new URL('../web/', import.meta.url);
+  const { assetRoot, source } = await import('../web/host.js');
+  assert.equal(source, true);
+  assert.equal(assetRoot.href, new URL('../', checkout).href);
+  const root = mkdtempSync(join(tmpdir(), 'roadfolk-site-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const site = join(root, 'web');
+  cpSync(checkout, site, {recursive:true, filter: path => !path.endsWith('.mjs')});
+  writeFileSync(join(site, 'gpu-version.js'), 'export default "published";');
+  const pkg = await import(pathToFileURL(join(site, 'host.js')));
+  assert.equal(pkg.source, false);
+  assert.equal(pkg.assetRoot.href, pathToFileURL(site + '/').href);
+});
+
+test('a successful dev build replaces a failed startup, never a live recovery screen', async () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+    .replace('import("./host.js")', 'host');
+  for (const live of [false, true]) {
+    let id = null, reloads = 0, tick, observer;
+    const status = {}, location = {search:'?seed=7&warmup=300', reload() { reloads++; }};
+    const host = {assetRoot:'http://localhost/', source:false, launch(canvas, status, search, events) {
+      observer = events;
+      if (!live) {
+        status.textContent = 'native.wasm returned HTTP 404';
+        events.stop?.(Error(status.textContent), 'retry');
+      }
+    }};
+    await runInNewContext('(async () => {' + script + '})()', {
+      host, location, URL, history:{replaceState(_, __, href) { location.search = href; }},
+      document:{getElementById: () => status, querySelector: () => ({})},
+      fetch:async () => ({json:async () => ({watch:true, id})}),
+      setTimeout:callback => { tick = callback; },
+      console:{error:assert.fail},
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    if (live) {
+      status.textContent = 'WebGPU device lost';
+      observer.interrupted('?menu=load');
+      assert.equal(location.search, '?menu=load');
+    }
+    id = 'first successful build';
+    await tick?.();
+    assert.equal(reloads, live ? 0 : 1);
+  }
 });

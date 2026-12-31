@@ -128,7 +128,7 @@ async function watch(read, last, changed, signal, pace = TUNE_PACE) {
   }
 }
 
-export function open(e, files, argv, width, height, dpi, platform, recover = false) {
+export function open(e, files, argv, width, height, dpi, platform, recover = 0) {
   const arities = {
     blood_alloc: 2, blood_free: 2, __blood_last_trap_ptr: 0,
     roadfolk_create: 0, roadfolk_asset: 5, roadfolk_open: 7, roadfolk_frame: 2, roadfolk_close: 1,
@@ -147,7 +147,7 @@ export function open(e, files, argv, width, height, dpi, platform, recover = fal
       throw new Error("Blood rejected " + name);
     }
   }
-  const mode = withBytes(e, argv, (p, n) => e.roadfolk_open(id, width, height, dpi, p, n, Number(recover)));
+  const mode = withBytes(e, argv, (p, n) => e.roadfolk_open(id, width, height, dpi, p, n, recover));
   if (!mode) {
     e.roadfolk_close(id);
     throw new Error(platform.error || "roadfolk_open failed");
@@ -265,8 +265,12 @@ export async function launch(canvas, status, search, observe, prepare = renderer
       const { kind, expr, fn } = trapRecord(e, trapPtr);
       if (kind) error = new Error("Blood trap " + kind + " in " + fn + " at expression " + expr, { cause: error });
     }
-    if (error) await showError(status, error, search, outcome, saved);
-    else {
+    if (error) {
+      // Protect the live game from both dev reloads and manual refresh
+      // before waiting for a digest. Continue is always an explicit click.
+      if (outcome !== "retry") observe?.interrupted?.(recoveryLink(search, outcome).href);
+      await showError(status, error, search, outcome, saved);
+    } else {
       status.textContent = "Roadfolk closed";
       status.hidden = false;
     }
@@ -326,7 +330,9 @@ export async function launch(canvas, status, search, observe, prepare = renderer
     trapPtr = e.__blood_last_trap_ptr?.();
     if (!imports.some(i => i.name === "rf_poll_events")) throw Error("Missing browser input queue");
     let [width, height, dpi] = size();
-    const opened = open(e, files, argv, width, height, dpi, platform, !!recovery.expected);
+    // No recovery, verified autosave, or a stale link that needs an explanation on Load.
+    const action = recover === undefined ? 0 : recovery.expected ? 1 : 2;
+    const opened = open(e, files, argv, width, height, dpi, platform, action);
     recovery.expected = undefined;
     id = opened.id;
     const photo = platform.takePending?.();

@@ -71,7 +71,8 @@ priv fn open_show(mut tab: Tab, width: u32, height: u32, dpi: f32, argv: [u8], r
             let session = native.Session.open(move args, !is_capture)?
             // Recovery always starts on Load. A newer manual slot must
             // never displace the autosave that was confirmed on quit.
-            if recover != 0 { session.app.load(.Auto) }
+            if recover == 1 { session.app.load(.Auto) }
+            if recover == 2 { session.app.menu.error = .Some("Autosave changed or unavailable. Choose a save to load.") }
             .Some(.Game(session))
         } catch { platform.Error { .. } | assets.Error { .. } | std.sys.IoError { .. } | native.BadScene { .. } => .None }
     }

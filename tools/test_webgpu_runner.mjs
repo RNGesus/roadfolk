@@ -24,7 +24,7 @@ test('plan validates options and counts trials without starting a browser, build
     if (status) {
       assert.equal(status, 2);
       assert.equal(output, '');
-      assert.match(error, /--quick/);
+      assert.match(error, /--quick|unrecognized arguments: --expect-gl/);
       return null;
     }
     assert.equal(error, '');
@@ -39,6 +39,8 @@ test('plan validates options and counts trials without starting a browser, build
     assert.deepEqual(await plan(suite, '--quick'), quick);
   }
   assert.deepEqual(await plan('captures'), {capture:17});
+  assert.deepEqual(await plan('verify', '--seams'), {catalogue:2, clear:1, play:2});
+  assert.equal(await plan('first', '--expect-gl', 'old'), null);
   assert.deepEqual(await plan('all', '--quick', '--scenes', 'map', 'walk'), {catalogue:3, clear:6, play:12});
   assert.equal(await plan('play', '--quick', '--runs', '2'), null);
   for (const suite of ['diagnostics','captures','staged','motion','smoke','verify','interrupt','sampling']) {

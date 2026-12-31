@@ -38,7 +38,9 @@ verified Wasm module and gzip file across runs. Changes to the browser host or
 runtime assets republish those files without recompiling the game. Live tuning
 still updates in place. Changes to the game's source, dependencies or toolchain
 trigger a rebuild.
-Open pages reload on success. A failed compile shows the error while the last good build keeps running.
+Open pages reload on success, including after a failed startup. A failed
+compile shows the error while the last good build keeps running. After a
+live game is interrupted, the recovery screen stays open across builds.
 ```
 tools/web-dev                   # serves on every interface, prints Local and Network URLs
 tools/web-dev --host 127.0.0.1 --port 8081   # this machine only, another port

@@ -29,8 +29,8 @@
   </aside>
   <script type="module">
     const status = document.getElementById("status");
-    // A standalone checkout has no build status endpoint. Leave the
-    // recovery screen alone after an error, even if a build completes.
+    // Keep watching after a startup error. The first build can still be
+    // compiling when the page requests native.wasm.
     let build, stopped = false;
     async function poll() {
       try {
@@ -52,7 +52,11 @@
       if (!source) poll();
       document.querySelector('link[rel="icon"]').href = new URL("assets/icon.svg", assetRoot);
       await launch(document.getElementById("game"), status, location.search, {
-        stop() { stopped = true; },
+        interrupted(href) {
+          stopped = true;
+          // A refresh or Back must not replay a seeded launch.
+          try { history.replaceState(null, "", href); } catch { /* Navigation restricted. */ }
+        },
       });
     } catch (error) {
       stopped = true;

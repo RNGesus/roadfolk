@@ -147,6 +147,8 @@
         }
         await until(link);
         const saved = localStorage.getItem(slot);
+        check(location.search === "?agent=&menu=" + (mode === "quota" ? "main" : "load"),
+          "Refresh would replay the launch");
         if (mode === "loss") {
           check(saved && saved !== previous && atob(saved).includes("\nspeed=2\n"), "Missing final input in autosave");
           check(/^\?agent=&continue=&recover=[a-f0-9]{64}$/.test(link().search), "Unsafe Continue");

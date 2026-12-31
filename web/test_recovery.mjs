@@ -111,8 +111,10 @@ export async function testRecovery(binary) {
         }
         return { exports: wrapped };
       };
-      await launch(canvas, status, search, null, prepare);
+      let refresh;
+      await launch(canvas, status, search, { interrupted(href) { refresh = href; } }, prepare);
       if (fault === "missing") {
+        assert.equal(refresh, undefined);
         assert.match(status.textContent, /HTTP 404/);
         assert.equal(closed, 0);
         pending.resolve();
@@ -131,6 +133,8 @@ export async function testRecovery(binary) {
         assert.equal(status.hidden, false);
         assert.equal(callsAfterTrap, 0);
         if (trap) assert.match(status.textContent, /Blood trap 7/);
+        assert.equal(refresh, fault === "capture" ? undefined :
+          ["quota", "dropped", "quit-trap"].includes(fault) ? "?menu=main" : "?menu=load");
         const outcome = {
           stale: "interrupted", dropped: "failed", trap: "interrupted", "quit-trap": "failed", capture: "retry", saved: "saved", quota: "failed",
         }[fault];

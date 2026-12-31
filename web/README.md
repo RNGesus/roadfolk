@@ -31,8 +31,11 @@ obsolete selector and preserve observation only when `agent` was present.
 Recovery Continue checks a digest of the saved bytes in browser storage and
 loads that specific autosave. A changed or missing slot leaves the Load menu
 open. Ordinary Continue still uses the newest slot. No live recovery URL
-contains the launch seed, warmup or scene options. The host reads trap details
-from memory without calling a failed instance again.
+contains the launch seed, warmup or scene options. A refresh on the error
+screen opens a menu, and the development watcher leaves live recovery alone.
+If a later refresh changes the autosave, the old recovery link opens Load
+and explains why. The host reads trap details from memory without calling
+a failed instance again.
 
 [Download and restore saves](../docs/save-migrations.md#transfer-a-browser-save)
 at `saves.html`. This page can list and download slots even on an old HTTP
@@ -60,7 +63,7 @@ in JavaScript, including opaque handles whose high bit is set.
 | --- | --- |
 | `roadfolk_create() -> u64` | Create the state, typically with `std.hot.box_new`. Zero signals failure. |
 | `roadfolk_asset(id: u64, name: [u8], data: [u8]) -> i32` | Called once per file before opening. With `?tune` also called with a newer `assets/tune.txt` between frames, which replaces the last. Copy or decode both borrowed slices before return. Return 1 on success, 0 on failure. |
-| `roadfolk_open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8], recover: u32) -> i32` | Open the window. Return 1 for play, 2 for a read-only scene or 0 on failure. A verified recovery opens Load and selects the autosave. |
+| `roadfolk_open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8], recover: u32) -> i32` | Open the window. Pass 0 for ordinary launches, 1 to load the verified autosave or 2 to explain a stale link on Load. Return 1 for play, 2 for a read-only scene or 0 on failure. |
 | `roadfolk_ready(id: u64) -> i32` | Finish opening after the host obtains the cropped mill bounds. Return 1 on success. |
 | `roadfolk_frame(id: u64, now_ns: u64) -> i32` | Advance and present one frame. Return 1 to continue, 0 to close or a negative value on failure. |
 | `roadfolk_close(id: u64)` | Close the context and release the handle, including after a rejected asset or open. |
