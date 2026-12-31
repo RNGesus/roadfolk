@@ -22,9 +22,6 @@ fn prepare_probe(root: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoErr
     }
     let _ = std.sys.Fs.copy_file("$root/package.lock", "$dir/package.lock")?
     std.sys.write_text("$dir/workspace.blood", "Workspace { toolchain: \"$version\", members: [\"platform\", \"sim\", \"probe\"] }")?
-    let gpu = "$dir/platform/gpu.blood"
-    let hook = "\npub fn probe_stride(l: VertexLayout) -> u32 needs { Gpu } { Gpu.layout_stride(l.raw) }\n"
-    std.sys.write_text(gpu, "${read(gpu)?}$hook")?
     std.sys.Fs.create_dir("$dir/probe")?
     let _ = std.sys.Fs.copy_file("$root/web/probe.blood", "$dir/probe/probe.blood")?
     std.sys.write_text("$dir/probe/package.blood", """

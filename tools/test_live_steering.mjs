@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { browserBridge } from "../web/bridge.js";
-import { memoryAccess } from "../web/rf_webgl2.js";
+import { memoryAccess } from "../web/platform.js";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";

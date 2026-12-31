@@ -23,8 +23,8 @@ priv struct TrailPass {
     strength: platform.Uniform
 }
 
-priv fn trail_pass(ctx: platform.Context, program: str, vertex: str, fragment: str) -> TrailPass needs { platform.Gpu } fails { platform.Error } {
-    let shader = ctx.create_shader(vertex, fragment, program)?
+priv fn trail_pass(ctx: platform.Context, program: str) -> TrailPass needs { platform.Gpu } fails { platform.Error } {
+    let shader = scene_program(ctx, program)?
     ctx.use_shader(shader)
     ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Texture"), 0)
     ctx.set_uniform_mat4(ctx.get_uniform_location(shader, "Model"), scene.IDENTITY)
@@ -171,15 +171,15 @@ priv fn upload(ctx: platform.Context, im: assets.DecodedImage, options: platform
 }
 
 pub fn Trail.open(ctx: platform.Context, root: str, linen_png: [u8]) -> Trail needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
-    let ground = trail_pass(ctx, "walk", walk.scene_vertex(), walk.scene_fragment())?
+    let ground = trail_pass(ctx, "walk")?
     ctx.set_uniform_i32(ctx.get_uniform_location(ground.shader, "RuinDepth"), 1)
     let t = Trail {
         ruin_origin: ctx.get_uniform_location(ground.shader, "Ruin")
-        sky: trail_pass(ctx, "sky", walk.SKY_VERTEX, walk.SKY_FRAGMENT)?
+        sky: trail_pass(ctx, "sky")?
         ground
-        shade: trail_pass(ctx, "shade", walk.SHADE_VERTEX, walk.shade_fragment())?
-        contact: trail_pass(ctx, "contact", walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)?
-        dots: trail_pass(ctx, "dots", scene.SPRITE_VERT, scene.SPRITE_FRAG)?
+        shade: trail_pass(ctx, "shade")?
+        contact: trail_pass(ctx, "contact")?
+        dots: trail_pass(ctx, "dots")?
         settlers: upload(ctx, assets.load_image(std.path.join(root, assets.SETTLERS_FILE))?, CRISP)?
         animals: upload(ctx, assets.load_image(std.path.join(root, assets.ANIMALS_FILE))?, CRISP)?
         linen: upload(ctx, assets.decode_png(linen_png, LINEN_FILE)?, SMOOTH)?

@@ -26,8 +26,6 @@ const definitions = {
     ["Models", "Surfaces", "Figures", "Font", "Live", "Mills", "Shades"], 26),
   shadow: cover("shadow"), extract: cover("extract"), blur: cover("blur"),
   composite: cover("composite"), plain: cover("plain"),
-  // The GL rig draws its sky tiles. WebGPU uses copyTextureToTexture instead.
-  tile: cover("plain"),
 };
 
 const base = [
@@ -119,9 +117,9 @@ export function programs(device, stream, mem, modules, images) {
     pass.setBindGroup(0, bindings(current, u.buffer), offsets);
   }
   const env = {
-    rf_shader_create(p, n, _fragment, length) {
+    rf_wgpu_program(p, n) {
       const name = mem.text(p, n);
-      if (length || !Object.hasOwn(definitions, name)) throw Error("Unknown WebGPU program " + name);
+      if (!Object.hasOwn(definitions, name)) throw Error("Unknown WebGPU program " + name);
       const spec = definitions[name];
       shaders.set(next, { name, spec, format: format(spec), data: new Float32Array(spec.length),
         samplers: new Uint8Array(spec.samplers.length), locations: new Map(), groups: new Map() });

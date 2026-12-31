@@ -33,7 +33,7 @@ export function memoryAccess(getMemory) {
   };
 }
 
-// Both browser renderers deliver the same 16-byte platform.RawEvent records.
+// Deliver the browser's input as 16-byte platform.RawEvent records.
 export function inputQueue(mem) {
   const events = [];
   function event(kind, code = 0, x = 0, y = 0) {

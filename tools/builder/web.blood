@@ -21,7 +21,14 @@ fn publish_tree(src: str, dst: str, assets: bool) needs { std.sys.Fs } fails { s
 }
 
 fn publish_files(root: str, out: str, host_only: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // The top level also holds generated files and build status. Remove
+    // just the retired adapter and any precompressed copies on upgrades.
+    for suffix in ["", ".gz", ".br"] {
+        let retired = "$out/rf_webgl2.js$suffix"
+        if std.sys.Fs.exists(retired)? { std.sys.Fs.remove(retired)? }
+    }
     for file in std.sys.Fs.list("$root/web")? {
+        if file.name == "gpu-version.js" { continue }
         if file.name.ends_with(".js") || file.name.ends_with(".html") {
             std.sys.Fs.write_atomic("$out/${file.name}", std.sys.Fs.read("$root/web/${file.name}")?[..])?
         }

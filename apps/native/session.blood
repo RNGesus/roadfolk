@@ -68,8 +68,8 @@ pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, s
     // A close can arrive during an asynchronous mask transfer. Deliver
     // earlier events in order with the last complete prints and masks,
     // then save without waiting for any new pixels or drawing again.
-    let closing = s.stage.ctx.webgpu && s.events.any({ e => e is .CloseRequested })
-    if s.stage.ctx.webgpu && !closing {
+    let closing = std.os.target() == .Wasm && s.events.any({ e => e is .CloseRequested })
+    if std.os.target() == .Wasm && !closing {
         observe_stonework(mut s.app.game.stonework, mut s.stage.presenter.frame.stonework,
             s.stage.studio, s.stage.presenter.frame.view)
     }
@@ -89,7 +89,7 @@ pub fn Session.frame(mut s: Session) -> bool needs { platform.Gpu, std.sys.Fs, s
     if s.stage.debug_parts { s.stage.prepare_parts(s.app.game)? }
     if s.fixed_dt.is_none() {
         let may_bake = s.app.may_bake()
-        if s.stage.ctx.webgpu && may_bake && prepare_landmark(mut s.stage.studio, s.app.game.world) {
+        if std.os.target() == .Wasm && may_bake && prepare_landmark(mut s.stage.studio, s.app.game.world) {
             s.stage.presenter.art.progress = 0.0
         } else {
             s.stage.studio.follow(mut s.stage.ctx, mut s.stage.presenter.art, s.app.game)?

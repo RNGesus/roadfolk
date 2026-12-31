@@ -20,19 +20,13 @@ pub fn asset(id: u64, name: [u8], data: [u8]) -> i32 {
 }
 
 priv fn draw(ctx: platform.Context) -> i32 needs { platform.Gpu } fails { platform.Error } {
-    let shader = ctx.create_shader(
-        "attribute vec3 position; void main(){gl_Position=vec4(position,1.0);}",
-        "precision mediump float; uniform vec4 tint; void main(){gl_FragColor=tint;}")?
+    let shader = ctx.wgsl("plain")?
     ctx.use_shader(shader)
-    ctx.set_uniform_vec4(ctx.get_uniform_location(shader, "tint"), 1.0, 0.5, 0.0, 0.25)
-    ctx.set_uniform_i32(ctx.get_uniform_location(shader, "missing"), 0)
-    let layout = ctx.create_vertex_layout(12, [platform.VertexAttribute {
-        location: 0, components: 3, format: .F32, offset: 0
-    }])?
-    if platform.probe_stride(layout) != 12 { return 0 }
-    let vertices: [f32; 9] = [-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0, 0.0]
-    let vb = ctx.create_raw_vertex_buffer(layout, vertices, .Dynamic)?
-    ctx.update_raw_vertex_buffer(vb, vertices)?
+    ctx.set_uniform_vec4(ctx.get_uniform_location(shader, "Tint"), 1.0, 0.5, 0.0, 0.25)
+    ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Texture"), 0)
+    let triangle: [platform.Vertex; 3] = [platform.Vertex { x: 0.0, y: 0.0, z: 0.0, u: 0.0, v: 0.0 }; 3]
+    let vb = ctx.create_vertex_buffer(triangle, .Dynamic)?
+    ctx.update_vertex_buffer(vb, triangle)?
     let indices: [u32; 3] = [0, 1, 2]
     let ib = ctx.create_wide_index_buffer(indices, .Static)?
     ctx.update_wide_index_buffer(ib, indices)?
@@ -52,7 +46,6 @@ priv fn draw(ctx: platform.Context) -> i32 needs { platform.Gpu } fails { platfo
     ctx.clear_depth(0.5)
     ctx.stats_reset()
     ctx.draw_indexed(vb, ib, 0, 3)?
-    let triangle: [platform.Vertex; 3] = [platform.Vertex { x: 0.0, y: 0.0, z: 0.0, u: 0.0, v: 0.0 }; 3]
     ctx.draw_mesh_immediate(triangle, [0, 1, 2])?
     let stats = ctx.stats()
     if stats.draw_calls != 2 || stats.triangles != 2 || ctx.target_samples(target) != 4 { return 0 }
@@ -60,12 +53,7 @@ priv fn draw(ctx: platform.Context) -> i32 needs { platform.Gpu } fails { platfo
     ctx.bind_render_target(platform.SCREEN)?
     ctx.bind_texture(2, ctx.target_texture(target))
     ctx.set_scissor(1, 2, 1, 1)
-    let pixels: Vec<u8> = []
-    ctx.read_target_rgba_raw(target, 0, 0, 4, 4, mut pixels)?
-    if pixels.len() != 64 || pixels[3] != 42 { return 0 }
     ctx.clear_scissor()
-    let (w, h) = ctx.read_framebuffer_rgba(mut pixels)?
-    if w != 8 || h != 8 || pixels[3] != 255 { return 0 }
     ctx.destroy_render_target(target)
     ctx.destroy_texture(tex)
     ctx.destroy_vertex_buffer(vb)
@@ -79,19 +67,18 @@ priv fn draw(ctx: platform.Context) -> i32 needs { platform.Gpu } fails { platfo
     if ctx.clipboard_get().is_some() { return 0 }
     ctx.set_vsync(false)
     ctx.swap_buffers()?
-    ctx.finish()
     ctx.check()?
-    if info.vendor.is_empty() || width != w || height != h || ctx.dpi_scale() == 0.0 || platform.now_ns() == 0 { return 0 }
+    if info.vendor.is_empty() || width != 8 || height != 8 || ctx.dpi_scale() == 0.0 || platform.now_ns() == 0 { return 0 }
     1
 }
 
 @export("roadfolk_open")
-pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32 needs { platform.Gpu } {
+pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8], _recover: u32) -> i32 needs { platform.Gpu } {
     let s = std.hot.box_take<State>(id)
     let ready = s.assets == 4 && dpi > 0.0 && argv.len() > 0
     std.hot.box_put(id, move s)
     if !ready { return 0 }
-    let ctx = platform.Context.headless(width, height, true) catch { platform.Error { .. } => return 0 }
+    let ctx = platform.Context.window("probe", width, height) catch { platform.Error { .. } => return 0 }
     let result = draw(ctx) catch { platform.Error { .. } => 0 }
     let running = std.hot.box_take<State>(id)
     running.gpu = .Some(ctx)
@@ -99,18 +86,11 @@ pub fn open(id: u64, width: u32, height: u32, dpi: f32, argv: [u8]) -> i32 needs
     result
 }
 
-@export("probe_window")
-pub fn window(width: u32) -> i32 needs { platform.Gpu } {
-    let ctx = platform.Context.window("probe", width, 8, 1, true) catch { platform.Error { .. } => return 0 }
-    let result = draw(ctx) catch { platform.Error { .. } => 0 }
-    ctx.close()
-    result
-}
-
 priv fn present(gpu: Option<platform.Context>) -> i32 needs { platform.Gpu } {
     let .Some(ctx) = gpu else { return -1 }
     let events: Vec<platform.Event> = []
     ctx.poll_events(mut events)
+    ctx.check() catch { platform.Error { .. } => return -1 }
     ctx.clear(0.0, 0.0, 0.0, 1.0)
     ctx.swap_buffers() catch { platform.Error { .. } => return -1 }
     1
@@ -132,12 +112,6 @@ pub fn tick(id: u64) -> u64 {
     std.hot.box_put(id, move s)
     n
 }
-
-@export("roadfolk_resize")
-pub fn resize(_id: u64, _width: u32, _height: u32, _dpi: f32) {}
-
-@export("roadfolk_event")
-pub fn event(_id: u64, _kind: u32, _code: u32, _x: f32, _y: f32) {}
 
 @export("roadfolk_close")
 pub fn close(id: u64) needs { platform.Gpu } {

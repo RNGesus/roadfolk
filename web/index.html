@@ -8,30 +8,36 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1f2a17; }
     canvas { display: block; width: 100%; height: 100%; outline: none; }
-    #status a { color: inherit; font-weight: 600; }
-    #status {
-      position: fixed; left: 12px; bottom: 12px; right: 12px; width: fit-content;
-      padding: 8px 12px; border: 1px solid #6b5536; border-radius: 6px;
-      background: #1c1610eb; color: #f4ecd8; font: 14px/1.5 system-ui, sans-serif;
-      overflow-wrap: anywhere;
+    aside {
+      position: fixed; inset: auto 16px 16px; max-width: 34rem; margin: auto;
+      max-height: calc(100% - 32px); overflow: auto; overflow-wrap: anywhere;
+      background: #1c1610f5; color: #f4ecd8; font: 16px/1.5 system-ui, sans-serif;
+      border-radius: 8px; box-shadow: 0 3px 20px #0004;
     }
+    #status { padding: 16px 20px 10px; white-space: pre-line; }
+    a { color: #ffda93; font-weight: 600; }
+    #status a { display: block; margin-top: 12px; }
+    #saves { display: block; padding: 0 20px 16px; }
+    #status[hidden] + #saves { display: none; }
   </style>
 </head>
 <body>
-  <canvas id="glcanvas" tabindex="0" aria-label="Roadfolk"></canvas>
-  <div id="status" role="status">Loading Roadfolk…</div>
+  <canvas id="game" tabindex="0" aria-label="Roadfolk"></canvas>
+  <aside>
+    <div id="status" role="status">Loading Roadfolk…</div>
+    <a id="saves" href="./saves.html">Download saved games</a>
+  </aside>
   <script type="module">
-    import { assetRoot, launch } from "./host.js";
-    document.querySelector('link[rel="icon"]').href = new URL("assets/icon.svg", assetRoot);
     const status = document.getElementById("status");
-    // A standalone checkout has no build status endpoint.
-    let build;
+    // A standalone checkout has no build status endpoint. Leave the
+    // recovery screen alone after an error, even if a build completes.
+    let build, stopped = false;
     async function poll() {
       try {
         const response = await fetch("./build.json", { cache: "no-store" });
         if (response.status === 404) return;
         const state = await response.json();
-        if (!state.watch) return;
+        if (stopped || !state.watch) return;
         if (state.id && build !== undefined && state.id !== build) return location.reload();
         build = state.id;
         if (state.error) {
@@ -39,13 +45,21 @@
           status.textContent = state.error;
         }
       } catch { /* Reconnect after the dev server restarts. */ }
-      setTimeout(poll, 1500);
+      if (!stopped) setTimeout(poll, 1500);
     }
-    if (new URL(".", location.href).pathname !== "/web/") poll();
-    launch(document.getElementById("glcanvas"), status, location.search).catch(error => {
+    try {
+      const { assetRoot, launch, source } = await import("./host.js");
+      if (!source) poll();
+      document.querySelector('link[rel="icon"]').href = new URL("assets/icon.svg", assetRoot);
+      await launch(document.getElementById("game"), status, location.search, {
+        stop() { stopped = true; },
+      });
+    } catch (error) {
+      stopped = true;
       console.error(error);
-      status.textContent = error.message;
-    });
+      status.hidden = false;
+      status.textContent = "Roadfolk could not start. Check the game address and try again.\n" + error.message;
+    }
   </script>
 </body>
 </html>

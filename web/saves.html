@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Saved games · Roadfolk</title>
+  <style>
+    body { margin: 0; background: #1f2a17; color: #f4ecd8; font: 16px/1.55 system-ui, sans-serif; }
+    main { max-width: 36rem; margin: 5vh auto; padding: 0 20px; }
+    h1, h2 { font-family: Georgia, serif; line-height: 1.15; }
+    h1 { margin: 24px 0 8px; font-size: 2rem; }
+    h2 { font-size: 1.3rem; margin-top: 28px; }
+    a { color: #ffda93; font-weight: 600; }
+    input, button { font: inherit; max-width: 100%; margin-bottom: 8px; }
+    button { padding: 6px 12px; color: #211909; background: #ffda93; border: 0; border-radius: 5px; cursor: pointer; }
+    ol { list-style: none; margin: 20px 0; padding: 0; }
+    li { padding: 12px 16px; background: #1c1610aa; margin-bottom: 4px; border-radius: 6px; overflow-wrap: anywhere; }
+    li a { display: inline-block; min-width: 9em; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="./">Roadfolk</a>
+    <h1>Download saved games</h1>
+    <p>These files are stored in this browser at <strong id="origin"></strong>.
+      Download them before changing address, browser or device. Close other game tabs and refresh this list for the latest saves.</p>
+    <div id="message" role="status">Reading saves…</div>
+    <ol id="games"></ol>
+    <h2>Restore in a browser</h2>
+    <p>Open this page at the new game address in a browser with WebGPU.
+      Close other Roadfolk tabs first. Choose one downloaded file to copy into an empty manual slot.</p>
+    <form id="restore">
+      <input type="file" accept=".sav" aria-label="Roadfolk save" required>
+      <button>Restore save</button>
+    </form>
+    <div id="result" role="status"></div>
+    <a id="load" href="./?menu=load" hidden>Load game</a>
+    <h2>Resume on Linux</h2>
+    <p>Close Roadfolk and copy the downloaded file into the native game’s save folder.
+      Use an unused name from <code>slot1.sav</code> to <code>slot8.sav</code>.
+      Keep the original download and leave occupied slots alone.</p>
+    <p>The default folder is <code>~/.local/share/roadfolk</code>.
+      If set, <code>ROADFOLK_SAVE_DIR</code> takes priority, followed by <code>$XDG_DATA_HOME/roadfolk</code>.</p>
+    <p>Start the same or a newer version of Roadfolk, choose <strong>Load game</strong> and select that slot.</p>
+  </main>
+  <script type="module">
+    import { savedGames, restoreSave } from "./saves.js";
+    document.getElementById("origin").textContent = location.origin;
+    const message = document.getElementById("message");
+    const list = document.getElementById("games");
+    function showGames() {
+      for (const link of list.querySelectorAll("a")) URL.revokeObjectURL(link.href);
+      list.replaceChildren();
+      try {
+        const games = savedGames(localStorage);
+        message.textContent = games.length ? "" : "No saves found here. Check the original game address and browser profile.";
+        for (const { file, label, bytes } of games) {
+          const row = document.createElement("li");
+          if (bytes) {
+            const link = document.createElement("a");
+            link.download = file;
+            link.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+            link.textContent = file;
+            row.append(link, " ", label);
+          } else row.append(file, " · ", label);
+          list.append(row);
+        }
+      } catch {
+        message.textContent = "Cannot access saved games. Allow site storage in the original browser profile and reload this page.";
+      }
+    }
+    showGames();
+    window.addEventListener("storage", event => {
+      if (event.key === null || event.key.startsWith("roadfolk/")) showGames();
+    });
+    const form = document.getElementById("restore");
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const result = document.getElementById("result"), button = form.querySelector("button");
+      if (button.disabled) return;
+      button.disabled = true;
+      result.textContent = "Checking the save…";
+      try {
+        const slot = await restoreSave(localStorage, form.querySelector("input").files[0]);
+        result.textContent = "Restored to Slot " + slot + ". Choose that slot in Load game.";
+        document.getElementById("load").hidden = false;
+        form.hidden = true;
+        showGames();
+      } catch (error) {
+        button.disabled = false;
+        result.textContent = error.name === "QuotaExceededError" ? "Site storage is full. Keep your downloaded file."
+          : error.name === "SecurityError" ? "Allow site storage to restore a save."
+          : "Restore failed. " + error.message;
+      }
+    };
+  </script>
+</body>
+</html>

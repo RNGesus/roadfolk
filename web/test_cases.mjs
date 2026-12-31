@@ -9,6 +9,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const games = {
   "play": { name: "play" },
   "protectedSlots": { name: "protectedSlots" },
+  "deviceLoss": { name: "deviceLoss" },
+  "restore": { name: "restore" },
   "sampling": { name: "sampling" },
   "tune": { name: "tune" },
   "walkCapture": { name: "walkCapture" },

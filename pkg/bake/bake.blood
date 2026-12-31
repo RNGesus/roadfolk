@@ -81,7 +81,7 @@ pub struct Baker {
 }
 
 pub fn Baker.new(mut ctx: platform.Context) -> Baker needs { platform.Gpu } fails { platform.Error } {
-    Baker { rig: new_rig(ctx, lit_fragment())? }
+    Baker { rig: new_rig(ctx)? }
 }
 
 pub fn Baker.busy(b: Baker) -> bool { b.job.is_some() }
@@ -149,7 +149,7 @@ priv fn shoot(ctx: platform.Context, rig: Rig, job: BakeJob, mesh: Mesh) -> (Fra
     ctx.bind_texture(1, ctx.target_texture(rig.atlas))
     render(ctx, job.room.lit, rig.lit, camera.matrix, mesh, sw.to_u32(), sh.to_u32(), 0.0)?
     render(ctx, job.room.parts, rig.parts, camera.matrix, mesh, sw.to_u32(), sh.to_u32(), 0.0)?
-    if ctx.webgpu {
+    if std.os.target() == .Wasm {
         let weather = !job.model.silhouette_shadow
         let picture = ctx.finish_pose(job.room.lit, job.room.parts, camera.w.to_u32(), camera.h.to_u32(),
             platform.PoseOptions { extent: camera.depth, fine: job.model.fine, weather })?

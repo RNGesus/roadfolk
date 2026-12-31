@@ -14,10 +14,10 @@ for (const [i, change] of [Uint8Array.of(3), [[files[0][0], Uint8Array.of(4)]], 
 const model = n => `bakes/models/${n}.bin`;
 const figure = n => `bakes/figures/${n}.bin`;
 const rows = new Map(), pending = [], writes = [];
-let open, closed = 0, rejectRead = false;
+let open, closed = 0, rejectRead = false, rejectCleanup = false;
 const db = {
   close() { closed++; },
-  transaction(name) {
+  transaction(name, mode) {
     assert.equal(name, "sprites");
     const tx = {
       objectStore: () => ({
@@ -31,6 +31,12 @@ const db = {
             req.onsuccess();
           });
           return req;
+        },
+        delete([from, to, lowerOpen, upperOpen]) {
+          assert.equal(mode, "readwrite");
+          assert.deepEqual([from, to, lowerOpen, upperOpen], [0, 96, false, true]);
+          if (rejectCleanup) throw Error("Permission denied");
+          for (const id of rows.keys()) if (id >= from && id < to) rows.delete(id);
         },
         put(record) { writes.push({ record, tx }); },
       }),
@@ -46,11 +52,13 @@ await bakeCache(controller.signal).start(...inputs);
 Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: {
   open(name) { assert.equal(name, "roadfolk-bakes"); return open = { result: db }; },
 } });
-globalThis.IDBKeyRange = { bound: (from, to) => [from, to] };
+globalThis.IDBKeyRange = { bound: (...args) => args };
 const payload = new Uint8Array(32).fill(127);
+for (const id of [-1, 0, 1, 95, 735, 831, 832]) rows.set(id, { id, version: "older", data: payload });
 await cache.start(...inputs);
 assert.equal(cache.enabled("bakes/models"), false);
 open.onsuccess();
+assert.deepEqual([...rows.keys()], [-1, 735, 831, 832]);
 assert.ok(cache.enabled("bakes/models") && cache.enabled("bakes/figures"));
 assert.equal(cache.enabled("this browser's storage"), false);
 assert.equal(cache.enabled(model(0)), false);
@@ -68,9 +76,9 @@ for (const path of [model(0), model(1), figure(0)]) {
   tx.oncomplete();
 }
 payload.fill(0); // Borrowed Wasm memory is already gone.
-rows.set(2, { ...rows.get(1), id: 2, version: "old" });
-rows.set(3, { id: 3, version, data: "bad" });
-rows.set(4, { id: 4, version, data: Uint8Array.of(1) });
+rows.set(738, { ...rows.get(737), id: 738, version: "old" });
+rows.set(739, { id: 739, version, data: "bad" });
+rows.set(740, { id: 740, version, data: Uint8Array.of(1) });
 rows.set(97, { id: 97, version: figures, data: new Uint8Array(100 * 1024) });
 async function deliver() {
   while (pending.length) pending.shift()();
@@ -107,32 +115,38 @@ await deliver();
 assert.equal(again.read(model(0))[0], 127);
 db.onversionchange();
 assert.equal(again.enabled("bakes/models"), false);
-// A different GPU cannot evict or read the other model stream. Both
-// renderers reuse the CPU figures when the module and assets agree.
-const gpu = bakeCache(new AbortController().signal);
-await gpu.start(...inputs, "webgpu");
+// An older tab can recreate a retired key. A failed cleanup must not
+// interfere with reads or writes to figures and existing WebGPU models.
+rows.set(95, { id: 95, version, data: payload });
+rejectCleanup = true;
+const warm = bakeCache(new AbortController().signal);
+await warm.start(...inputs);
 open.onsuccess();
 await deliver();
-assert.equal(gpu.read(model(0)), undefined);
-assert.equal(gpu.read(figure(0))[0], 127);
-gpu.write(model(0), payload);
+assert.equal(warm.read(model(0))[0], 127);
+assert.equal(warm.read(figure(0))[0], 127);
+warm.write(model(0), payload);
 const gpuWrite = writes.shift();
 assert.equal(gpuWrite.record.id, 736);
 rows.set(gpuWrite.record.id, gpuWrite.record);
 gpuWrite.tx.oncomplete();
 db.onversionchange();
-const warm = bakeCache(new AbortController().signal);
-await warm.start(...inputs, "webgpu");
+rejectCleanup = false;
+const retry = bakeCache(new AbortController().signal);
+await retry.start(...inputs);
 open.onsuccess();
 await deliver();
-assert.equal(warm.read(model(0))[0], 0);
+assert.equal(rows.has(95), false);
+assert.equal(retry.read(model(0))[0], 0);
+assert.equal(retry.read(figure(0))[0], 127);
+assert(rows.has(735) && rows.has(831) && rows.has(832));
 db.onversionchange();
 
 // A slow store must not pin the whole catalogue. The first four model
 // records fill the ready window; another incoming figure cannot grow it.
 rows.clear();
 const large = new Uint8Array(8 * 1024 * 1024);
-for (let id = 0; id < 4; id++) rows.set(id, { id, version, data: large });
+for (let id = 736; id < 740; id++) rows.set(id, { id, version, data: large });
 rows.set(96, { id: 96, version: figures, data: payload });
 const full = bakeCache(new AbortController().signal);
 await full.start(...inputs);
