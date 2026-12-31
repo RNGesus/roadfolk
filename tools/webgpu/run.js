@@ -3,7 +3,6 @@
 import { CATALOGUE, counts, identity, summarize } from "./measure.js";
 
 const query = new URLSearchParams(location.search);
-const backend = query.get("backend") ?? "webgpu";
 const mode = query.get("mode") ?? "play";
 const scene = query.get("scene") ?? "map";
 const cache = query.get("cache") ?? "off";
@@ -16,17 +15,17 @@ const smoke = mode === "input";
 const interrupt = mode === "interrupt" || mode === "loss-picking";
 const autosave = "roadfolk/autosave.sav";
 let priorSave, held = false;
-const fault = ["loss", "loss-quota", "unsupported", "fallback"].includes(mode);
+const fault = ["loss", "loss-quota", "unsupported"].includes(mode);
 const verify = query.get("verify");
 const diagnostic = query.has("diagnose") || !!verify || sampling;
 if (motion) globalThis.film = [];
 const canvas = document.querySelector("canvas");
 const status = document.querySelector("#status");
 const output = document.querySelector("#result");
-const report = { backend, mode, scene, cache, diagnostic, browser: navigator.userAgent, devices: 0,
+const report = { backend: "webgpu", mode, scene, cache, diagnostic, browser: navigator.userAgent, devices: 0,
   contexts: [], hits: { models: 0, figures: 0 }, writes: { models: 0, figures: 0 } };
 const now = () => performance.now();
-let gl, platform, counters, failed, faces;
+let platform, counters, failed, faces;
 const next = () => new Promise(resolve => requestAnimationFrame(resolve));
 function require(condition, message) { if (!condition) throw Error(message); }
 function checkPlayWorkload({ models, figures }) {
@@ -53,14 +52,12 @@ for (const prototype of [HTMLCanvasElement.prototype, globalThis.OffscreenCanvas
   const get = prototype.getContext;
   prototype.getContext = function(name, ...args) {
     report.contexts.push(name);
-    if (this !== canvas || name !== (mode === "fallback" ? "webgl2" : backend)) {
+    if (this !== canvas || name !== "webgpu") {
       const error = Error("Forbidden context: " + name);
       fail(error);
       throw error;
     }
-    const context = get.call(this, name, ...args);
-    if (name === "webgl2") gl = context;
-    return context;
+    return get.call(this, name, ...args);
   };
 }
 if (globalThis.GPUAdapter) {
@@ -71,14 +68,7 @@ if (globalThis.GPUAdapter) {
   };
 }
 
-async function drain() {
-  if (platform.device) await platform.device.queue.onSubmittedWorkDone();
-  else {
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-    require(gl.getError() === 0 && !gl.isContextLost(), "GL fence failed");
-  }
-}
+function drain() { return platform.device.queue.onSubmittedWorkDone(); }
 
 function trackStorage(bakes) {
   if (!bakes) return;
@@ -115,9 +105,12 @@ async function storedSlots() {
       db.close();
     };
   });
-  const result = { webgl2: 0, figures: 0, webgpu: 0 };
-  for (const id of keys) result[id < 96 ? "webgl2" : id < 736 ? "figures" : "webgpu"]++;
-  require(result[backend] && result.figures, "Missing committed cache records");
+  const result = { figures: 0, webgpu: 0 };
+  for (const id of keys) {
+    require(Number.isInteger(id) && id >= 96 && id < 832, "Unexpected sprite slot " + id);
+    result[id < 736 ? "figures" : "webgpu"]++;
+  }
+  require(result.webgpu && result.figures, "Missing committed cache records");
   return result;
 }
 
@@ -134,7 +127,7 @@ let checkGround;
 if (ground) {
   report.diagnostic = true;
   play[scene] = play[ground[2]];
-  checkGround = (await import("./ground.js")).probeGround(backend, ground[1]);
+  checkGround = (await import("./ground.js")).probeGround(ground[1]);
 }
 let edgeChecks;
 if (scene === "picks" && mode === "capture" && !query.has("saved")) {
@@ -148,7 +141,7 @@ const repair = scene === "repair" && motion, zooming = scene === "zoom" && motio
 const world = interrupt || loss ? "?seed=7&zoom=2.8" : batch ? "?demo&seed=7&map-size=128" :
   (saved ? "?continue" : "?demo&seed=7&warmup=12000&zoom=2.8") + play[scene];
 const search = mode === "recover" ? localStorage.getItem("recovery-test") :
-  world + "&backend=" + backend + (sampling || staged || smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
+  world + (sampling || staged || smoke || loss || saved || repair || zooming ? "&agent" : "") + (capture ? "&screenshot=x" : "");
 const loading = [], steady = [];
 const isWalk = ["walk", "forest", "tower", "side", "traverse", "nightwalk", "noonwalk"].includes(scene);
 // The static scenes measure animation with a stationary camera. The
@@ -177,7 +170,10 @@ async function catalogue(e, id) {
   report.complete = now() - start;
   report.fromNavigation = now();
   require(report.models === planned, "Incomplete catalogue");
-  if (faces) report.seams = await faces(e, id);
+  if (faces) {
+    report.partsDepthCompare = verify === "record" ? "less" : "less-equal";
+    report.seams = await faces(e, id);
+  }
   await done();
   return false;
 }
@@ -207,18 +203,17 @@ async function done() {
   }
   await next();
   if (failed) return;
-  require(report.contexts.length === 1 && report.contexts[0] === backend, "Unexpected contexts");
-  require(report.devices === (backend === "webgpu" ? 1 : 0), "Unexpected GPU device count");
+  require(report.contexts.length === 1 && report.contexts[0] === "webgpu", "Unexpected contexts");
+  require(report.devices === 1, "Unexpected GPU device count");
   if (cache === "cold") require(!report.hits.models && !report.hits.figures, "Cold cache contained hits");
   if (cache === "warm") require(report.hits.models && report.hits.figures, "Missing warm cache hits");
-  if (cache === "figures") require(!report.hits.models && report.hits.figures, "Wrong cross-backend hits");
   if (last) {
     report.loading = summarize(loading);
     report.steady = summarize(steady);
     report.counters = counters;
   }
   checkGround?.();
-  require(!document.hidden && !canvas.dataset.fallback, "Hidden or fallback");
+  require(!document.hidden && canvas.dataset.backend === "webgpu", "Hidden or wrong renderer");
   finish("completed", report);
 }
 
@@ -239,7 +234,7 @@ function sample(e, id) {
   }
   if (mode === "recover") {
     const state = window.roadfolk.state();
-    require(state?.mode === "map" && state.seed === "7" && state.speed === 2, "Fallback replayed the launch instead of the save");
+    require(state?.mode === "map" && state.seed === "7" && state.speed === 2, "Recovery replayed the launch instead of the save");
     report.restored = { seed: state.seed, speed: state.speed, tick: state.tick };
     done().catch(fail);
     return false;
@@ -251,12 +246,8 @@ function sample(e, id) {
     return;
   }
   if (fault) {
-    if (loss) {
-      platform.device.destroy();
-    } else {
-      require(mode === "fallback" && canvas.dataset.fallback && platform.backend === "webgl2", "No explicit fallback");
-      finish("completed", report);
-    }
+    require(loss, "Unsupported session reached a game frame");
+    platform.device.destroy();
     return false;
   }
   if (capture) {
@@ -300,7 +291,7 @@ function sample(e, id) {
       if (repair) {
         report.after = window.roadfolk.state().ruins.find(r => String(r.tile) === "56,44")?.dig;
         require(report.after?.done && report.after.tier === report.before.tier, "Repair did not complete");
-        if (platform.device) require(report.retired > 0, "Previous stage pictures are still resident");
+        require(report.retired > 0, "Previous stage pictures are still resident");
       }
     } else if (frame !== Number(query.get("frame") ?? 10)) return;
     done().catch(fail);
@@ -381,7 +372,7 @@ async function run() {
     drop.onerror = drop.onblocked = () => fail(Error("Could not clear the disposable origin's bake cache"));
     return;
   }
-  if (mode === "unsupported" || mode === "fallback") {
+  if (mode === "unsupported") {
     Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => null } });
   }
   if (mode === "loss-quota") {
@@ -392,17 +383,17 @@ async function run() {
     };
   }
   if (sampling) {
-    require(backend === "webgl2" && cache === "off", "Sampling needs cold WebGL 2");
+    require(cache === "off", "Sampling needs an empty cache");
     ({ fieldSchedule } = await import("./sampling.js"));
   }
   if (verify || sampling) atlas = (await import("./atlas.js")).inspectAtlas;
-  if (diagnostic && !sampling) inspect = (await import("./diagnostics.js")).diagnostics(report);
+  if (diagnostic && !sampling) inspect = (await import("./diagnostics.js")).diagnostics();
   const { launch } = await import("../../web/host.js");
   const seams = batch && verify && query.has("seams") && await import("./seams.js");
   await launch(canvas, status, search, {
     setup(options) {
       platform = options.platform;
-      if (backend === "webgpu") report.driver = identity(platform, backend);
+      report.driver = identity(platform);
       if (staged) {
         const now = options.env.rf_now_ns;
         options.env.rf_now_ns = () => lastClock = captureClock ?? now();
@@ -410,7 +401,7 @@ async function run() {
       if (sampling) schedule = fieldSchedule(options.env, query.get("schedule"));
       trackStorage(options.bakes);
       inspect?.setup(options);
-      if (repair && platform.device) {
+      if (repair) {
         const release = options.env.rf_wgpu_release;
         report.retired = 0;
         options.env.rf_wgpu_release = id => { report.retired++; release(id); };
@@ -451,12 +442,11 @@ async function run() {
           finally { GPUBuffer.prototype.mapAsync = map; }
         };
       }
-      if (atlas) atlas = atlas(options, () => gl,
+      if (atlas) atlas = atlas(options,
         seams ? (before, after) => seams.measureSeams(report.seams, before, after) : undefined);
-      if (seams) faces = seams.audit(options, () => report.prepare !== undefined);
+      if (seams) faces = seams.audit(options, verify);
     },
     open(e, id) {
-      report.driver = identity(platform, mode === "fallback" ? "webgl2" : backend);
       report.open = now();
       if (atlas) readAtlas = () => atlas(e, id, sampling ? "sampling" : verify);
       if (sampling) schedule.next();
@@ -498,15 +488,16 @@ async function run() {
             report.saved = atob(save).length;
           }
         }
-        const link = status.querySelector('a[href*="backend=webgl2"]');
-        require(link, "Missing fallback link");
+        const link = status.querySelector("a");
+        require(link, "Missing recovery link");
         report.restart = link.getAttribute("href");
         const params = new URLSearchParams(report.restart);
-        if (report.saved) require(params.has("continue") && !params.has("seed"), "Recovery link discards the autosave");
+        if (report.saved) require(params.has("continue") && params.has("recover") && !params.has("seed"), "Recovery link discards the autosave");
         if (mode === "loss-picking") localStorage.setItem("recovery-test", report.restart);
         if (mode === "loss-quota") require(!params.has("continue") && !params.has("seed") &&
           /autosave failed/i.test(status.textContent), "Storage failure needs a warning and a safe menu link");
-        require(!window.roadfolk && !report.contexts.includes("webgl2"), "Unsafe recovery");
+        require(!window.roadfolk && !params.has("backend") && report.contexts.length === Number(loss) &&
+          report.devices === Number(loss), "Unsafe recovery");
         report.failure = error.message;
         finish("completed", report);
       } else if (error || !output.dataset.status) fail(error ?? Error("Closed early"));

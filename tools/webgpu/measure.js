@@ -11,15 +11,13 @@ export function summarize(values) {
     fps: 1000 * values.length / values.reduce((a, b) => a + b, 0) };
 }
 
-export function identity(platform, backend) {
-  if (platform.backend !== backend) throw Error("Renderer fallback");
+export function identity(platform) {
+  if (platform.backend !== "webgpu") throw Error("Renderer fallback");
   const driver = platform.bakeDriver;
   if (!driver) throw Error("Unidentified renderer");
   const software = /llvmpipe|softpipe|swrast|swiftshader|lavapipe|software|basic render/i;
-  if (software.test(JSON.stringify(driver.text ?? driver))) throw Error("Software rendering");
-  if (backend === "webgpu") {
-    if (driver[4] !== false || !driver[0] || !driver[1]) throw Error("Fallback adapter");
-  } else if (driver.software || !driver.identified) throw Error("No hardware GL");
+  if (software.test(JSON.stringify(driver))) throw Error("Software rendering");
+  if (driver[4] !== false || !driver[0] || !driver[1]) throw Error("Fallback adapter");
   return driver;
 }
 

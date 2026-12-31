@@ -3,26 +3,47 @@
   if (location.protocol !== "http:") return;
   const request = window.requestAnimationFrame;
   const intervals = [];
-  let first, start, previous, tick, early, gl, renderer;
+  let first, start, previous, tick, early, canvas, renderer, devices = 0, contexts = 0;
 
   function finish(result) {
+    if (window.roadfolkBenchmark) return;
     window.requestAnimationFrame = request;
     window.roadfolkBenchmark = result;
+  }
+
+  // Observe the game's own device instead of probing with another one.
+  if (!window.GPUAdapter || document.hidden) return finish({ error: "Missing WebGPU or hidden tab" });
+  const create = window.GPUAdapter.prototype.requestDevice;
+  window.GPUAdapter.prototype.requestDevice = function(...args) {
+    const info = this.info;
+    renderer = info && [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(" ");
+    if (++devices !== 1 || !info?.vendor || !info.architecture || info.isFallbackAdapter !== false ||
+        /swiftshader|llvmpipe|softpipe|swrast|lavapipe|software|basic render/i.test(renderer)) {
+      finish({ error: "Check hardware acceleration (renderer: " + renderer + ")" });
+    }
+    const result = create.apply(this, args);
+    result.then(device => device.lost.then(() => finish({ error: "Lost WebGPU device" })),
+      error => finish({ error: error.message }));
+    return result;
+  };
+  for (const prototype of [window.HTMLCanvasElement.prototype, window.OffscreenCanvas?.prototype]) {
+    if (!prototype) continue;
+    const get = prototype.getContext;
+    prototype.getContext = function(name, ...args) {
+      if (++contexts !== 1 || name !== "webgpu" || this !== document.getElementById("game")) {
+        finish({ error: "Unexpected canvas context " + name });
+        return null;
+      }
+      return get.call(this, name, ...args);
+    };
   }
 
   function observe(now) {
     if (first === undefined) {
       first = now;
-      const canvas = document.getElementById("glcanvas");
-      if (canvas.dataset.backend !== "webgl2" || canvas.dataset.fallback)
-        throw new Error("The WebGL 2 benchmark requires ?backend=webgl2");
-      gl = canvas.getContext("webgl2");
-      if (!gl) throw new Error("No WebGL 2 context");
-      const info = gl.getExtension("WEBGL_debug_renderer_info");
-      renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
-      if (!renderer || /swiftshader|llvmpipe|softpipe|software rasterizer/i.test(renderer)) {
-        throw new Error(`Check hardware acceleration (renderer: ${renderer})`);
-      }
+      canvas = document.getElementById("game");
+      if (canvas.dataset.backend !== "webgpu" || devices !== 1 || contexts !== 1)
+        throw new Error("Expected one WebGPU device and canvas");
     }
     // Measure both the startup work (including model baking) and later play.
     if (now - first < (early ? 60000 : 5000)) return;
@@ -51,11 +72,10 @@
       return;
     }
 
-    if (gl.isContextLost()) throw new Error("Lost WebGL 2 context");
     const wasm = performance.getEntriesByType("resource").find(r => new URL(r.name).pathname === "/native.wasm");
     if (!wasm) throw new Error("No Roadfolk WASM resource timing");
     finish({
-      mode: state.mode, seed: state.seed, width: gl.drawingBufferWidth, height: gl.drawingBufferHeight,
+      mode: state.mode, seed: state.seed, width: canvas.width, height: canvas.height,
       renderer,
       wasmMs: wasm.duration, encodedBytes: wasm.encodedBodySize, decodedBytes: wasm.decodedBodySize,
       firstFrameMs: first, early, later: sample,

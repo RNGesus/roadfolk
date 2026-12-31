@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { main as webgl, benchmark } from './bench.mjs';
+import { main as live, benchmark } from './bench.mjs';
 import { main as webgpu, LOCK_PATH, acquireSessionLock } from './webgpu/run.mjs';
 
 test('both browser runners keep the same exclusive session lock through failure and cleanup', async t => {
@@ -28,7 +28,7 @@ test('both browser runners keep the same exclusive session lock through failure 
       entered++;
       if (fail) throw Error('browser failed');
     };
-    for (const invoke of [() => webgl(['--runs','1'], {root, lockPath, run}),
+    for (const invoke of [() => live(['--runs','1'], {root, lockPath, run}),
       () => webgpu(['catalogue','--runs','1','--output',root], {lockPath, bench:run})]) {
       if (fail) await assert.rejects(invoke, /browser failed/);
       else await invoke();
@@ -38,7 +38,7 @@ test('both browser runners keep the same exclusive session lock through failure 
   }
 });
 
-test('WebGL alternates scene order and closes its browser if a rebuild invalidates timing', async t => {
+test('Live timing alternates scene order and closes its browser if a rebuild invalidates timing', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'roadfolk-bench-'));
   t.after(() => rmSync(dir, {recursive:true, force:true}));
   const file = join(dir, 'build.json');
@@ -51,7 +51,7 @@ test('WebGL alternates scene order and closes its browser if a rebuild invalidat
     stdout:sink, stderr:sink, browserFactory:() => async (command, url) => {
       if (command === 'open' && url.startsWith('http:')) order.push(url.includes('walk') ? 'walk' : 'map');
       if (command === 'close') closed++;
-      if (command === 'eval') return {result:{mode:order.at(-1), seed:'7', width:1280, height:720,
+      if (command === 'eval') return {result:{mode:order.at(-1), renderer:'test gpu', seed:'7', width:1280, height:720,
         wasmMs:1, firstFrameMs:2, early:{fps:3}, later:{fps:4}}};
     },
   });

@@ -1,4 +1,4 @@
-// Compare the release browser renderers in a private hardware session.
+// Check the release WebGPU game in a private hardware session.
 //
 // First run tools/web-dev --once. Each navigation creates a
 // fresh game. Timed suites include a discarded round. Load and pacing tests
@@ -21,7 +21,6 @@ export const ROOT = resolve(HERE, "../..");
 export const WEB = join(ROOT, "target/web");
 export const FLAGS = "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,"
   + "--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native";
-export const BACKENDS = ["webgl2", "webgpu"];
 export const SUITES = ["all", "first", "catalogue", "play", "diagnostics", "captures", "staged",
   "motion", "smoke", "verify", "interrupt", "sampling"];
 export const LOCK_PATH = "/tmp/roadfolk-browser-perf.lock";
@@ -29,13 +28,13 @@ const PIXEL_SUITES = new Set(["captures", "staged", "sampling", "motion"]);
 
 const USAGE = `usage: run.mjs [-h] [--runs RUNS] [--quick] [--plan]
                [--scenes SCENES [SCENES ...]] [--save SAVE]
-               [--expect-gl EXPECT_GL] [--expect-webgpu EXPECT_WEBGPU]
+               [--expect-webgpu EXPECT_WEBGPU]
                [--seams] [--output OUTPUT]
                {${SUITES.join(",")}}`;
 
 const HELP = `${USAGE}
 
-Compare the release browser renderers in a private hardware session. First run
+Check the release WebGPU game in a private hardware session. First run
 tools/web-dev --once. Each navigation creates a fresh game.
 Timed suites include a discarded round. Load and pacing tests pair a cold run
 with a warm run on the same origin. The lock spans all navigations, including
@@ -52,13 +51,10 @@ options:
   --scenes SCENES [SCENES ...]
                         override play or capture scenes
   --save SAVE           use a saved world for map or walking captures
-  --expect-gl EXPECT_GL
-                        required hardware substring in the unmasked GL
-                        renderer
   --expect-webgpu EXPECT_WEBGPU
                         required hardware substring in WebGPU adapter
                         information
-  --seams               audit the raw parts and geometry in verify
+  --seams               compare WebGPU part IDs under exact depth ties in verify
   --output OUTPUT
 `;
 
@@ -84,95 +80,51 @@ export function retryWait(message) {
   return message.includes("timed out: Runtime.evaluate");
 }
 
-export function trials(suite, runs, scenes) {
+export function trials(suite, runs, scenes, seams = false) {
   const out = [];
-  const yieldTrial = (run, trial) => out.push([run, trial]);
-  const sceneList = scenes && scenes.length ? scenes : null;
-  const backendPair = BACKENDS;
-
+  const page = (mode, options = {}, run = 1) => out.push([run, { mode, ...options }]);
+  const sceneList = scenes?.length ? scenes : null;
   if (suite === "sampling") {
     for (const scene of sceneList ?? ["map", "far", "close"]) {
-      for (const schedule of ["split", "together", "wide"]) {
-        yieldTrial(1, { mode: "sampling", scene, backend: "webgl2", schedule });
-      }
+      for (const schedule of ["split", "together", "wide"]) page("sampling", { scene, schedule });
     }
-    return out;
-  }
-  if (suite === "verify") {
-    yieldTrial(1, { mode: "catalogue", backend: "webgl2", verify: "record" });
-    yieldTrial(1, { mode: "catalogue", backend: "webgpu", verify: "compare" });
-    yieldTrial(1, { mode: "clear" });
-    for (const [cache, action] of [["cold", "record"], ["warm", "identical"]]) {
-      yieldTrial(1, { mode: "play", scene: "map", backend: "webgpu", cache, verify: action, gaps: 60 });
-    }
-    return out;
-  }
-  if (suite === "interrupt") {
-    for (const mode of ["interrupt", "loss-picking", "recover", "loss-photo", "loss-bake", "loss-quota"]) {
-      yieldTrial(1, { mode, backend: mode === "recover" ? "webgl2" : "webgpu" });
-    }
-    return out;
-  }
-  if (suite === "smoke") {
-    for (const [mode, backend] of [["unsupported", "webgpu"], ["fallback", "auto"], ["loss", "webgpu"]]) {
-      yieldTrial(1, { mode, backend });
-    }
-    yieldTrial(1, { mode: "clear" });
-    for (const [backend, cache] of [["webgl2", "cold"], ["webgpu", "figures"], ["webgpu", "warm"], ["webgl2", "warm"]]) {
-      const trial = { mode: "input", backend, cache, diagnose: 1 };
-      if (cache !== "warm") trial.switch = 1;
-      yieldTrial(1, trial);
-    }
-    return out;
-  }
-  if (suite === "motion") {
-    for (const scene of sceneList ?? ["map", "traverse"]) {
-      for (const backend of backendPair) {
-        yieldTrial(1, { mode: "motion", scene, backend });
-      }
-    }
-    return out;
-  }
-  if (suite === "captures") {
+  } else if (suite === "verify") {
+    if (seams) page("catalogue", { verify: "record", seams: 1 });
+    page("catalogue", seams ? { verify: "compare", seams: 1 } : { verify: "catalogue" });
+    page("clear");
+    page("play", { scene: "map", cache: "cold", verify: "record", gaps: 60 });
+    page("play", { scene: "map", cache: "warm", verify: "identical", gaps: 60 });
+  } else if (suite === "interrupt") {
+    for (const mode of ["interrupt", "loss-picking", "recover", "loss-photo", "loss-bake", "loss-quota"]) page(mode);
+  } else if (suite === "smoke") {
+    page("unsupported");
+    page("loss");
+    page("clear");
+    page("input", { cache: "cold", diagnose: 1, switch: 1 });
+    page("input", { cache: "warm", diagnose: 1 });
+  } else if (suite === "motion") {
+    for (const scene of sceneList ?? ["map", "traverse"]) page("motion", { scene });
+  } else if (suite === "captures") {
     for (const scene of sceneList ?? ["map", "far", "close", "ruin", "palette", "stock", "menu", "noon",
       "night", "lineup", "mill", "parts", "animals", "walk", "tower", "side", "forest"]) {
-      for (const backend of backendPair) {
-        yieldTrial(1, { mode: "capture", scene, backend });
-      }
+      page("capture", { scene });
     }
-    return out;
-  }
-  if (suite === "staged") {
+  } else if (suite === "staged") {
     for (const scene of sceneList ?? ["map", "far", "walk", "forest"]) {
-      for (const backend of backendPair) {
-        yieldTrial(1, { mode: "clear" });
-        for (const cache of ["cold", "warm"]) {
-          yieldTrial(1, { mode: "staged", scene, backend, cache });
-        }
-      }
+      page("clear");
+      for (const cache of ["cold", "warm"]) page("staged", { scene, cache });
     }
-    return out;
-  }
-
-  const diagnose = suite === "diagnostics";
-  const extra = diagnose ? { diagnose: 1 } : {};
-  const runList = diagnose ? [1] : Array.from({ length: runs + 1 }, (_, index) => index);
-  for (const run of runList) {
-    const order = run % 2 === 0 ? backendPair : backendPair.slice().reverse();
-    if (suite === "first") {
-      for (const backend of order) yieldTrial(run, { mode: "first", backend });
-    }
-    if (["catalogue", "diagnostics", "all"].includes(suite)) {
-      for (const backend of order) yieldTrial(run, { mode: "catalogue", backend, ...extra });
-    }
-    if (["play", "diagnostics", "all"].includes(suite)) {
-      const playScenes = sceneList ?? ["map", "walk", "forest"];
-      for (const [i, scene] of playScenes.entries()) {
-        for (const backend of (i % 2 === 0 ? order : order.slice().reverse())) {
-          yieldTrial(run, { mode: "clear" });
-          for (const cache of ["cold", "warm"]) {
-            yieldTrial(run, { mode: "play", scene, backend, cache, ...extra });
-          }
+  } else {
+    const diagnose = suite === "diagnostics";
+    const extra = diagnose ? { diagnose: 1 } : {};
+    const playScenes = sceneList ?? ["map", "walk", "forest"];
+    for (let run = diagnose ? 1 : 0; run <= (diagnose ? 1 : runs); run++) {
+      if (suite === "first") page("first", {}, run);
+      if (["catalogue", "diagnostics", "all"].includes(suite)) page("catalogue", extra, run);
+      if (["play", "diagnostics", "all"].includes(suite)) {
+        for (const scene of playScenes) {
+          page("clear", {}, run);
+          for (const cache of ["cold", "warm"]) page("play", { scene, cache, ...extra }, run);
         }
       }
     }
@@ -180,9 +132,9 @@ export function trials(suite, runs, scenes) {
   return out;
 }
 
-export function modeCounts(suite, runs, scenes) {
+export function modeCounts(suite, runs, scenes, seams) {
   const counts = {};
-  for (const [, trial] of trials(suite, runs, scenes)) {
+  for (const [, trial] of trials(suite, runs, scenes, seams)) {
     const mode = trial.mode;
     counts[mode] = (counts[mode] ?? 0) + 1;
   }
@@ -481,33 +433,60 @@ function rendererText(driver) {
 export async function packaged(origin, browser, args, build, options = {}) {
   const currentBuild = options.fingerprint ?? fingerprint;
   const out = options.stdout ?? process.stdout;
-
-  const verify = async (mode, backend) => {
+  const verify = async mode => {
     await browser("wait", "--fn", "!!window.checkPackaged", "--timeout", "30000");
-    const result = (await browser("eval", `checkPackaged('${mode}', '${backend}')`)).result;
-    if (!isDeepStrictEqual(build, currentBuild())) {
-      throw new Error("The web build changed during the comparison");
-    }
-    const expect = backend === "webgpu" ? args.expectWebgpu : args.expectGl;
-    if (mode !== "disabled" && expect
-        && !rendererText(result.driver).toLowerCase().includes(expect.toLowerCase())) {
+    const result = (await browser("eval", `checkPackaged('${mode}')`)).result;
+    if (!isDeepStrictEqual(build, currentBuild())) throw new Error("The web build changed during the checks");
+    if (result.devices && args.expectWebgpu &&
+        !rendererText(result.driver).toLowerCase().includes(args.expectWebgpu.toLowerCase()))
       throw new Error(`Unverified hardware: ${rendererText(result.driver)}`);
-    }
     out.write(`${JSON.stringify({ ...build, suite: "packaged", ...result })}\n`);
   };
 
-  for (const [mode, requested] of [
-    ["default", ""], ["auto", "auto"], ["control", "webgl2"], ["missing", "webgpu"],
-    ["loss", "webgpu"], ["quota", "webgpu"], ["trap", "webgpu"],
-    ["disabled", "webgpu"], ["fallback", ""], ["fallback-auto", "auto"],
+  const site = origin + "/target/web/";
+  const fixture = readFileSync(join(ROOT, "fixtures/saves/dig-economy-0c73355.sav"));
+  await browser("open", site + "build.json");
+  await browser("eval", `localStorage.setItem("roadfolk/slot1.sav", "${fixture.toString("base64")}")`);
+  const seed = "?seed=7&warmup=120&agent";
+  for (const [mode, query] of [
+    ["disabled", seed], ["disabled-legacy", seed + "&backend=webgl2"], ["insecure", seed],
+    ["upgrade", "?agent"], ["old-save", "?backend=webgl2&continue&agent"], ["menu", "?agent"],
+    ["default", seed], ["auto", seed + "&backend=auto"], ["legacy", seed + "&backend=webgl2"],
+    ["missing", seed + "&backend=webgpu"], ["loss", seed], ["quota", seed], ["trap", seed],
   ]) {
-    const query = "?seed=7&warmup=120&agent" + (requested ? "&backend=" + requested : "");
-    await browser("open", `${origin}/target/web/${query}#${mode}`);
-    await verify(mode, mode === "control" || mode.startsWith("fallback") ? "webgl2" : "webgpu");
-    if (["loss", "quota", "trap"].includes(mode)) {
+    await browser("open", site + query + "#" + mode);
+    await verify(mode);
+    if (mode === "disabled") {
+      await browser("click", "#saves");
+      await browser("wait", "--url", "**/target/web/saves.html");
+      await verify("export");
+      const dir = mkdtempSync(join(tmpdir(), "roadfolk-download-"));
+      try {
+        const path = join(dir, "slot1.sav");
+        await browser("download", 'a[download="slot1.sav"]', path);
+        if (!readFileSync(path).equals(fixture)) throw new Error("Save download changed the original bytes");
+        // A second loopback port gives the restored game a fresh store.
+        const other = await startStaticServer(WEB);
+        try {
+          await browser("open", other.origin + "/saves.html");
+          await browser("upload", "#restore input", path);
+          await browser("click", "#restore button");
+          await browser("wait", "--fn", "document.querySelector('#result').textContent !== 'Checking the save…'");
+          const message = (await browser("eval", "document.querySelector('#result').textContent")).result;
+          if (!message.startsWith("Restored to Slot 1.")) throw Error(message);
+          await browser("click", "#load");
+          await browser("wait", "--fn", "document.querySelector('#status')?.hidden");
+          await browser("open", other.origin + "/?continue&agent");
+          await browser("wait", "--fn", "!!window.roadfolk?.state()");
+          const restored = (await browser("eval", "window.roadfolk.state()")).result;
+          if (restored.mode !== "map" || restored.seed !== "5" || restored.tick < 7100) throw Error("Wrong restored game");
+          out.write(`${JSON.stringify({ ...build, suite: "packaged", mode: "restore", tick: restored.tick })}\n`);
+        } finally { await other.close(); }
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    } else if (["loss", "quota", "trap", "missing"].includes(mode)) {
       await browser("click", "#status a");
-      await browser("wait", "--url", "**/target/web/?backend=webgl2*");
-      await verify(mode + "-return", "webgl2");
+      await browser("wait", "--fn", "!location.hash");
+      await verify(mode + "-return");
     }
     await browser("open", "about:blank");
   }
@@ -534,7 +513,7 @@ export async function bench(origin, args, pixels, options = {}) {
   const out = options.stdout ?? process.stdout;
   const err = options.stderr ?? process.stderr;
   const session = "roadfolk-gpu-" + randomBytes(6).toString("hex");
-  const identity = new Map();
+  let identity;
   const views = new Map();
   let build = currentBuild();
   const browser = browserFactory(session);
@@ -559,9 +538,8 @@ export async function bench(origin, args, pixels, options = {}) {
       }
       await browser("eval", "localStorage.setItem('roadfolk/autosave.sav', window.slot)");
     }
-    for (const [run, trial] of trials(args.suite, args.runs, args.scenes)) {
+    for (const [run, trial] of trials(args.suite, args.runs, args.scenes, args.seams)) {
       if (args.save !== null && args.save !== undefined) trial.saved = 1;
-      if (args.seams && trial.mode === "catalogue") trial.seams = 1;
       const query = encodeQuery(trial);
       err.write(`${session}  ${run}  ${query}\n`);
       await browser("open", `${origin}/renderer-check/?${query}`);
@@ -584,19 +562,13 @@ export async function bench(origin, args, pixels, options = {}) {
       if (!isDeepStrictEqual(build, currentBuild())) {
         throw new Error("The web build changed during the comparison");
       }
-      const backend = trial.backend;
-      if (result.backend !== backend || result.mode !== trial.mode) {
-        throw new Error("Unexpected trial");
-      }
-      if (BACKENDS.includes(backend) && Object.hasOwn(result, "driver")) {
-        if (!identity.has(backend)) identity.set(backend, result.driver);
-        if (!isDeepStrictEqual(identity.get(backend), result.driver)) {
-          throw new Error("Renderer identity changed within the series");
-        }
-        const expect = backend === "webgpu" ? args.expectWebgpu : args.expectGl;
-        if (expect && !rendererText(result.driver).toLowerCase().includes(expect.toLowerCase())) {
-          throw new Error(`Unverified hardware: ${rendererText(result.driver)}`);
-        }
+      if (result.backend !== "webgpu" || result.mode !== trial.mode) throw new Error("Unexpected trial");
+      if (trial.mode !== "unsupported") {
+        identity ??= result.driver;
+        if (!identity || !isDeepStrictEqual(identity, result.driver))
+          throw new Error("Missing or changed WebGPU adapter within the series");
+        if (args.expectWebgpu && !rendererText(result.driver).toLowerCase().includes(args.expectWebgpu.toLowerCase()))
+          throw new Error("Unverified hardware: " + rendererText(result.driver));
       }
       let name = trial.scene;
       if (["capture", "staged", "sampling"].includes(trial.mode)) {
@@ -612,7 +584,7 @@ export async function bench(origin, args, pixels, options = {}) {
           }
           name += "-" + trial.cache;
         }
-        const path = join(args.output, `${name}-${backend}.png`);
+        const path = join(args.output, `${name}-webgpu.png`);
         await browser("screenshot", resolve(path));
         if (trial.mode === "sampling") {
           result.frameHash = check(pixels, "sampling", path);
@@ -621,7 +593,7 @@ export async function bench(origin, args, pixels, options = {}) {
         }
       }
       if (trial.mode === "motion") {
-        const folder = join(args.output, trial.scene, backend);
+        const folder = join(args.output, trial.scene, "webgpu");
         if (result.film !== 60) {
           throw new Error(`Expected 60 motion frames in ${folder}`);
         }
@@ -657,7 +629,6 @@ const LONG_OPTIONS = {
   "--plan": { key: "plan", value: false },
   "--scenes": { key: "scenes", value: "scenes" },
   "--save": { key: "save", value: "string" },
-  "--expect-gl": { key: "expectGl", value: "string" },
   "--expect-webgpu": { key: "expectWebgpu", value: "string" },
   "--seams": { key: "seams", value: false },
   "--output": { key: "output", value: "string" },
@@ -676,7 +647,6 @@ export function parseCli(argv) {
     plan: false,
     scenes: null,
     save: null,
-    expectGl: null,
     expectWebgpu: null,
     seams: false,
     output: join(ROOT, "target/webgpu"),
@@ -821,7 +791,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     return 0;
   }
   if (args.plan) {
-    const counts = modeCounts(args.suite, args.runs, args.scenes);
+    const counts = modeCounts(args.suite, args.runs, args.scenes, args.seams);
     for (const mode of Object.keys(counts).sort()) {
       stdout.write(`${mode}: ${counts[mode]}\n`);
     }
@@ -836,7 +806,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     try {
       mkdirSync(join(temporary, "target"));
       for (const [path, destination] of [
-        ["web", WEB], ["assets", join(WEB, "assets")], ["target/web", WEB], ["renderer-check", HERE],
+        ["web", WEB], ["target/web", WEB], ["renderer-check", HERE],
       ]) {
         symlinkSync(destination, join(temporary, path), "dir");
       }

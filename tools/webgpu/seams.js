@@ -6,7 +6,7 @@ import { placements } from "./atlas.js";
 import { inspect, colourIn } from "./overlap.js";
 import { wrap } from "./diagnostics.js";
 
-// One GL read per record. The complete set can exceed the size limit
+// One pose per record. The complete set can exceed the size limit
 // for a single IndexedDB value. The next navigation has a fresh device.
 async function records(data) {
   const db = await new Promise((resolve, reject) => {
@@ -27,25 +27,6 @@ async function records(data) {
   } finally {
     db.close();
   }
-}
-
-function glParts(env, mem, poses, active) {
-  // shoot reads colour then parts. The full catalogue files every
-  // completed pose once, in bake order, starting with the colour sheet.
-  let read = 0, colour, filed = 0;
-  wrap(env, "rf_target_read_raw", (ok, id, x, y, w, h, p, n) => {
-    if (!active()) return; // Exclude the still mill photographed on startup.
-    if (!ok) throw Error("Failed raw bake read");
-    if (++read % 2 === 0) poses.push({ w, h, bytes: mem.bytes(p, n).slice() });
-  });
-  wrap(env, "rf_texture_update", (_, texture, x, y, w, h) => {
-    if (!poses.length || w === 1) return;
-    colour ??= texture;
-    if (texture !== colour) return;
-    const pose = poses[filed++];
-    if (!pose || pose.w !== 2 * (w - 16) || pose.h !== 2 * (h - 16)) throw Error("Unexpected GL filing order");
-    pose.at = [x + 8, y + 8].join("/");
-  });
 }
 
 function gpuParts(env, mem, device, poses) {
@@ -96,10 +77,23 @@ function gpuParts(env, mem, device, poses) {
   });
 }
 
-export function audit({ env, mem, platform }, active) {
+// On a disposable reference page only, let the first part win an exact
+// depth tie instead of the last. Near ties can still vary across devices.
+// The lit pass and the ordinary comparison page keep the game's settings.
+export function audit({ env, mem, platform }, action) {
   const poses = [], gpu = platform.device;
-  if (gpu) gpuParts(env, mem, gpu, poses);
-  else glParts(env, mem, poses, active);
+  gpuParts(env, mem, gpu, poses);
+  let changed = 0;
+  if (action === "record") {
+    const create = gpu.createRenderPipeline;
+    gpu.createRenderPipeline = function(desc) {
+      if (desc.label?.startsWith("parts/") && desc.depthStencil?.depthCompare === "less-equal") {
+        desc = { ...desc, depthStencil: { ...desc.depthStencil, depthCompare: "less" } };
+        changed++;
+      }
+      return create.call(this, desc);
+    };
+  }
   return async (e, id) => {
     const { slots } = placements(e, id);
     const names = new Map([...slots].map(([key, v]) => [[v.x, v.y].join("/"), key]));
@@ -110,18 +104,30 @@ export function audit({ env, mem, platform }, active) {
       names.delete(pose.at);
     }
     if (slots.size !== CATALOGUE.poses || names.size) throw Error("Incomplete comparison");
-    if (!gpu) {
-      await records(poses);
-      return { reference: poses.length };
+    if (action === "record") {
+      if (!changed) throw Error("No parts depth comparison was changed");
+      const data = [];
+      for (const { name, buffer, w, h, stride } of poses) {
+        try {
+          await buffer.mapAsync(GPUMapMode.READ);
+          const pixels = new Uint8Array(buffer.getMappedRange());
+          const bytes = new Uint8Array(w * h * 4);
+          for (let y = 0; y < h; y++)
+            bytes.set(pixels.subarray(y * stride, y * stride + w * 4), y * w * 4);
+          data.push({ name, w, h, bytes });
+        } finally { buffer.destroy(); }
+      }
+      await records(data);
+      return { reference: poses.length, depthCompare: "less", pipelines: changed };
     }
     const before = new Map((await records()).map(p => [p.name, p]));
     const rows = [];
     for (const p of poses) {
-      const gl = before.get(p.name);
-      if (gl?.w !== p.w || gl.h !== p.h) throw Error("Missing GL pose " + p.name);
+      const reference = before.get(p.name);
+      if (reference?.w !== p.w || reference.h !== p.h) throw Error("Missing reference pose " + p.name);
       try {
         await p.buffer.mapAsync(GPUMapMode.READ);
-        const row = inspect(p, gl.bytes, new Uint8Array(p.buffer.getMappedRange()), p.stride);
+        const row = inspect(p, reference.bytes, new Uint8Array(p.buffer.getMappedRange()), p.stride);
         rows.push({ name: p.name, w: p.w / 2, h: p.h / 2, ...row });
       } finally {
         p.buffer.destroy();
@@ -134,7 +140,7 @@ export function audit({ env, mem, platform }, active) {
 // Only the compare page has both sets of final, unpadded colour bytes.
 export function measureSeams(poses, before, after) {
   for (const { name, w, pairs } of poses) {
-    const gl = before.get(name).colour, gpu = after.get(name).colour;
-    for (const pair of pairs) pair.colour = colourIn(pair.bounds, w, gl, gpu);
+    const a = before.get(name).colour, b = after.get(name).colour;
+    for (const pair of pairs) pair.colour = colourIn(pair.bounds, w, a, b);
   }
 }

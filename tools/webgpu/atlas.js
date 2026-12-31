@@ -1,5 +1,5 @@
 // Untimed readback of *final* sheets only. Persist a reference between
-// navigations so even comparison pages never need both graphics contexts.
+// navigations so every trial starts with a fresh device.
 const gutter = 8;
 function check(condition, message) { if (!condition) throw Error(message); }
 
@@ -50,17 +50,6 @@ async function gpuPixels(device, texture, width, height, result, checkMips) {
   const pixels = new Uint32Array(data.slice(0, width * height * 4));
   staging.destroy();
   return pixels;
-}
-
-function glPixels(gl, texture, width, height, level = 0) {
-  const fbo = gl.createFramebuffer();
-  const data = new Uint8Array(width * height * 4);
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level);
-  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
-  gl.deleteFramebuffer(fbo);
-  check(gl.getError() === 0, "Invalid GL atlas read");
-  return new Uint32Array(data.buffer);
 }
 
 async function hash(data) {
@@ -123,23 +112,19 @@ function diff(stats, a, b, crossings) {
   return large;
 }
 
-export function inspectAtlas({ platform, env }, getGL, onCompare) {
+export function inspectAtlas({ platform, env }, onCompare) {
   const gpu = platform.device;
-  const method = gpu ? "rf_wgpu_empty" : "rf_texture_create";
-  const original = env[method];
+  const original = env.rf_wgpu_empty;
   const sheets = [];
   let last, created = 0;
-  if (gpu) {
-    const create = gpu.createTexture;
-    gpu.createTexture = function(desc) { return last = create.call(this, desc); };
-  }
-  env[method] = (...args) => {
+  const create = gpu.createTexture;
+  gpu.createTexture = function(desc) { return last = create.call(this, desc); };
+  env.rf_wgpu_empty = (...args) => {
     const id = original(...args);
     const [filter, mips] = args.slice(-3);
     if (args[0] === 4096 && filter === 1 && mips) {
-      const gl = getGL();
       created++;
-      sheets.push(gpu ? last : gl.getParameter(gl.TEXTURE_BINDING_2D));
+      sheets.push(last);
       if (sheets.length > 2) sheets.shift();
     }
     return id;
@@ -147,33 +132,24 @@ export function inspectAtlas({ platform, env }, getGL, onCompare) {
   return async (e, id, action) => {
     const { width, height, slots } = placements(e, id);
     check(sheets.length === 2, "Expected two model sheets");
-    const result = { width, height, poses: slots.size, captureBytes: gpu ? 0 : width * height * 8, checked: 0 };
-    if (gpu && action !== "compare") result.hashes = [];
+    const result = { width, height, poses: slots.size, captureBytes: 0, checked: 0 };
+    if (action !== "compare" && action !== "catalogue") result.hashes = [];
     for (const [layer, name] of ["colour", "surface"].entries()) {
-      const data = gpu ? await gpuPixels(gpu, sheets[layer], width, height, result, !!result.hashes) : glPixels(getGL(), sheets[layer], width, height);
+      const data = await gpuPixels(gpu, sheets[layer], width, height, result, !!result.hashes);
       for (const slot of slots.values()) {
         if (layer && !slot.surface) continue;
         slot[name] = unpack(data, width, height, slot);
         result.checked += (slot.w + 2 * gutter) * (slot.h + 2 * gutter);
       }
     }
+    if (action === "catalogue") return result;
     if (action === "sampling") {
-      check(!gpu && created > 2, "Expected a staged GL repack");
+      check(created > 2, "Expected a staged repack");
       result.repacks = created / 2 - 1;
       result.slots = Object.fromEntries(slots);
       for (const slot of slots.values()) {
         slot.colour = await hash(slot.colour);
         if (slot.surface) slot.surface = await hash(slot.surface);
-      }
-      result.mips = [];
-      for (const sheet of sheets) {
-        const hashes = [];
-        for (let level = 1; level <= Math.floor(Math.log2(Math.max(width, height))); level++) {
-          const pixels = glPixels(getGL(), sheet, Math.max(1, width >> level), Math.max(1, height >> level), level);
-          result.captureBytes += pixels.byteLength;
-          hashes.push(await hash(pixels));
-        }
-        result.mips.push(hashes);
       }
       return result;
     }
@@ -196,7 +172,7 @@ export function inspectAtlas({ platform, env }, getGL, onCompare) {
       const crossings = [];
       const over8 = diff(result.colour, a.colour, b.colour, crossings);
       if (crossings.length) result.maskEdges.push({ name, w: b.w, h: b.h,
-        texels: crossings.map(([i, gl, gpu]) => [i % b.w, Math.floor(i / b.w), gl, gpu]) });
+        texels: crossings.map(([i, a, bAlpha]) => [i % b.w, Math.floor(i / b.w), a, bAlpha]) });
       if (over8) differences.push({ name, over8 });
       if (a.surface) diff(result.surface, a.surface, b.surface);
     }

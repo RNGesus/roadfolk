@@ -5,16 +5,13 @@ import { identity, summarize } from "./webgpu/measure.js";
 test("GPU comparisons reject software, missing identity and fallback", () => {
   const hardware = ["amd", "gcn-5", "", "", false];
   const gpu = bakeDriver => ({ backend: "webgpu", bakeDriver });
-  const gl = (name, software = 0) => ({ backend: "webgl2",
-    bakeDriver: { text: ["AMD", name], identified: true, software } });
-  assert.equal(identity(gpu(hardware), "webgpu"), hardware);
-  assert.equal(identity(gl("radeonsi renoir"), "webgl2").software, 0);
-  assert.throws(() => identity(gl("radeonsi renoir"), "webgpu"), /fallback/i);
-  assert.throws(() => identity(gpu(hardware.with(4, true)), "webgpu"), /fallback/i);
-  assert.throws(() => identity(gpu(hardware.with(1, "")), "webgpu"));
-  assert.throws(() => identity(gpu(hardware.with(3, "SwiftShader")), "webgpu"), /software/i);
-  assert.throws(() => identity(gl("llvmpipe"), "webgl2"), /software/i);
-  assert.throws(() => identity(gl("unknown", 1), "webgl2"));
+  assert.equal(identity(gpu(hardware)), hardware);
+  assert.throws(() => identity({ backend: "webgl2", bakeDriver: hardware }), /fallback/i);
+  assert.throws(() => identity(gpu(hardware.with(4, true))), /fallback/i);
+  assert.throws(() => identity(gpu(hardware.with(1, ""))));
+  assert.throws(() => identity(gpu(null)));
+  for (const name of ["SwiftShader", "llvmpipe", "lavapipe", "Software Rasterizer"])
+    assert.throws(() => identity(gpu(hardware.with(3, name))), /software/i);
 });
 
 test("frame pacing keeps stalls and uses elapsed time for throughput", () => {

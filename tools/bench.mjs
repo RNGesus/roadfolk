@@ -1,17 +1,16 @@
-// WebGL-only timing uses the live server's HTTP semantics but exposes no tuning.
+// Browser timing uses the live server's HTTP semantics but exposes no tuning.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { createDevServer } from "./web-server.mjs";
-import { ROOT, LOCK_PATH, acquireSessionLock, makeBrowser } from "./webgpu/run.mjs";
+import { ROOT, LOCK_PATH, FLAGS, acquireSessionLock, makeBrowser } from "./webgpu/run.mjs";
 
 export const SCENES = [
   ["map", "demo&seed=7&warmup=12000&zoom=2.8&agent"],
   ["walk", "walk&demo&seed=7&warmup=12000&agent"],
 ];
-const GPU_ARGS = "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist";
 
 export function median(values) {
   if (!values.length) throw new Error("median requires at least one value");
@@ -44,17 +43,18 @@ export async function benchmark(origin, runs, buildPath, build, options = {}) {
   const session = `roadfolk-bench-${randomBytes(6).toString("hex")}`;
   const browser = browserFactory(session);
   const script = join(ROOT, "tools/bench-web.mjs");
+  let renderer;
   const samples = new Map(SCENES.map(([mode]) => [mode, []]));
   try {
-    await browser("--args", GPU_ARGS, "--init-script", script, "--idle-timeout", "3m", "open", "about:blank");
+    await browser("--args", FLAGS, "--init-script", script, "--idle-timeout", "3m", "open", "about:blank");
     await browser("set", "viewport", "1280", "720");
     for (let i = 0; i < runs; i++) {
       const order = i % 2 === 0 ? SCENES : [...SCENES].reverse();
       for (const [mode, query] of order) {
         stderr.write(`${session}  run ${i + 1}/${runs}  ${mode}\n`);
-        await browser("open", `${origin}/?backend=webgl2&${query}`);
-        await browser("wait", "--fn", "!!window.roadfolkBenchmark", "--timeout", "120000");
-        const reply = await browser("eval", "window.roadfolkBenchmark");
+        await browser("open", `${origin}/?${query}`);
+        await browser("wait", "--fn", "!!window.roadfolkBenchmark || !!document.querySelector('#status a')", "--timeout", "120000");
+        const reply = await browser("eval", "window.roadfolkBenchmark ?? { error: document.querySelector('#status').textContent }");
         const result = reply?.result;
         if (!isDeepStrictEqual(JSON.parse(readFileSync(buildPath, "utf8")), build)) {
           throw new Error("Web build changed during the benchmark");
@@ -66,6 +66,8 @@ export async function benchmark(origin, runs, buildPath, build, options = {}) {
         if (result.mode !== mode || result.seed !== "7" || result.width !== 1280 || result.height !== 720) {
           throw new Error(`Unexpected game scene: ${JSON.stringify(result)}`);
         }
+        renderer ??= result.renderer;
+        if (!renderer || result.renderer !== renderer) throw new Error("Unidentified or changed WebGPU adapter");
         samples.get(mode).push(result);
         stdout.write(`${JSON.stringify({ run: i + 1, build: build.id, ...result })}\n`);
         await browser("open", "about:blank");
