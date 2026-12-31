@@ -23,22 +23,15 @@ walk_url='http://127.0.0.1:8081/?seed=7&walk&agent'
 Wait for `curl -fsS http://127.0.0.1:8081/build.json` to show `ok:true`, `building:false` and a new build ID. Don't post the server log (private tuning key). The server rebuilds and reloads on edits; check the build ID again if a run resets. Use an isolated, fresh session so the first `open` sets GPU flags and any normal browser autosaves stay separate from the player's.
 
 ```sh
-ab --args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist" open "$walk_url"
+ab --args "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native" open "$walk_url"
 state player --wait 'state.mode === "walk"' --timeout 30000
-ab eval '(() => {
-  const canvas = document.querySelector("#glcanvas");
-  const { backend, fallback } = canvas.dataset;
-  if (backend !== "webgl2") return { backend };
-  const gl = canvas.getContext("webgl2");
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  return { backend, fallback, renderer: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL) };
-})()'
+ab eval 'document.querySelector("#game").dataset.backend'
 state buildings.0
 ```
 
-The game tries WebGPU first. For WebGL 2, check for `radeonsi` on the AMD host and record any fallback reason.
-SwiftShader is software rendering. A `webgpu` canvas alone does not identify the adapter.
-Use the [hardware comparison runner](webgpu/README.md#reproduce) for WebGPU timings.
+Expect `webgpu`. A canvas alone does not identify the adapter.
+The flags above are for local testing on the Linux host. Use the
+[hardware runner](webgpu/README.md#reproduce) for WebGPU timings and adapter checks.
 Keep the game tab active. To speed up, press `=` **with short waits between presses** and check `state speed` after each change. Rapid presses can be lost: four gave ×8 instead of ×16 in one trial. For example, from ×1: `ab press =; state speed --wait 'state.speed === 2'`.
 
 ## Snapshot contract
@@ -263,7 +256,7 @@ kill "$server"  # only the server you started
 
 A goal trial gives a scout a fixed amount of real time (usually 15 minutes) to reach a goal stated in game terms, such as "two Bakeries working without pause for 6,000 ticks" or "visit every ruin and region". The lead writes the brief and checks the result from the sampler's CSV, not from the scout's report. The trials below are worked examples; a new trial follows the same shape. Every brief says:
 
-- **URL and mode.** For example `?seed=20&walk&agent&backend=webgl2` on the iGPU, with the radeonsi renderer confirmed. First-person trials allow F only inside `map-shot.mjs`.
+- **URL and mode.** For example `?seed=20&walk&agent` with the WebGPU canvas confirmed. First-person trials allow F only inside `map-shot.mjs`.
 - **Goal and pass rule,** checked against exact state by a sampler report, never by eye or by Jev.
 - **Sampler or tracker.** Don't write one. `tools/sample.mjs` samples once per real second into a CSV, in the background (`&`), stopped with `kill`; `--report CSV` prints the pass check as one JSON line. Buildings mode (the default) follows one building kind; `--track player` follows the walker.
 - **Map shots.** One at 5 and 10 real minutes and one at the end (`map-05.png`, `map-10.png`, `map-end.png`), with [`map-shot.mjs`](#map-shots-during-a-first-person-trial).

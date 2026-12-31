@@ -1,7 +1,7 @@
-// Force the two neighbouring grain stages through the real, staged GL
+// Force the two neighbouring grain stages through the staged WebGPU
 // baker without changing game time or adding a switch to the shipped game.
 export function fieldSchedule(env, schedule) {
-  const update = env.rf_texture_update, read = env.rf_target_read_raw;
+  const pose = env.rf_wgpu_pose, file = env.rf_wgpu_file, stages = new Map();
   const uploads = {};
   let frame = 0, calls, limit;
   function reset() {
@@ -12,17 +12,23 @@ export function fieldSchedule(env, schedule) {
   }
   reset();
   env.rf_now_ns = () => ++calls <= limit ? 1000000000n : 1020000000n;
-  env.rf_target_read_raw = (id, x, y, w, h, p, n) => {
-    // The 2x colour and part reads precede one final assembly step.
-    // Grant enough time for either just 35, or both 35 and 36.
-    if (w === 302 && h === 220) limit = calls + (schedule === "split" ? 1 : 12);
-    if (w === 280 && h === 260) limit = calls + 1;
-    return read(id, x, y, w, h, p, n);
+  env.rf_wgpu_pose = (lit, parts, w, h, ...rest) => {
+    const id = pose(lit, parts, w, h, ...rest);
+    // Each pose precedes a final assembly step. Grant enough time
+    // for either just 35, or both 35 and 36, before filing this frame.
+    if (w === 151 && h === 110) {
+      stages.set(id, 35);
+      limit = calls + (schedule === "split" ? 1 : 12);
+    }
+    if (w === 140 && h === 130) {
+      stages.set(id, 36);
+      limit = calls + 1;
+    }
+    return id;
   };
-  env.rf_texture_update = (id, x, y, w, h, ...rest) => {
-    if (w === 167 && h === 126) uploads[35] = frame;
-    if (w === 156 && h === 146) uploads[36] = frame;
-    return update(id, x, y, w, h, ...rest);
+  env.rf_wgpu_file = (id, ...rest) => {
+    if (stages.has(id)) uploads[stages.get(id)] ??= frame;
+    return file(id, ...rest);
   };
   return {
     next() { frame++; reset(); },

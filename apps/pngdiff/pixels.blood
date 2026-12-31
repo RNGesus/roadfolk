@@ -1,4 +1,4 @@
-/// Compare matched WebGL 2 and WebGPU browser captures, ignoring alpha.
+/// Compare WebGPU captures from two runs, ignoring alpha.
 namespace pngdiff.pixels
 
 @derive(cli.Value, std.Eq, Copy)
@@ -9,6 +9,8 @@ priv enum Check { Still, Sampling, Motion }
 priv struct PixelArgs {
     @cli.Command(positional: true)
     path: str
+    @cli.Command(conflicts: "check", help: "Directory with matching WebGPU captures from a reference run")
+    reference: Option<str>
     @cli.Command(help: "Compare lattice and noise probes for animals, walk and forest")
     ground: bool
     @cli.Command(conflicts: "ground", help: "Validate a 1280x720 still, sample (print RGB SHA-256), or motion directory")
@@ -35,16 +37,16 @@ priv fn delta(a: u8, b: u8) -> u8 {
 }
 
 /// Reuse the second image for the still's opaque, amplified difference.
-priv fn compare_rgb(scene: str, frame: Option<u64>, gl: [u8], mut gpu: [u8]) -> PixelReport {
-    let report = PixelReport { scene: scene.clone(), frame, pixels: gl.len() / 4 }
+priv fn compare_rgb(scene: str, frame: Option<u64>, before: [u8], mut after: [u8]) -> PixelReport {
+    let report = PixelReport { scene: scene.clone(), frame, pixels: before.len() / 4 }
     let red: u64 = 0
     let green: u64 = 0
     let blue: u64 = 0
     for i in 0..report.pixels {
         let p = i * 4
-        let r = delta(gl[p], gpu[p])
-        let g = delta(gl[p + 1], gpu[p + 1])
-        let b = delta(gl[p + 2], gpu[p + 2])
+        let r = delta(before[p], after[p])
+        let g = delta(before[p + 1], after[p + 1])
+        let b = delta(before[p + 2], after[p + 2])
         red += r.to_u64()
         green += g.to_u64()
         blue += b.to_u64()
@@ -55,10 +57,10 @@ priv fn compare_rgb(scene: str, frame: Option<u64>, gl: [u8], mut gpu: [u8]) -> 
         if peak > 32 { report.over32 += 1 }
         report.maximum = std.num.max(report.maximum, peak)
         if frame.is_none() {
-            gpu[p] = std.u8.saturating_mul(r, 8)
-            gpu[p + 1] = std.u8.saturating_mul(g, 8)
-            gpu[p + 2] = std.u8.saturating_mul(b, 8)
-            gpu[p + 3] = 255
+            after[p] = std.u8.saturating_mul(r, 8)
+            after[p + 1] = std.u8.saturating_mul(g, 8)
+            after[p + 2] = std.u8.saturating_mul(b, 8)
+            after[p + 3] = 255
         }
     }
     let n = report.pixels.to_f64()
@@ -172,11 +174,11 @@ priv fn check_capture(path: str, mode: Check)
     }
 }
 
-priv fn ground_scene(dir: str, scene: str) -> GroundReport needs { std.sys.Fs } fails { pngdiff.Problem, std.sys.IoError } {
+priv fn ground_scene(reference: str, dir: str, scene: str) -> GroundReport needs { std.sys.Fs } fails { pngdiff.Problem, std.sys.IoError } {
     let images: Vec<image.Image> = []
     for prefix in ["", "lattice-", "noise-"] {
-        for driver in ["webgl2", "webgpu"] {
-            let im = load_capture("$dir/$prefix$scene-$driver.png")?
+        for folder in [reference.clone(), dir.clone()] {
+            let im = load_capture("$folder/$prefix$scene-webgpu.png")?
             if !images.is_empty() && (im.w != images[0].w || im.h != images[0].h) {
                 fail pngdiff.Problem { why: "Different sizes for $scene" }
             }
@@ -189,19 +191,19 @@ priv fn ground_scene(dir: str, scene: str) -> GroundReport needs { std.sys.Fs } 
 
 priv fn pair(dir: str, scene: str, frame: Option<u64>, base: str, next: str)
     needs { std.sys.Fs, std.sys.Stdio } fails { pngdiff.Problem, std.sys.IoError, image.Error } {
-    let gl = load_capture(base)?
-    let gpu = load_capture(next)?
-    if gl.w != gpu.w || gl.h != gpu.h { fail pngdiff.Problem { why: "Different sizes: $base, $next" } }
-    let report = compare_rgb(scene, frame, gl.pixels, mut gpu.pixels)
+    let before = load_capture(base)?
+    let after = load_capture(next)?
+    if before.w != after.w || before.h != after.h { fail pngdiff.Problem { why: "Different sizes: $base, $next" } }
+    let report = compare_rgb(scene, frame, before.pixels, mut after.pixels)
     if frame.is_none() {
         let out = "$dir/$scene-diff.png"
         pngdiff.prepare_output(out, base, next)?
-        std.sys.Fs.write_atomic(out, image.png_encode(gpu)?)?
+        std.sys.Fs.write_atomic(out, image.png_encode(after)?)?
     }
     std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
 }
 
-priv fn captures(dir: str) -> bool
+priv fn captures(reference: str, dir: str) -> bool
     needs { std.sys.Fs, std.sys.Stdio } fails { pngdiff.Problem, std.sys.IoError, image.Error } {
     // Host directory listings are name-sorted. Emit all stills before motion.
     let entries = std.sys.Fs.list(dir)?
@@ -210,7 +212,7 @@ priv fn captures(dir: str) -> bool
     for entry in entries {
         if !entry.name.ends_with(suffix) { continue }
         let scene = entry.name[..entry.name.len() - suffix.len()]
-        pair(dir, scene, .None, "$dir/$scene-webgl2.png", "$dir/${entry.name}")?
+        pair(dir, scene, .None, "$reference/${entry.name}", "$dir/${entry.name}")?
         found = true
     }
     for entry in entries {
@@ -222,7 +224,7 @@ priv fn captures(dir: str) -> bool
             if !name.ends_with(".png") { continue }
             let index = std.num.parse_u64(name[..name.len() - 4]) ?? std.u64.MAX
             if index > (std.u64.MAX - 1) / 3 { fail pngdiff.Problem { why: "Invalid motion frame: $name" } }
-            pair(dir, entry.name, .Some(index * 3 + 1), "$folder/webgl2/$name", "$folder/webgpu/$name")?
+            pair(dir, entry.name, .Some(index * 3 + 1), "$reference/${entry.name}/webgpu/$name", "$folder/webgpu/$name")?
             found = true
         }
     }
@@ -235,12 +237,18 @@ pub fn main() -> u8 {
             let args = cli.parse<PixelArgs>(std.os.args())?
             if args.check is .Some(mode) {
                 check_capture(args.path, mode)?
-            } else if args.ground {
+                return 0
+            }
+            let .Some(reference) = args.reference else {
+                std.sys.Stdio.eprintln("pixels: supply --reference DIR to compare two WebGPU runs")
+                return 2
+            }
+            if args.ground {
                 for scene in ["animals", "walk", "forest"] {
-                    let report = ground_scene(args.path, scene)?
+                    let report = ground_scene(reference, args.path, scene)?
                     std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
                 }
-            } else if !captures(args.path)? {
+            } else if !captures(reference, args.path)? {
                 std.sys.Stdio.eprintln("pixels: No captures found")
                 return 2
             }

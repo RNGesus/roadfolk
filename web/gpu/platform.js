@@ -37,9 +37,12 @@ async function compile(device, source) {
 }
 
 export async function prepare(canvas, mem, stop, versionURL) {
-  if (!globalThis.navigator?.gpu) throw Error("WebGPU is unavailable. Use a supported browser and secure origin.");
+  if (globalThis.isSecureContext === false)
+    throw Error("WebGPU requires HTTPS or localhost. Changing the site address won’t move your saves.");
+  if (!globalThis.navigator?.gpu)
+    throw Error("WebGPU is unavailable. Try a current browser with hardware acceleration enabled.");
   const [adapter, source, revision] = await Promise.all([navigator.gpu.requestAdapter(), sources(), import(versionURL)]);
-  if (!adapter || adapter.info.isFallbackAdapter) throw Error("WebGPU needs a hardware adapter.");
+  if (!adapter?.info || adapter.info.isFallbackAdapter) throw Error("WebGPU needs a hardware adapter. Check hardware acceleration and graphics drivers.");
   const device = await adapter.requestDevice();
   const info = adapter.info;
   let closed = false, context, failure;
@@ -90,8 +93,7 @@ export async function prepare(canvas, mem, stop, versionURL) {
     }
     const api = {
       ...env.api,
-      rf_wgpu_active: () => 1,
-      rf_init_window(p, n, w, h) {
+      rf_init_window(p, n, w, h, _samples, _allowSoftware) {
         if (failure) throw failure;
         if (context || closed) throw Error("Invalid WebGPU window state");
         resize(w, h, false);
@@ -110,10 +112,10 @@ export async function prepare(canvas, mem, stop, versionURL) {
       rf_height: () => screen.h,
       rf_dpi_scale: () => globalThis.devicePixelRatio || 1,
       rf_now_ns: () => BigInt(Math.floor(performance.now() * 1e6)),
-      rf_set_vsync() {},
+      rf_set_vsync(_on) {},
       rf_poll_events: input.poll,
-      rf_clipboard_get: () => -1,
-      rf_clipboard_set() {},
+      rf_clipboard_get: (_p, _n) => -1,
+      rf_clipboard_set(_p, _n) {},
       rf_check: () => Number(!closed),
       rf_error_kind: () => 2,
       rf_error_text: (p, n) => mem.write(p, n, failure?.message ?? ""),
@@ -218,10 +220,6 @@ function drawing(device, format, mem, modules, pipelines, currentTexture, defer)
     },
     rf_clear(r, g, b, a, depth) { pass([r, g, b, a], depth ? 1 : undefined); },
     rf_clear_depth(value) { pass(undefined, value); },
-    // These imports remain in the common Wasm for the GL baker. Reaching
-    // them on WebGPU would mean a hidden dependency on raw frame bytes.
-    rf_target_covers() { throw Error("Unexpected raw WebGPU readback"); },
-    rf_target_read_raw() { throw Error("Unexpected raw WebGPU readback"); },
     rf_draw_indexed(v, i, first, n, mode) {
       const vb = geo.vertices.get(v), ib = geo.indices.get(i);
       if (!vb || !ib || first < 0 || first + n > ib.n) throw Error("Invalid mesh range");

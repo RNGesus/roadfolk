@@ -139,7 +139,12 @@ priv fn App.decode_slot(mut app: App, slot: shell.Slot, bytes: [u8]) -> contract
 }
 
 pub fn App.load(mut app: App, slot: shell.Slot) needs { SaveStore, Clock } {
-    let save = try { app.decode_slot(slot, SaveStore.read(slot.key()) ?? [])? } catch {
+    app.load_bytes(slot, SaveStore.read(slot.key()) ?? [])
+}
+
+/// Use the exact bytes that the caller checked, without reopening the slot.
+pub fn App.load_bytes(mut app: App, slot: shell.Slot, bytes: [u8]) needs { SaveStore, Clock } {
+    let save = try { app.decode_slot(slot, bytes)? } catch {
         e => return app.refuse("Can't load: ${e.message()}")
     }
     if slot != .Auto { let _ = app.autosave() }

@@ -1,11 +1,15 @@
 # WebGPU checks, transfers and image differences
 
+> Historical two-renderer comparison. Run the paired commands below at
+> [283cf522](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce).
+> For current WebGPU checks, see [the runner guide](README.md#reproduce).
+
 [Timing results and reproduction](README.md) · [Renderer design](design.md)
 
 ## What ran
 
 The checks in [#194](https://github.com/RNGesus/roadfolk/pull/194) predate the
-[switch to WebGPU by default](../../web/README.md#choosing-a-renderer).
+[switch to WebGPU by default](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/web/README.md#choosing-a-renderer).
 
 One Radeon Renoir, one Linux render node, Chromium 159 at 1280×720 on a
 visible headless tab. ANGLE reported AMD Radeon Graphics with
@@ -16,7 +20,7 @@ following checks are in [checks.jsonl](checks.jsonl).
 
 Rows labelled `packaged` came from one-off agent-browser checks of the
 static index page. They include the missing-image case and clicking the
-actual recovery link. The [repository runner](../../tools/webgpu/run.mjs)
+actual recovery link. The [repository runner](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/tools/webgpu/run.mjs)
 now includes packaged-page checks in the [`interrupt` suite](README.md#reproduce).
 It hides the WebGPU API for the unavailable-browser cases and checks that
 a synchronous render trap offers the Load menu. The suite also uses a

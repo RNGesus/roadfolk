@@ -130,9 +130,9 @@ function repeatBytes(bytes, count) {
   return Buffer.concat(Array.from({ length: count }, () => bytes));
 }
 
-function reportsFor(exe, root) {
+function reportsFor(exe, root, reference) {
   return (args = [], code = 0) => {
-    const result = run([exe, root, ...args]);
+    const result = run([exe, root, "--reference", reference, ...args]);
     assert.equal(result.status, code, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
     if (code) return result.stderr;
     const lines = result.stdout.split(/\r?\n/);
@@ -312,17 +312,18 @@ test("runner validates stills, sampling and motion", (t) => {
 
 test("still and motion order, thresholds and alpha", (t) => {
   const root = tempRoot(t);
-  const reports = reportsFor(pixels, root);
+  const reference = tempRoot(t);
+  const reports = reportsFor(pixels, root, reference);
   // The first pixel differs only in alpha. The others straddle each cutoff.
-  const gl = png([Buffer.alloc(7 * 4)], 4);
+  const beforeImage = png([Buffer.alloc(7 * 4)], 4);
   const rgb = [[0, 0, 0], [2, 0, 0], [0, 3, 0], [0, 0, 8], [0, 9, 0], [0, 0, 32], [0, 33, 255]];
-  const gpu = png([Buffer.from(rgb.flat())], 3);
+  const afterImage = png([Buffer.from(rgb.flat())], 3);
   for (const name of ['z "quoted"', "a"]) {
-    writeFileSync(path.join(root, `${name}-webgl2.png`), gl);
-    writeFileSync(path.join(root, `${name}-webgpu.png`), gpu);
+    writeFileSync(path.join(reference, `${name}-webgpu.png`), beforeImage);
+    writeFileSync(path.join(root, `${name}-webgpu.png`), afterImage);
   }
-  for (const [driver, data] of [["webgl2", gl], ["webgpu", gpu]]) {
-    const folder = path.join(root, "walk", driver);
+  for (const [dir, data] of [[reference, beforeImage], [root, afterImage]]) {
+    const folder = path.join(dir, "walk", "webgpu");
     mkdirSync(folder, { recursive: true });
     for (const index of ["59", "00"]) {
       writeFileSync(path.join(folder, `${index}.png`), data);
@@ -346,7 +347,8 @@ test("still and motion order, thresholds and alpha", (t) => {
 
 test("ground counts separate lattice and interpolated noise", (t) => {
   const root = tempRoot(t);
-  const reports = reportsFor(pixels, root);
+  const reference = tempRoot(t);
+  const reports = reportsFor(pixels, root, reference);
   const a = [132, 98, 28], b = [110, 82, 23];
   const na = [255, 255, 39], nb = [0, 1, 39];
   const la = [127, 127, 255], lb = [127, 127, 0];
@@ -365,8 +367,8 @@ test("ground counts separate lattice and interpolated noise", (t) => {
   for (const scene of scenes) {
     paths = [];
     for (const prefix of ["", "lattice-", "noise-"]) {
-      for (const driver of ["webgl2", "webgpu"]) {
-        paths.push(path.join(root, `${prefix}${scene}-${driver}.png`));
+      for (const dir of [reference, root]) {
+        paths.push(path.join(dir, `${prefix}${scene}-webgpu.png`));
       }
     }
     paths.forEach((file, index) => {
@@ -393,17 +395,18 @@ test("ground counts separate lattice and interpolated noise", (t) => {
 
 test("bad capture sets", (t) => {
   const root = tempRoot(t);
-  const reports = reportsFor(pixels, root);
+  const reference = tempRoot(t);
+  const reports = reportsFor(pixels, root, reference);
   assert.ok(reports([], 2).includes("No captures found"));
-  const gpu = path.join(root, "x-webgpu.png");
-  writeFileSync(gpu, png([Buffer.alloc(3)], 3));
-  const gl = path.join(root, "x-webgl2.png");
-  assert.ok(reports([], 1).includes(path.basename(gl)));
-  writeFileSync(gl, png([Buffer.alloc(6)], 3));
+  const afterImage = path.join(root, "x-webgpu.png");
+  writeFileSync(afterImage, png([Buffer.alloc(3)], 3));
+  const beforeImage = path.join(reference, "x-webgpu.png");
+  assert.ok(reports([], 1).includes(path.basename(beforeImage)));
+  writeFileSync(beforeImage, png([Buffer.alloc(6)], 3));
   assert.ok(reports([], 1).includes("Different sizes"));
-  writeFileSync(gl, Buffer.from("bad"));
+  writeFileSync(beforeImage, Buffer.from("bad"));
   assert.ok(reports([], 1).includes("invalid or unsupported PNG"));
-  writeFileSync(gl, readFileSync(gpu));
-  symlinkSync(gl, path.join(root, "x-diff.png"));
+  writeFileSync(beforeImage, readFileSync(afterImage));
+  symlinkSync(beforeImage, path.join(root, "x-diff.png"));
   assert.ok(reports([], 1).includes("must not overwrite"));
 });

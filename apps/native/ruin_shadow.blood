@@ -15,11 +15,9 @@ priv struct RuinShadow {
 }
 
 priv fn ruin_shadow(ctx: platform.Context) -> RuinShadow needs { platform.Gpu } fails { platform.Error } {
-    let shader = ctx.create_shader(walk.ruin_vertex(), walk.RUIN_FRAGMENT, "ruin")?
+    let shader = scene_program(ctx, "ruin")?
     errdefer ctx.destroy_shader(shader)
-    let depth = trail_pass(ctx, "prepass", walk.scene_vertex(), r"#version 100
-precision highp float;
-void main() { gl_FragColor = vec4(0.0); }")?
+    let depth = trail_pass(ctx, "prepass")?
     errdefer ctx.destroy_shader(depth.shader)
     RuinShadow {
         depth

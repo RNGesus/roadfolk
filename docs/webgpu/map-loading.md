@@ -1,5 +1,9 @@
 # The first map frame and loading stalls
 
+> Historical two-renderer comparison. Run the paired commands below at
+> [283cf522](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce).
+> For current WebGPU checks, see [the runner guide](README.md#reproduce).
+
 [Issue #195](https://github.com/RNGesus/roadfolk/issues/195) follows up on
 the [original comparison](README.md). Finishing the catalogue faster did
 little for the first frame because the browser built all the current

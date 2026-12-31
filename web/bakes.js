@@ -1,5 +1,5 @@
 // A disposable PageFs mount, never a save slot. Keys are fixed across builds:
-// 32 buildings and 64 nature models per renderer, 640 shared figures (see apps/native/web_cache.blood).
+// 32 buildings, 64 nature models and 640 figures (see apps/native/web_cache.blood).
 const FIGURES = 96, END = FIGURES + 640, MiB = 1024 * 1024;
 const limit = id => id < 32 ? 8 * MiB : id < FIGURES ? MiB / 2 : 96 * 1024;
 
@@ -11,16 +11,16 @@ function slot(path) {
   return n < END - FIGURES ? FIGURES + n : -1;
 }
 
-// Figure pixels come from Blood and the assets alone. Model pixels also
-// depend on the driver and the actual renderer/shader sources used on this
-// page. Keep one set of model slots per backend across build revisions.
+export async function digest(bytes) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Figures depend on Blood and assets. Models also depend on the driver
+// and actual renderer and shader sources used on this page.
 export async function bakeVersions(wasm, files, driver, renderer) {
-  async function hash(bytes) {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
-  }
-  const inputs = await Promise.all([["native.wasm", wasm], ...files].map(async ([name, bytes]) => [name, await hash(bytes)]));
-  const version = data => hash(new TextEncoder().encode(JSON.stringify(data)));
+  const inputs = await Promise.all([["native.wasm", wasm], ...files].map(async ([name, bytes]) => [name, await digest(bytes)]));
+  const version = data => digest(new TextEncoder().encode(JSON.stringify(data)));
   const [models, figures] = await Promise.all([version([2, inputs, driver, renderer]), version([2, inputs])]);
   return { models, figures };
 }
@@ -31,7 +31,7 @@ export function bakeCache(signal) {
   let reading = 0, writing = 0, batch;
   // Each stream advances independently. Leave at most one range request in
   // flight per stream. Don't resurrect entries the baker has already passed.
-  const art = { offset: 0, next: 0, used: -1, end: FIGURES };
+  const art = { offset: END, next: 0, used: -1, end: FIGURES };
   const folk = { offset: 0, next: FIGURES, used: FIGURES - 1, end: END };
 
   function close() {
@@ -82,12 +82,11 @@ export function bakeCache(signal) {
   }
 
   // Called in a task after frame one. Never await storage on the game path.
-  async function start(wasm, files, driver, renderer, backend = "webgl2") {
+  async function start(wasm, files, driver, renderer) {
     try {
       if (stopped || !globalThis.indexedDB || !globalThis.crypto?.subtle) return;
       models = !!driver;
       const versions = await bakeVersions(wasm, files, driver, renderer);
-      art.offset = backend === "webgpu" ? END : 0;
       art.version = versions.models;
       folk.version = versions.figures;
       if (stopped) return;
@@ -101,6 +100,13 @@ export function bakeCache(signal) {
         if (stopped) return request.result.close();
         db = request.result;
         db.onversionchange = db.onclose = close;
+        // Version 1 reserved 0..95 for retired GL models. Leave figures
+        // (96..735), WebGPU (736..831) and all other keys in place. Old
+        // tabs may still write those rows, so repeat this on each open.
+        try {
+          const store = db.transaction("sprites", "readwrite").objectStore("sprites");
+          store.delete(IDBKeyRange.bound(0, FIGURES, false, true));
+        } catch { /* Cleanup is optional, even in a read-only store. */ }
         if (models) prefetch(art);
         prefetch(folk);
       };

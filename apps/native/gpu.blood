@@ -50,8 +50,32 @@ pub struct Pipeline {
 
 priv const PLAIN_FRAG: str = "#version 100\nprecision highp float;\nvarying highp vec2 uv;\nuniform sampler2D Texture;\nvoid main() { gl_FragColor = texture2D(Texture, uv); }\n"
 
-priv fn full_pass(ctx: platform.Context, program: str, fragment: str, texture_unit: i32, a: str, b: str) -> FullPass needs { platform.Gpu } fails { platform.Error } {
-    let shader = ctx.create_shader(scene.COMPOSITE_VERT, fragment, program)?
+/// Keep native shader sources and their assembly out of the browser module.
+priv fn scene_program(ctx: platform.Context, name: str) -> platform.Shader needs { platform.Gpu } fails { platform.Error } {
+    if std.os.target() == .Wasm { return ctx.wgsl(name)? }
+    match name {
+        "terrain" => ctx.create_shader(scene.TERRAIN_VERT, scene.TERRAIN_FRAG)?
+        "sheets" => ctx.create_shader(SHEET_VERT, sheet_fragment())?
+        "shadow" => ctx.create_shader(scene.COMPOSITE_VERT, scene.SHADOW_FRAG)?
+        "extract" => ctx.create_shader(scene.COMPOSITE_VERT, scene.BLOOM_EXTRACT_FRAG)?
+        "blur" => ctx.create_shader(scene.COMPOSITE_VERT, scene.BLOOM_BLUR_FRAG)?
+        "composite" => ctx.create_shader(scene.COMPOSITE_VERT, scene.COMPOSITE_FRAG)?
+        "plain" => ctx.create_shader(scene.COMPOSITE_VERT, PLAIN_FRAG)?
+        "walk" => ctx.create_shader(walk.scene_vertex(), walk.scene_fragment())?
+        "sky" => ctx.create_shader(walk.SKY_VERTEX, walk.SKY_FRAGMENT)?
+        "shade" => ctx.create_shader(walk.SHADE_VERTEX, walk.shade_fragment())?
+        "contact" => ctx.create_shader(walk.CONTACT_VERTEX, walk.CONTACT_FRAGMENT)?
+        "dots" => ctx.create_shader(scene.SPRITE_VERT, scene.SPRITE_FRAG)?
+        "ruin" => ctx.create_shader(walk.ruin_vertex(), walk.RUIN_FRAGMENT)?
+        "prepass" => ctx.create_shader(walk.scene_vertex(), r"#version 100
+precision highp float;
+void main() { gl_FragColor = vec4(0.0); }")?
+        _ => fail platform.Error { kind: .Shader, message: "Unknown scene program $name" }
+    }
+}
+
+priv fn full_pass(ctx: platform.Context, program: str, texture_unit: i32, a: str, b: str) -> FullPass needs { platform.Gpu } fails { platform.Error } {
+    let shader = scene_program(ctx, program)?
     ctx.use_shader(shader)
     ctx.set_uniform_mat4(ctx.get_uniform_location(shader, "Model"), scene.IDENTITY)
     ctx.set_uniform_i32(ctx.get_uniform_location(shader, "Texture"), texture_unit)
@@ -65,10 +89,10 @@ priv fn full_pass(ctx: platform.Context, program: str, fragment: str, texture_un
 }
 
 pub fn Pipeline.new(ctx: platform.Context) -> Pipeline needs { platform.Gpu } fails { platform.Error } {
-    let ground = ctx.create_shader(scene.TERRAIN_VERT, scene.TERRAIN_FRAG, "terrain")?
+    let ground = scene_program(ctx, "terrain")?
     ctx.use_shader(ground)
     ctx.set_uniform_mat4(ctx.get_uniform_location(ground, "Model"), scene.IDENTITY)
-    let sheets = ctx.create_shader(SHEET_VERT, sheet_fragment(), "sheets")?
+    let sheets = scene_program(ctx, "sheets")?
     ctx.use_shader(sheets)
     for (name, sheet) in [("Models", Sheet.Models), ("Figures", .Figures), ("Font", .Font), ("Live", .Live), ("Mills", .Mills), ("Shades", .Shades)] {
         ctx.set_uniform_i32(ctx.get_uniform_location(sheets, name), sheet.index().to_i32())
@@ -86,11 +110,11 @@ pub fn Pipeline.new(ctx: platform.Context) -> Pipeline needs { platform.Gpu } fa
             light: ctx.get_uniform_location(ground, "Light")
         }
         sheets: SheetPass { shader: sheets, projection: ctx.get_uniform_location(sheets, "Projection"), day: ctx.get_uniform_location(sheets, "Day") }
-        shadow: full_pass(ctx, "shadow", scene.SHADOW_FRAG, LAYER_UNIT, "Texel", "Tint")?
-        extract: full_pass(ctx, "extract", scene.BLOOM_EXTRACT_FRAG, SCENE_UNIT, "Texel", "")?
-        blur: full_pass(ctx, "blur", scene.BLOOM_BLUR_FRAG, LAYER_UNIT, "Dir", "")?
-        composite: full_pass(ctx, "composite", scene.COMPOSITE_FRAG, SCENE_UNIT, "Aspect", "Day")?
-        plain: full_pass(ctx, "plain", PLAIN_FRAG, LAYER_UNIT, "", "")?
+        shadow: full_pass(ctx, "shadow", LAYER_UNIT, "Texel", "Tint")?
+        extract: full_pass(ctx, "extract", SCENE_UNIT, "Texel", "")?
+        blur: full_pass(ctx, "blur", LAYER_UNIT, "Dir", "")?
+        composite: full_pass(ctx, "composite", SCENE_UNIT, "Aspect", "Day")?
+        plain: full_pass(ctx, "plain", LAYER_UNIT, "", "")?
         cover: ctx.create_vertex_buffer(corners, .Static)?
         cover_indices: ctx.create_index_buffer([0, 1, 2, 0, 2, 3], .Static)?
     }

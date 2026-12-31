@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { browserBridge } from "../web/bridge.js";
-import { memoryAccess } from "../web/rf_webgl2.js";
+import { memoryAccess } from "../web/platform.js";
 import { test } from "node:test";
 import { browserError, decodeSave, exportArgs, exportSave } from "./export-save.mjs";
 import { gameState } from "./game-state.mjs";

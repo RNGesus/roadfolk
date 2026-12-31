@@ -1,5 +1,5 @@
 // Installed before the packaged index loads, only in run.mjs's private session.
-// Use the real host, event listeners, storage, recovery anchor and page navigation.
+// Use the real host, event listeners, storage, recovery anchor and navigation.
 (() => {
   if (location.hostname !== "127.0.0.1" || location.pathname !== "/target/web/") return;
   const scenario = location.hash.slice(1);
@@ -14,24 +14,48 @@
   addEventListener("unhandledrejection", event => { unexpected = String(event.reason); });
   function check(ok, reason) { if (!ok) throw Error(reason); }
   async function until(ready) {
-    for (const end = performance.now() + 30000; !ready();) {
+    for (const end = performance.now() + 30000; !await ready();) {
       check(!hidden && !unexpected && performance.now() < end, unexpected || "Hidden or timed out: " + status()?.textContent);
       await new Promise(resolve => requestAnimationFrame(resolve));
     }
   }
+
+  // Open the previous schema before the game's first frame. Use its
+  // original key ranges, including the two ends of each retained range.
+  function cacheKeys(seed = false) {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open("roadfolk-bakes", 1);
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore("sprites", { keyPath: "id" });
+        store.createIndex("build", ["version", "id"]);
+      };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction("sprites", seed ? "readwrite" : "readonly");
+        const store = tx.objectStore("sprites");
+        if (seed) {
+          for (const id of [0, 95, 96, 735, 736, 831])
+            store.put({ id, version: "previous", data: new Uint8Array(8) });
+        }
+        const keys = store.getAllKeys();
+        tx.oncomplete = () => resolve(keys.result);
+        tx.onabort = () => reject(tx.error);
+        db.close();
+      };
+    });
+  }
+  const manual = localStorage.getItem("roadfolk/slot1.sav");
+  if (scenario === "upgrade") localStorage.setItem("roadfolk/options.txt", btoa("scale=1"));
+  const seeded = scenario === "upgrade" && cacheKeys(true);
 
   for (const proto of [HTMLCanvasElement.prototype, globalThis.OffscreenCanvas?.prototype]) {
     if (!proto) continue;
     const get = proto.getContext;
     proto.getContext = function(name, ...args) {
       report.contexts.push(name);
-      const context = get.call(this, name, ...args);
-      if (name === "webgl2" && context) {
-        const ext = context.getExtension("WEBGL_debug_renderer_info");
-        const renderer = ext && context.getParameter(ext.UNMASKED_RENDERER_WEBGL);
-        report.driver = { text: renderer, identified: !!renderer };
-      }
-      return context;
+      check(name === "webgpu" && this === document.querySelector("#game"), "Forbidden canvas context " + name);
+      return get.call(this, name, ...args);
     };
   }
   if (globalThis.GPUAdapter) {
@@ -50,10 +74,9 @@
       return device;
     };
   }
-  // Chromium flags can disable an adapter while leaving the API present.
-  // Simulate a browser with no WebGPU API before importing the real host.
-  if (scenario === "disabled" || scenario.startsWith("fallback"))
+  if (scenario.startsWith("disabled"))
     Object.defineProperty(navigator, "gpu", { value: undefined });
+  if (scenario === "insecure") Object.defineProperty(window, "isSecureContext", { value: false });
   if (scenario === "missing") {
     const fetch = window.fetch;
     window.fetch = (url, opts) => new URL(url, location).pathname.endsWith("/assets/wares.png")
@@ -67,32 +90,46 @@
     };
   }
 
-  window.checkPackaged = async (mode, backend) => {
+  window.checkPackaged = async mode => {
     const { identity } = await import("/renderer-check/measure.js");
-    if (mode === "disabled" || mode.startsWith("fallback")) check(!navigator.gpu, "WebGPU is still enabled");
-    const startup = mode === "missing" || mode === "disabled";
+    const unavailable = mode.startsWith("disabled") || mode === "insecure";
+    const startup = mode === "missing" || unavailable;
     if (startup) {
       await until(link);
       if (mode === "missing") {
         await until(() => closed);
         check(closed === 1 && /wares.png returned HTTP 404/.test(status().textContent), "Late device not closed once");
         report.closed = closed;
-      } else check(/unavailable|hardware adapter/i.test(status().textContent), "Unexpected startup failure");
+      } else {
+        check(mode === "insecure" ? /HTTPS or localhost/.test(status().textContent) :
+          !navigator.gpu && /WebGPU is unavailable/.test(status().textContent), "Unexpected startup failure");
+      }
       const requested = new URLSearchParams(location.search);
-      requested.set("backend", "webgl2");
+      requested.delete("backend");
       check(link().search === "?" + requested, "Startup retry changed launch");
+      check(localStorage.getItem(slot) === previous && !window.roadfolk, "Failed startup changed a game");
     } else {
       await until(() => window.roadfolk?.state() || link());
       const state = window.roadfolk?.state();
-      const canvas = document.querySelector("canvas");
-      check(state && canvas.dataset.backend === backend, "Unexpected renderer or game start: " + status().textContent);
-      check(!!canvas.dataset.fallback === mode.startsWith("fallback"), "Unexpected fallback");
+      check(state && document.querySelector("canvas").dataset.backend === "webgpu",
+        "Unexpected renderer or game start: " + status().textContent);
       const { mode: view, panel, seed, speed, tick } = state;
       report.state = { view, panel, seed, speed, tick };
-      if (mode === "quota-return" || mode === "trap-return") {
+      if (mode === "quota-return" || mode === "trap-return" || mode === "menu" || mode === "upgrade") {
         check(view === "menu" && panel === (mode === "trap-return" ? "load" : "main"), "Expected recovery menu");
+      } else if (mode === "old-save") {
+        check(view === "map" && seed === "5" && tick >= 7100, "Old slot did not resume");
       } else {
         check(view === "map" && seed === "7" && speed === (mode === "loss-return" ? 2 : 1), "Wrong game or last input");
+      }
+      if (mode === "upgrade") {
+        check((await seeded).includes(95), "Failed to seed old sprite cache");
+        await until(async () => !(await cacheKeys()).includes(95));
+        const keys = await cacheKeys();
+        check(!keys.includes(0) && [96, 735, 736, 831].every(id => keys.includes(id)), "Unexpected cache cleanup");
+        check(manual && localStorage.getItem("roadfolk/slot1.sav") === manual &&
+          localStorage.getItem(slot) === previous && localStorage.getItem("roadfolk/options.txt") === btoa("scale=1"),
+        "Upgrade changed player data");
       }
       if (["loss", "quota", "trap"].includes(mode)) {
         if (mode === "trap") {
@@ -103,21 +140,24 @@
         }
         await until(link);
         const saved = localStorage.getItem(slot);
+        check(location.search === "?agent=&menu=" + (mode === "quota" ? "main" : "load"),
+          "Refresh would replay the launch");
         if (mode === "loss") {
           check(saved && saved !== previous && atob(saved).includes("\nspeed=2\n"), "Missing final input in autosave");
+          check(/^\?agent=&continue=&recover=[a-f0-9]{64}$/.test(link().search), "Unsafe Continue");
         } else {
           check(previous && saved === previous, "Earlier slot lost");
           check(status().textContent.includes(mode === "quota" ? "Autosave failed" : "test render trap"), "Wrong failure");
+          check(link().search === "?agent=&menu=" + (mode === "trap" ? "load" : "main"), "Unsafe menu");
         }
-        const target = mode === "loss" ? "&continue=" : mode === "trap" ? "&menu=load" : "";
-        check(!window.roadfolk && link().search === "?backend=webgl2&agent=" + target, "Unsafe recovery link");
+        check(!window.roadfolk, "Closed game still listening");
       }
     }
     if (link()) report.link = link().search;
     check(!hidden && !unexpected, unexpected || "Hidden page");
-    check(JSON.stringify(report.contexts) === JSON.stringify(startup ? [] : [backend]), "Unexpected canvas context");
-    check(report.devices === Number(backend === "webgpu" && mode !== "disabled"), "Unexpected device count");
-    if (mode !== "disabled") identity({ backend, bakeDriver: report.driver }, backend);
-    return { ...report, mode, backend };
+    check(JSON.stringify(report.contexts) === JSON.stringify(startup ? [] : ["webgpu"]), "Unexpected canvas context");
+    check(report.devices === Number(!unavailable), "Unexpected device count");
+    if (report.devices) identity({ backend: "webgpu", bakeDriver: report.driver });
+    return { ...report, mode };
   };
 })();

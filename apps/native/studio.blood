@@ -108,7 +108,7 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
     let bank = bake.ModelBank.new(mut ctx)?
     let mill = bake.MillRenderer.new(mut ctx, linen_png)?
     let photo = mill.render(mut ctx, math.Vec2.ZERO, STILL_ZOOM, STILL_SAILS, sunlight.Light.at(0))?
-    if ctx.webgpu { ctx.request_crop(photo.target) }
+    ctx.request_crop(photo.target)
     let soft: Vec<u8> = []
     for a in live3d.vapour_alpha() { soft.push_bytes([255, 255, 255, a]) }
     let glyphs = assets.build_font_atlas()
@@ -143,7 +143,7 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         let ware = bake_figure(st.cache.figures, .Ware(w))
         art.wares.push(st.file_figure(ctx, ware.bodies[0])?)
     }
-    if !ctx.webgpu { finish_photo(mut st, ctx, mut art)? }
+    if std.os.target() != .Wasm { finish_photo(mut st, ctx, mut art)? }
     st
 }
 
@@ -327,7 +327,7 @@ priv fn Studio.file_loose(mut st: Studio, ctx: platform.Context, mut art: Art) -
 pub fn Studio.refresh(mut st: Studio, ctx: platform.Context) needs { platform.Gpu } fails { platform.Error } {
     for t in [st.sheet.models, st.sheet.surfaces, st.figures] {
         // On GL, writing an empty gutter pixel triggers a full refresh.
-        if ctx.webgpu { ctx.refresh_mips(t) }
+        if std.os.target() == .Wasm { ctx.refresh_mips(t) }
         else { ctx.update_texture(t, SHEET_W - 1, 0, 1, 1, [0, 0, 0, 0], true)? }
     }
 }
@@ -355,7 +355,7 @@ priv fn Studio.file_models(mut st: Studio, ctx: platform.Context, mut art: Art, 
     // enough room at the current height. Grow only when it cannot.
     let all = st.uploads(art, w, true)
     let rows = st.sheet.shelves.height
-    if ctx.webgpu && !fits_sheet(st, all, rows) { rows += MORE_ROWS }
+    if std.os.target() == .Wasm && !fits_sheet(st, all, rows) { rows += MORE_ROWS }
     loop {
         if reset_sheet(mut st, ctx, mut art, rows)? && st.file_ready(ctx, mut art, all)? { return }
         rows += MORE_ROWS
@@ -570,7 +570,7 @@ pub fn Studio.mills(st: Studio, ctx: platform.Context) -> platform.Texture needs
 /// A mill at rest at noon, cut to size and with straight alpha, for the palette and building sites.
 /// Also its node and its size, in units of `bake.BAKE`.
 priv fn photograph_mill(ctx: platform.Context, f: bake.MillFrame) -> (Loose, (math.Vec2, math.Vec2)) needs { platform.Gpu } fails { platform.Error } {
-    if ctx.webgpu {
+    if std.os.target() == .Wasm {
         let bounds: [u32; 4] = [0; 4]
         let picture = ctx.photograph(f.target, mut bounds)?
         let scale = f.side.to_f32() / f.placement.size.x

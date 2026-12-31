@@ -1,13 +1,12 @@
-import { createPlatform } from "./rf_webgl2.js";
 import { memoryAccess } from "./platform.js";
-import { browserBridge } from "./bridge.js";
+import { AUTOSAVE, browserBridge } from "./bridge.js";
 import { listen } from "./input.js";
-import { bakeCache } from "./bakes.js";
+import { bakeCache, digest } from "./bakes.js";
+import gpuVersion from "./gpu-version.js";
 
 const encoder = new TextEncoder();
-// Source pages under /web/ share the checkout's assets and the packaged module.
-// A published page keeps both resources beside the browser host.
-const source = new URL(".", import.meta.url).pathname === "/web/";
+// A static host can mount the package anywhere, including at /web/.
+export const source = gpuVersion === null;
 export const assetRoot = new URL(source ? "../" : "./", import.meta.url);
 const wasmURL = new URL(source ? "../target/web/native.wasm" : "./native.wasm", import.meta.url);
 const TUNE = "assets/tune.txt";
@@ -45,8 +44,14 @@ export function options(search) {
   const params = new URLSearchParams(search);
   const variant = params.get("variant") ?? "native";
   if (variant !== "native") throw new Error("Unknown Roadfolk variant " + variant);
-  const backend = params.get("backend") ?? "auto";
-  if (!["webgl2", "webgpu", "auto"].includes(backend)) throw new Error("Unknown renderer " + backend);
+  // Old bookmarks and recovery links retain their launch, with WebGPU.
+  for (const value of params.getAll("backend")) {
+    if (!["webgl2", "webgpu", "auto"].includes(value)) throw new Error("Unknown renderer " + value);
+  }
+  const agent = params.has("agent");
+  if (params.has("recover")) {
+    return { variant, agent, tune: false, recover: params.get("recover"), argv: encoder.encode("--menu\0load") };
+  }
   const argv = [];
   for (const [k, v] of params) {
     if (k === "variant" || k === "agent" || k === "backend") continue;
@@ -57,7 +62,7 @@ export function options(search) {
     if (k === "tune") continue;
     if (v && !(k === "walk" && (v === "1" || v === "true"))) argv.push(v);
   }
-  return { variant, backend, agent: params.has("agent"), tune: params.has("tune"), argv: encoder.encode(argv.join("\0")) };
+  return { variant, agent, tune: params.has("tune"), argv: encoder.encode(argv.join("\0")) };
 }
 
 // Only the explicit platform and page implementations are linkable. In particular,
@@ -123,10 +128,10 @@ async function watch(read, last, changed, signal, pace = TUNE_PACE) {
   }
 }
 
-export function open(e, files, argv, width, height, dpi, platform) {
+export function open(e, files, argv, width, height, dpi, platform, recover = 0) {
   const arities = {
     blood_alloc: 2, blood_free: 2, __blood_last_trap_ptr: 0,
-    roadfolk_create: 0, roadfolk_asset: 5, roadfolk_open: 6, roadfolk_frame: 2, roadfolk_close: 1,
+    roadfolk_create: 0, roadfolk_asset: 5, roadfolk_open: 7, roadfolk_frame: 2, roadfolk_close: 1,
   };
   for (const [name, arity] of Object.entries(arities)) {
     if (typeof e[name] !== "function") throw new Error("Missing Wasm export " + name);
@@ -142,11 +147,12 @@ export function open(e, files, argv, width, height, dpi, platform) {
       throw new Error("Blood rejected " + name);
     }
   }
-  if (!withBytes(e, argv, (p, n) => e.roadfolk_open(id, width, height, dpi, p, n))) {
+  const mode = withBytes(e, argv, (p, n) => e.roadfolk_open(id, width, height, dpi, p, n, recover));
+  if (!mode) {
     e.roadfolk_close(id);
     throw new Error(platform.error || "roadfolk_open failed");
   }
-  return id;
+  return { id, readOnly: mode === 2 };
 }
 
 async function fetchBytes(path, options) {
@@ -155,66 +161,61 @@ async function fetchBytes(path, options) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-// A strict request never acquires a GL context, including on failure. In
-// auto mode only, a failed capability check can select GL before any canvas
-// has been claimed. Device loss needs a fresh page and a fresh Wasm instance.
-export async function renderer(backend, canvas, mem, stop) {
-  if (backend !== "webgl2") {
-    try {
-      const { prepare } = await import("./gpu/platform.js");
-      return await prepare(canvas, mem, stop, new URL("gpu-version.js", wasmURL));
-    } catch (error) {
-      if (backend !== "auto") throw error;
-      console.warn("WebGPU unavailable. Using WebGL 2.", error);
-      if (canvas.dataset) canvas.dataset.fallback = error.message;
-    }
+export async function renderer(canvas, mem, stop) {
+  try {
+    const { prepare } = await import("./gpu/platform.js");
+    return await prepare(canvas, mem, stop, new URL("gpu-version.js", wasmURL));
+  } catch (error) {
+    if (error.message?.startsWith("WebGPU")) throw error;
+    throw Error("Could not start WebGPU. Check browser support and graphics drivers.\n" + error.message, { cause: error });
   }
-  return createPlatform(canvas, mem);
 }
 
-// A seed or warmup starts a new world. Only retry it if startup failed
-// or the game made no save attempt (for example a comparison sheet).
-export function recoveryLink(search, outcome) {
+// Only startup failures and read-only scenes may replay launch arguments.
+// A live game must never get a link that can replace it with a seeded world.
+export function recoveryLink(search, outcome, fingerprint) {
   const launch = new URLSearchParams(search);
-  const params = outcome === "retry" ? launch : new URLSearchParams();
-  params.set("backend", "webgl2");
-  if (outcome !== "retry" && launch.has("agent")) params.set("agent", "");
-  switch (outcome) {
-    case "retry":
-      return { href: "?" + params, label: "Restart with WebGL 2" };
-    case "saved":
-      params.set("continue", "");
-      return { href: "?" + params, label: "Continue with WebGL 2" };
-    case "failed":
-      return { href: "?" + params, label: "Open the WebGL 2 menu", warning: "Autosave failed." };
-    case "interrupted":
-      params.set("menu", "load");
-      return { href: "?" + params, label: "Load a save with WebGL 2", warning: "Changes since the last save may be lost." };
-    default:
-      throw Error("Unknown recovery outcome " + outcome);
+  launch.delete("backend");
+  if (outcome === "retry") return { href: "?" + launch, label: "Try WebGPU again" };
+  const params = new URLSearchParams();
+  if (launch.has("agent")) params.set("agent", "");
+  if (outcome === "saved" && fingerprint) {
+    params.set("continue", "");
+    params.set("recover", fingerprint);
+    return { href: "?" + params, label: "Continue from autosave" };
   }
+  if (outcome === "failed") {
+    params.set("menu", "main");
+    return { href: "?" + params, label: "Open the main menu", warning: "Autosave failed. Your previous saves are still available." };
+  }
+  params.set("menu", "load");
+  return { href: "?" + params, label: "Load a save", warning: "Changes since the last save may be lost." };
 }
 
-function showError(status, error, backend, search, outcome) {
-  status.textContent = error.message;
+async function showError(status, error, search, outcome, saved) {
+  status.textContent = error.message || String(error);
   status.hidden = false;
-  if (backend !== "webgl2" && status.ownerDocument) {
-    const { href, label, warning } = recoveryLink(search, outcome);
-    const link = status.ownerDocument.createElement("a");
-    if (warning) status.append(" " + warning);
-    link.href = href;
-    link.textContent = label;
-    status.append(" ", link);
-  }
   console.error(error);
+  if (!status.ownerDocument) return;
+  let fingerprint;
+  if (outcome === "saved") {
+    try { fingerprint = await digest(encoder.encode(saved)); } catch { /* Offer Load. */ }
+  }
+  const { href, label, warning } = recoveryLink(search, outcome, fingerprint);
+  const link = status.ownerDocument.createElement("a");
+  if (warning) status.append(" " + warning);
+  link.href = href;
+  link.textContent = label;
+  status.append(" ", link);
 }
 
 export async function launch(canvas, status, search, observe, prepare = renderer) {
-  const { agent, argv, tune, backend } = options(search);
+  const { agent, argv, tune, recover } = options(search);
   const load = async name => [name, await fetchBytes(new URL(name, assetRoot))];
   // The sheet says so itself if it has to do without a painting.
   const tryLoad = name => load(name).catch(error => { console.warn(error.message); return [name, []]; });
-  let e, trapPtr, id, raf, platform, quitOnLoss, autosaved, stopped = false;
+  let e, trapPtr, id, raf, platform, quitOnLoss, stopped = false;
+  const recovery = {};
   const controller = new AbortController();
   const { signal } = controller;
   const mem = memoryAccess(() => e.memory);
@@ -225,7 +226,7 @@ export async function launch(canvas, status, search, observe, prepare = renderer
   const staged = !tune && !capture && !params.has("debug-parts");
   const bakes = staged ? bakeCache(signal) : null;
 
-  function stop(error, outcome = quitOnLoss && !capture ? "interrupted" : "retry") {
+  async function stop(error, outcome = quitOnLoss ? "interrupted" : "retry", saved) {
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(raf);
@@ -242,8 +243,12 @@ export async function launch(canvas, status, search, observe, prepare = renderer
       const { kind, expr, fn } = trapRecord(e, trapPtr);
       if (kind) error = new Error("Blood trap " + kind + " in " + fn + " at expression " + expr, { cause: error });
     }
-    if (error) showError(status, error, platform?.backend ?? backend, search, outcome);
-    else {
+    if (error) {
+      // Protect the live game from both dev reloads and manual refresh
+      // before waiting for a digest. Continue is always an explicit click.
+      if (outcome !== "retry") observe?.interrupted?.(recoveryLink(search, outcome).href);
+      await showError(status, error, search, outcome, saved);
+    } else {
       status.textContent = "Roadfolk closed";
       status.hidden = false;
     }
@@ -254,13 +259,20 @@ export async function launch(canvas, status, search, observe, prepare = renderer
   // pixels. Never use this path for a synchronous exception or a trap.
   function deviceFailed(error) {
     if (stopped) return;
-    autosaved = undefined; // Only the synchronous quit below counts.
-    try { quitOnLoss?.(); }
-    catch (cause) {
-      autosaved = false;
+    if (!quitOnLoss) return stop(error);
+    // Install the observer only for this quit. A periodic autosave cannot
+    // authorize Continue, and normal play needn't retain a second copy.
+    let autosaved;
+    recovery.onAutosave = (ok, value) => { autosaved = ok ? value : null; };
+    try {
+      if (quitOnLoss() !== 0) throw Error("Quit did not complete");
+      if (autosaved && window.localStorage.getItem(AUTOSAVE) !== autosaved) autosaved = null;
+    } catch (cause) {
+      autosaved = null;
       console.error("Could not save before closing WebGPU", cause);
     }
-    stop(error, autosaved === undefined ? "retry" : autosaved ? "saved" : "failed");
+    const outcome = autosaved === undefined ? "interrupted" : autosaved ? "saved" : "failed";
+    return stop(error, outcome, autosaved);
   }
   function size() {
     const dpi = window.devicePixelRatio || 1;
@@ -270,7 +282,7 @@ export async function launch(canvas, status, search, observe, prepare = renderer
   // Loading WGSL and preparing the device do not depend on the Wasm
   // module. If an asset fails first, also close a late device.
   async function prepareRenderer() {
-    platform = await prepare(backend, canvas, mem, deviceFailed);
+    platform = await prepare(canvas, mem, deviceFailed);
     if (stopped) platform.env.rf_close();
   }
   try {
@@ -284,34 +296,40 @@ export async function launch(canvas, status, search, observe, prepare = renderer
     const files = [...needed, ...extra.filter(([, data]) => data.length)];
     if (stopped) return;
     if (canvas.dataset) canvas.dataset.backend = platform.backend;
-    const bridge = browserBridge(canvas, mem, agent, signal, bakes, ok => { autosaved = ok; });
+    const bridge = browserBridge(canvas, mem, agent, signal, bakes, recovery);
     const env = { ...platform.env, ...bridge };
     const imports = validateImports(module, env);
     observe?.setup?.({ platform, env, bakes, wasm, files, mem });
     e = (await WebAssembly.instantiate(module, { env })).exports;
+    if (recover) {
+      try {
+        const value = window.localStorage.getItem(AUTOSAVE);
+        // The bridge checks this snapshot against the actual recovery read.
+        if (value && await digest(encoder.encode(value)) === recover) recovery.expected = value;
+      } catch { /* Leave Load open. */ }
+    }
+    if (stopped) return;
     // Blood keeps the trap record at a fixed offset. Read the offset while
     // calls are safe, then use the current memory buffer even after a trap.
     trapPtr = e.__blood_last_trap_ptr?.();
-    // Polling frontends already receive the same input via platform.Context.
-    const poll = imports.some(i => i.name === "rf_poll_events");
-    if (!poll && e.roadfolk_event?.length !== 5) throw new Error("Expected roadfolk_event(id, kind, code, x, y) or rf_poll_events");
-    if (!poll && e.roadfolk_resize?.length !== 4) throw new Error("Expected roadfolk_resize(id, width, height, dpi)");
+    if (!imports.some(i => i.name === "rf_poll_events")) throw Error("Missing browser input queue");
     let [width, height, dpi] = size();
-    id = open(e, files, argv, width, height, dpi, platform);
+    const opened = open(e, files, argv, width, height, dpi, platform, Number(recover !== undefined));
+    recovery.expected = undefined;
+    id = opened.id;
     const photo = platform.takePending?.();
     if (photo) {
       await photo;
       if (stopped) return;
       if (!e.roadfolk_ready(id)) throw Error(platform.error || "Could not finish WebGPU setup");
     }
-    if (observe?.open && await observe.open(e, id) === false) return;
-    function input(kind, code = 0, x = 0, y = 0) {
-      if (poll) platform.event(kind, code, x, y);
-      else {
-        try { e.roadfolk_event(id, kind, code, x, y); }
-        catch (error) { stop(error); }
-      }
+    function quit() {
+      platform.event(10);
+      return e.roadfolk_frame(id, env.rf_now_ns());
     }
+    if (!opened.readOnly) quitOnLoss = quit;
+    if (observe?.open && await observe.open(e, id) === false) return;
+    if (stopped) return;
     function schedule() {
       if (!stopped) raf = requestAnimationFrame(frame);
     }
@@ -323,8 +341,7 @@ export async function launch(canvas, status, search, observe, prepare = renderer
           width = w;
           height = h;
           dpi = scale;
-          platform.resize(w, h, poll);
-          if (!poll) e.roadfolk_resize(id, w, h, scale);
+          platform.resize(w, h);
         }
         const result = e.roadfolk_frame(id, env.rf_now_ns());
         if (result < 0) throw new Error(platform.error || "roadfolk_frame failed");
@@ -333,7 +350,7 @@ export async function launch(canvas, status, search, observe, prepare = renderer
           const bytes = wasm;
           wasm = null;
           if (bakes) setTimeout(() => bakes.start(bytes, files, platform.bakeDriver,
-            [globalThis.navigator?.userAgent, platform.backend, platform.version ?? createPlatform.toString()], platform.backend), 0);
+            [globalThis.navigator?.userAgent, platform.backend, platform.version]), 0);
         }
         // The entire game is back in its handle. A pagehide while the
         // mask is in flight can still synchronously deliver Quit and save.
@@ -343,23 +360,12 @@ export async function launch(canvas, status, search, observe, prepare = renderer
         else schedule();
       } catch (error) { stop(error); }
     }
-    if (poll && platform.backend === "webgpu") {
-      quitOnLoss = () => {
-        input(10);
-        e.roadfolk_frame(id, env.rf_now_ns());
-      };
-    }
-    listen(canvas, input, signal);
+    listen(canvas, platform.event, signal);
     window.addEventListener("pagehide", event => {
-      if (event.persisted) return;
-      input(10);
-      if (poll) {
-        cancelAnimationFrame(raf);
-        frame();
-      }
+      if (event.persisted || stopped) return;
+      try { quit(); } catch (error) { return stop(error); }
       stop();
     }, { signal });
-    if (platform.backend === "webgl2") canvas.addEventListener("webglcontextlost", () => stop(new Error("WebGL context lost. Reload to restart.")), { signal });
     status.hidden = true;
     canvas.focus();
     raf = requestAnimationFrame(frame);
@@ -370,5 +376,5 @@ export async function launch(canvas, status, search, observe, prepare = renderer
         try { send(e, id, TUNE, data); } catch (error) { stop(error); }
       }, signal);
     }
-  } catch (error) { stop(error); }
+  } catch (error) { await stop(error); }
 }

@@ -1,4 +1,4 @@
-// Plays the real nativeweb module through launch(), with a mock GL driver and a page that is only as
+// Plays the real nativeweb module through launch(), with a mock WebGPU device and a page that is only as
 // large as the host needs. ROADFOLK_WASM overrides the shared release build.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
 import { CATALOGUE } from "../tools/webgpu/measure.js";
 import { bakeBridge } from "./bridge.js";
-import { mockGL } from "./mock_gl.mjs";
+import { mockPlatform } from "./mock_gpu.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const AUTOSAVE = "roadfolk/autosave.sav";
@@ -27,9 +27,11 @@ async function openPage(search, { wasm, slots, served = {}, record, observe, fig
       removeItem: key => slots.delete(key),
     },
   });
-  const gl = mockGL(() => record ?? (() => {}));
+  let lose, link;
+  status.ownerDocument = { createElement: () => link = {} };
+  status.append = (...items) => { status.textContent += items.join(""); };
   Object.assign(canvas, {
-    ownerDocument: { defaultView: win }, clientWidth: 320, clientHeight: 200, focus() {}, getContext: () => gl,
+    ownerDocument: { defaultView: win }, clientWidth: 320, clientHeight: 200, focus() {}, dataset: {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 200, right: 320, bottom: 200 }),
   });
   const fetched = [];
@@ -68,7 +70,25 @@ async function openPage(search, { wasm, slots, served = {}, record, observe, fig
       setup?.(context);
     } };
   }
-  await launch(canvas, status, search + "&backend=webgl2", observe);
+  await launch(canvas, status, search, observe, async (canvas, mem, failed) => {
+    lose = () => failed(Error("device lost"));
+    const platform = await mockPlatform(canvas, mem, failed, record);
+    if (record) {
+      const { env } = platform, names = new Map();
+      const locate = env.rf_uniform_location, set = env.rf_uniform_floats;
+      env.rf_uniform_location = (id, p, n) => {
+        const at = locate(id, p, n);
+        if (at >= 0) names.set(at, mem.text(p, n));
+        return at;
+      };
+      env.rf_uniform_floats = (at, size, p, n) => {
+        if (n === 1) record("uniform", names.get(at), mem.floats[p >>> 2]);
+        set(at, size, p, n);
+      };
+    }
+    return platform;
+  });
+  assert.equal(canvas.dataset.backend, "webgpu", status.textContent);
   assert.equal(status.hidden, true, search + ": " + status.textContent);
   function checkFigures() {
     if (!figures) return;
@@ -79,7 +99,20 @@ async function openPage(search, { wasm, slots, served = {}, record, observe, fig
   }
   return {
     fetched, status, canvas,
-    next() {
+    async lose() {
+      const log = console.error;
+      try {
+        console.error = () => {};
+        await lose();
+      } finally { console.error = log; }
+      assert.equal(queue.size, 0);
+      assert.equal(win.roadfolk, undefined);
+      return link.href;
+    },
+    async next() {
+      // The next animation frame waits for any pending mask to arrive.
+      if (!queue.size) await new Promise(resolve => setImmediate(resolve));
+      assert.equal(queue.size, 1, status.textContent);
       const [[id, callback]] = queue;
       queue.delete(id);
       callback();
@@ -107,16 +140,16 @@ function lockedSlots(what) {
 function watchSheet() {
   const seen = { green: 0, uploads: [] };
   const green = [112, 136, 64, 255];
-  return { seen, record([call, ...args]) {
-    if (call === "clearColor" && args.every((v, i) => Math.abs(v * 255 - green[i]) < 0.1)) seen.green++;
-    if (call === "texSubImage2D") seen.uploads.push(args[4] + "x" + args[5]);
+  return { seen, record(call, args) {
+    if (call === "clear" && args.every((v, i) => Math.abs(v * 255 - green[i]) < 0.1)) seen.green++;
+    if (call === "upload") seen.uploads.push(args.join("x"));
   } };
 }
 
 async function until(page, ok, seconds, what) {
   for (const end = performance.now() + seconds * 1000; !ok();) {
     assert(performance.now() < end, what);
-    page.next();
+    await page.next();
     await new Promise(resolve => setTimeout(resolve, 1));
   }
 }
@@ -127,7 +160,7 @@ const cases = {
     const slots = new Map([[AUTOSAVE, ORIGINAL.toString("base64")]]);
     const { seen, record } = watchSheet();
     const page = await openPage("?seed=7", { wasm, slots, record });
-    for (let i = 0; i < 3; i++) page.next();
+    for (let i = 0; i < 3; i++) await page.next();
     page.leave();
     assert.equal(seen.green, 0);
     assert.notEqual(slots.get(AUTOSAVE), ORIGINAL.toString("base64"));
@@ -147,14 +180,14 @@ const cases = {
     const slots = new Map([[AUTOSAVE, original], [manual, damaged]]);
     for (const search of ["?continue", "?seed=7&dig-stage=3,4"]) {
       const page = await openPage(search, { wasm, slots });
-      page.next();
+      await page.next();
       page.leave();
       assert.equal(slots.get(AUTOSAVE), original);
       assert.equal(slots.get(manual), damaged);
     }
     slots.set(manual, original);
     const playing = await openPage("?continue", { wasm, slots });
-    playing.next();
+    await playing.next();
     // A newer tab replaces the autosave while this game is running.
     slots.set(AUTOSAVE, future.toString("base64"));
     playing.leave();
@@ -162,12 +195,83 @@ const cases = {
     assert.equal(slots.get(manual), original);
     slots.delete(AUTOSAVE);
     const resumed = await openPage("?continue", { wasm, slots });
-    resumed.next();
+    await resumed.next();
     resumed.leave();
     const upgraded = Buffer.from(slots.get(AUTOSAVE), "base64");
     assert.equal(upgraded.readUInt32LE(upgraded.indexOf(0) + 1 + "RFWORLD".length), 2);
     assert.equal(slots.get(manual), original);
     return "pagehide protects failed resumes, previews and newer autosaves, then saves a resumed v1 game as v2";
+  },
+  async deviceLoss({ wasm }) {
+    const seed = "?backend=webgl2&seed=7&warmup=120&agent";
+    const slots = new Map(), manual = "roadfolk/slot1.sav";
+    const page = await openPage(seed, { wasm, slots });
+    await page.next();
+    for (const type of ["keydown", "keyup"])
+      window.dispatchEvent(Object.assign(new Event(type), { code: "Equal", key: "=" }));
+    const href = await page.lose();
+    const saved = slots.get(AUTOSAVE);
+    assert.match(Buffer.from(saved, "base64").toString("latin1"), /\nspeed=2\n/);
+    assert.match(href, /^\?agent=&continue=&recover=[a-f0-9]{64}$/);
+
+    // A competing manual save with a later timestamp wins ordinary
+    // Continue. Loss recovery must load the actual game that just quit.
+    const future = Buffer.from(ORIGINAL.toString("latin1").replace("saved=0", "saved=4102444800"), "latin1");
+    slots.set(manual, future.toString("base64"));
+    const resumed = await openPage(href, { wasm, slots });
+    await resumed.next();
+    const state = window.roadfolk.state();
+    assert.equal(state.seed, "7");
+    assert.equal(state.speed, 2);
+    assert(state.tick >= 120 && state.tick < 240, "replayed the launch warmup");
+    resumed.leave();
+    const replaced = ORIGINAL.toString("base64");
+    slots.set(AUTOSAVE, replaced);
+    const stale = await openPage(href, { wasm, slots });
+    await stale.next();
+    assert.equal(window.roadfolk.state().panel, "load");
+    stale.leave();
+    assert.equal(slots.get(AUTOSAVE), replaced);
+
+    // The slot changes after the host takes its snapshot but before
+    // Blood reads it. The replacement must survive this page's exit.
+    const raced = new Map(slots);
+    let remaining = 1;
+    raced.get = key => {
+      if (key === AUTOSAVE && remaining-- > 0) return saved;
+      return Map.prototype.get.call(raced, key);
+    };
+    const changing = await openPage(href, { wasm, slots: raced });
+    await changing.next();
+    assert.equal(window.roadfolk.state().panel, "load");
+    changing.leave();
+    assert.equal(raced.get(AUTOSAVE), replaced);
+
+    // Change even later, between the menu's scan and automatic Load.
+    // The replacement must still be selectable with Enter.
+    raced.delete(manual);
+    remaining = 2;
+    const choose = await openPage(href, { wasm, slots: raced });
+    await choose.next();
+    assert.equal(window.roadfolk.state().panel, "load");
+    for (const type of ["keydown", "keyup"])
+      window.dispatchEvent(Object.assign(new Event(type), { code: "Enter", key: "Enter" }));
+    const selected = window.roadfolk.fullState();
+    await choose.next();
+    const replacement = await selected;
+    assert.equal(replacement.mode, "map");
+    assert.equal(replacement.seed, "5");
+    choose.leave();
+
+    const blocked = await openPage(seed, { wasm, slots });
+    await blocked.next();
+    const damaged = ORIGINAL.subarray(0, -1).toString("base64");
+    slots.set(AUTOSAVE, damaged);
+    assert.equal(await blocked.lose(), "?agent=&menu=load");
+    assert.match(blocked.status.textContent, /since the last save/);
+    assert.equal(slots.get(AUTOSAVE), damaged);
+    assert.equal(slots.get(manual), future.toString("base64"));
+    return "a lost device keeps pending input, pins the quit save and never restarts over a changed or protected slot";
   },
   async sampling({ wasm }) {
     const { fieldSchedule } = await import("../tools/webgpu/sampling.js");
@@ -217,7 +321,7 @@ const cases = {
     const search = "?seed=7&demo=economy&warmup=3600&agent";
     const page = await openPage(search, { wasm, slots: new Map() });
     const pending = window.roadfolk.fullState();
-    page.next();
+    await page.next();
     const state = await pending;
     const trades = new Map(state.buildings.map(b => [b.kind, b]));
     assert(trades.has("WildSoybeanGatherer"));
@@ -236,7 +340,7 @@ const cases = {
     const page = await openPage(search, { wasm, slots: new Map() });
     const snapshot = async () => {
       const pending = window.roadfolk.fullState();
-      page.next();
+      await page.next();
       return await pending;
     };
     const key = (code, label) => {
@@ -335,7 +439,7 @@ const cases = {
   async capture({ wasm, search }) {
     const { slots, check } = lockedSlots(search);
     const page = await openPage(search, { wasm, slots });
-    for (let i = 0; i < 3; i++) page.next();
+    for (let i = 0; i < 3; i++) await page.next();
     page.leave();
     check();
     return search + " leaves the browser's saves alone";
@@ -344,11 +448,11 @@ const cases = {
     const search = "?seed=7&walk&agent&look-at=56,44&circle=0,4.5&look-up=27&dig-stage=3,4&screenshot=x";
     const { slots, check } = lockedSlots(search);
     let walkDrawn = false;
-    const record = ([call, location]) => {
-      if (call === "uniform1fv" && location?.name === "Strength") walkDrawn = true;
+    const record = (call, name) => {
+      if (call === "uniform" && name === "Strength") walkDrawn = true;
     };
     const page = await openPage(search, { wasm, slots, record });
-    page.next();
+    await page.next();
     assert(walkDrawn, "fixed-step capture must start on foot on the first frame");
     // The upper shaft is visible and in reach, above the old collision circle.
     const { player, ruins } = window.roadfolk.state();
@@ -373,7 +477,7 @@ const cases = {
       assert(seen.uploads.includes(size), `${search} has no ${file} of ${size}`);
     }
     for (let i = 1; i <= 3; i++) {
-      page.next();
+      await page.next();
       assert.equal(seen.green, i);
     }
     page.leave();
@@ -386,8 +490,8 @@ const cases = {
     const served = { [name]: text };
     let strength;
     // How dark the shade under walkers is: contact.alpha by daylight.
-    const record = ([call, location, data, start]) => {
-      if (call === "uniform1fv" && location?.name === "Strength") strength = data[start];
+    const record = (call, name, value) => {
+      if (call === "uniform" && name === "Strength") strength = value;
     };
     const page = await openPage("?seed=7&walk&tune", { wasm, slots: new Map(), served, record });
     await until(page, () => strength !== undefined, 40, "never got on foot");

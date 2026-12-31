@@ -1,6 +1,7 @@
 // The page's half of pkg/page: saves in localStorage, the clipboard, the clock and the ?agent
 // observer, window.roadfolk (docs/live-steering.md).
 const encoder = new TextEncoder();
+export const AUTOSAVE = "roadfolk/autosave.sav";
 function base64(bytes) {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 32768)
@@ -8,7 +9,7 @@ function base64(bytes) {
   return btoa(binary);
 }
 
-export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
+export function browserBridge(canvas, mem, agent, signal, bakes, recovery = {}) {
   const win = canvas.ownerDocument.defaultView;
   const key = (p, n) => "roadfolk/" + mem.text(p, n);
   const pastes = [];
@@ -109,12 +110,17 @@ export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
   return {
     ...bakeBridge(mem, bakes),
     rf_web_epoch_ms: () => BigInt(Date.now()),
-    rf_web_storage_read(p, n) {
+    rf_web_storage_read(p, n, confirmed) {
       found = null;
       try {
-        const data = win.localStorage.getItem(key(p, n));
+        const path = key(p, n);
+        const data = win.localStorage.getItem(path);
+        if (confirmed && (path !== AUTOSAVE || !recovery.expected || data !== recovery.expected)) return -1;
         if (data !== null) found = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-      } catch { found = new Uint8Array(); } // An unreadable slot is occupied. Only null means empty.
+      } catch {
+        if (confirmed) return -1;
+        found = new Uint8Array(); // An unreadable slot is occupied. Only null means empty.
+      }
       return found?.length ?? -1;
     },
     rf_web_storage_take(p, cap) {
@@ -125,12 +131,13 @@ export function browserBridge(canvas, mem, agent, signal, bakes, onAutosave) {
     },
     rf_web_storage_write(k, kn, p, n) {
       const path = key(k, kn);
-      let written = false;
+      let written = false, value;
       try {
-        win.localStorage.setItem(path, base64(mem.bytes(p, n)));
+        value = base64(mem.bytes(p, n));
+        win.localStorage.setItem(path, value);
         written = true;
       } catch { /* The game handles inaccessible or full storage. */ }
-      if (path === "roadfolk/autosave.sav") onAutosave?.(written);
+      if (path === AUTOSAVE) recovery.onAutosave?.(written, value);
       return Number(written);
     },
     rf_web_storage_remove(p, n) {

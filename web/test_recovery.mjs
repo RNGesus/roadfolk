@@ -2,19 +2,20 @@
 // the browser are simulated. No WebGPU implementation is needed in CI.
 import assert from "node:assert/strict";
 import { launch, recoveryLink } from "./host.js";
-import { createPlatform } from "./rf_webgl2.js";
-import { mockGL } from "./mock_gl.mjs";
+import { createHash } from "node:crypto";
+import { mockPlatform } from "./mock_gpu.mjs";
 
 const seeded = "?backend=webgpu&demo&seed=7&warmup=12000&zoom=2.8&walk&kinds=Well&kinds=Mill";
 for (const agent of ["", "&agent"]) {
   const search = seeded + agent;
   const retry = new URLSearchParams(recoveryLink(search, "retry").href);
-  assert.deepEqual([...retry], [...new URLSearchParams(search.replace("webgpu", "webgl2"))]);
-  const menu = "?backend=webgl2" + (agent ? "&agent=" : "");
-  assert.equal(recoveryLink(search, "saved").href, menu + "&continue=");
-  assert.equal(recoveryLink(search, "failed").href, menu);
+  assert.deepEqual([...retry], [...new URLSearchParams(search.replace("backend=webgpu&", ""))]);
+  const menu = agent ? "?agent=&" : "?";
+  assert.equal(recoveryLink(search, "saved", "abc").href, menu + "continue=&recover=abc");
+  assert.equal(recoveryLink(search, "failed").href, menu + "menu=main");
   assert.match(recoveryLink(search, "failed").warning, /Autosave failed/);
-  assert.equal(recoveryLink(search, "interrupted").href, menu + "&menu=load");
+  assert.equal(recoveryLink(search, "interrupted").href, menu + "menu=load");
+  assert.equal(recoveryLink(search, "saved").href, menu + "menu=load");
 }
 
 export async function testRecovery(binary) {
@@ -22,7 +23,7 @@ export async function testRecovery(binary) {
   const { window, fetch, requestAnimationFrame, cancelAnimationFrame } = globalThis;
   try {
     console.error = () => {}; // These failures are deliberate.
-    for (const fault of ["missing", "stale", "trap", "quit-trap", "capture", "saved", "quota"]) {
+    for (const fault of ["missing", "stale", "trap", "quit-trap", "capture", "saved", "quota", "dropped"]) {
       const search = fault === "capture" ? seeded + "&screenshot=x" : seeded;
       const trap = ["trap", "quit-trap", "capture"].includes(fault);
       const win = new EventTarget(), canvas = new EventTarget();
@@ -33,27 +34,23 @@ export async function testRecovery(binary) {
         ownerDocument: { createElement: () => link = {} },
         append(...items) { this.textContent += items.join(""); },
       };
-      win.localStorage = { setItem(key, value) {
+      win.localStorage = { getItem: key => slots.get(key) ?? null, setItem(key, value) {
+        if (fault === "dropped" && slots.has(key)) return;
         if (fault === "quota" && slots.has(key)) throw Error("Storage full");
         slots.set(key, value);
       } };
       Object.assign(canvas, {
         ownerDocument: { defaultView: win }, clientWidth: 8, clientHeight: 8, focus() {},
-        getContext: () => mockGL(),
       });
       Object.assign(globalThis, {
         window: win, requestAnimationFrame: fn => { frame = fn; }, cancelAnimationFrame: () => { frame = null; },
         fetch: async url => new URL(url).pathname.endsWith(".wasm") ? new Response(binary) :
           new Response("asset", { status: fault === "missing" ? 404 : 200 }),
       });
-      async function prepare(backend, canvas, mem, failed) {
-        assert.equal(backend, "webgpu");
+      async function prepare(canvas, mem, failed) {
         lose = () => failed(Error("device lost"));
-        const platform = createPlatform(canvas, mem);
-        platform.backend = backend;
-        platform.env.rf_close = () => { closed++; };
         if (fault === "missing") await pending.promise;
-        return platform;
+        return mockPlatform(canvas, mem, failed, name => { if (name === "destroy") closed++; });
       }
       WebAssembly.instantiate = async (module, imports) => {
         const { exports } = await instantiate(module, imports);
@@ -62,20 +59,27 @@ export async function testRecovery(binary) {
         const data = new TextEncoder().encode("autosave.sav");
         new Uint8Array(exports.memory.buffer, key, data.length).set(data);
         let first = true;
-        const wrapped = { ...exports, roadfolk_frame(id, now) {
-          if (!first && trap) {
-            exports.memory.grow(1);
-            new DataView(exports.memory.buffer).setUint32(ptr, 7, true);
-            trapped = true;
-            throw new WebAssembly.RuntimeError("unreachable");
-          }
-          // The periodic save is older than the quit. Only the latter
-          // can authorise Continue, even when it writes no slot at all.
-          if (fault !== "capture" && (first || fault !== "stale"))
-            imports.env.rf_web_storage_write(key, data.length, key, first ? 1 : 2);
-          first = false;
-          return exports.roadfolk_frame(id, now);
-        } };
+        const wrapped = { ...exports,
+          roadfolk_open(id, width, height, dpi, p, n, recover) {
+            const result = exports.roadfolk_open(id, width, height, dpi, p, n, recover);
+            return result && fault === "capture" ? 2 : result;
+          },
+          roadfolk_frame(id, now) {
+            if (!first && trap) {
+              exports.memory.grow(1);
+              new DataView(exports.memory.buffer).setUint32(ptr, 7, true);
+              trapped = true;
+              throw new WebAssembly.RuntimeError("unreachable");
+            }
+            // The periodic save is older than the quit. Only the latter
+            // can authorise Continue, even when it writes no slot at all.
+            if (fault !== "capture" && (first || fault !== "stale"))
+              imports.env.rf_web_storage_write(key, data.length, key, first ? 1 : 2);
+            if (!first) return 0;
+            first = false;
+            return exports.roadfolk_frame(id, now);
+          },
+        };
         for (const [name, value] of Object.entries(wrapped)) {
           if (typeof value !== "function") continue;
           wrapped[name] = new Proxy(value, { apply(fn, _, args) {
@@ -85,8 +89,10 @@ export async function testRecovery(binary) {
         }
         return { exports: wrapped };
       };
-      await launch(canvas, status, search, null, prepare);
+      let refresh;
+      await launch(canvas, status, search, { interrupted(href) { refresh = href; } }, prepare);
       if (fault === "missing") {
+        assert.equal(refresh, undefined);
         assert.match(status.textContent, /HTTP 404/);
         assert.equal(closed, 0);
         pending.resolve();
@@ -99,16 +105,23 @@ export async function testRecovery(binary) {
         const before = slots.get("roadfolk/autosave.sav");
         assert.ok(before);
         if (trap && fault !== "quit-trap") frame();
-        lose();
+        const losing = lose();
+        // Even a build completing while the digest is pending must
+        // see the safe refresh target before any further navigation.
+        assert.equal(refresh, fault === "capture" ? undefined :
+          ["quota", "dropped", "quit-trap"].includes(fault) ? "?menu=main" : "?menu=load");
+        await losing;
+        win.dispatchEvent(new Event("pagehide"));
         assert.equal(frame, null);
         assert.equal(status.hidden, false);
         assert.equal(callsAfterTrap, 0);
         if (trap) assert.match(status.textContent, /Blood trap 7/);
         const outcome = {
-          stale: "retry", trap: "interrupted", "quit-trap": "failed", capture: "retry", saved: "saved", quota: "failed",
+          stale: "interrupted", dropped: "failed", trap: "interrupted", "quit-trap": "failed", capture: "retry", saved: "saved", quota: "failed",
         }[fault];
         if (outcome === "failed") assert.match(status.textContent, /Autosave failed/);
-        assert.equal(link.href, recoveryLink(search, outcome).href);
+        const hash = createHash("sha256").update(slots.get("roadfolk/autosave.sav")).digest("hex");
+        assert.equal(link.href, recoveryLink(search, outcome, hash).href);
         assert.equal(slots.get("roadfolk/autosave.sav") !== before, fault === "saved");
       }
       assert.equal(closed, 1);
@@ -118,5 +131,5 @@ export async function testRecovery(binary) {
     console.error = log;
     Object.assign(globalThis, { window, fetch, requestAnimationFrame, cancelAnimationFrame });
   }
-  console.log("PASS recovery URLs, stale save, quota, terminal trap and late renderer cleanup");
+  console.log("PASS recovery URLs, stale and missing writes, quota, terminal trap and late renderer cleanup");
 }

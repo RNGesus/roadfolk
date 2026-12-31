@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("./bench-web.mjs", import.meta.url), "utf8");
 
-function page(renderer = "ANGLE (AMD Radeon)", dataset = { backend: "webgl2" }) {
+function page(architecture = "gcn-5", backend = "webgpu", fallback = false) {
   let now, visibilityChange;
   const state = { mode: "walk", seed: "7", tick: 0, paused: false };
   const request = callback => callback(now);
@@ -13,13 +13,19 @@ function page(renderer = "ANGLE (AMD Radeon)", dataset = { backend: "webgl2" }) 
     requestAnimationFrame: request, animation: function frame() { state.tick++; },
     roadfolk: { state: () => state },
   };
-  const gl = {
-    getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 0x9246 }), getParameter: () => renderer,
-    drawingBufferWidth: 1280, drawingBufferHeight: 720, isContextLost: () => false,
-  };
+  class GPUAdapter {
+    info = { vendor: "amd", architecture, isFallbackAdapter: fallback };
+    async requestDevice() { return { lost: new Promise(() => {}) }; }
+  }
   const contexts = [];
+  class HTMLCanvasElement {
+    dataset = { backend }; width = 1280; height = 720;
+    getContext(name) { contexts.push(name); return {}; }
+  }
+  Object.assign(window, { GPUAdapter, HTMLCanvasElement });
+  const canvas = new HTMLCanvasElement();
   const document = {
-    getElementById: () => ({ dataset, getContext(name) { contexts.push(name); return gl; } }),
+    getElementById: () => canvas,
     addEventListener(type, fn) { if (type === "visibilitychange") visibilityChange = fn; },
   };
   const performance = {
@@ -30,8 +36,10 @@ function page(renderer = "ANGLE (AMD Radeon)", dataset = { backend: "webgl2" }) 
     ],
   };
   runInNewContext(source, { window, location: { protocol: "http:" }, document, performance, URL });
+  new GPUAdapter().requestDevice();
+  canvas.getContext("webgpu");
   return {
-    window, request, contexts,
+    window, request, contexts, canvas,
     frame(time, callback = window.animation) { now = time; window.requestAnimationFrame(callback); },
     hide() { document.hidden = true; visibilityChange(); },
   };
@@ -57,20 +65,23 @@ test("only game frame completions contribute to early and later timings", () => 
   sample(60100, [520, ...Array(18).fill(480), 1100]);
   assert.equal(p.window.requestAnimationFrame, p.request);
   assert.deepEqual(JSON.parse(JSON.stringify(p.window.roadfolkBenchmark)), {
-    mode: "walk", seed: "7", width: 1280, height: 720, renderer: "ANGLE (AMD Radeon)",
+    mode: "walk", seed: "7", width: 1280, height: 720, renderer: "amd gcn-5",
     wasmMs: 42, encodedBytes: 345, decodedBytes: 890, firstFrameMs: 100,
     early: { frames: 20, elapsedMs: 10100, fps: 20000 / 10100, p95Ms: 500, fromTick: 3, toTick: 23 },
     later: { frames: 20, elapsedMs: 10260, fps: 20000 / 10260, p95Ms: 520, fromTick: 25, toTick: 45 },
   });
 });
 
-test("reject WebGPU and automatic fallback before probing a context", () => {
-  for (const dataset of [{ backend: "webgpu" }, { backend: "webgl2", fallback: "No adapter" }]) {
-    const p = page(undefined, dataset);
-    p.frame(100);
-    assert.match(p.window.roadfolkBenchmark.error, /backend=webgl2/);
-    assert.deepEqual(p.contexts, []);
-  }
+test("reject the wrong renderer and extra contexts without probing for one", () => {
+  const wrong = page(undefined, "invalid");
+  wrong.frame(100);
+  assert.match(wrong.window.roadfolkBenchmark.error, /WebGPU/);
+  const extra = page();
+  extra.frame(100);
+  assert.equal(extra.canvas.getContext("webgl2"), null);
+  assert.match(extra.window.roadfolkBenchmark.error, /Unexpected canvas/);
+  assert.deepEqual(extra.contexts, ["webgpu"]);
+  assert.match(page(undefined, "webgpu", true).window.roadfolkBenchmark.error, /hardware acceleration/);
 });
 
 test("reject software rendering and restore the page's animation loop", () => {

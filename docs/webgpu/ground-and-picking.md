@@ -1,5 +1,9 @@
 # Ground shading and silhouette edges
 
+> Historical comparison. Run the paired commands below at
+> [283cf522](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce).
+> For current WebGPU checks, see [the runner guide](README.md#reproduce).
+
 [Issue #198](https://github.com/RNGesus/roadfolk/issues/198) asked whether the
 dark patch under the animals and the hit-test differences affect ordinary
 play. The ground patch comes from different values of the material hash
@@ -9,7 +13,7 @@ These results come from one Radeon Renoir running Chromium 159 at
 
 ## Reproduce
 
-Run from the checkout root. The [comparison runner](README.md#reproduce)
+Run from the checkout root. The [comparison runner](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce)
 uses a disposable origin and one renderer per page. These are untimed
 diagnostics. The game itself has no probe mode.
 

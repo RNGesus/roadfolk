@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BACKENDS, main, pixelTool, retryWait, trials, fingerprint } from './webgpu/run.mjs';
+import { main, pixelTool, retryWait, trials, fingerprint } from './webgpu/run.mjs';
 
 function directory(t) {
   const dir = mkdtempSync(join(tmpdir(), 'roadfolk-plan-'));
@@ -24,22 +24,24 @@ test('plan validates options and counts trials without starting a browser, build
     if (status) {
       assert.equal(status, 2);
       assert.equal(output, '');
-      assert.match(error, /--quick/);
+      assert.match(error, /--quick|unrecognized arguments: --expect-gl/);
       return null;
     }
     assert.equal(error, '');
     return Object.fromEntries(output.trim().split('\n').map(l => l.split(': ')).map(([k,v]) => [k, Number(v)]));
   };
   for (const [suite, normal, quick] of [
-    ['all', {catalogue:10, clear:30, play:60}, {catalogue:6, clear:6, play:12}],
-    ['play', {clear:30, play:60}, {clear:6, play:12}],
-    ['catalogue', {catalogue:10}, {catalogue:6}], ['first', {first:10}, {first:6}],
+    ['all', {catalogue:5, clear:15, play:30}, {catalogue:3, clear:3, play:6}],
+    ['play', {clear:15, play:30}, {clear:3, play:6}],
+    ['catalogue', {catalogue:5}, {catalogue:3}], ['first', {first:5}, {first:3}],
   ]) {
     assert.deepEqual(await plan(suite), normal);
     assert.deepEqual(await plan(suite, '--quick'), quick);
   }
-  assert.deepEqual(await plan('captures'), {capture:34});
-  assert.deepEqual(await plan('all', '--quick', '--scenes', 'map', 'walk'), {catalogue:6, clear:12, play:24});
+  assert.deepEqual(await plan('captures'), {capture:17});
+  assert.deepEqual(await plan('verify', '--seams'), {catalogue:2, clear:1, play:2});
+  assert.equal(await plan('first', '--expect-gl', 'old'), null);
+  assert.deepEqual(await plan('all', '--quick', '--scenes', 'map', 'walk'), {catalogue:3, clear:6, play:12});
   assert.equal(await plan('play', '--quick', '--runs', '2'), null);
   for (const suite of ['diagnostics','captures','staged','motion','smoke','verify','interrupt','sampling']) {
     assert.equal(await plan(suite, '--quick'), null);
@@ -60,28 +62,29 @@ test('pixel builds are lazy; wait retries require the original tab', () => {
     '{"code":"page_wedged"}', 'The renderer crashed']) assert.ok(!retryWait(message));
 });
 
-test('staged and measured trials isolate cache histories and alternate renderer order', () => {
+test('WebGPU trials isolate cold and warm cache histories without a second renderer', () => {
   const scenes = ['map','walk'];
   const pages = trials('staged', 1, scenes).map(([,p]) => p);
-  for (const scene of scenes) for (const backend of BACKENDS) {
-    assert.deepEqual(pages.splice(0,3), [{mode:'clear'}, ...['cold','warm'].map(cache => ({mode:'staged',scene,backend,cache}))]);
+  for (const scene of scenes) {
+    assert.deepEqual(pages.splice(0,3), [{mode:'clear'}, ...['cold','warm'].map(cache => ({mode:'staged',scene,cache}))]);
   }
   const plan = trials('all', 4, scenes);
-  const first = [];
+  assert.equal(pages.length, 0);
   for (let i=0; i<=4; i++) {
     const rows = plan.filter(([run]) => run === i).map(([,page]) => page);
-    assert.equal(rows.length, 14);
+    assert.equal(rows.length, 7);
     assert.ok(rows.every(row => !('diagnose' in row)));
-    assert.ok(rows.slice(0,2).every(row => row.mode === 'catalogue'));
-    for (let j=2; j<14; j+=3) {
+    assert.deepEqual(rows[0], {mode:'catalogue'});
+    for (let j=1; j<7; j+=3) {
       const [clear,cold,warm] = rows.slice(j,j+3);
       assert.deepEqual(clear, {mode:'clear'});
       assert.equal(cold.cache,'cold');
       assert.deepEqual(warm, {...cold,cache:'warm'});
     }
-    if (i) first.push(rows);
   }
-  for (const j of [0,3,9]) assert.equal(first.filter(rows => rows[j].backend === 'webgpu').length, 2);
+  for (const suite of ["all", "captures", "staged", "interrupt", "verify", "sampling", "smoke", "motion"]) {
+    assert.ok(trials(suite, 1, null).every(([, page]) => !Object.hasOwn(page, "backend")));
+  }
 });
 
 test('fingerprint detects a replaced release and refuses a failed build', t => {

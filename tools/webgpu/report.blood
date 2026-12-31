@@ -1,9 +1,9 @@
-/// Check matched JSONL timing series, retain every page in CSV and print medians.
+/// Check WebGPU JSONL timing series, retain every page in CSV and print medians.
 namespace report
 
 priv const USAGE_LINE: str = "usage: report [-h] [--csv CSV] paths [paths ...]\n"
-priv const HELP_TEXT: str = "usage: report [-h] [--csv CSV] paths [paths ...]\n\nCheck matched JSONL timing series, retain every page in CSV and print medians.\n\npositional arguments:\n  paths\n\noptions:\n  -h, --help  show this help message and exit\n  --csv CSV   write each page including warm-ups\n"
-priv const TABLE_HEADER: str = "Workload / cache / metric         WebGL 2      WebGPU    Change\n"
+priv const HELP_TEXT: str = "usage: report [-h] [--csv CSV] paths [paths ...]\n\nCheck WebGPU JSONL timing series, retain every page in CSV and print medians.\n\npositional arguments:\n  paths\n\noptions:\n  -h, --help  show this help message and exit\n  --csv CSV   write each page including warm-ups\n"
+priv const TABLE_HEADER: str = "Workload / cache / metric           WebGPU\n"
 priv const CSV_HEADER: str = "run,mode,scene,cache,backend,open,first,nextRefresh,firstFence,walk,ready,frames,pendingAtReady,snapshotsDrained,prepare,submit,complete,fromNavigation,hits_models,stored_models,hits_figures,stored_figures,loading_n,loading_p50,loading_p95,loading_p99,loading_max,loading_over25,loading_over33,loading_fps,steady_n,steady_p50,steady_p95,steady_p99,steady_max,steady_over25,steady_over33,steady_fps\n"
 
 struct Failure {
@@ -224,24 +224,19 @@ priv fn validate_play(page: std.json.Value, cache: str, path: str) fails { Failu
     } else { fail failure("Missing cache hits") }
 }
 
-/// Round zero warms up the renderer. Every measured round must have one
-/// page per backend, with each backend running first in half the rounds.
+/// Keep round zero for auditing and require one page per round, including
+/// the warm-up. All scenes and cache conditions cover the same rounds.
 priv fn validate_series(groups: [Group], rounds: u64) fails { Failure } {
-    if rounds == 0 || rounds % 2 != 0 { fail failure("Use an even number of measured rounds after round zero") }
+    if rounds == 0 { fail failure("No measured rounds after round zero") }
     for g in groups {
-        let error = "Unpaired or unbalanced series ${group_repr(g)}"
-        if rounds >= g.pages.len() || g.pages.len() != 2 * (rounds + 1) { fail failure(error) }
-        let seen: Vec<(u64, str)> = []
-        let gpu_first: u64 = 0
-        for i in 0..g.pages.len() {
-            let page = g.pages[i]
+        let error = "Incomplete or repeated series ${group_repr(g)}"
+        if rounds != g.pages.len() - 1 { fail failure(error) }
+        let seen: Vec<u64> = []
+        for page in g.pages {
             let round = round_number(page)?
-            let backend = string_field(page, "backend")?
-            if seen.contains((round, backend.clone())) { fail failure(error) }
-            seen.push((round, backend.clone()))
-            if i >= 2 && i % 2 == 0 && backend == "webgpu" { gpu_first += 1 }
+            if seen.contains(round) { fail failure(error) }
+            seen.push(round)
         }
-        if gpu_first * 2 != rounds { fail failure(error) }
         if g.mode == "play" && (find_group(groups, "play", g.scene, "cold").is_none() ||
                                find_group(groups, "play", g.scene, "warm").is_none()) {
             fail failure("Unpaired cache conditions for ${g.scene}")
@@ -251,7 +246,7 @@ priv fn validate_series(groups: [Group], rounds: u64) fails { Failure } {
 
 priv fn samples(paths: [str]) -> Vec<Group> needs { std.sys.Fs } fails { Failure } {
     let groups: Vec<Group> = []
-    let drivers = Map.new<str, str>()
+    let adapter = ""
     let inputs = ""
     let rounds: u64 = 0
     for path in paths {
@@ -268,15 +263,17 @@ priv fn samples(paths: [str]) -> Vec<Group> needs { std.sys.Fs } fails { Failure
             let backend = string_field(page, "backend")?
             let driver = std.json.Value.encode(get_required(page, "driver")?)
             let contexts = std.json.Value.encode(get_required(page, "contexts")?)
-            let count = if backend == "webgpu" { 1.0f64 } else { 0.0f64 }
-            if (backend != "webgpu" && backend != "webgl2") || contexts != "[${std.json.encode(backend)}]" ||
-                !num_equal(get_required(page, "devices")?, count) || (drivers.get(backend) ?? driver) != driver {
+            if adapter.is_empty() { adapter = driver.clone() }
+            if backend != "webgpu" || contexts != r#"["webgpu"]"# ||
+                !num_equal(get_required(page, "devices")?, 1.0) || adapter != driver {
                 fail failure("$path changed renderer or device")
             }
-            drivers.insert(backend, driver)
             let scene = string_field(page, "scene")?
             let cache = string_field(page, "cache")?
-            if mode == "play" { validate_play(page, cache, path)? }
+            if mode == "play" {
+                if cache != "cold" && cache != "warm" { fail failure("Expected cold or warm cache") }
+                validate_play(page, cache, path)?
+            } else if cache != "off" { fail failure("Expected disabled cache") }
             rounds = std.num.max(rounds, round_number(page)?)
             let index = find_group(groups, mode, scene, cache) ?? groups.len()
             if index == groups.len() { groups.push(Group { mode, scene, cache, pages: [] }) }
@@ -395,14 +392,6 @@ priv fn push_right(mut out: str, text: str, width: u64) {
     out.push(text)
 }
 
-priv fn change_text(gl: f64, gpu: f64) -> str {
-    if gl == 0.0 { return "—" }
-    let percent = (gpu / gl - 1.0) * 100.0
-    let fixed = std.text.fmt_f64_fixed_ties_even(percent, 1)
-    if fixed.starts_with("-") { return "${fixed}%" }
-    "+${fixed}%"
-}
-
 priv fn parse_cli(args: [str]) -> Options fails { Failure } {
     let opts = Options { paths: [], csv: .None }
     let flags = true
@@ -460,35 +449,23 @@ priv fn run(raw_args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { F
     if opts.csv is .Some(path) { write_csv(path, groups)? }
     emit_stdout(TABLE_HEADER)?
     for g in groups {
-        let gl_rows: Vec<Vec<Cell>> = []
         let gpu_rows: Vec<Vec<Cell>> = []
         for page in g.pages {
             if round_number(page)? == 0 { continue }
-            if string_field(page, "backend")? == "webgl2" { gl_rows.push(record(page)?) }
-            else { gpu_rows.push(record(page)?) }
+            gpu_rows.push(record(page)?)
         }
         let title = if g.mode == "play" { "${g.scene} ${g.cache}" } else { g.mode.clone() }
         let title_chars = std.text.char_count(title)
-        if title_chars > 31 {
-            fail failure("ValueError: Sign not allowed in string format specifier")
-        }
-        let width = 31 - title_chars
+        let width = 31 - std.num.min(title_chars, 31)
         for field in fields_for(g.mode) {
             let column = CSV_HEADER.trim().split(",").index_of(field) ?? fail failure("Missing column $field")
-            let gl = median_for(gl_rows, column)?
             let gpu = median_for(gpu_rows, column)?
-            let gl_text = std.text.fmt_f64_fixed_ties_even(gl, 2)
             let gpu_text = std.text.fmt_f64_fixed_ties_even(gpu, 2)
-            let change = change_text(gl, gpu)
             let line: str = ""
             line.push(title)
             line.push(" ")
             push_left(mut line, field, width)
-            push_right(mut line, gl_text, 9)
-            line.push(" ")
             push_right(mut line, gpu_text, 11)
-            line.push(" ")
-            push_right(mut line, change, 9)
             line.push("\n")
             emit_stdout(line)?
         }

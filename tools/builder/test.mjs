@@ -24,7 +24,7 @@ test("builder and workspace pin the same Blood release", () => {
 });
 
 // The fake compiler counts invocations, mutates inputs on request, and checks
-// that the probe can only see the extra export in its temporary copy.
+// that the probe receives a faithful copy of the platform declarations.
 function fakeCompiler() {
   const args = process.argv.slice(2);
   const { ROOT, LOG, VERSION, EXTRA } = process.env;
@@ -61,8 +61,7 @@ function fakeCompiler() {
   writeFileSync(LOG, String(count));
   if (probe) {
     assert.match(read("workspace.blood"), /toolchain: "0.0.26"/);
-    assert.match(read("platform/gpu.blood"), /pub fn probe_stride/);
-    assert.doesNotMatch(read(join(ROOT, "pkg/platform/gpu.blood")), /probe_stride/);
+    assert.equal(read("platform/gpu.blood"), read(join(ROOT, "pkg/platform/gpu.blood")));
     assert.equal(read("probe/probe.blood"), read(join(ROOT, "web/probe.blood")));
   }
   const source = probe ? "probe/probe.blood" : "apps/demo/main.blood";
@@ -327,6 +326,7 @@ test("browser publication validates both files, shares gzip and recovers after f
   const path = name => join(root, name);
   for (const name of ["web/index.html", "web/host.js", "web/gpu/layout.js", "web/gpu/nested/map.js",
                       "assets/icon.svg", "assets/gen/tmp", "assets/tune.txt.tmp"]) put(path(name), name);
+  put(path("web/gpu-version.js"), "export default null;");
   const modes = [];
   function watcher() {
     const w = new Builds(root, true);
@@ -337,13 +337,23 @@ test("browser publication validates both files, shares gzip and recovers after f
     };
     return w;
   }
+  const retired = ["rf_webgl2.js", "saves.html", "saves.js"].flatMap(file =>
+    ["", ".gz", ".br"].map(suffix => path("target/web/" + file + suffix)));
+  for (const name of retired) put(name, "obsolete");
+  put(path("target/web/index.html"), "old host");
+  put(path("target/web/native.wasm"), "old module");
   let w = watcher();
-  assert.ok(await w.build());
+  assert.ok(await w.prepare());
+  assert.deepEqual(modes, ["full"]);
+  assert.equal(read(path("target/web/index.html")), "web/index.html");
+  assert.notEqual(read(path("target/web/native.wasm")), "old module");
+  for (const name of retired) assert.ok(!existsSync(name));
   const raw = path("target/web/native.wasm");
   const gz = raw + ".gz";
   const version = path("target/web/gpu-version.js");
   const original = readFileSync(gz);
   const gpu = read(version);
+  assert.match(gpu, /^export default "[0-9a-f]{64}";\n$/);
   const same = () => assert.deepEqual(gunzipSync(readFileSync(gz)), readFileSync(raw));
   same();
   assert.equal(count(), 1);
@@ -351,10 +361,12 @@ test("browser publication validates both files, shares gzip and recovers after f
   assert.ok(!existsSync(path("target/web/assets/tune.txt.tmp")));
   assert.ok(existsSync(path("target/web/icon.svg")));
   const modified = statSync(gz).mtimeMs;
+  put(retired[0], "obsolete");
   put(path("web/gpu/layout.js"), "layout");
   rmSync(path("web/host.js"));
   assert.ok(await w.build(["web/host.js", "web/gpu/layout.js"]));
   assert.equal(modes.at(-1), "host");
+  assert.ok(!existsSync(retired[0]));
   assert.notEqual(read(version), gpu);
   assert.ok(!existsSync(path("target/web/host.js")));
   w = watcher();

@@ -45,18 +45,17 @@ unrelated contacts alone.
 
 ## Recheck the boxes
 
-The runner at the baseline expects 95 models and 151 poses. The builds
-here have 96 and 152. Use the current runner in Bash with the corresponding game build.
-They adjust the count checks in a disposable copy, stop after the two
-catalogue pages and retain the original boxes even when the pairs vanish.
+Use two disposable copies of [283cf522](https://github.com/RNGesus/roadfolk/tree/283cf52229b83c6da67e7d77a7ace1aee78446c1).
+Its paired runner checks 96 models and 152 poses. Keep the Farm fix from
+`f9f3de50` in one copy. In the other, use `farm.blood`, `kit_openings.blood`
+and `kit_roof.blood` from [the baseline](https://github.com/RNGesus/roadfolk/tree/072bf0a5d50f93105f650ec8c50a74a7645d4997/pkg/live3d)
+in `pkg/live3d/`. Run the following in Bash in each copy.
 
 ```bash
 set -eu
 tools/web-dev --once
 probe=$(mktemp -d target/farm-audit.XXXXXX)
 cp tools/webgpu/*.{js,html,mjs} "$probe/"
-sed -i 's/planned === 95/planned === 96/;s/poses === 151/poses === 152/' "$probe/run.js"
-sed -i 's/slots.size !== 151/slots.size !== 152/' "$probe/seams.js"
 sed -i '/yieldTrial(1, { mode: "catalogue", backend: "webgpu", verify: "compare" });/a\    return out;' "$probe/run.mjs"
 sed -i '/const gl = before.get(name).colour/a\    if (name.includes("BuildingKind.Farm }")) poses.find(p => p.name === name).boxes = [[275,163,276,183],[119,86,123,91],[144,188,149,201]].map(b => colourIn(b,w,gl,gpu));' "$probe/seams.js"
 node "$probe/run.mjs" verify --seams >"$probe/results.jsonl"

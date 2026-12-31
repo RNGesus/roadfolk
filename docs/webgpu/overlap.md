@@ -5,7 +5,28 @@ two renderings of the same model. When the part at a pixel changes,
 the ink pass can draw a boundary through a continuous surface. A part
 ID change alone does not establish that the seam is visible.
 
+## WebGPU depth ties
+
+On the current build, `node tools/webgpu/run.mjs verify --seams` checks
+**exact depth ties** on two disposable WebGPU catalogue pages. One uses
+`less` in the parts pass so the first fragment wins a tie. The other uses
+the game's usual `less-equal` so the last wins. Both leave the lit pass
+alone. Each page reports `partsDepthCompare`. The second gives the part
+IDs, candidate triangles and final colour differences. The game has no
+diagnostic switch.
+
+On the Renoir check, this found tied samples for the Fisher, Brewery
+and Donkey Breeder. It missed historical examples at the Armory and
+Storehouse. Even a small difference between two interpolated depths can
+make both tests choose the same face. A zero count cannot rule out a
+visible seam on another driver. Keep these results separate from the
+cross-renderer counts below.
+
 ## Run the check
+
+The rest of this document records the historical WebGL 2 comparison.
+Use [283cf522 and its paired tools](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce)
+for these commands and the original definition of `--seams`.
 
 ```sh
 tools/web-dev --once
@@ -16,7 +37,7 @@ node --test tools/test_overlap.mjs
 This optional check runs only on the two offline catalogue pages of
 `verify`. It uses the hardware lock and the release game's existing
 baker. Use `--expect-gl` and `--expect-webgpu` to pin the adapters as in
-the [other comparisons](README.md#reproduce). The raw captures and extra
+the [other comparisons](README.md#reproduce-the-historical-comparison). The raw captures and extra
 GPU copies make these pages unsuitable for timing, memory or transfer
 estimates. For example, the extra 151 GPU readbacks appear in the runner's
 map and persistence-copy counters. Use an ordinary diagnostic run for

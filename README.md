@@ -31,36 +31,37 @@ See the [migration report](docs/blood-migration-experiment.md) for the port and 
 
 ### Playing in the browser (live build)
 
-The browser build runs the same game in WebAssembly and renders on your machine's GPU.
+The browser build runs the same game in WebAssembly and requires **hardware WebGPU**
+on HTTPS or a loopback address such as `http://localhost:8080/`.
 `tools/web-dev` builds it and serves it. The watcher and `--once` reuse the
 verified Wasm module and gzip file across runs. Changes to the browser host or
 runtime assets republish those files without recompiling the game. Live tuning
 still updates in place. Changes to the game's source, dependencies or toolchain
 trigger a rebuild.
-Open pages reload on success. A failed compile shows the error while the last good build keeps running.
+Open pages reload on success, including after a failed startup. A failed
+compile shows the error while the last good build keeps running. After a
+live game is interrupted, the recovery screen stays open across builds.
 ```
 tools/web-dev                   # serves on every interface, prints Local and Network URLs
 tools/web-dev --host 127.0.0.1 --port 8081   # this machine only, another port
-tools/web-dev --once            # build target/web once (static files, serve anywhere)
+tools/web-dev --once            # publish target/web for a static HTTPS host
 ```
 The build writes both `native.wasm` and a precompressed `native.wasm.gz`. The development
 server negotiates gzip automatically. On a static host, enable precompressed delivery for
 `/native.wasm` with `Content-Type: application/wasm`, `Content-Encoding: gzip` and
 `Vary: Accept-Encoding` for the compressed response. Keep the raw file for other clients.
 
-Like `vite --host`, it lists the network addresses, including the Tailscale name, so on the same tailnet
-you can open e.g. `http://t3code:8080/?demo`. Pass game options in the URL query, as in
-`?demo&seed=7&zoom=2.8`; native-only options like file capture don't apply. See the [web host](web/README.md) for the Wasm contract. In T3 Code, import **Play in browser (live)** from `t3.json`.
-`?demo` (and `?seed=…`) skip the start menu; a plain URL opens it. Saves and options live in the browser's
-local storage, per site address. The game bakes models in stages.
+Open the printed local URL for the menu, or add `?demo&seed=7&zoom=2.8` to start
+a settlement. In T3 Code, import **Play in browser (live)** from `t3.json`.
+Remote play needs HTTPS or a tunnel to localhost. Browser saves stay in the
+original profile and site origin (scheme, host and port). Clearing site data deletes them.
 
-The browser tries [WebGPU](docs/webgpu/README.md) first. Use localhost or HTTPS for WebGPU.
-If WebGPU is unavailable or preparation fails, the game starts with WebGL 2.
-This is also what `?backend=auto` does. Use `?backend=webgpu` to require WebGPU or
-`?backend=webgl2` to skip WebGPU. If the device is lost during play, the page offers
-a WebGL 2 restart and lets you continue from a successful autosave.
+Old links, including `?backend=webgl2`, now open the same scene on WebGPU.
+If the device is lost, the page offers Continue only for a confirmed quit autosave.
+See [startup and recovery](web/README.md#startup-and-recovery) and
+[available hardware evidence](docs/webgpu/README.md).
 
-For repeatable [WebGL 2 timings](docs/browser-performance.md), run `tools/web-dev --once`
+For repeatable [WebGPU timings](docs/browser-performance.md), run `tools/web-dev --once`
 then `node tools/bench.mjs`. The benchmark uses a private Chromium session on the GPU and
 reports WASM transfer, time to the first game frame, and frame pacing on the map and on foot.
 

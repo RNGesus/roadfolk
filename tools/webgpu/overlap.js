@@ -10,8 +10,8 @@ function plane([a, b, c]) {
 
 function candidates(p) {
   const near = p.hits.filter(hit => hit.depth <= p.front + 1e-6);
-  for (const a of near) if (a.id === p.gl) {
-    for (const b of near) if (b.id === p.gpu) {
+  for (const a of near) if (a.id === p.before) {
+    for (const b of near) if (b.id === p.after) {
       if (a.tri.every(plane(b.tri)) && b.tri.every(plane(a.tri))) return [a, b];
     }
   }
@@ -50,7 +50,7 @@ function intersect(mesh, rows) {
         // Every covering triangle can hide a pair, even a third part.
         const depth = u * a.depth + v * b.depth + t * c.depth;
         p.front = Math.min(p.front, depth);
-        if (a.id !== p.gl && a.id !== p.gpu) continue;
+        if (a.id !== p.before && a.id !== p.after) continue;
         const inside = Math.abs(area) * Math.min(u / length(b, c), v / length(c, a), t / length(a, b));
         if (inside >= 0.01) p.hits.push({ tri: [a, b, c], index: i / 3, id: a.id, depth });
       }
@@ -58,18 +58,18 @@ function intersect(mesh, rows) {
   }
 }
 
-export function inspect(mesh, gl, gpu, stride) {
+export function inspect(mesh, before, after, stride) {
   const { w, h } = mesh;
-  if (gl.length !== 4 * w * h || stride < 4 * w || gpu.length !== stride * h) throw Error("Inconsistent part target size");
+  if (before.length !== 4 * w * h || stride < 4 * w || after.length !== stride * h) throw Error("Inconsistent part target size");
   const points = [], rows = new Map();
   let changed = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = 4 * (y * w + x), j = y * stride + 4 * x;
-    if (gl[i] === gpu[j]) continue;
+    if (before[i] === after[j]) continue;
     changed++;
-    if (!gl[i + 3] || !gpu[j + 3]) continue;
+    if (!before[i + 3] || !after[j + 3]) continue;
     if (!rows.has(y)) rows.set(y, []);
-    const p = { u: x + 0.5, v: y + 0.5, gl: gl[i], gpu: gpu[j], front: Infinity, hits: [] };
+    const p = { u: x + 0.5, v: y + 0.5, before: before[i], after: after[j], front: Infinity, hits: [] };
     rows.get(y).push(p);
     points.push(p);
   }
@@ -98,16 +98,16 @@ export function inspect(mesh, gl, gpu, stride) {
 
 // A raw disagreement can disappear in the final picture. Measure RGB
 // and alpha separately across its inclusive top-down sprite bounds.
-export function colourIn([left, top, right, bottom], width, gl, gpu) {
-  if (gl.length !== gpu.length || left < 0 || top < 0 || right >= width || (bottom + 1) * width * 4 > gl.length)
+export function colourIn([left, top, right, bottom], width, before, after) {
+  if (before.length !== after.length || left < 0 || top < 0 || right >= width || (bottom + 1) * width * 4 > before.length)
     throw Error("Invalid seam crop");
   let peak = 0, over8 = 0, alpha = 0;
   for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
     const i = 4 * (y * width + x);
-    const d = Math.max(Math.abs(gl[i] - gpu[i]), Math.abs(gl[i + 1] - gpu[i + 1]), Math.abs(gl[i + 2] - gpu[i + 2]));
+    const d = Math.max(Math.abs(before[i] - after[i]), Math.abs(before[i + 1] - after[i + 1]), Math.abs(before[i + 2] - after[i + 2]));
     peak = Math.max(peak, d);
     if (d > 8) over8++;
-    if (gl[i + 3] !== gpu[i + 3]) alpha++;
+    if (before[i + 3] !== after[i + 3]) alpha++;
   }
   return { peak, over8, alpha };
 }

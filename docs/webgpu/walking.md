@@ -1,5 +1,9 @@
 # Where the first walking frame spends its time
 
+> Historical two-renderer comparison. Run the paired commands below at
+> [283cf522](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce).
+> For current WebGPU checks, see [the runner guide](README.md#reproduce).
+
 [Issue #196](https://github.com/RNGesus/roadfolk/issues/196) compares the walk
 near headquarters, a forest start and a moving walk that begins at HQ. The
 first view waits mostly for CPU work shared by both renderers. In a separate

@@ -30,16 +30,16 @@ These are the shared rules that make the models read as one set.
   faces turned towards it. It is for a lantern inside an open bay, which the high sun and the
   sky occlusion would otherwise leave dark. Keep it inside the walls: it shines through them.
 - **Ink**: every kit part gets its own id (`Geo.next_part`, kept in vertex alpha), rendered in
-  a parts pass. The CPU draws firm lines where a part stands in front of something further
+  a parts pass. Native post-processing and the browser compute shader draw firm lines where a part stands in front of something further
   back, and light lines where two parts touch, as a painter outlines stones, tiles and planks.
   Wrap a surface that should read as one piece in `Geo.one_part` (a plaster wall, a mortar
   core, a dome), or it gets lines along its seams.
 - **Bake**: 5 texture px per world px, rendered at 2× with MSAA 4, inked, downsampled,
   sharpened (unsharp mask 0.45), with a 1px ink outline (`INK`), then mipmapped. A model costs
   nothing per frame beyond one sprite.
-- **WebGL pitfalls**: the bake's depth-tested targets come from `target` in `pkg/bake/rig.blood`:
+- **Bake targets** in `pkg/bake/rig.blood` use
   4× MSAA for the lit, shadow and scratch targets, and a single-sample target for the parts pass
-  so readback never blends neighbouring part IDs.
+  so neighbouring part IDs stay distinct.
 
 ## 2. One palette (`Mat`)
 

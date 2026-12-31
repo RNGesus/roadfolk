@@ -126,7 +126,7 @@ export function geometry(device, stream, mem) {
   }
   const vStream = arena(4 << 20, B.VERTEX), iStream = arena(1 << 20, B.INDEX);
   const env = {
-    rf_vertices_create(layout, stride, p, n) {
+    rf_vertices_create(layout, stride, p, n, _usage) {
       return create(vertices, mem.bytes(p, n * stride), B.VERTEX, { layout });
     },
     rf_vertices_update(id, stride, first, p, n) {
@@ -142,7 +142,7 @@ export function geometry(device, stream, mem) {
       return 1;
     },
     rf_vertices_destroy(id) { destroy(vertices, id); },
-    rf_indices_create(p, n, wide) {
+    rf_indices_create(p, n, wide, _usage) {
       return create(indices, mem.bytes(p, n * (wide ? 4 : 2)), B.INDEX, { n, wide });
     },
     rf_indices_update(id, p, n, wide) {

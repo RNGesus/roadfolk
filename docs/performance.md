@@ -230,6 +230,11 @@ They differed at 25,506 pixels. The lineup comparison changed every pixel.
 
 ## WebGPU capture comparison
 
+This is a historical two-renderer comparison. Use the
+[paired tools at 283cf522](https://github.com/RNGesus/roadfolk/blob/283cf52229b83c6da67e7d77a7ace1aee78446c1/docs/webgpu/README.md#reproduce)
+for the commands below. The [current comparator](webgpu/README.md#reproduce)
+uses `--reference DIR` to compare two WebGPU runs.
+
 The [Blood comparator](../apps/pngdiff/pixels.blood) and the Python tool at
 `03b0b885` produced identical parsed JSON for 66 reports and identical decoded
 pixels in all three still differences. Unlike the two-file PNG comparison,

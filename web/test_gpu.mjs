@@ -1,30 +1,47 @@
 // Device-independent checks. The browser comparison separately uses a real
 // WebGPU device and rejects any attempt to acquire a GL context.
 import assert from "node:assert/strict";
-import { mock } from "node:test";
+import { prepare } from "./gpu/platform.js";
 import { memoryAccess } from "./platform.js";
 import { options, renderer } from "./host.js";
 import { snapshots } from "./gpu/persistence.js";
 import { pictures } from "./gpu/pictures.js";
 import { nextLevel } from "./gpu/images.js";
 
-assert.equal(options("").backend, "auto");
-assert.equal(options("?demo&walk=1").backend, "auto");
-assert.equal(options("?backend=auto").backend, "auto");
-assert.equal(options("?backend=webgpu").backend, "webgpu");
-assert.equal(options("?backend=webgl2").backend, "webgl2");
-assert.equal(new TextDecoder().decode(options("?backend=webgpu&walk=1").argv), "--walk");
+for (const backend of ["auto", "webgpu", "webgl2"]) {
+  for (const search of ["?demo&walk=1", "?continue", "?menu=load&agent"]) {
+    assert.deepEqual(options(search + "&backend=" + backend), options(search));
+  }
+}
 assert.throws(() => options("?backend=hybrid"), /Unknown renderer/);
-const canvas = { dataset: {}, getContext() { assert.fail("Renderer selection must not claim a canvas"); } };
-await assert.rejects(renderer("webgpu", canvas, null, null), /WebGPU/);
-assert.equal((await renderer("webgl2", canvas, null, null)).backend, "webgl2");
-assert.equal(canvas.dataset.fallback, undefined);
-const warning = mock.method(console, "warn", () => {});
+const canvas = { getContext() { assert.fail("Unsupported setup tried to claim a canvas"); } };
+await assert.rejects(renderer(canvas), /WebGPU is unavailable/);
+const { fetch } = globalThis;
 try {
-  assert.equal((await renderer(options("").backend, canvas, null, null)).backend, "webgl2");
-  assert.match(canvas.dataset.fallback, /WebGPU/);
+  globalThis.isSecureContext = false;
+  await assert.rejects(renderer(canvas), /HTTPS or localhost.*saves/);
+  globalThis.isSecureContext = true;
+  globalThis.fetch = () => new Response("shader");
+  let destroyed = 0;
+  const device = {
+    lost: new Promise(() => {}), destroy() { destroyed++; },
+    pushErrorScope() {}, createShaderModule() { throw Error("Invalid shader"); },
+  };
+  const version = "data:text/javascript,export default 1";
+  for (const [adapter, message] of [
+    [null, /hardware adapter/],
+    [{ info: { isFallbackAdapter: true } }, /hardware adapter/],
+    [{ info: {}, requestDevice() { throw Error("Device denied"); } }, /Device denied/],
+    [{ info: {}, requestDevice: async () => device }, /Invalid shader/],
+  ]) {
+    Object.defineProperty(navigator, "gpu", { configurable: true, value: { requestAdapter: async () => adapter } });
+    await assert.rejects(prepare(canvas, null, assert.fail, version), message);
+  }
+  assert.equal(destroyed, 1);
 } finally {
-  warning.mock.restore();
+  globalThis.fetch = fetch;
+  delete globalThis.isSecureContext;
+  delete navigator.gpu;
 }
 
 // A source texel must affect every destination box it overlaps, and
@@ -153,4 +170,4 @@ assert.throws(() => gpu.rf_wgpu_mask(firstRoof, 0, 2), /silhouette/);
 delete globalThis.GPUTextureUsage;
 delete globalThis.GPUBufferUsage;
 delete globalThis.GPUMapMode;
-console.log("PASS default fallback, strict selection, dirty mip footprints, deferred picking and optional WebGPU persistence");
+console.log("PASS legacy URLs, unsupported WebGPU and shader cleanup, dirty mip footprints, deferred picking and optional WebGPU persistence");

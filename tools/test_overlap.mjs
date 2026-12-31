@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { inspect, colourIn } from "./webgpu/overlap.js";
 
 // A disputed sample at (1.5, 1.5) on an 8x8, bottom-up target. WebGPU's
-// row pitch is deliberately different from GL's. Each part is one face.
+// row pitch differs from the packed reference. Each part is one face.
 function compare(options = {}) {
   const { dz = 0, tilt = 0, edge = 0, hidden = false, covered = true } = options;
   const vertices = new Uint8Array(9 * 40);
