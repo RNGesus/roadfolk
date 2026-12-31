@@ -174,7 +174,8 @@ async function testAbi(binary) {
     removeItem: key => slots.delete(key),
   };
   const autosaves = [];
-  const web = browserBridge(canvas, mem, true, signal, null, { onAutosave: success => autosaves.push(success) });
+  const recovery = { onAutosave: success => autosaves.push(success) };
+  const web = browserBridge(canvas, mem, true, signal, null, recovery);
   const bridgeSource = readFileSync(join(root, "pkg/page/page.blood"), "utf8");
   assert.deepEqual(new Set(Object.keys(web)), new Set(bridgeSource.match(/rf_web_\w+/g)));
   const beforeEpoch = BigInt(Date.now());
@@ -201,6 +202,14 @@ async function testAbi(binary) {
   win.localStorage.setItem = setItem;
   assert.deepEqual(autosaves, [true, false]);
   assert.equal(slots.get("roadfolk/autosave.sav"), "AP8q");
+  // The slot could change even after the host's last check, while the
+  // game is still opening. Never pass the new bytes to automatic Load.
+  recovery.expected = "b2xk";
+  assert.equal(web.rf_web_storage_read(p, auto), -1);
+  assert.equal(web.rf_web_storage_take(p + 900, 3), 0);
+  recovery.expected = undefined;
+  assert.equal(web.rf_web_storage_read(p, auto), 3);
+  assert.equal(web.rf_web_storage_take(p + 900, 3), 1);
   web.rf_web_storage_remove(p, auto);
   send(win, "paste", { clipboardData: { getData: () => "é" } });
   assert.equal(web.rf_web_paste_len(), 2);

@@ -127,14 +127,17 @@ export async function testRecovery(binary) {
         const before = slots.get("roadfolk/autosave.sav");
         assert.ok(before);
         if (trap && fault !== "quit-trap") frame();
-        await lose();
+        const losing = lose();
+        // Even a build completing while the digest is pending must
+        // see the safe refresh target before any further navigation.
+        assert.equal(refresh, fault === "capture" ? undefined :
+          ["quota", "dropped", "quit-trap"].includes(fault) ? "?menu=main" : "?menu=load");
+        await losing;
         win.dispatchEvent(new Event("pagehide"));
         assert.equal(frame, null);
         assert.equal(status.hidden, false);
         assert.equal(callsAfterTrap, 0);
         if (trap) assert.match(status.textContent, /Blood trap 7/);
-        assert.equal(refresh, fault === "capture" ? undefined :
-          ["quota", "dropped", "quit-trap"].includes(fault) ? "?menu=main" : "?menu=load");
         const outcome = {
           stale: "interrupted", dropped: "failed", trap: "interrupted", "quit-trap": "failed", capture: "retry", saved: "saved", quota: "failed",
         }[fault];
