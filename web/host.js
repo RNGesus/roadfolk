@@ -204,16 +204,6 @@ export function recoveryLink(search, outcome, fingerprint) {
   return { href: "?" + params, label: "Load a save", warning: "Changes since the last save may be lost." };
 }
 
-// A different tab can replace the slot between the loss and the click.
-// Carry only a digest across the navigation. Missing or changed data
-// leaves the player at Load, with no active game to autosave on exit.
-async function recoverySave(win, fingerprint) {
-  try {
-    const value = win.localStorage.getItem(AUTOSAVE);
-    if (value && await digest(encoder.encode(value)) === fingerprint) return value;
-  } catch { /* Leave Load open. */ }
-}
-
 async function showError(status, error, search, outcome, saved) {
   status.textContent = error.message || String(error);
   status.hidden = false;
@@ -323,7 +313,15 @@ export async function launch(canvas, status, search, observe, prepare = renderer
     const imports = validateImports(module, env);
     observe?.setup?.({ platform, env, bakes, wasm, files, mem });
     e = (await WebAssembly.instantiate(module, { env })).exports;
-    if (recover) recovery.expected = await recoverySave(window, recover);
+    if (recover) {
+      try {
+        const value = window.localStorage.getItem(AUTOSAVE);
+        // A different tab can replace the slot before the click or while
+        // hashing. Leave Load open with the replacement available to select.
+        if (value && await digest(encoder.encode(value)) === recover &&
+            window.localStorage.getItem(AUTOSAVE) === value) recovery.expected = value;
+      } catch { /* Leave Load open. */ }
+    }
     if (stopped) return;
     // Blood keeps the trap record at a fixed offset. Read the offset while
     // calls are safe, then use the current memory buffer even after a trap.

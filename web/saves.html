@@ -85,13 +85,14 @@
         const slot = await restoreSave(localStorage, form.querySelector("input").files[0]);
         result.textContent = "Restored to Slot " + slot + ". Choose that slot in Load game.";
         document.getElementById("load").hidden = false;
-        form.hidden = true;
+        form.reset();
         showGames();
       } catch (error) {
-        button.disabled = false;
         result.textContent = error.name === "QuotaExceededError" ? "Site storage is full. Keep your downloaded file."
           : error.name === "SecurityError" ? "Allow site storage to restore a save."
           : "Restore failed. " + error.message;
+      } finally {
+        button.disabled = false;
       }
     };
   </script>

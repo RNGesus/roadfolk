@@ -250,6 +250,22 @@ const cases = {
     changing.leave();
     assert.equal(raced.get(AUTOSAVE), replaced);
 
+    // The replacement is still a valid slot. It must remain available
+    // for a deliberate Load, even if it arrived during the digest.
+    raced.delete(manual);
+    first = true;
+    const choose = await openPage(href, { wasm, slots: raced });
+    await choose.next();
+    assert.equal(window.roadfolk.state().panel, "load");
+    for (const type of ["keydown", "keyup"])
+      window.dispatchEvent(Object.assign(new Event(type), { code: "Enter", key: "Enter" }));
+    const selected = window.roadfolk.fullState();
+    await choose.next();
+    const replacement = await selected;
+    assert.equal(replacement.mode, "map");
+    assert.equal(replacement.seed, "5");
+    choose.leave();
+
     const blocked = await openPage(seed, { wasm, slots });
     await blocked.next();
     const damaged = ORIGINAL.subarray(0, -1).toString("base64");

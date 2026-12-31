@@ -476,6 +476,7 @@ export async function packaged(origin, browser, args, build, options = {}) {
           if (!message.startsWith("Restored to Slot 1.")) throw Error(message);
           const listed = (await browser("eval", `!!document.querySelector('a[download="slot1.sav"]') &&
             !document.querySelector('#message').textContent &&
+            !document.querySelector('#restore input').files.length && !document.querySelector('#restore button').disabled &&
             !performance.getEntriesByType("resource").some(r => /\\/gpu\\//.test(r.name))`)).result;
           if (!listed) throw Error("Restore did not list the new slot independently of the renderer");
           // Opt the disposable page into observation, follow the real link
