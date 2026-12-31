@@ -340,8 +340,13 @@ test("browser publication validates both files, shares gzip and recovers after f
   const retired = ["rf_webgl2.js", "saves.html", "saves.js"].flatMap(file =>
     ["", ".gz", ".br"].map(suffix => path("target/web/" + file + suffix)));
   for (const name of retired) put(name, "obsolete");
+  put(path("target/web/index.html"), "old host");
+  put(path("target/web/native.wasm"), "old module");
   let w = watcher();
-  assert.ok(await w.build());
+  assert.ok(await w.prepare());
+  assert.deepEqual(modes, ["full"]);
+  assert.equal(read(path("target/web/index.html")), "web/index.html");
+  assert.notEqual(read(path("target/web/native.wasm")), "old module");
   for (const name of retired) assert.ok(!existsSync(name));
   const raw = path("target/web/native.wasm");
   const gz = raw + ".gz";

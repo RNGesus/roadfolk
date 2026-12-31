@@ -63,6 +63,14 @@ export class Builds {
     const { stdout } = await exec(join(this.root, 'tools/build'), ['--web', mode], {cwd: this.root, maxBuffer: 8 << 20});
     if (stdout.trim()) console.log(stdout.trim());
   }
+  async prepare() {
+    // On upgrade, never expose a new host with an incompatible old Wasm.
+    if (!this.state.watch || ['rf_webgl2.js', 'saves.html'].some(file => existsSync(join(this.out, file))))
+      return this.build();
+    if (!existsSync(join(this.out, 'index.html'))) await this.publish('initial');
+    this.update({building: true});
+    return true;
+  }
   async build(changed = []) {
     const host = this.state.watch && this.state.ok && changed.length && changed.every(hostPath)
       && this.times && this.times === moduleTimes(this.out);
@@ -109,15 +117,10 @@ async function main() {
   if (tuneOrigin !== undefined && !/^https?:\/\/[^/\s?#@]+$/.test(tuneOrigin)) throw Error('Expected HTTP(S) origin with no path or trailing slash');
   if (!/^\d+$/.test(args.port) || Number(args.port) > 65535) throw Error('Invalid port');
   const builds = new Builds(ROOT, !args.once);
-  if (args.once) {
-    if (!await builds.build()) process.exitCode = 1;
-    return;
-  }
+  let seen = args.once ? null : snapshot(ROOT);
+  if (!await builds.prepare()) { process.exitCode = 1; return; }
+  if (args.once) return;
   const {createDevServer} = await import('./web-server.mjs');
-  if (!existsSync(join(builds.out, 'index.html')) ||
-      ['rf_webgl2.js', 'saves.html'].some(file => existsSync(join(builds.out, file))))
-    await builds.publish('initial');
-  builds.update({building: true});
   const server = createDevServer({root: ROOT, tuneOrigin});
   await new Promise((ok, fail) => server.once('error', fail).listen(Number(args.port), args.host, ok));
   try {
@@ -126,8 +129,7 @@ async function main() {
     console.log("WebGPU play needs HTTPS or localhost.");
     console.log(`Options: ${urls[0]}?demo&seed=7&zoom=2.8`);
     console.log(`Private tuning link: ${tuneOrigin ? tuneOrigin + '/' : urls[0]}tune.html#key=${server.tuneKey}`);
-    let seen = snapshot(ROOT);
-    await builds.build();
+    if (!builds.state.ok) await builds.build();
     const pending = new Set();
     for (;;) {
       await delay(1000);
