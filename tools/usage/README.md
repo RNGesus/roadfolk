@@ -30,7 +30,8 @@ in subdirectories, deleted worktrees or custom directory layouts may be missed;
 encoded paths can also collide. `--project NAME` works outside Git and uses the
 legacy **substring** match on transcript directory names, which can include
 similarly named projects. `--project-id ID` replaces only the T3 title filter;
-use it for renamed or duplicate T3 projects. It does not narrow transcript access.
+use it for renamed or duplicate T3 projects. Automatic selection refuses to
+combine turns from multiple T3 project IDs. The ID does not narrow transcript access.
 
 * T3: `--t3-db`, then `T3_STATE_DB`, then `/opt/t3code/userdata/statev2.sqlite`.
   Missing databases are skipped. The `sqlite3` CLI with JSON support reads

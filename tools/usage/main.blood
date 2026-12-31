@@ -40,7 +40,7 @@ options:
   --claude-projects CLAUDE_PROJECTS
 "#
 
-const T3_QUERY: str = r#"select p.provider as provider, t.thread_id as thread_id, t.title as title,
+const T3_QUERY: str = r#"select pj.project_id as project_id, p.provider as provider, t.thread_id as thread_id, t.title as title,
        coalesce(json_extract(t.payload_json, '$.modelSelection.model'), '?') as model,
        substr(pt.started_at, 1, 10) as day,
        json_extract(pt.payload_json, '$.turnTokenUsage') as usage

@@ -97,6 +97,10 @@ fn t3_rows(db_path: str, project: Project) -> Vec<Row> needs { std.sys.Fs, std.s
         _ => fail Problem { why: "sqlite3 returned invalid JSON" },
     }
     if !root.is_array() { return [] }
+    // A Git-derived title isn't unique. Keep explicit --project aggregation
+    // compatible, but don't silently combine same-named projects by default.
+    let inferred_title = !project.pi.is_empty() && project.id.is_none()
+    let projects = Set.new<str>()
     let rows: Vec<Row> = []
     let n = root.len()
     let i = 0u64
@@ -104,6 +108,12 @@ fn t3_rows(db_path: str, project: Project) -> Vec<Row> needs { std.sys.Fs, std.s
         let r = root.at(i) ?? { i += 1u64; continue }
 
         if !r.is_object() { i += 1u64; continue }
+        if inferred_title {
+            let _ = projects.insert(field_view_json(r, "project_id"))
+            if projects.len() > 1 {
+                fail Problem { why: "multiple T3 projects match this checkout; supply --project-id ID" }
+            }
+        }
         let provider = field_key(r, "provider")
         let thread = field_key(r, "thread_id")
         let title = field_key(r, "title")

@@ -1,10 +1,10 @@
 // Only synthetic transcripts and a private database. Never consult the user's sessions.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync,
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 
 function fixture(t) {
@@ -26,12 +26,14 @@ function fixture(t) {
   return {root, db, cache, sql, run, put, entries};
 }
 
-test('T3 filters project, model and date; reads the live DB even with cached transcripts', t => {
-  const {sql, run} = fixture(t);
-  sql(`CREATE TABLE projection_projects(project_id, title);
+const schema = `CREATE TABLE projection_projects(project_id, title);
     CREATE TABLE orchestration_v2_projection_threads(thread_id, project_id, title, payload_json);
     CREATE TABLE orchestration_v2_projection_provider_threads(provider_thread_id, provider);
-    CREATE TABLE orchestration_v2_projection_provider_turns(provider_thread_id, thread_id, started_at, payload_json);
+    CREATE TABLE orchestration_v2_projection_provider_turns(provider_thread_id, thread_id, started_at, payload_json);`;
+
+test('T3 filters project, model and date; reads the live DB even with cached transcripts', t => {
+  const {sql, run} = fixture(t);
+  sql(`${schema}
     INSERT INTO projection_projects VALUES ('p','roadfolk'), ('q','other');
     INSERT INTO orchestration_v2_projection_threads VALUES
       ('t','p','Art round','{"modelSelection":{"model":"opus"}}'), ('z','q','Elsewhere','{}');
@@ -139,4 +141,81 @@ test('Claude image summaries deduplicate calls across forks, stop at compaction,
     const content = readFileSync(file, 'utf8');
     assert.ok(!content.includes('private.png') && !content.includes(image().source.data));
   }
+});
+
+test('installed token-report discovers the same project from either worktree', t => {
+  const {root, db, cache, sql, put} = fixture(t);
+  const bin = join(root, 'bin');
+  const source = join(root, 'source');
+  cpSync(resolve('tools/usage'), source, {recursive:true, filter:path => basename(path) !== 'target'});
+  const install = () => execFileSync(join(source, 'install'), [bin], {cwd:root});
+  const installed = join(bin, 'token-report');
+  install();
+  writeFileSync(installed, 'stale');
+  install();
+  assert.deepEqual(readdirSync(bin), ['token-report']);
+  rmSync(source, {recursive:true});
+
+  const env = {...process.env, HOME:root, XDG_CACHE_HOME:cache,
+    GIT_CONFIG_GLOBAL:'/dev/null', GIT_CONFIG_NOSYSTEM:'1'};
+  for (const key of ['TOKEN_REPORT_CWD','TOKEN_REPORT_CACHE_HOME','GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE'])
+    delete env[key];
+  const main = join(root, 'atlas');
+  const linked = join(root, 'feature-x');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test',
+    '-c', 'user.email=test@example.invalid', ...args], {cwd:main, env});
+  mkdirSync(main);
+  git('init', '-q');
+  git('commit', '--allow-empty', '-q', '-m', 'fixture');
+  git('worktree', 'add', '-q', '--detach', linked);
+
+  // The two providers encode spaces differently. A substring match would
+  // include the decoy project and miss the linked checkout.
+  for (const [dir, input] of [[main, 111], [linked, 222], [main+'-extra', 9999]]) {
+    const name = basename(dir);
+    put(`pi/--${dir.slice(1).replaceAll('/', '-')}--/${name}.jsonl`, [turn(name, input)]);
+    put(`cl/${dir.replace(/[^A-Za-z0-9]/g, '-')}/${name}.jsonl`, [
+      {type:'assistant', timestamp:'2026-12-01', message:{id:name, usage:{input_tokens:input}}},
+    ]);
+  }
+  sql(`${schema}
+    INSERT INTO projection_projects VALUES ('p','atlas'), ('q','Renamed Project');
+    INSERT INTO orchestration_v2_projection_threads VALUES
+      ('t','p','Main','{}'), ('z','q','Renamed','{}');
+    INSERT INTO orchestration_v2_projection_provider_threads VALUES ('a','codex');
+    INSERT INTO orchestration_v2_projection_provider_turns VALUES
+      ('a','t','2026-12-01','{"turnTokenUsage":{"inputTokens":1000}}'),
+      ('a','z','2026-12-01','{"turnTokenUsage":{"inputTokens":3000}}');`);
+  const before = readFileSync(db);
+  const call = (dir, ...args) => {
+    const cwd = join(dir, 'nested');
+    mkdirSync(cwd, {recursive:true});
+    const rel = path => relative(cwd, join(root, path));
+    return spawnSync(installed, ['--json', '--images', '--pi-sessions', rel('pi'),
+      '--claude-projects', rel('cl'), '--t3-db', relative(cwd, db), ...args], {cwd, env, encoding:'utf8'});
+  };
+  const report = (...args) => {
+    const result = call(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const inputs = result => Object.fromEntries(result.totals.map(g => [g.provider, g.input]));
+  const first = report(main);
+  assert.deepEqual(report(linked), first);
+  assert.deepEqual(inputs(first), {codex:1000, pi:513});
+  assert.equal(first.images.context, 333);
+  const byId = report(linked, '--project-id', 'q');
+  assert.deepEqual(inputs(byId), {codex:3000, pi:513});
+  assert.deepEqual(byId.images, first.images);
+  assert.deepEqual(readFileSync(db), before);
+  assert.equal(statSync(join(cache, 'token-report')).mode & 0o077, 0);
+
+  assert.equal(call(root).status, 2);
+  assert.equal(call(root, '--project-id', 'p').status, 2);
+  assert.equal(inputs(report(root, '--project', 'atlas')).codex, 1000);
+  sql("UPDATE projection_projects SET title='atlas' WHERE project_id='q'");
+  const ambiguous = call(main);
+  assert.equal(ambiguous.status, 1);
+  assert.match(ambiguous.stderr, /--project-id/);
+  assert.deepEqual(report(main, '--project-id', 'q'), byId);
 });
