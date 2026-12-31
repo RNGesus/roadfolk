@@ -64,12 +64,29 @@ export class Builds {
     if (stdout.trim()) console.log(stdout.trim());
   }
   async prepare() {
-    // On upgrade, never expose a new host with an incompatible old Wasm.
-    if (!this.state.watch || ['rf_webgl2.js', 'saves.html'].some(file => existsSync(join(this.out, file))))
-      return this.build();
-    if (!existsSync(join(this.out, 'index.html'))) await this.publish('initial');
-    this.update({building: true});
+    if (!this.state.watch) return this.build();
+    this.seen = snapshot(this.root);
+    if (['rf_webgl2.js', 'saves.html'].some(file => existsSync(join(this.out, file)))) {
+      // Keep watching after a failed upgrade, but don't listen until the
+      // new host and its matching Wasm have both been published.
+      if (!await this.build()) await this.rebuildOnChange();
+    } else {
+      if (!existsSync(join(this.out, 'index.html'))) await this.publish('initial');
+      this.update({building: true});
+    }
     return true;
+  }
+  async rebuildOnChange() {
+    const pending = new Set();
+    for (;;) {
+      await delay(1000);
+      if (!changedPaths(this.seen, snapshot(this.root)).length) continue;
+      await delay(300);
+      const next = snapshot(this.root);
+      for (const path of changedPaths(this.seen, next)) pending.add(path);
+      this.seen = next;
+      if (pending.size && await this.build([...pending])) return;
+    }
   }
   async build(changed = []) {
     const host = this.state.watch && this.state.ok && changed.length && changed.every(hostPath)
@@ -117,7 +134,6 @@ async function main() {
   if (tuneOrigin !== undefined && !/^https?:\/\/[^/\s?#@]+$/.test(tuneOrigin)) throw Error('Expected HTTP(S) origin with no path or trailing slash');
   if (!/^\d+$/.test(args.port) || Number(args.port) > 65535) throw Error('Invalid port');
   const builds = new Builds(ROOT, !args.once);
-  let seen = args.once ? null : snapshot(ROOT);
   if (!await builds.prepare()) { process.exitCode = 1; return; }
   if (args.once) return;
   const {createDevServer} = await import('./web-server.mjs');
@@ -130,16 +146,7 @@ async function main() {
     console.log(`Options: ${urls[0]}?demo&seed=7&zoom=2.8`);
     console.log(`Private tuning link: ${tuneOrigin ? tuneOrigin + '/' : urls[0]}tune.html#key=${server.tuneKey}`);
     if (!builds.state.ok) await builds.build();
-    const pending = new Set();
-    for (;;) {
-      await delay(1000);
-      if (!changedPaths(seen, snapshot(ROOT)).length) continue;
-      await delay(300);
-      const next = snapshot(ROOT);
-      for (const path of changedPaths(seen, next)) pending.add(path);
-      seen = next;
-      if (pending.size && await builds.build([...pending])) pending.clear();
-    }
+    for (;;) await builds.rebuildOnChange();
   } finally { server.close(); }
 }
 

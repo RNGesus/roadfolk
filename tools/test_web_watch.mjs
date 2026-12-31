@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { changedPaths, snapshot } from './web-dev.mjs';
+import { Builds, changedPaths, snapshot } from './web-dev.mjs';
 
 test('watch inputs track changes to the host, manifests, sources and assets, not tests or live edits', t => {
   const root = mkdtempSync(join(tmpdir(), 'roadfolk-watch-'));
@@ -31,6 +31,23 @@ test('watch inputs track changes to the host, manifests, sources and assets, not
   put('pkg/test/new.h');
   assert.deepEqual(changedPaths(before, snapshot(root)).sort(),
     ['assets/alias', 'assets/icon.svg', 'pkg/test/new.h', 'web/gpu/a.js', 'web/index.html', 'web/test.js']);
+});
+
+test('a failed upgrade waits for a source fix before serving', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'roadfolk-upgrade-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const builds = new Builds(root, true), modes = [];
+  writeFileSync(join(builds.out, 'rf_webgl2.js'), 'retired');
+  builds.publish = async mode => {
+    modes.push(mode);
+    if (modes.length === 1) {
+      writeFileSync(join(root, 'package.blood'), 'fixed');
+      throw Error('failed while the source was being fixed');
+    }
+  };
+  assert.ok(await builds.prepare());
+  assert.deepEqual(modes, ['full', 'full']);
+  assert.equal(builds.state.ok, true);
 });
 
 test('a checkout and a static package can both live under /web/', async t => {
