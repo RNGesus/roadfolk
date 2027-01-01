@@ -19,7 +19,7 @@ in `pkg/bake/bake_tests.blood` samples `linen.png` across each panel to keep it 
 white. Each colour channel was then cut off on its own: red first, then green, so the painted
 peach linen `(250, 205, 165)` came out lemon and ripe wheat pure yellow. `pkg/walk/shade.blood`
 and `web/gpu/walk.wgsl` now ease the three channels down together, back to the material's own
-hue and a little creamier. This covers everything marked `live3d.WALK_THIN`: sailcloth, grain
+hue and a little creamier, and hold them below white again after the final grade. This covers everything marked `live3d.WALK_THIN`: sailcloth, grain
 and flags.
 
 A first version kept the flat cloth and cropped the texture to its middle. A blind review

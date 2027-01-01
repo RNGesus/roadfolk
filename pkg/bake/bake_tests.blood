@@ -513,11 +513,11 @@ test "live mill reuses the 4x target and turns both sails and ground shadow" {
     }
 }
 
-test "sail panels sample linen, not the painted frame or the meadow behind it" {
+test "sail panels take their colour from linen, not the painted frame or the meadow behind it" {
     provide { std.sys.Host } {
         let picture = image.decode(std.sys.Fs.read("assets/buildings/mill3d/linen.png")?, image.Caps.default())?
         let cloth = live3d.sailcloth()
-        // Each panel is a quad. Walk across it, as the rasteriser does.
+        // Spot checks on a 5x5 grid across every quad of the mesh.
         for q in 0..cloth.vertices.len() / 4 {
             let (a, c) = (cloth.vertices[q * 4], cloth.vertices[q * 4 + 2])
             let (b, d) = (cloth.vertices[q * 4 + 1], cloth.vertices[q * 4 + 3])

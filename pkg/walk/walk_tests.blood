@@ -48,6 +48,9 @@ test "walk shaders share the bake decoder and match scene, contact and shade uni
     assert f.contains(bake.PAINT_NOISE) && f.contains(bake.RING_LIGHT)
     // GLSL refuses a function that is defined twice as well as one that is missing.
     for name in ["noise", "finish", "loam", "grime"] { assert f.split("float $name(").len() == 2 }
+    // Cloth and grain are held below white after the last step that brightens them.
+    let held = f.split("c = mix(c / over, vec3(1.0)")
+    assert held.len() == 2 && held[0].contains("c = (c - 0.5) * 1.05 + 0.5;")
     assert f.contains("float lit = clamp(length(nrm.xyz)") && f.contains("if (tex.a < 0.45) discard;")
     assert CONTACT_VERTEX.contains("gl_Position.z -= 0.003;") && CONTACT_FRAGMENT.contains("Strength * fade")
     assert SHADE_VERTEX.contains("projectionUV = normal.xyz") && shade_fragment().contains(sunlight.SAMPLE)

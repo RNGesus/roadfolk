@@ -441,6 +441,12 @@ void main() {
     c = mix(c, c * vec3(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
     c = mix(vec3(lum), c, 1.12);
     c = (c - 0.5) * 1.05 + 0.5;
+    // The grade lifts bright cloth and grain past white again. Scale them back, hue and all,
+    // paling to cream the further they went.
+    if (kind > 9.5 && kind < 10.5) {
+        float over = max(1.0, max(c.r, max(c.g, c.b)));
+        c = mix(c / over, vec3(1.0), min((over - 1.0) * 1.5, 0.4));
+    }
     gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), haze, smoothstep(65.,205.,distanceToEye) * Haze * (1.0 - 0.5 * emissive)), 1.0);
 }"
 

@@ -746,7 +746,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert model(.Mill, .Castle).is_none()
 }
 
-test "large site headquarters and live mill match Rust" {
+test "large site headquarters and mill tower match Rust, with the laced sails' own mesh" {
     let .Some(hq) = building_model(.Headquarters, .Large) else {
         assert false
         return
