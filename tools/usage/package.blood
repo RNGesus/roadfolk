@@ -2,7 +2,7 @@ Package {
     name: "tokenreport"
     entry: "tokenreport.main"
     src: "."
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     caps: [.Fs, .Env, .Stdio, .Process]
     ffi: Ffi {}
 }
