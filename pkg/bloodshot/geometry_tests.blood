@@ -23,6 +23,42 @@ test "Bloodshot subdivision splits quads, decays creases and preserves the cage"
     }
 }
 
+test "Bloodshot subdivision shares every spoke of a wide loft cap" {
+    // A convex 20-gon capped with nine quads, all meeting at vertex zero.
+    let cage = QuadMesh {}
+    for i in 0..20 {
+        let x = i.to_f32()
+        let _ = cage.push_vertex(v3(x, x * x, 0.0), UV3D { u: x, v: 0.0 })
+    }
+    for i in 0u32..9 {
+        let a = 1 + 2 * i
+        cage.push_quad(0, a, a + 1, a + 2)
+    }
+    let cap = cage.subdivide(1)
+    // Original corners, one point per boundary edge and diagonal, then face centres.
+    assert cap.positions.len() == 20 + 20 + 8 + 9 && cap.quads.len() == 36
+}
+
+test "Bloodshot mesh keeps both sides of a shell across empty grid slices" {
+    let ops: [SdfOp3D; 2] = [
+        .Plane { point: v3(0.0, 0.0, 16.0), normal: v3(0.0, 0.0, 1.0) },
+        .Shell { thickness: 10.5 },
+    ]
+    let grid = SdfGrid3D { min: v3(0.0, 0.0, 0.0), max: v3(1.0, 1.0, 33.0), nx: 1, ny: 1, nz: 33 }
+    let mesh = sdf_mesh(ops, grid)?
+    // The dense sample API uses the same topology but computes gradients from neighbours.
+    let samples = [((i / 4).to_f32() - 16.0).abs() - 10.5 for i in 0..(34 * 4)]
+    let dense = sdf_mesh_samples(samples, grid)?
+    assert mesh.indices == dense.indices && mesh.indices.len() == 16 * 3
+    for side in [mesh, dense] {
+        assert side.positions.len() == 18
+        for i in 0..9 {
+            assert side.positions[i].z == 5.5 && side.normals[i].z < -0.99
+            assert side.positions[i + 9].z == 26.5 && side.normals[i + 9].z > 0.99
+        }
+    }
+}
+
 test "Bloodshot drilled solid has a through hole and obeys the triangle budget" {
     let ops: [SdfOp3D; 3] = [
         .Box { center: v3(0.0, 0.0, 0.0), half: v3(0.85, 0.72, 0.45), radius: 0.13 },
