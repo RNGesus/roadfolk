@@ -420,6 +420,8 @@ crops appear on the map as their sprites become available.
     vertex carries its own step: a cream glint on the crest of a kernel, honey flanks, amber where
     kernels meet, and straw a step darker than the ears. Evening light takes green and blue away,
     so a more orange base glows like embers, and without those steps ears and straw merge at night.
+    The walk draws `walk_field`: the same mesh, tinted a little darker and yellower, because its
+    light has no sky shade between the ears and would bleach the map's gold to peach.
   - **Cost**: parts share smooth vertices. A kernel is two flanks of five, whose normals turn
     apart at the crest. With one set of normals the walk shows a dark rim on every kernel seen
     from the side. Four neighbouring ears share an ink ID, or the map cages each ear in lines.

@@ -3,7 +3,7 @@
 The tall field, the ripe field and the farm's own plot now grow one crop, after
 `assets/buildings/sprites/illustrated/wheat.png`. Before is on the left, after on the right.
 Every pair uses the same camera with `--seed 7`. "Before" is main at `733a7ac7`, so the walk
-pairs also include the softer light on thin surfaces from the mill sail branch.
+pairs also include the softer light on thin surfaces from the mill sail branch (`e58da696`).
 
 How it is built: [live3d-style.md, section 8](../../live3d-style.md).
 

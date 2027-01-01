@@ -27,15 +27,18 @@ priv fn mat_rgb(mat: Mat) -> math.Vec3 {
 }
 
 /// Ripe gold, in the painting's steps: cream glints (FCEF95), honey flanks, amber crevices
-/// (A55302), over straw a good step darker than the ears, so the two part at night too.
-priv fn ripe_paint() -> GrainPaint {
+/// (A55302), over straw a good step darker than the ears, so the two part at night too. The walk
+/// has no sky shade between the ears and grades bright things warm, which bleaches them to peach.
+/// There every step starts a little darker and yellower, and comes out as the painting's.
+priv fn ripe_paint(look: Look) -> GrainPaint {
     let (gold, amber) = (mat_rgb(.Wheat), mat_rgb(.Tile))
+    let tint = if look == .Walk { math.Vec3.new(0.87, 0.94, 0.85) } else { math.Vec3.ONE }
     GrainPaint {
-        crest: gold.lerp(mat_rgb(.Hay).lerp(mat_rgb(.Plaster), 0.45), 0.72).scale(1.05),
-        body: gold,
-        crevice: gold.lerp(amber, 0.4).scale(0.74),
-        straw: gold.lerp(amber, 0.18).scale(0.9),
-        leaf: gold.lerp(mat_rgb(.Hay), 0.5).scale(0.94),
+        crest: gold.lerp(mat_rgb(.Hay).lerp(mat_rgb(.Plaster), 0.45), 0.72).scale(1.05).mul(tint),
+        body: gold.mul(tint),
+        crevice: gold.lerp(amber, 0.4).scale(0.74).mul(tint),
+        straw: gold.lerp(amber, 0.18).scale(0.9).mul(tint),
+        leaf: gold.lerp(mat_rgb(.Hay), 0.5).scale(0.94).mul(tint),
     }
 }
 
@@ -199,8 +202,8 @@ priv fn back_inside(p: math.Vec3, half: math.Vec2, margin: f32) -> math.Vec3 {
 /// A stand of ripe wheat on the ground at `centre`, `half` to each side, as `wheat.png`'s: ears
 /// at uneven heights over a mass of straw, so no soil shows between them, its sides broken by
 /// dry leaves and a few ears hanging over. Nothing reaches past `half`.
-priv fn ripe_stand(mut g: Geo, mut rng: Rng, centre: math.Vec3, half: math.Vec2) {
-    let paint = ripe_paint()
+priv fn ripe_stand(mut g: Geo, mut rng: Rng, centre: math.Vec3, half: math.Vec2, look: Look) {
+    let paint = ripe_paint(look)
     let wave = rng.range(0.0, std.f32.TAU)
     // The straw: stems packed side by side, pleats of light and shade, closed on top.
     g.one_part({ g => straw_mass(mut g, mut rng, paint, Plot { centre, half: half.sub(math.Vec2.splat(0.16)), corner: 0.7 }) })

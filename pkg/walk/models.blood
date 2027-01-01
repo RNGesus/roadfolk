@@ -157,7 +157,7 @@ pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
         }
         .Soil => clear(live3d.soil().geo)
         .Grain(stage) => {
-            let m = clear(live3d.field_plants(stage).geo)
+            let m = clear(live3d.walk_field(stage).geo)
             for v in mut m.vertices { v.nw = live3d.WALK_THIN }
             m
         }

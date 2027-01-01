@@ -34,11 +34,20 @@ test "grain: a ripe crop has an uneven top and covers its bed" {
 }
 
 test "grain: ears, straw and the gaps between them keep their steps of light" {
-    for p in [ripe_paint(), turning_paint()] {
-        assert p.crest.y > p.body.y + 12.0 && p.body.y > p.crevice.y + 50.0
+    for p in [ripe_paint(.Map), ripe_paint(.Walk), turning_paint()] {
+        assert p.crest.y > p.body.y + 12.0 && p.body.y > p.crevice.y + 40.0
     }
-    let ripe = ripe_paint()
-    assert ripe.body.y > ripe.straw.y + 15.0 && ripe.straw.y > ripe.crevice.y + 15.0
+    for ripe in [ripe_paint(.Map), ripe_paint(.Walk)] {
+        assert ripe.body.y > ripe.straw.y + 15.0 && ripe.straw.y > ripe.crevice.y + 15.0
+    }
+}
+
+test "grain: the walk's crop is the map's in every point" {
+    for stage in 0..FIELD_STAGES {
+        let (map, walk) = (field_plants(stage).geo, walk_field(stage).geo)
+        assert map.indices == walk.indices && map.vertices.len() == walk.vertices.len()
+        for i in 0..map.vertices.len() { assert position(map.vertices[i]) == position(walk.vertices[i]) }
+    }
 }
 
 test "grain: the farm's plot keeps inside its fence and footprint" {

@@ -744,12 +744,17 @@ priv fn row_y(k: u64) -> f32 {
 
 /// The plants of a field at growth `stage`: rows on the soil's ridges, or when ripe a full stand
 /// that hides the soil (grain.blood has the ears and the stand).
-pub fn field_plants(stage: u64) -> Model {
+pub fn field_plants(stage: u64) -> Model { field_crop(stage, .Map) }
+
+/// The same plants for the walk, in the colours its light needs.
+pub fn walk_field(stage: u64) -> Model { field_crop(stage, .Walk) }
+
+priv fn field_crop(stage: u64, look: Look) -> Model {
     let rng = Rng.new(503 + stage)
     let g = Geo.new()
     let golden: f32 = std.f32.PI * (3.0 - 5f32.sqrt())
     if stage == FIELD_STAGES - 1 {
-        ripe_stand(mut g, mut rng, math.Vec3.ZERO, math.Vec2.splat(FIELD_HALF))
+        ripe_stand(mut g, mut rng, math.Vec3.ZERO, math.Vec2.splat(FIELD_HALF), look)
         return Model { geo: g, fine: true }
     }
     let ears = turning_paint()
