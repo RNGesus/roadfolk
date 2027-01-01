@@ -110,7 +110,7 @@ Parts:
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of thick drooping boughs),
   `bush` (broad leaves shingled over a dark heart, for shrubs at the foot of rock and walls),
-  `broad_leaf` (its blunt leaf, also for vines and saplings), `sheaf` (bound wheat, ears up),
+  `broad_leaf` (its blunt leaf, also for vines), `sheaf` (bound wheat, ears up),
   `straw_heap`, `hay_bale` (ragged at both ends), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
 - Use `corbel_ring` and `cone_roof` for the overhanging stone course and steep
@@ -257,7 +257,9 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   Leaf cubes may be turned any way (`live3d.leaf_box`): each face's uv packs where on the
   face a point is with the turn of the face's axes, which `leaf_frame` unpacks. The cubes sit in a random arrangement, never a voxel grid; each
   species has three such crowns, picked per node. The
-  buildings' saplings and planters use broad pointed leaves (`leaf`), as their paintings do;
+  buildings' planters hold `sapling`s as `forester.png` paints them: a clear stem, three pairs of
+  plump pale leaves and one upright at the tip. The leaves are thick enough to show from their
+  edges, and the crown is narrow enough to leave air between neighbours;
   the low `bush` at the foot of rock and walls is a round dome of overlapping leaves, not balls.
 - **Say the product with colour.** Buildings that share a shape (the four mines) tell apart by
   colour at gameplay zoom: dark coal-seamed rock and a coal heap, rust-red rock and ore, gold
