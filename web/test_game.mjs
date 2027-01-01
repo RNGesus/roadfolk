@@ -444,6 +444,71 @@ const cases = {
     check();
     return search + " leaves the browser's saves alone";
   },
+  async draft({ wasm }) {
+    const search = "?seed=7&walk&agent";
+    const page = await openPage(search, { wasm, slots: new Map() });
+    const snapshot = async () => {
+      const pending = window.roadfolk.fullState();
+      await page.next();
+      return await pending;
+    };
+    const key = (code, label) => {
+      window.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { code, key: label, repeat: false }));
+      window.dispatchEvent(Object.assign(new Event("keyup", { cancelable: true }), { code, key: label }));
+    };
+    const mouse = (target, type, { x, y }) => target.dispatchEvent(
+      Object.assign(new Event(type, { cancelable: true }), { button: 0, clientX: x, clientY: y }));
+    const click = point => {
+      mouse(window, "mousemove", point);
+      mouse(page.canvas, "mousedown", point);
+      mouse(window, "mouseup", point);
+    };
+    const plan = async () => {
+      key("KeyB", "b");
+      click((await snapshot()).buildTargets.Woodcutter);
+      key("KeyP", "p");
+      const state = await snapshot();
+      assert.equal(state.tool, "draft");
+      assert.deepEqual(state.draft, { kind: "Woodcutter", site: null, problem: "no site" });
+    };
+    let state = await snapshot();
+    for (let i = 0; state.mode !== "walk" && i < 2000; i++) state = await snapshot();
+    assert.equal(state.mode, "walk");
+    await plan();
+    const [col, row] = state.player.tile;
+    let site;
+    for (let i = 0; !site && i < 169; i++) {
+      const tile = [col - 6 + i % 13, row - 6 + Math.floor(i / 13)];
+      const at = window.roadfolk.screen(...tile);
+      if (!at) continue;
+      mouse(window, "mousemove", at);
+      state = await snapshot();
+      if (state.hoverLegal && String(state.hover) === String(tile)) site = tile;
+    }
+    assert(site, "a site for the plan is on screen");
+    click(window.roadfolk.screen(...site));
+    state = await snapshot();
+    assert.deepEqual(state.draft, { kind: "Woodcutter", site, problem: "" });
+    // Both reach the game in one frame, and discarding wins.
+    key("Enter", "Enter");
+    key("Escape", "Escape");
+    state = await snapshot();
+    assert.equal(state.tool, "inspect");
+    assert.equal(state.buildings.length, 1);
+    assert.equal(state.roads.flags, 1);
+    await plan();
+    click(window.roadfolk.screen(...site));
+    await snapshot();
+    key("Enter", "Enter");
+    await snapshot();
+    state = await snapshot();
+    assert.equal(state.tool, "inspect");
+    assert.equal(state.buildings.length, 2);
+    assert.deepEqual(state.buildings[1].tile, site);
+    assert.notEqual(state.buildings[1].connected, false);
+    page.leave();
+    return search + " plans a building with its road, discards it, then builds it connected";
+  },
   async walkCapture({ wasm }) {
     const search = "?seed=7&walk&agent&look-at=56,44&circle=0,4.5&look-up=27&dig-stage=3,4&screenshot=x";
     const { slots, check } = lockedSlots(search);

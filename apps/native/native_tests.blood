@@ -692,6 +692,42 @@ priv fn choose(mut app: App, control: shell.Control) needs { SaveStore, Clock, C
     }
 }
 
+@tag("slow")
+test "draft: a farm is laid out and connected on foot at the first attempt" {
+    provide { Clock.Fixed, SaveStore.Empty, Clipboard.Memory } {
+        let app = app_of("--seed 7 --size 960x540")
+        let (g, site) = planned_farm()
+        app.game = move g
+        assert app.game.words.inspector[0] == "Farm plan" && app.game.words.inspector.any({ l => l.starts_with("New road: ") })
+        // The settlement goes on as if there were no plan.
+        let twin = app.game.world.clone()
+        let revision = app.game.treks[0].scene.revision
+        for _ in 0..60 { live(mut app, []) }
+        assert app.game.world.tick > twin.tick
+        while twin.tick < app.game.world.tick { twin.tick() }
+        assert app.game.world.to_bytes() == twin.to_bytes() && app.game.treks[0].scene.revision == revision
+        let frame = app.game.walk_frame()
+        assert frame.draws.any({ d => d.pass == .Placement && d.node == .Some(site) })
+
+        // A menu that opens and closes within the frame still forgets the confirmation.
+        let menu = top_buttons(app.game, app.game.view.ui)[0].rect.center()
+        live(mut app, [
+            .KeyDown { key: .Enter, repeat: false }, .KeyUp(.Enter),
+            .MouseDown { button: .Left, x: menu.x, y: menu.y }, .MouseUp { button: .Left, x: menu.x, y: menu.y },
+            .KeyDown { key: .Escape, repeat: false }, .KeyUp(.Escape),
+        ])
+        live(mut app, [])
+        assert app.menu.mode() == .Play && app.game.tool == .Draft { kind: .Farm, site: .Some(site) } && app.game.world.buildings.len() == 1
+        live_key(mut app, .Enter)
+        let w = app.game.world
+        assert w.buildings.len() == 2 && w.buildings[1].kind == .Farm && w.buildings[1].node == site
+        assert w.connected_to_hq(w.buildings[1].flag) && app.game.tool == .Inspect
+        // Another Enter has nothing left to build.
+        live_key(mut app, .Enter)
+        assert app.game.world.buildings.len() == 2
+    }
+}
+
 test "menu: pages, starting a demo, saving, loading and deleting" {
     provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
         ClockHand.set(1_700_000_000_000_000_000)

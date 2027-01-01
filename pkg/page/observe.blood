@@ -185,6 +185,10 @@ priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Optio
     ]
     let why = refusal(s)
     if s.tool == .Demolish { out.push("\"confirmingRemoval\":${s.confirming_removal}") }
+    if s.tool is .Draft { kind, site } {
+        let problem = if site is .Some(n) { draft_refusal(s, kind, n) } else { "no site" }
+        out.push("\"draft\":{\"kind\":\"${bare("$kind")}\",\"site\":${tile_or_null(w, site)},\"problem\":${quoted(problem)}}")
+    }
     out.push("\"hoverLegal\":${why.is_empty()}")
     if !why.is_empty() { out.push("\"hoverReason\":\"$why\"") }
     if focus is .Some(f) { out.push("\"focus\":{\"near\":${tile(w, f.near)},\"to\":${tiles(w, f.to)}}") }
@@ -211,6 +215,16 @@ priv fn tool_name(t: walk.Tool) -> str {
         .Road => "road"
         .Demolish => "demolish"
         .Build(kind) => bare("$kind")
+        .Draft { .. } => "draft"
+    }
+}
+
+/// Why confirming a draft at `n` would build nothing, or "".
+priv fn draft_refusal(s: Sight, kind: sim.BuildingKind, n: u32) -> str {
+    if s.walker is .Some(walker) && !walk.build_clear(s.world, kind, n, walker.walk.pose.pos) { return "step clear" }
+    match try s.world.check_draft(kind, n) {
+        .Ok(_) => ""
+        .Err(e) => e.why.clone()
     }
 }
 
@@ -226,6 +240,7 @@ priv fn refusal(s: Sight) -> str {
             .Err(e) => e.why.clone()
         }
         .Flag => if w.can_place_flag(n) { "" } else { "can't place flag" }
+        .Draft { kind, .. } => draft_refusal(s, kind, n)
         .Road => {
             let .Some(start) = s.road_start else { return if w.flag_at(n).is_some() { "" } else { "start at flag" } }
             if start == n { "cancels road" } else if w.find_road_path(start, n).is_some() { "" } else { "no road path" }

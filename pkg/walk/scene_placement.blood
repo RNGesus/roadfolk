@@ -5,7 +5,7 @@ namespace walk
 pub fn dig_hover(world: sim.World, tool: Tool, node: u32) -> u32 {
     if world.flag_at(node).is_some() { return node }
     let .Some(r) = world.ruins.at(node) else { return node }
-    if tool == .Build(.DigSite) { return r.node }
+    if tool.building() == .Some(.DigSite) { return r.node }
     if tool == .Inspect && world.dig_site(r.node) is .Some(id) { return world.buildings[id].node }
     node
 }
@@ -31,17 +31,46 @@ priv fn deposit_color(d: sim.Deposit) -> math.Vec3 {
 }
 
 priv fn can_preview(world: sim.World, tool: Tool, n: u32, eye: math.Vec3) -> bool {
-    if tool is .Build(k) { world.can_place(k, n) && build_clear(world, k, n, eye.truncate()) } else { world.can_place_flag(n) }
+    if tool.building() is .Some(k) { world.can_place(k, n) && build_clear(world, k, n, eye.truncate()) } else { world.can_place_flag(n) }
 }
 
-priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank: Models) {
+/// The flag of a draft at `n` and the road it would get. Red marks the way the building itself blocks.
+priv fn mark_connection(mut f: WalkFrame, mut m: Mesh, world: sim.World, kind: sim.BuildingKind, n: u32, seconds: f32) {
+    let map = world.map
+    let .Some(gate) = world.building_gate(kind, n) else { return }
+    let path: Vec<u32> = []
+    let color = rgb(146, 242, 142)
+    match world.connection(kind, n) {
+        .Some(.Road(road)) => { path = road.clone() }
+        .Some(.Blocked(road)) => {
+            path = road.clone()
+            color = rgb(240, 94, 77)
+        }
+        _ => {}
+    }
+    let end = gate
+    for b in path {
+        m.strip(map, end, b, 0.7, 0.24, color)
+        end = b
+    }
+    let flags: Vec<u32> = [gate]
+    if end != gate { flags.push(end) }
+    for at in flags {
+        outline(mut m, map, at, color)
+        if world.flag_at(at).is_some() { continue }
+        let mesh_id = f.store(Mesh.from_geo(live3d.pennant_walk(point(map, at), 0.0, seconds)))
+        f.draws.push(InstanceParams { pass: .Placement, mesh_id, ghost: color.extend(1.0), lighting: .Scenery, node: .Some(at) })
+    }
+}
+
+priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank: Models, seconds: f32) {
     let tool = preview.tool
     if tool == .Inspect { return }
     let map = world.map
     let eye = f.camera.eye
     let m = Mesh {}
-    if tool is .Build(_) | .Flag {
-        let wanted: sim.Deposit = if tool is .Build(k) {
+    if tool.building().is_some() || tool == .Flag {
+        let wanted: sim.Deposit = if tool.building() is .Some(k) {
             match k.spec().job {
                 .Mine { deposit, .. } => deposit
                 .Field { task: .Fish, .. } => .Fish
@@ -67,7 +96,8 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
     }
     let green = rgb(146, 242, 142)
     if tool == .Road && preview.road_start is .Some(start) { outline(mut m, map, start, green) }
-    let .Some(picked) = preview.hover else {
+    let drafted: Option<u32> = if tool is .Draft { site, .. } { site } else { .None }
+    let .Some(picked) = if drafted.is_some() { drafted } else { preview.hover } else {
         f.append(.Placement, move m)
         return
     }
@@ -115,22 +145,28 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
     } else { valid = can_preview(world, tool, n, eye) }
     let color = if valid { green } else { rgb(240, 94, 77) }
     outline(mut m, map, n, color)
-    if tool == .Build(.DigSite) {
+    if tool is .Draft { kind, .. } && world.can_place(kind, n) { mark_connection(mut f, mut m, world, kind, n, seconds) }
+    // Where the next click would move a draft that has been put down.
+    if drafted.is_some() && preview.hover is .Some(aim) && aim != n && can_preview(world, tool, aim, eye) {
+        outline(mut m, map, aim, rgb(221, 230, 187))
+    }
+    if tool.building() == .Some(.DigSite) {
         if world.ruins.at(n) is .Some(r) {
             for tile in r.footprint { if tile != n { outline(mut m, map, tile, color) } }
-            if world.building_gate(.DigSite, r.node) is .Some(gate) { outline(mut m, map, gate, green) }
+            if tool is .Draft { .. } && world.dig_spot(r.node) is .Some(yard) && !r.footprint.contains(yard) { outline(mut m, map, yard, color) }
+            if tool is .Build(_) && world.building_gate(.DigSite, r.node) is .Some(gate) { outline(mut m, map, gate, green) }
         }
         f.append(.Placement, move m)
         return
     }
-    if tool is .Build(k) {
+    if tool.building() is .Some(k) {
         for tile in world.footprint(k.size(), n) { outline(mut m, map, tile, color) }
         if world.building_gate(k, n) is .Some(gate) {
             m.strip(map, n, gate, 0.35, 0.26, color)
         }
     }
     f.append(.Placement, move m)
-    if tool is .Build(k) && bank.building(k, world.hq_size()) is .Some(id) {
+    if tool.building() is .Some(k) && bank.building(k, world.hq_size()) is .Some(id) {
         let p = footing(map, n, live3d.footprint_half(k.size()))
         f.draws.push(InstanceParams { pass: .Placement, mesh_id: bank.buildings[id].1.at(0.0), model: model_at(p, MODEL_YAW),
             ghost: color.extend(1.0), lighting: .Building, node: .Some(n) })
