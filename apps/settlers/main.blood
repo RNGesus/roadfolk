@@ -53,6 +53,22 @@ priv fn atlas(mut sheet: image.Image, verify: bool) fails { Problem } {
         }
     }
     gestures(mut sheet, verify)?
+    crew(mut sheet, verify)?
+}
+
+priv fn crew(mut sheet: image.Image, verify: bool) fails { Problem } {
+    for f in 0..pixfolk.FACINGS {
+        for frame in 0..pixfolk.CREW_FRAMES {
+            let baked = pixfolk.render_crew(f, frame)
+            let label = "Crew facing $f frame $frame"
+            check_person(baked, label)?
+            for v in 0..pixfolk.VARIANTS {
+                let cell = pixfolk.WalkCells.crew(v.to_u32(), f, frame)
+                put(mut sheet, verify, cell, cell.body, baked.bodies[v], "$label body $v")?
+                if baked.shirt is .Some(mask) { put(mut sheet, verify, cell, cell.shirt, mask, "$label shirt")? }
+            }
+        }
+    }
 }
 
 priv fn gestures(mut sheet: image.Image, verify: bool) fails { Problem } {

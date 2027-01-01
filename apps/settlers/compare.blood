@@ -4,7 +4,7 @@ priv const DIRECTIONS: [[f32; 2]; 4] = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [
 priv const FACING_NAMES: [str; 4] = ["Front right", "Front left", "Rear left", "Rear right"]
 
 @derive(Copy, Eq)
-priv enum Action { Walk, Carry, Work(vox.Pose), Gesture(pixfolk.Gesture), Counter }
+priv enum Action { Walk, Carry, Work(vox.Pose), Gesture(pixfolk.Gesture), Crew, Counter }
 
 priv struct Page {
     map: bool
@@ -28,6 +28,7 @@ priv fn pages() -> Vec<Page> {
     for g in pixfolk.GESTURES {
         list.push(Page { map: false, trade: .Carrier, action: .Gesture(g), name: "$g", frames: g.frames() })
     }
+    list.push(Page { map: false, trade: .Quarry, action: .Crew, name: "Crew", frames: pixfolk.CREW_FRAMES })
     // Residents use the map projection even in the first-person view.
     let frames = 0u64
     for job in pixfolk.jobs() {
@@ -67,6 +68,7 @@ priv fn cells(p: Page, f: u64, row: u64, id: u32) -> pixfolk.WalkCells {
     if row > 0 {
         if p.action is .Work(pose) { return pixfolk.work_cells(pose, id, DIRECTIONS[f], row - 1) }
         if p.action is .Gesture(g) { return pixfolk.WalkCells.gesture(id, f, g, row - 1) }
+        if p.action == .Crew { return pixfolk.WalkCells.crew(id, f, row - 1) }
     }
     let motion: pixfolk.Motion = if row == 0 { .Standing } else { .Walking { phase: (row.to_f32() - 0.5) / vox.WALK_FRAMES.to_f32() } }
     pixfolk.walk_cells(p.trade, id, DIRECTIONS[f], motion, p.action == .Carry)

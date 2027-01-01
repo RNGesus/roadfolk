@@ -160,7 +160,7 @@ test "Rust RGBA: foal" { check_group(23) }
 test "RGBA: wares" { check_group(24) }
 
 test "walk atlas positions and eye-level lighting" {
-    assert ATLAS_WIDTH == 2048 && ATLAS_HEIGHT == 1536
+    assert ATLAS_WIDTH == 2048 && ATLAS_HEIGHT == 1728
     let bare = walk_cells(.Carrier, 1, [1.0, 0.0], .Standing, true)
     assert bare.body == 5 && bare.shirt == 7 && bare.left == 24 * WALK_WIDTH
     let shot = work_cells(.Shoot, 5, [1.0, -1.0], 5)
@@ -274,4 +274,24 @@ test "brow wipe lowers the arm without retracing the sweep" {
     let dir = [1.0f32, 1.0]
     let low = gesture_cells(0, dir, .Wipe, 0.125)
     for p in [0.72f32, 0.80, 0.88] { assert gesture_cells(0, dir, .Wipe, p) == low }
+}
+
+test "restoration crew cells pack below the shared rows with unique body layers and shared shirt" {
+    let dirs: [[f32; 2]; 4] = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+    let used = Set.new<(u64, u64)>()
+    for f in 0..FACINGS {
+        for frame in 0..CREW_FRAMES {
+            let shirt = WalkCells.crew(0, f, frame).shirt
+            for id in 0..3u32 {
+                let c = crew_cells(id, dirs[f], frame)
+                assert c == WalkCells.crew(id + 3, f, frame)
+                assert c.width == WORK_WIDTH && c.height == CELL_HEIGHT && c.anchor == (24, 38)
+                assert c.left + c.width <= ATLAS_WIDTH
+                assert c.body * c.height >= 1536 && c.body < c.shirt && (c.shirt + 1) * c.height <= ATLAS_HEIGHT
+                assert c.shirt == shirt
+                assert used.insert((c.left, c.body))
+            }
+            assert used.insert((WalkCells.crew(0, f, frame).left, shirt))
+        }
+    }
 }

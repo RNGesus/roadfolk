@@ -8,6 +8,7 @@ pub const ANIMAL_SCALE: f32 = 0.34 * pixfolk.MODEL_H / pixfolk.PX_PER_WORLD
 @derive(Copy)
 pub enum Floor {
     Land
+    Apron(f32)
     Road { across: math.Vec2, rise: f32 }
     Pen(f32)
 }
@@ -33,6 +34,7 @@ pub fn Floor.under(world: sim.World, walker: sim.Walker, at: math.Vec3, directio
 pub fn Floor.height(f: Floor, offset: math.Vec2, z: f32) -> f32 {
     match f {
         .Land => z
+        .Apron(lift) => z + lift
         .Pen(top) => z.max(top)
         .Road { across, rise } => z + (ROAD_TOP + rise * (1.0 - offset.dot(across).abs()).max(0.0)).max(0.0)
     }

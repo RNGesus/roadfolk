@@ -176,11 +176,11 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
             s.ellipsoid(.Banner, offset(off, [1.22, 2.0, 6.56]), [1.12, 1.50, 1.06])
         }
         .Quarry => {
-            // Tied forehead bandana with bare hair crown and fluttering back tails visible from every side.
-            s.ellipsoid(.Hair, offset(off, [1.86, 2.0, 7.36]), [1.14, 1.24, 0.46])
-            s.ellipsoid(.Banner, offset(off, [1.92, 2.0, 7.17]), [1.42, 1.52, 0.27])
-            s.rod(.Banner, offset(off, [0.75, 2.0, 7.12]), offset(off, [0.16, 1.22, 6.38]), 0.24)
-            s.rod(.Banner, offset(off, [0.75, 2.0, 7.12]), offset(off, [0.16, 2.78, 6.65]), 0.24)
+            // Keep the crown, band and tails anchored to the head through the crouch.
+            s.ellipsoid(.Hair, offset(off, [1.86 + dx, 2.0, 7.36 + dz]), [1.14, 1.24, 0.46])
+            s.ellipsoid(.Banner, offset(off, [1.92 + dx, 2.0, 7.17 + dz]), [1.42, 1.52, 0.27])
+            s.rod(.Banner, offset(off, [0.75 + dx, 2.0, 7.12 + dz]), offset(off, [0.16 + dx, 1.22, 6.38 + dz]), 0.24)
+            s.rod(.Banner, offset(off, [0.75 + dx, 2.0, 7.12 + dz]), offset(off, [0.16 + dx, 2.78, 6.65 + dz]), 0.24)
         }
     }
 }

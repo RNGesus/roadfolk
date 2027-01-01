@@ -81,3 +81,134 @@ pub fn render_gesture(outfit: Outfit, f: u64, gesture: Gesture, frame: u64) -> B
     let face = if pose.turn != 0.0 && f >= 2 { 3 - f } else { f }
     paint_person(grid, face, .Carrier)
 }
+
+priv fn crew_pt(side: f32, p: [f32; 3]) -> [f32; 3] { offset(1.0, [p[0], 2.0 + side * p[1], p[2]]) }
+
+/// Longer slender dark-wood handle extending clearly from the fist into a thin
+/// wooden brush stock on top with a narrower warm straw bristle fringe below so
+/// handle, back and bristles stay distinct in every facing.
+priv fn crew_brush(mut s: vox.Scene, side: f32, grip: [f32; 3], tilt: f32) {
+    let collar = [grip[0] + 1.02, grip[1] + 0.48, grip[2] + 0.08 + tilt * 0.14]
+    let back_a = [collar[0] - 0.04, collar[1] - 0.04, collar[2] + 0.15]
+    let back_b = [collar[0] + 0.44, collar[1] + 0.34, collar[2] + 0.05 + tilt * 0.10]
+    let tip_a = [back_a[0] + 0.10, back_a[1] + 0.02, back_a[2] - 0.38]
+    let tip_b = [back_b[0] + 0.14, back_b[1] + 0.06, back_b[2] - 0.40]
+    // Slender handle extends clearly past the fist to the brush collar.
+    s.rod(.Bark, crew_pt(side, [grip[0] - 0.42, grip[1] - 0.20, grip[2] - 0.08]), crew_pt(side, collar), 0.14)
+    // Thin warm oak stock along the top of the head.
+    s.rod(.Plank, crew_pt(side, back_a), crew_pt(side, back_b), 0.17)
+    // Narrower warm pale straw bristle fringe below the stock (never turns cool grey).
+    s.rod(.LogEnd, crew_pt(side, [back_a[0] + 0.05, back_a[1] + 0.01, back_a[2] - 0.18]), crew_pt(side, [back_b[0] + 0.07, back_b[1] + 0.03, back_b[2] - 0.20]), 0.17)
+    s.rod(.LogEnd, crew_pt(side, tip_a), crew_pt(side, tip_b), 0.15)
+}
+
+/// Hand-brushing dust off repaired stone (frames 0..3), admiring the work with
+/// hands on hips (4), stowing the brush (5), bracing (6) and hopping (7).
+pub fn render_crew(f: u64, frame: u64) -> Baked {
+    let up = PX_PER_WORLD / (MODEL_H * DENSITY)
+    let across = PX_PER_WORLD / (4.0 * DENSITY)
+    let pose = UpperBody {}
+    let hands = [swing(0.80, 0.0), swing(3.20, 0.0)]
+    let s = vox.Scene.new(6, 6, 9)
+    let kind = frame % CREW_FRAMES
+    // Keep the sweeping arm on the open profile side in every facing.
+    let arm: u64 = if f % 2 == 0 { 0 } else { 1 }
+    let other: u64 = 1 - arm
+    let side: f32 = if arm == 0 { -1.0 } else { 1.0 }
+    let elbows = [[1.94f32, 0.74, 3.53], [1.94, 3.26, 3.53]]
+    match kind {
+        0 => {
+            // Lean into the stone, brush raised cleanly away from the face to start a sweep.
+            pose.forward = across
+            pose.lift = -up
+            pose.shoulder_tilt = side * 0.18
+            hands[arm] = [3.62, 2.0 + side * 1.24, 4.72]
+            hands[other] = [2.60, 2.0 - side * 1.18, 3.28]
+            elbows[arm] = [2.72, 2.0 + side * 1.62, 4.52]
+            elbows[other] = [1.98, 2.0 - side * 1.42, 3.64]
+            pose.elbows = .Some(elbows)
+        }
+        1 => {
+            // Strong diagonal mid-sweep across the freshly repaired face.
+            pose.forward = across
+            pose.lift = -2.0 * up
+            pose.shoulder_tilt = side * 0.24
+            hands[arm] = [3.84, 2.0 + side * 1.44, 4.00]
+            hands[other] = [2.48, 2.0 - side * 1.24, 3.16]
+            elbows[arm] = [2.76, 2.0 + side * 1.68, 4.22]
+            elbows[other] = [1.92, 2.0 - side * 1.44, 3.56]
+            pose.elbows = .Some(elbows)
+        }
+        2 => {
+            // Low outward flick at the end of the stroke, throwing dust clear.
+            pose.forward = across
+            pose.lift = -up
+            pose.shoulder_tilt = side * 0.14
+            hands[arm] = [3.50, 2.0 + side * 1.66, 3.32]
+            hands[other] = [2.36, 2.0 - side * 1.26, 3.04]
+            elbows[arm] = [2.48, 2.0 + side * 1.60, 3.96]
+            elbows[other] = [1.90, 2.0 - side * 1.42, 3.50]
+            pose.elbows = .Some(elbows)
+        }
+        3 => {
+            // Return stroke lifting forward for the next sweep.
+            pose.forward = across
+            pose.lift = -up
+            pose.shoulder_tilt = side * 0.14
+            hands[arm] = [3.70, 2.0 + side * 1.18, 4.38]
+            hands[other] = [2.52, 2.0 - side * 1.24, 3.18]
+            elbows[arm] = [2.74, 2.0 + side * 1.58, 4.30]
+            elbows[other] = [1.94, 2.0 - side * 1.42, 3.54]
+            pose.elbows = .Some(elbows)
+        }
+        4 => {
+            // Stand tall with hands on hips and chin lifted to admire the stone.
+            pose.lift = up
+            hands = [[2.24, 0.98, 2.94], [2.24, 3.02, 2.94]]
+            pose.elbows = .Some([[1.86, -0.04, 3.86], [1.86, 4.04, 3.86]])
+        }
+        5 => {
+            // Pull the brush hand inward to the apron belt to tuck the brush away.
+            pose.forward = across * 0.25
+            hands[arm] = [2.62, 2.0 + side * 1.16, 2.96]
+            hands[other] = [2.04, 2.0 - side * 1.24, 2.66]
+            elbows[arm] = [2.08, 2.0 + side * 1.66, 3.64]
+            elbows[other] = [1.86, 2.0 - side * 1.38, 3.46]
+            pose.elbows = .Some(elbows)
+        }
+        CREW_BRACE => {
+            // Sink into the takeoff and absorb the landing with both feet planted.
+            pose.forward = across
+            pose.lift = -3.0 * up
+            hands = [[2.98, 0.62, 2.58], [2.98, 3.38, 2.58]]
+            pose.elbows = .Some([[1.72, 0.36, 3.48], [1.72, 3.64, 3.48]])
+        }
+        _ => {
+            // Hold the arms out for balance and tuck one boot up behind.
+            hands = [[2.38, -0.55, 4.60], [2.38, 4.55, 4.60]]
+            pose.elbows = .Some([[1.94, 0.10, 4.42], [1.94, 3.90, 4.42]])
+        }
+    }
+    let shift = (pose.forward / across).round().to_i32()
+    let rise = up / across * 0.125
+    pose.lift += pose.forward * (if f < 2 { rise } else { -rise })
+    if kind == CREW_HOP { figure(mut s, 1.0, hands, 0.85, .Some(0), .Quarry, pose) }
+    else { figure(mut s, 1.0, hands, 0.0, .None, .Quarry, pose) }
+    // A slender dark wood handle gripped in hand, ending in a wooden stock over pale bristles.
+    match kind {
+        0 => crew_brush(mut s, side, [3.58, 1.24, 4.74], 1.0)
+        1 => crew_brush(mut s, side, [3.80, 1.44, 4.02], 0.0)
+        2 => crew_brush(mut s, side, [3.46, 1.64, 3.34], -0.8)
+        3 => crew_brush(mut s, side, [3.66, 1.18, 4.40], 0.5)
+        5 => {
+            // Brush lowered beside the apron belt, bristles pointing downward as it is stowed.
+            s.rod(.Bark, crew_pt(side, [2.56, 1.12, 3.10]), crew_pt(side, [2.88, 1.42, 2.34]), 0.14)
+            s.rod(.Plank, crew_pt(side, [2.80, 1.34, 2.36]), crew_pt(side, [3.10, 1.60, 2.04]), 0.16)
+            s.rod(.LogEnd, crew_pt(side, [2.84, 1.38, 2.12]), crew_pt(side, [3.14, 1.64, 1.80]), 0.15)
+        }
+        _ => {}
+    }
+    let grid = march_view(s.turned(f.to_u32()), 1.0, true)
+    grid.gaze = [if f == 0 || f == 3 { shift } else { -shift }, -(pose.lift * grid.hh).round().to_i32()]
+    paint_person(grid, f, .Quarry)
+}

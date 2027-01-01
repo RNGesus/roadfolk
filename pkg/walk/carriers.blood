@@ -51,6 +51,7 @@ pub struct CarrierLife {
     priv exchange: Option<Exchange> = .None
     priv roads: Vec<Routine> = []
     priv working: Vec<u32> = []
+    priv crew: Vec<CrewReaction> = []
     priv previous: Option<math.Vec2> = .None
     priv greet_after: f32 = 0.0
 }
@@ -60,7 +61,12 @@ priv fn road_key(r: sim.Road) -> u64 { (r.path[0].to_u64() << 32) | r.path[r.pat
 /// Called on entry and after successful edits, including edits on the map.
 /// A cut followed by rebuilding the same road must still retire its old crew.
 pub fn CarrierLife.sync(mut life: CarrierLife, w: sim.World, entering: bool = false) {
-    if entering { life.previous = .None }
+    if entering {
+        life.previous = .None
+        life.crew.clear()
+    } else {
+        life.crew.retain { c => crew_active(w, c) }
+    }
     if entering || life.roads.len() != w.roads.len() {
         // Road indices are local to this layout. Never transfer a reply
         // through a split, cut, or return from the map.
@@ -153,10 +159,14 @@ pub fn CarrierLife.tick(mut life: CarrierLife, w: sim.World, now: f32) {
     }
     for i in life.working {
         let b = w.buildings[i]
-        if b.is_active() && b.dig is .Some(d) { life.notice(w, d.ruin, now) }
+        if b.is_active() && b.dig is .Some(d) {
+            life.notice(w, d.ruin, now)
+            start_crew(mut life, d.ruin, d.tier, pixfolk.body_variant(b.appearance), now)
+        }
     }
     life.working.retain { i => !w.buildings[i].is_active() }
     life.check_exchange(w, now)
+    life.crew.retain { c => crew_live(w, c, now) }
 }
 
 priv fn CarrierLife.available(life: CarrierLife, w: sim.World, i: u32) -> bool {
@@ -261,6 +271,7 @@ pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, sight: Option<Cam
         life.roads[i] = r
     }
     life.check_exchange(w, now)
+    life.crew.retain { c => crew_live(w, c, now) }
 }
 
 priv fn active_cue(life: CarrierLife, w: sim.World, c: sim.Carrier, now: f32) -> Option<Cue> {
@@ -279,6 +290,7 @@ priv fn active_cue(life: CarrierLife, w: sim.World, c: sim.Carrier, now: f32) ->
 }
 
 pub fn WalkScene.update_carriers(mut s: WalkScene, w: sim.World, pose: WalkPose, size: math.Vec2, now: f32, quiet: bool) {
+    sync_crew(mut s, w, now)
     let sight: Option<Camera> = if pose.sailing { .None } else { .Some(pose.camera(w.map, size)) }
     s.life.update(w, sight, s.obstacles, now, quiet)
 }

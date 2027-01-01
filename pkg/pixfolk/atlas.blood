@@ -9,7 +9,11 @@ pub const WORK_LEFT: u64 = OUTFIT_SLOTS * WALK_WIDTH
 priv const GESTURE_LEFT: u64 = WORK_LEFT + WORK_WIDTH * FACINGS * vox.POSE_FRAMES
 priv const GESTURE_STRIP: u64 = WALK_WIDTH * 3
 pub const ATLAS_WIDTH: u64 = GESTURE_LEFT + GESTURE_STRIP * 2
-pub const ATLAS_HEIGHT: u64 = CELL_HEIGHT * (VARIANTS + 1) * 8
+priv const CREW_ROW: u64 = (VARIANTS + 1) * 8
+pub const CREW_BRACE: u64 = 6
+pub const CREW_HOP: u64 = 7
+pub const CREW_FRAMES: u64 = 8
+pub const ATLAS_HEIGHT: u64 = CELL_HEIGHT * (CREW_ROW + VARIANTS + 1)
 
 @derive(Copy, Eq, Show)
 pub struct WalkCells {
@@ -72,6 +76,20 @@ pub fn gesture_cells(id: u32, dir: [f32; 2], gesture: Gesture, progress: f32) ->
 
 pub fn work_cells(pose: vox.Pose, id: u32, dir: [f32; 2], frame: u64) -> WalkCells {
     WalkCells.worker(pose, facing(dir) * vox.POSE_FRAMES + frame % vox.POSE_FRAMES, id)
+}
+
+/// Eye-level restoration crew strip below the shared outfit rows.
+/// Four brush keys, admire, stow, brace and hop.
+pub fn WalkCells.crew(id: u32, f: u64, frame: u64) -> WalkCells {
+    let col = (f % FACINGS) * CREW_FRAMES + frame % CREW_FRAMES
+    WalkCells {
+        left: col * WORK_WIDTH, width: WORK_WIDTH, height: CELL_HEIGHT, anchor: (24, 38)
+        body: CREW_ROW + id.to_u64() % VARIANTS, shirt: CREW_ROW + VARIANTS
+    }
+}
+
+pub fn crew_cells(id: u32, dir: [f32; 2], frame: u64) -> WalkCells {
+    WalkCells.crew(id, facing(dir), frame)
 }
 
 /// Offline atlas rows are ordered by outfit, then by field action.

@@ -157,17 +157,17 @@ test "every cell lies in its atlas and holds a drawing" {
             check_cell(ware(w), WARES_W, WARES_H)
             assert cell_drawn(ware(w), wares) && ware_uv(w) == ware(w).uv()
         }
-        // Field work ends where the gesture strip starts.
+        // Field work ends where the gesture strip starts; crew poses sit below.
         assert working_settler(.Shoot, 0, 2, 3).body.u1 == 1856.0 / SETTLERS_W.to_f32()
-        assert walking_settler(.Quarry, 0, 0, 0, false).shirt.v1 == 1.0
+        assert walking_settler(.Quarry, 0, 0, 0, false).shirt.v1 == 1536.0 / SETTLERS_H.to_f32()
         assert animal(.Doe, GRAZE, 0).u1 == 1.0 && ware(.Donkey).v1 == 1.0
     }
 }
 
 test "outfits, poses and loads follow the trade" {
     // Carrier 1 goes bare-headed in the second outfit, in its second variant.
-    assert walking_settler(.Carrier, 1, 0, 0, false).body.v0 == (4.0 + 1.0) * 48.0 / 1536.0
-    assert walking_settler(.Carrier, 2, 0, 0, false).body.v0 == 2.0 * 48.0 / 1536.0
+    assert walking_settler(.Carrier, 1, 0, 0, false).body.v0 == (4.0 + 1.0) * 48.0 / SETTLERS_H.to_f32()
+    assert walking_settler(.Carrier, 2, 0, 0, false).body.v0 == 2.0 * 48.0 / SETTLERS_H.to_f32()
     assert walking_settler(.Farm, 0, STAND, 1, true).body.u0 == 29.0 * 32.0 / SETTLERS_W.to_f32()
     assert Pose.of(.Farm, true) == .Reap && Pose.of(.Farm, false) == .Sow
     assert Trade.of(.WildSoybeanGatherer) == .Farm && Pose.of(.GatherSoybeans, false) == .Gather

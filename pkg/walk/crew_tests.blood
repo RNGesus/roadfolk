@@ -1,0 +1,300 @@
+namespace walk
+
+test "restoration crew: plays once on stage completion, never on delivery, reentry or reload, with replay parity" {
+    let w = repair_road()?
+    let unseen = w.clone()
+    let life = CarrierLife {}
+    life.sync(w, true)
+    let o = Obstacles.new(w)
+    let ruin = 3556u32
+    let .Some(r) = w.ruins.at(ruin) else { fail std.NotFound {} }
+    let cam = street_camera(w, w.carriers[0].walker.pos, 0.0, o)
+    while w.carriers[0].carrying.is_none() && w.tick < 500 {
+        w.tick()
+        unseen.tick()
+        life.tick(w, 0.0)
+    }
+    assert w.carriers[0].carrying.is_some()
+    let resumed = sim.World.from_bytes(w.to_bytes())?
+    let delivered = false
+    while !w.buildings[1].is_active() && w.tick < 4000 {
+        w.tick()
+        unseen.tick()
+        resumed.tick()
+        let now = w.tick.to_f32() / 20.0
+        life.tick(w, now)
+        life.update(w, .Some(cam), o, now, false)
+        if w.buildings[1].state is .Construction { progress, .. } && progress > 0 {
+            delivered = true
+            assert life.crew.is_empty()
+        }
+    }
+    assert delivered && w.restoration(ruin).finished == 1
+    assert life.crew.len() == 1 && life.crew[0].ruin == ruin && life.crew[0].tier == 1
+    let start = life.crew[0].start
+    let spot = crew_spot(w.map, r, 1)
+
+    // Quiet greetings must leave the crew reaction intact.
+    life.update(w, .Some(cam), o, start + 0.3, true)
+    assert life.crew.len() == 1
+
+    // Brushing emits brush frames, sprite draws, exact stow cell (frame 5) and hard-edged stone dust chips.
+    let .Some(brush) = crew_pose(w.map, r, life.crew[0], cam.forward.truncate(), start + 0.4) else { fail std.NotFound {} }
+    assert brush.phase == .Brushing && brush.at == spot.work
+    let dir = screen_dir(spot.stone.truncate().sub(spot.work.truncate()), cam.forward.truncate())
+    let .Some(stow) = crew_pose(w.map, r, life.crew[0], cam.forward.truncate(), start + CREW_SWEEP_SECONDS + 0.10) else { fail std.NotFound {} }
+    assert stow.phase == .Brushing && stow.cells == pixfolk.crew_cells(life.crew[0].variant, dir, 5)
+    let dots: Vec<Dot> = []
+    crew_dots(mut dots, w, cam, { _ => true }, start + 0.4, life)
+    assert !dots.is_empty() && dots.all({ d => d.chip })
+    // Inside NEAREST, both the crew sprite and its brushing dust chips are culled together.
+    let close_cam = Camera { eye: spot.work.add(math.Vec3.new(1.0, 0.0, EYE)), ..cam }
+    let close_dots: Vec<Dot> = []
+    crew_dots(mut close_dots, w, close_cam, { _ => true }, start + 0.4, life)
+    assert close_dots.is_empty()
+    let wares = [WareSprite.new(pixfolk.ware(kind)) for kind in sim.WARES]
+    let v = FolkView { eye: spot.admire.add(math.Vec3.new(20.0, 20.0, EYE)), forward: math.Vec2.Y, alpha: 0.0, seconds: start + 0.4 }
+    let with_crew = folk(w, herds.Herds.new(), v, { k => wares[k.idx()] }, { _ => true }, life)
+    let without_crew = folk(w, herds.Herds.new(), v, { k => wares[k.idx()] }, { _ => true })
+    assert with_crew.draws.len() == without_crew.draws.len() + 2
+    let near_v = FolkView { eye: close_cam.eye, forward: math.Vec2.Y, alpha: 0.0, seconds: start + 0.4 }
+    let near_with = folk(w, herds.Herds.new(), near_v, { k => wares[k.idx()] }, { _ => true }, life)
+    let near_without = folk(w, herds.Herds.new(), near_v, { k => wares[k.idx()] }, { _ => true })
+    assert near_with.draws.len() == near_without.draws.len()
+
+    // Stepping back interpolates between work and admire positions.
+    let .Some(mid) = crew_pose(w.map, r, life.crew[0], cam.forward.truncate(), start + CREW_BRUSH_SECONDS + CREW_STEP_SECONDS * 0.5) else { fail std.NotFound {} }
+    assert mid.phase == .Stepping
+    assert length(mid.at.truncate().sub(spot.work.truncate())) > 0.5
+    assert length(mid.at.truncate().sub(spot.admire.truncate())) > 0.5
+
+    // Admiring stands at the step-back spot in the hands-on-hips pose, then walks out before expiring.
+    let .Some(admire) = crew_pose(w.map, r, life.crew[0], cam.forward.truncate(), start + CREW_BRUSH_SECONDS + CREW_STEP_SECONDS + 0.5) else { fail std.NotFound {} }
+    assert admire.phase == .Admiring && admire.at == spot.admire
+    assert admire.cells == pixfolk.crew_cells(life.crew[0].variant, screen_dir(spot.stone.truncate().sub(spot.admire.truncate()), cam.forward.truncate()), 4)
+    let .Some(leaving) = crew_pose(w.map, r, life.crew[0], cam.forward.truncate(), start + CREW_BRUSH_SECONDS + CREW_STEP_SECONDS + CREW_ADMIRE_SECONDS + 0.6) else { fail std.NotFound {} }
+    assert leaving.phase == .Leaving && length(leaving.at.truncate().sub(spot.admire.truncate())) > 0.5
+    let end = start + CREW_EXIT_START + exit_seconds(r.kind)
+    life.update(w, .Some(cam), o, end, false)
+    assert life.crew.is_empty()
+    // Further ticks after completion never retrigger the same stage.
+    for k in 1..10 {
+        w.tick()
+        unseen.tick()
+        resumed.tick()
+        life.tick(w, end + k.to_f32() * 0.05)
+    }
+    assert life.crew.is_empty()
+
+    // Full replay parity across unseen and mid-job reloaded runs.
+    for other in [unseen, resumed] {
+        assert other.to_bytes() == w.to_bytes() && other.checksum() == w.checksum()
+        assert other.reserved == w.reserved && other.buildings[1].incoming == w.buildings[1].incoming
+        assert other.restoration_site(ruin) == w.restoration_site(ruin) && other.portals() == w.portals()
+    }
+
+    // Reloading a finished save or reentering walk mode never plays or resumes the reaction.
+    let loaded = sim.World.from_bytes(w.to_bytes())?
+    let fresh = CarrierLife {}
+    fresh.sync(loaded, true)
+    fresh.tick(loaded, 300.0)
+    assert fresh.crew.is_empty()
+}
+
+test "restoration crew: reentry, map completion and PostDig cancel cleanly; index-shifting demolition keeps it" {
+    let w = sim.World.new(7)
+    let ruin = w.ruins.all()[0].node
+    // Place an unrelated well at a lower index before the DigSite so demolishing
+    // it shifts w.buildings indices while the reaction is active.
+    let well = sim.UNREACHABLE
+    for n in 0..w.map.len() {
+        if w.map.dist(n, w.buildings[w.hq].node) == 3 && w.can_place(.Well, n) { well = n; break }
+    }
+    assert well != sim.UNREACHABLE
+    w.apply(.PlaceBuilding { kind: .Well, node: well })?
+    w.apply(.DiscoverRuin(ruin))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: ruin })?
+    let .Some(dig_before) = w.dig_site(ruin) else { fail std.NotFound {} }
+    assert dig_before > 1
+    let bill = sim.DigTier.of(1)
+    w.buildings[dig_before].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+    let life = CarrierLife {}
+    life.sync(w, true)
+    w.tick()
+    life.tick(w, 10.0)
+    assert life.crew.len() == 1
+
+    // Reentering walk mode clears an in-flight reaction instead of resuming it.
+    let reentered = life.clone()
+    reentered.sync(w, true)
+    assert reentered.crew.is_empty()
+
+    // Demolishing the earlier well shifts the DigSite index down without disturbing the reaction.
+    w.apply(.Demolish(well))?
+    let .Some(dig_after) = w.dig_site(ruin) else { fail std.NotFound {} }
+    assert dig_after < dig_before
+    life.sync(w)
+    assert life.crew.len() == 1
+
+    // Posting the next restoration tier cancels the previous stage's reaction immediately.
+    let other = for r in w.ruins.all() { if r.node != ruin { break r.node } } else { sim.UNREACHABLE }
+    assert other != sim.UNREACHABLE
+    w.apply(.DiscoverRuin(other))?
+    w.apply(.PostDig(dig_after))?
+    life.sync(w)
+    assert life.crew.is_empty()
+
+    // Finishing tier 2 on the map and entering walk afterwards never triggers a reaction.
+    let bill2 = sim.DigTier.of(2)
+    w.buildings[dig_after].state = .Construction { delivered: bill2.cost, progress: bill2.ticks - 1 }
+    w.tick()
+    life.map_tick(w)
+    assert w.buildings[dig_after].is_active() && w.buildings[dig_after].digs_done() == 2
+    life.sync(w, true)
+    life.tick(w, 40.0)
+    assert life.crew.is_empty()
+}
+
+@tag("slow")
+test "restoration crew: staged landmark bake delays the crew until the repaired stone publishes" {
+    let w = sim.World.new(7)
+    let shrine = w.map.node(36, 55)
+    w.apply(.DiscoverRuin(shrine))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node: shrine })?
+    let .Some(id) = w.dig_site(shrine) else { fail std.NotFound {} }
+    let bill = sim.DigTier.of(1)
+    w.buildings[id].state = .Construction { delivered: bill.cost, progress: bill.ticks - 1 }
+    let s = WalkScene.new(w, w.regions())
+    s.life.sync(w, true)
+    let pose = WalkPose.enter(w, s.obstacles, shrine)
+    pose.look_at(w.map, point(w.map, shrine).add(math.Vec3.Z.scale(6.0)))
+
+    // Prime the cached scaffolded landmark on screen.
+    let before = s.frame(w, pose, FrameInput { size: SCREEN, seconds: 1.0 })
+    assert before.draws.any({ d => d.pass == .Ruins && d.node == .Some(shrine) })
+
+    // Complete the stage and hold the pending staged replacement past the usual reaction duration.
+    w.tick()
+    assert w.buildings[id].is_active()
+    s.life.tick(w, 10.0)
+    assert !s.step_restoration(w)
+    let delayed = 10.0 + CREW_EXIT_START + exit_seconds(.Shrine) + 2.0
+    s.update_carriers(w, pose, SCREEN, delayed, false)
+    assert s.life.crew.len() == 1 && s.life.crew[0].waiting
+    let during = s.frame(w, pose, FrameInput { size: SCREEN, seconds: delayed })
+    assert !during.draws.any({ d => d.surface == .Sprite(.Settlers) })
+    let pending_dots: Vec<Dot> = []
+    crew_dots(mut pending_dots, w, during.camera, { _ => true }, delayed + 0.4, s.life)
+    assert pending_dots.is_empty()
+
+    // Once the repaired landmark publishes, the crew starts cleanly from t = 0.
+    while !s.step_restoration(w) {}
+    let publish_at = delayed + 0.5
+    let after = s.frame(w, pose, FrameInput { size: SCREEN, seconds: publish_at })
+    assert s.life.crew.len() == 1 && !s.life.crew[0].waiting && s.life.crew[0].start == publish_at
+    assert after.draws.any({ d => d.surface == .Sprite(.Settlers) })
+    let active_dots: Vec<Dot> = []
+    crew_dots(mut active_dots, w, after.camera, { _ => true }, publish_at + 0.4, s.life)
+    assert !active_dots.is_empty()
+}
+
+@tag("slow")
+test "restoration crew: Harbour Light exit ends under cover from both sides of the quay" {
+    let w = sim.World.new(474)
+    let node = w.map.node(48, 9)
+    w.apply(.DiscoverRuin(node))?
+    w.apply(.PlaceBuilding { kind: .DigSite, node })?
+    let .Some(id) = w.dig_site(node) else { fail std.NotFound {} }
+    w.buildings[id].state = .Active
+    let .Some(ruin) = w.ruins.at(node) else { fail std.NotFound {} }
+    let s = WalkScene.new(w, w.regions())
+    let reaction = CrewReaction { ruin: node, tier: 1, variant: 0, start: 0.0 }
+    let end = CREW_EXIT_START + exit_seconds(ruin.kind)
+    let last_frame = end - 1.0 / 30.0
+    assert crew_live(w, reaction, last_frame) && !crew_live(w, reaction, end)
+    for (degrees, steps) in [(0.0f32, 3.5f32), (115.0, 2.6)] {
+        let pose = WalkPose.enter(w, s.obstacles, node)
+        assert pose.circle(w.map, s.obstacles, degrees, .Some(steps))
+        let frame = s.frame(w, pose, FrameInput { size: SCREEN })
+        let eye = frame.camera.eye
+        let .Some(last) = crew_pose(w.map, ruin, reaction, pose.forward(), last_frame) else { fail std.NotFound {} }
+        // Trace the legs, apron and hat against the actual landmark, not just its footprint.
+        for height in [0.6f32, 2.8, 5.2] {
+            let ray = last.at.add(math.Vec3.Z.scale(height)).sub(eye)
+            let .Some(hit) = landmark_hit(s.models, node, eye, live3d.unit3(ray), 0.0) else { fail std.NotFound {} }
+            assert hit < ray.length()
+        }
+    }
+}
+
+test "restoration crew: mason braces on the quay, hops instead of walking in air and lands on the beach" {
+    let w = sim.World.new(474)
+    let node = w.map.node(48, 9)
+    let .Some(r) = w.ruins.at(node) else { fail std.NotFound {} }
+    let c = CrewReaction { ruin: node, tier: 1, variant: 0, start: 0.0 }
+    let spot = crew_spot(w.map, r, 1)
+    let dir = screen_dir(rotate(spot.turn, QUAY_LANDING.sub(QUAY_EDGE)), math.Vec2.Y)
+    let braced = pixfolk.crew_cells(c.variant, dir, pixfolk.CREW_BRACE)
+    let airborne = pixfolk.crew_cells(c.variant, dir, pixfolk.CREW_HOP)
+    let took_off = false
+    let landed = false
+    let peak = spot.admire.z
+    for frame in 0..96 {
+        let now = CREW_EXIT_START + frame.to_f32() / 30.0
+        let .Some(p) = crew_pose(w.map, r, c, math.Vec2.Y, now) else { fail std.NotFound {} }
+        if p.cells == braced {
+            if p.at.z == spot.admire.z { took_off = true }
+            else { landed = p.at == grounded(w.map, p.at.truncate()) }
+        }
+        if p.at.z > spot.admire.z + 0.1 {
+            assert took_off && !landed && p.cells == airborne
+            peak = peak.max(p.at.z)
+        }
+    }
+    assert peak > spot.admire.z + 0.5 && landed
+}
+
+test "restoration crew: all four landmarks and three stages stand clear of colliders and water" {
+    let checked = [false; 4]
+    for seed in [7u64, 474] {
+        let w = sim.World.new(seed)
+        for r in w.ruins.all() {
+            let idx: u64 = match r.kind { .Watchtower => 0, .Shrine => 1, .StoneRing => 2, .HarbourLight => 3 }
+            checked[idx] = true
+            for tier in 1u8..=sim.DIG_TIER_COUNT {
+                let spot = crew_spot(w.map, r, tier)
+                assert length(spot.admire.truncate().sub(spot.work.truncate())) >= 3.0
+                let colliders = live3d.ruin_colliders(w.map, r, sim.Restoration { finished: tier })
+                // Verify interpolated clearance along work -> admire and every outdoor exit segment.
+                for step in 0..=16 {
+                    let t = step.to_f32() / 16.0
+                    let p = spot.work.lerp(spot.admire, t)
+                    for (centre, radius) in colliders {
+                        assert length(p.truncate().sub(centre)) > radius + 0.25
+                    }
+                    if water(w.map, p.truncate()) is .Some(wz) { assert p.z > wz + 0.5 }
+                }
+                let reaction = CrewReaction { ruin: r.node, tier, variant: 0, start: 1.0 }
+                // Sample the rendered path, including the leap, rather than a straight
+                // line between waypoints. The tower intentionally enters its doorway.
+                for step in 0..240 {
+                    let elapsed = exit_seconds(r.kind) * step.to_f32() / 240.0
+                    let .Some(exit) = crew_pose(w.map, r, reaction, math.Vec2.Y, 1.0 + CREW_EXIT_START + elapsed) else { fail std.NotFound {} }
+                    let p = exit.at
+                    if r.kind == .Watchtower && p.truncate().sub(spot.origin.truncate()).dot(spot.turn) < 19.0 { continue }
+                    for (centre, radius) in colliders {
+                        assert length(p.truncate().sub(centre)) > radius + 0.25
+                    }
+                    if water(w.map, p.truncate()) is .Some(wz) { assert p.z > wz + 0.5 }
+                }
+                assert crew_pose(w.map, r, reaction, math.Vec2.Y, 1.5) is .Some(a) && a.phase == .Brushing
+                assert crew_pose(w.map, r, reaction, math.Vec2.Y, 3.75) is .Some(b) && b.phase == .Stepping
+                assert crew_pose(w.map, r, reaction, math.Vec2.Y, 4.8) is .Some(c) && c.phase == .Admiring
+                assert crew_pose(w.map, r, reaction, math.Vec2.Y, 6.5) is .Some(d) && d.phase == .Leaving
+                let end = 1.0 + CREW_EXIT_START + exit_seconds(r.kind)
+                assert crew_pose(w.map, r, reaction, math.Vec2.Y, end + 0.01).is_none()
+            }
+        }
+    }
+    assert checked.all({ ok => ok })
+}
