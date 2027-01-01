@@ -53,4 +53,16 @@ Paint over the attached locked contact sheet of FIVE equal horizontal strips fro
 
 ## Review
 
-Independent Opus art review is pending. For a blind comparison use only the images and the [rubric](../../../art-review.md#5-the-independent-check). Randomize the two game versions consistently across the gameplay, close and second-angle pairs; keep the paintover separate as the target. Score the yard props and ground beneath them, not the existing buildings or terrain.
+Claude Opus 5.6 at high effort reviewed randomized A/B pairs against the separate paintover using the [art rubric](../../../art-review.md#5-the-independent-check). Each round used a fresh reviewer. The first two comparisons were easy to identify because one side was bare ground. Later comparisons paired two rendered revisions. The table gives the last review of each model; all five passed. The gameplay and both closer views in the final sheets match the reviewed crops pixel for pixel.
+
+| Trade | Round / side | Silhouette | Placement | Form | Material | Ground and effects | Readability | Readiness |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Coal Mine | 2 / B | 4 | 4 | 3 | 4 | 3 | 4 | 4 |
+| Iron Mine | 2 / B | 4 | 4 | 4 | 3 | 3 | 5 | 4 |
+| Gold Mine | 3 / B | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
+| Granite Mine | 4 / A | 4 | 4 | 3 | 4 | 4 | 4 | 4 |
+| Iron Smelter | 2 / B | 4 | 4 | 3 | 3 | 4 | 4 | 4 |
+
+Round one flagged ground clipping, the granite support, the coal tub and shovel, the windlass bucket and the ingot stack. Round two passed the coal, iron and smelter yards but found the sluice water and pan hard to read and the hammer too close in value to the stone. Round three passed the revised sluice and preferred the new forged hammer, but the slab looked too rounded. Round four passed the single squared slab with short capped wedges and that hammer.
+
+Optional polish remains: more worn slab edges, a better aligned spade blade, subtler water streaks and sharper metal highlights on the ingots. The reviewers saw one village and three angles, not every slope or fallback site. They saw eight samples of the smelter clip, not continuous playback.
