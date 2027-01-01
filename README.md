@@ -350,6 +350,15 @@ warehouse, works office, field worker, workshop, mine or restoration).
   `World.checksum` or saves: a good waiting at a flag is busy after 10 s and stalled after 25 s.
   `--demo disconnected|long-road|bottleneck|shortage` builds each case on purpose
   (`pkg/sim/scenario.blood`).
+- **Supply chains.** With a finished Works Office, hover over a working building for its efficiency and its
+  busiest suppliers and customers, and click to hold them open under the building's panel. Each row counts
+  completed deliveries apart from goods still **on the way**, and names what holds the building or its goods up.
+  Click a row to inspect that building and **Back** to return, **+** to list its own suppliers or customers in
+  place, and **Find** to pin the building, or the flag that delays it. Efficiency is the share of the time a
+  building worked, leaving out the time it was **paused** because its stock target was met. Wares in a storehouse are pooled: the
+  chain ends there with the source unknown, though the storehouse can be inspected in its turn. The figures
+  (`pkg/sim/supply.blood`) cover the time since the game was started or loaded and aren't saved.
+  Workers, their tools, donkeys and planks for boats aren't counted as deliveries.
 - **Map.** Each start has a flat core, a mountain with all four ores at distance 12 and a lake at distance 10,
   whatever the map size.
 

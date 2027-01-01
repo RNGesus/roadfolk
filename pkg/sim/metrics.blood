@@ -154,6 +154,12 @@ pub struct TransportSummary {
 
 @derive(Copy)
 priv struct GoodTrace {
+    ware: Ware
+    origin: Party
+    /// Ordered for a transport boat, not for a building.
+    for_boat: bool
+    /// The carrier that had it at the last observation. Out of date once it lies at a flag.
+    carrier: Option<u32>
     dest: Option<u32>
     dispatched_at: Option<u64>
     ideal_ticks: u64
@@ -214,6 +220,11 @@ priv fn percentile(sorted: [u64], p: f32) -> u64 {
 }
 
 pub struct TransportMetrics {
+    /// The tick the observation began.
+    priv since: u64
+    /// Completed deliveries.
+    priv routes: std.Map<SupplyRoute, u32>
+    priv work: Vec<WorkStats>
     priv goods: IdMap<GoodTrace>
     priv flags: Vec<FlagStats>
     priv roads: Vec<RoadStats>
@@ -284,7 +295,7 @@ priv fn ideal_for_good(mut c: FreeFlow, w: World, gid: u32, flag: Option<u32>, d
 }
 
 priv fn trace_new_good(mut c: FreeFlow, w: World, gid: u32, g: Good) -> GoodTrace {
-    let trace = GoodTrace { dest: g.dest, dispatched_at: .None, ideal_ticks: 0, current_flag: g.flag, flag_since: w.tick, blocked_ticks: 0 }
+    let trace = GoodTrace { ware: g.ware, origin: .Unknown, for_boat: g.boat_order.is_some(), carrier: .None, dest: g.dest, dispatched_at: .None, ideal_ticks: 0, current_flag: g.flag, flag_since: w.tick, blocked_ticks: 0 }
     if g.dest is .Some(dest) {
         trace.dispatched_at = .Some(w.tick)
         trace.ideal_ticks = ideal_for_good(mut c, w, gid, g.flag, dest)
@@ -299,6 +310,9 @@ priv fn is_blocked(c: Carrier) -> bool { c.job is .Deliver(_) && !c.walker.is_mo
 /// report maxima below live values.
 pub fn TransportMetrics.new(w: World) -> TransportMetrics {
     let m = TransportMetrics {
+        since: w.tick
+        routes: std.Map.new()
+        work: []
         goods: IdMap.new()
         flags: []
         roads: []
@@ -326,6 +340,7 @@ pub fn TransportMetrics.after_demolition(mut m: TransportMetrics, w: World, remo
     match removed {
         .Building(b) => {
             let _ = m.building_active.try_remove(b.to_u64())
+            forget_building(mut m, b)
             for _ in 0..WARE_COUNT { let _ = m.demand_since.try_remove(b.to_u64() * WARE_COUNT) }
             for t in mut m.goods.vals {
                 if t.dest is .Some(d) && d > b { t.dest = .Some(d - 1) }
@@ -348,10 +363,14 @@ pub fn TransportMetrics.after_demolition(mut m: TransportMetrics, w: World, remo
     snapshot_transport(mut m, w)
 }
 
+/// Look again after a command that removed nothing. Splitting a road drops a carried load at the new
+/// flag, and its trace has to know before the next tick hands it over there.
+pub fn TransportMetrics.after_edit(mut m: TransportMetrics, w: World) { snapshot_transport(mut m, w) }
+
 priv fn snapshot_transport(mut m: TransportMetrics, w: World, ticking: bool = false) {
     sync_sizes(mut m, w)
     if ticking { complete_gone_goods(mut m, w) }
-    trace_live_goods(mut m, w)
+    trace_live_goods(mut m, w, ticking)
     for i in 0..w.flags.len() {
         m.flags[i].blocked_carriers = 0
         m.flags[i].max_occupancy = std.num.max(m.flags[i].max_occupancy, w.flags[i].goods.len())
@@ -359,6 +378,7 @@ priv fn snapshot_transport(mut m: TransportMetrics, w: World, ticking: bool = fa
     m.sync_roads(w)
     observe_carriers(mut m, w, ticking)
     update_demand_clocks(mut m, w)
+    if ticking { observe_work(mut m, w) }
 }
 
 priv fn demand_slot(building: u64, ware: Ware) -> u64 { building * WARE_COUNT + ware.idx() }
@@ -383,6 +403,7 @@ pub fn TransportMetrics.sync_roads(mut m: TransportMetrics, w: World) {
 priv fn sync_sizes(mut m: TransportMetrics, w: World) {
     while m.flags.len() < w.flags.len() { m.flags.push(FlagStats {}) }
     while m.building_active.len() < w.buildings.len() {
+        m.work.push(work_stats(w.buildings[m.building_active.len()]))
         m.building_active.push(w.buildings[m.building_active.len()].is_active())
         for _ in 0..WARE_COUNT { m.demand_since.push(.None) }
     }
@@ -411,6 +432,7 @@ priv fn complete_gone_goods(mut m: TransportMetrics, w: World) {
             continue
         }
         if t.current_flag is .Some(f) { record_dwell(mut m, f, w.tick.saturating_sub(t.flag_since)) }
+        note_delivery(mut m, w, t)
         let .Some(start) = t.dispatched_at else { continue }
         let elapsed = w.tick.saturating_sub(start)
         m.completed_deliveries += 1
@@ -429,16 +451,19 @@ priv fn complete_gone_goods(mut m: TransportMetrics, w: World) {
 /// Dispatches and redirects, flag arrivals and departures, live maxima. After
 /// `complete_gone_goods` the traced goods are the first of the world's, in the same order, unless a
 /// save handed out ids out of order.
-priv fn trace_live_goods(mut m: TransportMetrics, w: World) {
+priv fn trace_live_goods(mut m: TransportMetrics, w: World, ticking: bool) {
     let flow = no_free_flow()
     for i in 0..w.goods.len() {
         let gid = w.goods.ids[i]
         let g = w.goods.vals[i]
         if i >= m.goods.len() || m.goods.ids[i] != gid {
-            m.goods.insert(gid, trace_new_good(mut flow, w, gid, g))
+            let t = trace_new_good(mut flow, w, gid, g)
+            if ticking { t.origin = note_origin(mut m, w, g) }
+            m.goods.insert(gid, t)
             continue
         }
         let t = m.goods.vals[i]
+        t.for_boat = g.boat_order.is_some()
         if t.dest != g.dest {
             // Restart transit clock and free-flow baseline for the new destination so
             // warehouse-to-consumer redirects don't mix legs.
@@ -480,14 +505,16 @@ priv fn observe_road(mut s: RoadStats, r: Road) {
 
 /// Blocked-at-full-flag detection.
 priv fn observe_carriers(mut m: TransportMetrics, w: World, ticking: bool) {
-    for c in w.carriers {
+    for ci in 0..w.carriers.len() {
+        let c: view Carrier = w.carriers[ci]
         let blocked = is_blocked(c)
         if blocked {
             if ticking { m.blocked_carrier_ticks += 1 }
             if delivery_flag(w, c) is .Some(f) { m.flags[f].blocked_carriers += 1 }
         }
-        if !ticking || !(c.job is .Deliver(_) | .Fetch { .. }) { continue }
         if c.carrying is .Some(gid) && m.goods.find(gid) is .Some(i) {
+            m.goods.vals[i].carrier = .Some(ci.to_u32())
+            if !ticking { continue }
             m.goods.vals[i].blocked_ticks = if blocked { m.goods.vals[i].blocked_ticks + 1 } else { 0 }
         }
     }
@@ -616,13 +643,16 @@ priv fn snapshot_goods(w: World) -> SnapshotGoods {
     for i in 0..w.goods.len() {
         if w.goods.vals[i].dest is .Some(d) { by_dest[d].push(i) }
     }
-    let carrier_by_slot: Vec<Option<u64>> = Vec.filled(w.goods.len(), .None)
+    SnapshotGoods { by_dest, carrier_by_slot: carriers_by_slot(w) }
+}
+
+/// Who carries each good, in the order of `World.goods`.
+priv fn carriers_by_slot(w: World) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = Vec.filled(w.goods.len(), .None)
     for ci in 0..w.carriers.len() {
-        if w.carriers[ci].carrying is .Some(gid) && w.goods.find(gid) is .Some(slot) && carrier_by_slot[slot].is_none() {
-            carrier_by_slot[slot] = .Some(ci)
-        }
+        if w.carriers[ci].carrying is .Some(gid) && w.goods.find(gid) is .Some(slot) && out[slot].is_none() { out[slot] = .Some(ci) }
     }
-    SnapshotGoods { by_dest, carrier_by_slot }
+    out
 }
 
 /// Diagnose unmet construction or input wares for building `bi` (the Works Office and site-board
@@ -706,27 +736,38 @@ priv struct Delay {
     blocked: bool
 }
 
+priv fn delay_issue(d: Delay) -> SupplyIssue {
+    .DelayedOnRoad { flag: d.flag, dwell_ticks: d.dwell, flag_full: d.full, carrier_blocked: d.blocked }
+}
+
+/// What holds up the good at `i`, if anything: a long wait at its flag, or a carrier that cannot put
+/// it down.
+priv fn good_delay(m: TransportMetrics, w: World, i: u64, carrier: Option<u64>) -> Option<Delay> {
+    let g = w.goods.vals[i]
+    let trace = m.goods.find(w.goods.ids[i])
+    if g.flag is .Some(f) {
+        let dwell = if trace is .Some(t) { w.tick.saturating_sub(m.goods.vals[t].flag_since) } else { 0 }
+        let full = w.flags[f].goods.len() >= FLAG_CAPACITY
+        let blocked = f < m.flags.len() && m.flags[f].blocked_carriers > 0
+        if FlowState.from_flag_dwell(dwell, full && blocked) == .Flowing { return .None }
+        return .Some(Delay { ware: g.ware, flag: f, dwell, full, blocked })
+    }
+    let c = carrier?
+    if w.carriers[c].walker.is_moving() { return .None }
+    let f = delivery_flag(w, w.carriers[c])?
+    let dwell = if trace is .Some(t) { m.goods.vals[t].blocked_ticks } else { 0 }
+    .Some(Delay { ware: g.ware, flag: f, dwell, full: w.flags[f].goods.len() >= FLAG_CAPACITY, blocked: true })
+}
+
 priv fn inspect_good(m: TransportMetrics, w: World, i: u64, carrier: Option<u64>, reach: Reach, mut worst: Option<Delay>, mut eta: Option<(Ware, u64)>) {
     let g = w.goods.vals[i]
     let left: Option<u64> = .None
+    // A blocked carrier outranks any wait at a flag.
+    if good_delay(m, w, i, carrier) is .Some(d) && !(worst is .Some(x) && d.dwell <= x.dwell && (g.flag.is_some() || x.blocked)) { worst = .Some(d) }
     if g.flag is .Some(f) {
-        let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { w.tick.saturating_sub(m.goods.vals[t].flag_since) } else { 0 }
-        let full = w.flags[f].goods.len() >= FLAG_CAPACITY
-        let blocked = f < m.flags.len() && m.flags[f].blocked_carriers > 0
-        if FlowState.from_flag_dwell(dwell, full && blocked) != .Flowing && !(worst is .Some(x) && dwell <= x.dwell) {
-            worst = .Some(Delay { ware: g.ware, flag: f, dwell, full, blocked })
-        }
         left = .Some(steps_ticks(reach, f) + STEP_TICKS.to_u64())
     } else if carrier is .Some(ci) && delivery_flag(w, w.carriers[ci]) is .Some(f) {
-        // Carried: is that carrier blocked at a full flag?
-        if w.carriers[ci].walker.is_moving() {
-            left = .Some(road_left(w.carriers[ci]) + steps_ticks(reach, f))
-        } else {
-            let dwell = if m.goods.find(w.goods.ids[i]) is .Some(t) { m.goods.vals[t].blocked_ticks } else { 0 }
-            if !(worst is .Some(x) && x.blocked && dwell <= x.dwell) {
-                worst = .Some(Delay { ware: g.ware, flag: f, dwell, full: w.flags[f].goods.len() >= FLAG_CAPACITY, blocked: true })
-            }
-        }
+        if w.carriers[ci].walker.is_moving() { left = .Some(road_left(w.carriers[ci]) + steps_ticks(reach, f)) }
     }
     if left is .Some(ticks) && !(eta is .Some(e) && ticks >= e.1) { eta = .Some((g.ware, ticks)) }
 }
@@ -760,7 +801,7 @@ priv fn diagnose_need(m: TransportMetrics, w: World, need: Need, reach: Reach, i
     }
     if worst is .Some(x) {
         row.ware = x.ware
-        row.issue = .DelayedOnRoad { flag: x.flag, dwell_ticks: x.dwell, flag_full: x.full, carrier_blocked: x.blocked }
+        row.issue = delay_issue(x)
         return row
     }
     // If goods are still missing, check whether a reachable warehouse actually holds stock.

@@ -1569,6 +1569,13 @@ test "a warmed frame of the settlement allocates nothing" {
         for _ in 0..10 { draw_warm_frame(mut st, mut app, CAPTURE_STEP)? }
         assert sails == 1 && st.presenter.frame.sprites.vertices.len() > 1000 && st.presenter.frame.hud.vertices.len() > 1000
         assert st.presenter.frame.under.vertices.len() > 0
+        // The same with a supply chain on screen.
+        open_office(mut app.game)
+        app.game.open_site(first_kind(app.game, .Bakery))
+        // The panel has to be there before the mouse is over it.
+        for _ in 0..2 { st.play(mut app, 0.0, .Live)? }
+        assert chain_layout(app.game) is .Some(p) && p.end > 3
+        for _ in 0..3 { draw_warm_frame(mut st, mut app, CAPTURE_STEP)? }
         st.ctx.check()?
         st.ctx.close()
     }

@@ -394,13 +394,19 @@ priv fn activity(g: Game, id: u32) -> str {
         if w.recruit_for(id) is .Some(r) { return "Worker on the road (~${seconds(w.recruits[r].walker.ticks_left().to_u64())}s away)" }
         return "Waiting for a worker"
     }
-    let paused = w.saturated(b.kind)
+    let .Some(work) = g.metrics.work_report(w, id) else { return "" }
+    let field = b.kind.job() is .Field { .. }
+    match work.state {
+        .NoWorker | .Working => {}
+        .TargetMet => { return "Paused: enough in store" }
+        .NothingInReach => { return if b.kind == .WildSoybeanGatherer { "No free soybean patch in reach" } else if field { "Nothing to work on in reach yet" } else { "Nothing left to dig here!" } }
+        .OutputBlocked => { return "Waiting to send goods out" }
+        .MissingInputs => { return "Waiting for supplies" }
+    }
     if b.kind.job() is .Field { task, .. } {
         let .Some(worker) = b.worker else { return "Resting" }
         return match w.workers[worker].state {
-            .Inside => if paused { "Paused: enough in store" }
-                else if task == .GatherSoybeans && b.exhausted { "No free soybean patch in reach" }
-                else { "Resting" }
+            .Inside => "Resting"
             .GoingOut => "Heading out"
             .Returning => "Coming home"
             .Working => match task {
@@ -413,17 +419,11 @@ priv fn activity(g: Game, id: u32) -> str {
             }
         }
     }
-    if b.work_timer > 0 {
-        return match b.kind {
-            .SoybeanFarm => "Growing soybeans"
-            .TofuPress => "Fermenting and pressing tofu"
-            _ => "Working..."
-        }
+    match b.kind {
+        .SoybeanFarm => "Growing soybeans"
+        .TofuPress => "Fermenting and pressing tofu"
+        _ => "Working..."
     }
-    if b.exhausted { return "Nothing left to dig here!" }
-    if paused { return "Paused: enough in store" }
-    if !b.inputs_ready() { return "Waiting for supplies" }
-    "Waiting to send goods out"
 }
 
 /// Two lines of the Works Office about an issue: what and where, then the figures.

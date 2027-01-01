@@ -55,6 +55,12 @@ pub enum Action {
     Priority(sim.Priority)
     /// Post the next dig at a dig site, a building id.
     PostDig(u32)
+    /// Inspect another building of the supply chain, and return to the last one.
+    Trace(u32)
+    TraceBack
+    /// List a building's own suppliers or customers, or hide them.
+    Branch { upstream: bool, building: u32 }
+    ChainScroll { forward: bool }
 }
 
 /// A mouse button held down on the map.
@@ -84,6 +90,8 @@ priv struct WordKey {
     paused: bool
     /// On foot the way to a pinned node changes with every step and turn.
     walked: u64
+    /// The window and the display's scale decide how much the inspector says.
+    lines: u64
 }
 
 /// Sentences on screen, kept until what they are about changes: making them takes memory, showing them
@@ -143,6 +151,7 @@ pub struct Game {
     pub office_open: bool = false
     /// The building whose panel is open, a building id.
     pub site_open: Option<u32> = .None
+    pub chain: Chain = Chain {}
     /// The player asked for the menu.
     pub wants_menu: bool = false
     pub show_regions: bool = false
@@ -314,17 +323,22 @@ pub fn Game.settle(mut g: Game) {
     g.frames += 1
     g.view.ui = fit_ui_scale(g)
     update_hover(mut g)
+    refresh_chain(mut g)
     let key = WordKey {
         node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
         confirming_removal: g.removal.is_some()
         is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused
         walked: if g.on_foot && (g.pinned.is_some() || g.tool is .Draft { .. }) { g.frames } else { 0 }
+        lines: inspector_lines(g)
     }
     if g.words.key == .Some(key) { return }
     let words = Words { key: .Some(key), help: help_text(g), status: status_texts(g), counts: counts_text(g) }
     if g.tool is .Draft { kind, site, .. } {
         if (if site.is_some() { site } else { g.hover }) is .Some(n) { words.inspector = draft_text(g, kind, n, site.is_some()) }
-    } else if g.hover is .Some(n) { words.inspector = if g.tool == .Demolish { removal_text(g, n) } else { describe(g, n) } }
+    } else if g.hover is .Some(n) {
+        words.inspector = if g.tool == .Demolish { removal_text(g, n) } else { describe(g, n) }
+        if g.tool != .Demolish && g.building_at(n) is .Some(b) && g.has_office() { push_chain_summary(g, b, mut words.inspector) }
+    }
     if g.site_open is .Some(site) {
         words.site = describe(g, g.world.buildings[site].node)
         if postable_dig(g, site) is .Some(tier) && g.world.buildings[site].dig is .Some(dig) && g.world.ruins.at(dig.ruin) is .Some(r) {
@@ -404,7 +418,7 @@ pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
         if target is .Some(.Flag(_)) { g.metrics.sync_roads(g.world) }
         g.world.apply(cmd)?
         if !g.treks.is_empty() { g.treks[0].scene.life.sync(g.world) }
-        if target is .Some(removed) { g.after_demolition(removed) }
+        if target is .Some(removed) { g.after_demolition(removed) } else { g.metrics.after_edit(g.world) }
         if cmd is .BuildRoad { .. } | .PlaceFlag(_) | .PlaceBuilding { .. } { g.removal = .None }
         g.edits += 1
         true
@@ -467,7 +481,7 @@ pub fn Game.close_panels(mut g: Game) {
 }
 
 /// Whether there is a finished Works Office to ask.
-priv fn Game.has_office(g: Game) -> bool { g.world.buildings.any({ b => b.kind == .WorksOffice && b.is_active() }) }
+pub fn Game.has_office(g: Game) -> bool { g.world.buildings.any({ b => b.kind == .WorksOffice && b.is_active() }) }
 
 pub fn Game.run(mut g: Game, action: Action) {
     g.removal = .None
@@ -523,6 +537,7 @@ pub fn Game.run(mut g: Game, action: Action) {
         .Regions => if !g.on_foot { g.show_regions = !g.show_regions }
         .Demo => {
             let built = sim.scenario.build_demo_economy(mut g.world).len()
+            g.metrics.after_edit(g.world)
             if !g.treks.is_empty() { g.treks[0].scene.life.sync(g.world) }
             g.edits += 1
             g.say("Demo: placed and connected $built buildings. Watch the carriers work!")
@@ -546,6 +561,8 @@ pub fn Game.run(mut g: Game, action: Action) {
                 g.say("Pinned (${p.0},${p.1}) – follow the bearing banner above.")
             } else {
                 g.look_at(node)
+                // An open supply chain stays open, so centre the node in what it leaves of the map, if any.
+                if chain_layout(g) is .Some(p) && p.rect.x > 80.0 * g.view.ui { g.view.cam_x += (g.view.screen_w - p.rect.x) / 2.0 / g.view.z() }
                 g.say("Pinned (${p.0},${p.1}) – centered on the map.")
             }
         }
@@ -554,6 +571,10 @@ pub fn Game.run(mut g: Game, action: Action) {
             let _ = g.order(.SetPriority { building, priority })
         }
         .CloseSite => { g.site_open = .None }
+        .Trace(building) => g.trace(building)
+        .TraceBack => g.trace_back()
+        .Branch { upstream, building } => g.toggle_branch(upstream, building)
+        .ChainScroll { forward } => g.scroll_chain(forward)
         .PostDig(site) => { let _ = g.order(.PostDig(site)) }
     }
 }
@@ -624,7 +645,7 @@ pub fn Game.build_draft(mut g: Game) {
     }
     if !g.order(.BuildDraft { kind, node: n }) { return }
     g.run(.Tool(.Inspect))
-    if kind == .DigSite { g.site_open = .Some(g.world.buildings.len().to_u32() - 1) } else { g.say("${kind.name()} placed and connected.") }
+    if kind == .DigSite { g.open_site(g.world.buildings.len().to_u32() - 1) } else { g.say("${kind.name()} placed and connected.") }
 }
 
 /// A click on the map with the current tool.
@@ -652,7 +673,7 @@ pub fn Game.click(mut g: Game, n: u32) {
             if g.world.connected_to_hq(flag) {
                 if kind == .DigSite {
                     g.tool = .Inspect
-                    g.site_open = .Some(site.to_u32())
+                    g.open_site(site.to_u32())
                 }
                 return
             }
@@ -673,9 +694,8 @@ priv fn Game.inspect(mut g: Game, n: u32) {
     if is_active && kind.is_warehouse() {
         g.close_panels()
         g.stock_open = true
-    } else if kind == .DigSite || g.world.buildings[b].accepts_priority() {
-        g.close_panels()
-        g.site_open = .Some(b)
+    } else if kind == .DigSite || g.world.buildings[b].accepts_priority() || (kind.worker_walks_in() && g.has_office()) {
+        g.open_site(b)
     } else if kind == .WorksOffice && !g.office_open {
         g.run(.Office)
     }

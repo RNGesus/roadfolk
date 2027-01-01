@@ -1,0 +1,245 @@
+/// Who supplied whom, and how each building spends its time. This is the part of the transport
+/// observer (`metrics.blood`) behind the supply chain inspector. Like the rest of it, nothing here
+/// is saved or read by the simulation, so the history starts again with every loaded game.
+namespace sim
+
+/// One end of a delivery.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Party {
+    Building(u32)
+    /// Demolished since.
+    Removed(BuildingKind)
+    /// Not seen leaving a producer or a warehouse: on the road before the observation began, or old
+    /// grain that a converted farm gives back.
+    Unknown
+}
+
+/// What a delivery is counted under.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct SupplyRoute {
+    pub ware: Ware
+    /// It went to a building site rather than a working building.
+    pub construction: bool
+    pub from: Party
+    pub to: Party
+}
+
+/// Deliveries between two buildings. Warehouses pool their stock, so a route out of one says
+/// nothing about who filled it.
+@derive(Copy, Eq, Show)
+pub struct SupplyLink {
+    pub route: SupplyRoute
+    /// Deliveries completed while observed.
+    pub delivered: u32
+    /// Goods under way now. Each can still be sent elsewhere.
+    pub in_transit: u32
+    /// The worst `DelayedOnRoad` among those.
+    pub delay: Option<SupplyIssue>
+}
+
+/// What a finished trade building is doing now.
+@derive(Copy, Eq, Show)
+pub enum WorkState {
+    Working
+    NoWorker
+    /// Stopped on purpose: the warehouses hold the stock target.
+    TargetMet
+    /// A mine has run dry, or a field worker found nothing to do in reach.
+    NothingInReach
+    /// Finished goods cannot leave.
+    OutputBlocked
+    MissingInputs
+}
+
+/// How a finished trade building has done while observed.
+@derive(Copy, Eq, Show)
+pub struct WorkReport {
+    pub state: WorkState
+    pub observed_ticks: u64
+    pub working_ticks: u64
+    /// Idle because the stock target was met.
+    pub paused_ticks: u64
+    pub made: u32
+}
+
+/// The share of the time it was wanted that it worked. `None` before it was wanted at all.
+pub fn WorkReport.efficiency(r: WorkReport) -> Option<f32> {
+    let wanted = r.observed_ticks - r.paused_ticks
+    if wanted == 0 { .None } else { .Some(r.working_ticks.to_f32() / wanted.to_f32()) }
+}
+
+/// Wares made per minute of game time, pauses included.
+pub fn WorkReport.per_minute(r: WorkReport) -> f32 {
+    if r.observed_ticks == 0 { return 0.0 }
+    r.made.to_f32() * (60 * TICKS_PER_SECOND).to_f32() / r.observed_ticks.to_f32()
+}
+
+@derive(Copy)
+priv struct WorkStats {
+    kind: BuildingKind
+    /// Wares waiting inside when first seen, which were not made under observation.
+    initial_output: u32
+    shipped: u32 = 0
+    observed: u64 = 0
+    working: u64 = 0
+    paused: u64 = 0
+    /// Production cycles at the last tick.
+    cycles: u32
+    /// The field worker is out or resting from a trip, not waiting for something to do.
+    on_trip: bool = true
+}
+
+/// Wares a building made itself among those waiting inside. A converted farm can hold others.
+priv fn own_output(b: Building) -> u32 {
+    let made = b.kind.outputs()
+    b.output.count({ x => made.has(x) }).to_u32()
+}
+
+priv fn work_stats(b: Building) -> WorkStats {
+    WorkStats { kind: b.kind, initial_output: own_output(b), cycles: b.cycles }
+}
+
+/// One tick of a staffed building's work.
+priv fn note_work(mut s: WorkStats, w: World, b: Building) -> bool {
+    if b.kind.job() is .Field { rest, .. } {
+        let .Some(i) = b.worker else { return false }
+        let k = w.workers[i]
+        if k.state != .Inside {
+            s.on_trip = true
+            return true
+        }
+        // A search that found nothing waits longer than a rest. At zero the next search is due.
+        if k.timer > rest { s.on_trip = false }
+        let busy = s.on_trip
+        if k.timer == 0 { s.on_trip = false }
+        return busy
+    }
+    // The tick that finishes one cycle comes between two, without being idle.
+    let busy = b.work_timer > 0 || b.cycles != s.cycles
+    s.cycles = b.cycles
+    busy
+}
+
+priv fn observe_work(mut m: TransportMetrics, w: World) {
+    for i in 0..w.buildings.len() {
+        let b: view Building = w.buildings[i]
+        if !b.is_active() || !b.kind.worker_walks_in() { continue }
+        m.work[i].observed += 1
+        if b.staffed && note_work(mut m.work[i], w, b) { m.work[i].working += 1 }
+        else if w.saturated(b.kind) { m.work[i].paused += 1 }
+    }
+}
+
+/// What building `id` is doing, and has done since the observer first saw it finished. `None` for
+/// sites and for buildings that make nothing by trade.
+pub fn TransportMetrics.work_report(m: TransportMetrics, w: World, id: u32) -> Option<WorkReport> {
+    let b: view Building = w.buildings[id]
+    if !b.is_active() || !b.kind.worker_walks_in() || id.to_u64() >= m.work.len() { return .None }
+    let s = m.work[id]
+    .Some(WorkReport {
+        state: work_state(w, b, s)
+        observed_ticks: s.observed
+        working_ticks: s.working
+        paused_ticks: s.paused
+        made: (s.shipped + own_output(b)).saturating_sub(s.initial_output)
+    })
+}
+
+/// A cycle or trip already begun runs to its end. After that a met target is the reason not to
+/// start another one, whatever else is missing.
+priv fn work_state(w: World, b: Building, s: WorkStats) -> WorkState {
+    if !b.staffed { return .NoWorker }
+    let field = b.kind.job() is .Field { .. }
+    if field && b.worker is .Some(i) && w.workers[i].state != .Inside { return .Working }
+    if !field {
+        if b.work_timer > 0 { return .Working }
+        if b.exhausted { return .NothingInReach }
+    }
+    if w.saturated(b.kind) { return .TargetMet }
+    if b.output.len() >= OUTPUT_CAP { return .OutputBlocked }
+    if !b.inputs_ready() { return .MissingInputs }
+    if field && (b.exhausted || (!s.on_trip && b.worker is .Some(i) && w.workers[i].timer > 0)) { return .NothingInReach }
+    .Working
+}
+
+/// Where a good that appeared in the last tick came from. Only its source building's flag can hold
+/// it so soon, and a flag serves one building.
+priv fn note_origin(mut m: TransportMetrics, w: World, g: Good) -> Party {
+    let .Some(f) = g.flag else { return .Unknown }
+    let .Some(b) = w.flags[f].building else { return .Unknown }
+    let kind = w.buildings[b].kind
+    if kind.is_warehouse() { return .Building(b) }
+    if !kind.outputs().has(g.ware) { return .Unknown }
+    m.work[b].shipped += 1
+    .Building(b)
+}
+
+/// The building a vanished good went into. Its last known destination won't do: a good bound for
+/// storage can be claimed and handed over within one tick by a building it passes. It was handed
+/// over at the flag where it lay, or where its carrier now stands.
+priv fn recipient(w: World, t: GoodTrace) -> Option<u32> {
+    if t.for_boat { return .None }
+    let at = t.current_flag
+    if at is .None && t.carrier is .Some(c) { at = w.flag_at(w.carriers[c].walker.pos) }
+    w.flags[at?].building
+}
+
+priv fn note_delivery(mut m: TransportMetrics, w: World, t: GoodTrace) {
+    let .Some(to) = recipient(w, t) else { return }
+    add_route(mut m.routes, route_to(w, t.ware, t.origin, to), 1)
+}
+
+priv fn route_to(w: World, ware: Ware, from: Party, to: u32) -> SupplyRoute {
+    SupplyRoute { ware, construction: !w.buildings[to].is_active(), from, to: .Building(to) }
+}
+
+priv fn add_route(mut routes: std.Map<SupplyRoute, u32>, r: SupplyRoute, n: u32) { routes.insert(r, (routes.lookup(r) ?? 0) + n) }
+
+/// Keep the history of a removed building under its kind, and renumber the rest.
+priv fn forget_building(mut m: TransportMetrics, id: u32) {
+    let .Some(gone) = m.work.try_remove(id.to_u64()) else { return }
+    let moved: fn(Party, u32, BuildingKind) -> Party = { p, id, kind => match p {
+        .Building(b) => if b == id { .Removed(kind) } else { .Building(after_removal(b, id)) }
+        _ => p
+    } }
+    for t in mut m.goods.vals { t.origin = moved(t.origin, id, gone.kind) }
+    let old = std.mem.replace(mut m.routes, std.Map.new())
+    for r in old.keys_view() {
+        let kept = SupplyRoute { from: moved(r.from, id, gone.kind), to: moved(r.to, id, gone.kind), ..r }
+        add_route(mut m.routes, kept, old.lookup(r) ?? 0)
+    }
+}
+
+/// Ticks since this observation began.
+pub fn TransportMetrics.observed_ticks(m: TransportMetrics, w: World) -> u64 { w.tick.saturating_sub(m.since) }
+
+/// Every route with a completed or ongoing delivery: by ware, working buildings first, then the
+/// busiest.
+pub fn TransportMetrics.supply_links(m: TransportMetrics, w: World) -> Vec<SupplyLink> {
+    let out: Vec<SupplyLink> = []
+    let at: std.Map<SupplyRoute, u64> = std.Map.new()
+    for r in m.routes.keys_view() {
+        at.insert(r, out.len())
+        out.push(SupplyLink { route: r, delivered: m.routes.lookup(r) ?? 0, in_transit: 0, delay: .None })
+    }
+    let carriers = carriers_by_slot(w)
+    for i in 0..w.goods.len() {
+        let g = w.goods.vals[i]
+        let .Some(to) = g.dest else { continue }
+        let origin: Party = if m.goods.find(w.goods.ids[i]) is .Some(t) { m.goods.vals[t].origin } else { .Unknown }
+        let r = route_to(w, g.ware, origin, to)
+        let k = at.lookup(r) ?? out.len()
+        if k == out.len() {
+            at.insert(r, k)
+            out.push(SupplyLink { route: r, delivered: 0, in_transit: 0, delay: .None })
+        }
+        out[k].in_transit += 1
+        let .Some(d) = good_delay(m, w, i, carriers[i]) else { continue }
+        if out[k].delay is .Some(.DelayedOnRoad { dwell_ticks, .. }) && dwell_ticks >= d.dwell { continue }
+        out[k].delay = .Some(delay_issue(d))
+    }
+    out.sort_by { a, b => Ord.cmp(link_rank(a), link_rank(b)) }
+    out
+}
+
+priv fn link_rank(l: SupplyLink) -> (bool, Ware, u32, SupplyRoute) { (l.route.construction, l.route.ware, std.u32.MAX - l.delivered, l.route) }

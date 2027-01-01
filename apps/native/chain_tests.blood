@@ -1,0 +1,329 @@
+namespace native
+
+priv fn first_kind(g: Game, kind: sim.BuildingKind) -> u32 {
+    for i in 0..g.world.buildings.len() { if g.world.buildings[i].kind == kind { return i.to_u32() } }
+    assert false
+    0
+}
+
+/// Adds a finished Works Office.
+priv fn open_office(mut g: Game) {
+    let id = sim.scenario.auto_place(mut g.world, .WorksOffice)
+    assert id.is_some()
+    g.world.buildings[id ?? 0].state = .Active
+    g.edits += 1
+    g.settle()
+}
+
+/// Clicks a building from the left of the panels.
+priv fn open_by_click(mut g: Game, id: u32) {
+    g.look_at(g.world.buildings[id].node)
+    g.view.cam_x += 300.0 / g.view.z()
+    g.settle()
+    click_node(mut g, g.world.buildings[id].node)
+}
+
+/// Building `id` on one side of the chain, scrolled into sight.
+priv fn row_of(mut g: Game, upstream: bool, id: u32) -> (u64, Rect) fails { NotFound } {
+    for i in 0..g.chain.rows.len() {
+        if g.chain.rows[i].upstream != upstream || g.chain.rows[i].building != .Some(id) { continue }
+        g.chain.first = i
+        let .Some(p) = chain_layout(g) else { fail NotFound {} }
+        return (i, chain_row(g, p, i))
+    }
+    fail NotFound {}
+}
+
+test "supply chain: from a bakery to its mill and farm, on to two mines, and back without touching the town" {
+    let g = game_of("--demo --seed 7 --warmup 9000 --size 1280x900")
+    open_office(mut g)
+    let untouched = g.world.clone()
+    let bakery = first_kind(g, .Bakery)
+    let mill = first_kind(g, .Mill)
+    let farm = first_kind(g, .Farm)
+    open_by_click(mut g, bakery)
+    assert g.site_open == .Some(bakery) && g.chain.period == "Deliveries over the last 07:30"
+    assert g.words.inspector.any({ l => l.starts_with("Efficiency ") }) && g.words.inspector.any({ l => l.starts_with("Flour from Mill ") })
+    for mine in [sim.BuildingKind.CoalMine, .IronMine] { let _ = row_of(mut g, false, first_kind(g, mine))? }
+    // The mill's own farms open in place, without leaving the bakery.
+    let s = g.view.ui
+    let (_, at) = row_of(mut g, true, mill)?
+    click_at(mut g, branch_button(at, s).center(), .Left)
+    assert g.site_open == .Some(bakery)
+    let (i, below) = row_of(mut g, true, farm)?
+    assert g.chain.rows[i].depth == 1 && g.chain.rows[i].title.starts_with("Grain: Farm ") && below.x > at.x
+    let (_, again) = row_of(mut g, true, mill)?
+    click_at(mut g, branch_button(again, s).center(), .Left)
+    assert !g.chain.rows.any({ r => r.depth > 0 })
+    press(mut g, .B)
+    assert chain_layout(g).is_none()
+    press(mut g, .B)
+    assert chain_layout(g).is_some()
+    // The mill's causes are told apart where it is listed.
+    let flag = g.world.buildings[mill].flag
+    let place: Option<u32> = .None
+    g.world.buildings[mill].work_timer = 0
+    g.world.buildings[mill].stock.put(.Grain, 0)
+    g.world.buildings[mill].output = [.Flour, .Flour, .Flour]
+    assert status_of(g, mill, mut place) == ("Waiting to send goods out", true) && place == .Some(g.world.flags[flag].node)
+    g.world.buildings[mill].output = []
+    assert status_of(g, mill, mut place).0.contains("Grain")
+    g.world.buildings[mill].work_timer = 9
+    assert status_of(g, mill, mut place).0.starts_with("Working...")
+    g.world.buildings[mill].work_timer = 0
+    g.world.stock_target.put(.Flour, 0)
+    assert status_of(g, mill, mut place) == ("Paused: enough in store", false)
+    g.world = untouched.clone()
+    // Or the panel moves along, and looks downstream again from there.
+    for next in [mill, farm] {
+        let (_, r) = row_of(mut g, true, next)?
+        click_at(mut g, r.center(), .Left)
+        assert g.site_open == .Some(next) && g.words.site[0] == g.world.buildings[next].kind.name()
+    }
+    let _ = row_of(mut g, false, mill)?
+    for back in [mill, bakery] {
+        let .Some(p) = chain_layout(g) else { fail NotFound {} }
+        click_at(mut g, (p.back ?? NOWHERE).center(), .Left)
+        assert g.site_open == .Some(back)
+    }
+    assert chain_layout(g) is .Some(p) && p.back.is_none()
+    press(mut g, .Escape)
+    assert g.site_open.is_none() && chain_layout(g).is_none() && g.chain.rows.is_empty() && !g.wants_menu
+    for _ in 0..200 {
+        g.step()
+        untouched.tick()
+    }
+    assert g.world.to_bytes() == untouched.to_bytes()
+}
+
+test "supply chain: a delay leads to its flag, a storehouse ends the trail, and a loop closes" {
+    let g = game_of("--demo bottleneck --seed 7 --warmup 12000 --size 1280x900")
+    // The bread for storage is stuck at a full flag on the way.
+    let bakery = first_kind(g, .Bakery)
+    open_by_click(mut g, bakery)
+    let hq = g.world.hq
+    let (i, r) = row_of(mut g, false, hq)?
+    assert g.chain.rows[i].note.starts_with("Delayed: Bread waiting ") && g.chain.rows[i].urgent && g.chain.rows[i].opened.is_none()
+    let place = g.chain.rows[i].place
+    assert place is .Some(n) && g.world.flag_at(n) is .Some(f) && f != g.world.hq_flag()
+    click_at(mut g, find_button(r, g.view.ui).center(), .Left)
+    assert g.pinned == place && g.site_open == .Some(bakery)
+    assert place is .Some(n) && !is_over_hud(g, g.screen_of(n))
+    // A delay doesn't hide that stock is pooled, on either side.
+    assert g.chain.rows[i].title.contains(", pooled ·")
+    let delayed = sim.SupplyLink {
+        route: sim.SupplyRoute { ware: .Flour, construction: false, from: .Building(hq), to: .Building(bakery) }, delivered: 0, in_transit: 1
+        delay: .Some(.DelayedOnRoad { flag: 0, dwell_ticks: 300, flag_full: false, carrier_blocked: false })
+    }
+    let shown: Vec<ChainRow> = []
+    add_side(g, [delayed], bakery, true, mut shown)
+    assert shown[1].title.contains(", source unknown ·") && shown[1].note.starts_with("Delayed: Flour")
+    // Storage can still be inspected itself, and this one doesn't fit on one page.
+    let (_, r) = row_of(mut g, false, hq)?
+    click_at(mut g, r.center(), .Left)
+    let .Some(top) = chain_layout(g) else { fail NotFound {} }
+    assert g.site_open == .Some(hq) && top.first == 0 && top.end < g.chain.rows.len()
+    for _ in 0..30 { click_at(mut g, (top.down ?? NOWHERE).center(), .Left) }
+    let .Some(bottom) = chain_layout(g) else { fail NotFound {} }
+    assert bottom.end == g.chain.rows.len() && bottom.rect.bottom() <= g.view.screen_h - scene.BOTTOM_BAR * g.view.ui
+    act(mut g, [.MouseMove { x: bottom.rect.center().x, y: bottom.rect.center().y }, .Wheel { x: 0.0, y: 1.0 }])
+    assert chain_layout(g) is .Some(p) && p.first < bottom.first
+
+    // No trade feeds its own supplier yet, so this loop is made up.
+    let loop_of: fn(u32, u32) -> sim.SupplyLink = { from, to => sim.SupplyLink {
+        route: sim.SupplyRoute { ware: .Water, construction: false, from: .Building(from), to: .Building(to) }, delivered: 1, in_transit: 0, delay: .None
+    } }
+    let mill = first_kind(g, .Mill)
+    let links = [loop_of(mill, bakery), loop_of(bakery, mill)]
+    g.chain.branches = [Branch { upstream: true, building: mill }, Branch { upstream: true, building: bakery }]
+    let rows: Vec<ChainRow> = []
+    add_side(g, links, bakery, true, mut rows)
+    assert rows.any({ r => r.building == .Some(bakery) && r.depth == 1 && r.opened.is_none() && r.note.starts_with("The chain closes here") })
+}
+
+test "supply chain: needs a finished office, and a cancelled or outdated trail never comes back" {
+    let g = game_of("--demo --seed 7 --warmup 6000 --size 1280x900")
+    let bakery = first_kind(g, .Bakery)
+    let mill = first_kind(g, .Mill)
+    let well = first_kind(g, .Well)
+    open_by_click(mut g, well)
+    assert g.site_open.is_none() && !g.words.inspector.any({ l => l.starts_with("Efficiency ") })
+    open_by_click(mut g, bakery)
+    assert g.site_open == .Some(bakery) && chain_layout(g).is_none()
+    press(mut g, .Escape)
+    open_office(mut g)
+    open_by_click(mut g, well)
+    assert g.site_open == .Some(well) && chain_layout(g).is_some()
+    // Follow, lose the focus and cancel, all before the next frame.
+    open_by_click(mut g, bakery)
+    let (_, r) = row_of(mut g, true, mill)?
+    let at = r.center()
+    act(mut g, [
+        .MouseMove { x: at.x, y: at.y }, .MouseDown { button: .Left, x: at.x, y: at.y }, .Focus(false), .Focus(true),
+        .KeyDown { key: .Escape, repeat: false }, .KeyUp(.Escape), .MouseUp { button: .Left, x: at.x, y: at.y },
+    ])
+    assert g.site_open.is_none() && chain_layout(g).is_none()
+    open_by_click(mut g, bakery)
+    assert g.site_open == .Some(bakery) && chain_layout(g) is .Some(p) && p.back.is_none()
+    // Removing the mill renumbers the bakery's neighbours. Its history stays, under its name alone.
+    let (_, r) = row_of(mut g, true, mill)?
+    click_at(mut g, r.center(), .Left)
+    assert g.order(.Demolish(g.world.buildings[mill].node))
+    g.settle()
+    assert g.site_open.is_none() && g.chain.back.is_empty()
+    open_by_click(mut g, first_kind(g, .Bakery))
+    assert g.chain.rows.any({ r => r.title.starts_with("Mill (removed) ") && r.building.is_none() && r.place.is_none() })
+}
+
+test "supply chain: every row can be reached in a low window, in both directions" {
+    for height in [300u32, 360, 480, 800] {
+        let g = game_of("--demo --seed 7 --warmup 6000 --size 1280x$height")
+        open_office(mut g)
+        for id in [first_kind(g, .Bakery), g.world.hq] {
+            g.open_site(id)
+            g.settle()
+            let rows = g.chain.rows.len()
+            for forward in [true, false] {
+                let seen: Vec<bool> = Vec.filled(rows, false)
+                for _ in 0..rows + 1 {
+                    let .Some(p) = chain_layout(g) else { fail NotFound {} }
+                    assert p.end > p.first && p.rect.x >= 0.0 && p.rect.bottom() <= height.to_f32() - scene.BOTTOM_BAR * g.view.ui
+                    for i in p.first..p.end { seen[i] = true }
+                    let b = if forward { p.down } else { p.up }
+                    if b is .Some(r) { click_at(mut g, r.center(), .Left) }
+                }
+                assert seen.all({ x => x })
+            }
+        }
+    }
+}
+
+test "supply chain: a load dropped where a new building splits its road is that building's" {
+    let g = game_of("--seed 7")
+    let start = g.world.flags[g.world.hq_flag()].node
+    // Planks for a well travel a long road, and there is room for another well along it.
+    for n in 0..g.world.map.len() {
+        if g.world.map.dist(start, n) != 6 || !g.world.can_place(.Well, n) { continue }
+        let w = g.world.clone()
+        if !w.try_apply(.PlaceBuilding { kind: .Well, node: n }) || !w.try_apply(.BuildRoad { from: start, to: w.flags[1].node }) { continue }
+        let spot: Option<u32> = .None
+        for m in 0..w.map.len() {
+            if w.can_place(.Well, m) && w.building_gate(.Well, m) is .Some(gate) && gate != start && w.map.road[gate].is_some() { spot = .Some(m) }
+        }
+        let .Some(other) = spot else { continue }
+        // A plan built with its road splits this one just as well.
+        for cmd in [sim.Command.PlaceBuilding { kind: .Well, node: other }, .BuildDraft { kind: .Well, node: other }] {
+            g = game_of("--seed 7")
+            assert g.order(.PlaceBuilding { kind: .Well, node: n }) && g.order(.BuildRoad { from: start, to: g.world.flags[1].node })
+            while g.world.carriers[0].carrying.is_none() || g.world.tick % 4 != 3 { g.step() }
+            // The load loses its customer, and the new one claims it at once.
+            assert g.order(.Demolish(n)) && g.order(cmd)
+            g.step()
+            assert g.world.buildings[1].state is .Construction { delivered, .. } && delivered.at(.Plank) == 1
+            let links = g.metrics.supply_links(g.world)
+            assert links.any({ l => l.route.ware == .Plank && l.route.to == .Building(1) && l.delivered == 1 })
+            assert !links.any({ l => l.route.to == .Building(g.world.hq) })
+        }
+        return
+    }
+    assert false
+}
+
+test "supply chain: a pin stays clearable beside the panel, and hovering stays clear of the top bar" {
+    for (width, height, kind) in [(1280u32, 800u32, sim.BuildingKind.Bakery), (1280, 300, .Bakery), (1280, 240, .Bakery), (800, 600, .Bakery), (1280, 800, .Well)] {
+        let g = game_of("--demo bottleneck --seed 7 --warmup 11000 --size ${width}x$height")
+        let id = first_kind(g, kind)
+        g.open_site(id)
+        g.settle()
+        g.run(.Pin(g.world.buildings[first_kind(g, .Mill)].node))
+        g.settle()
+        let .Some(pin) = pin_layout(g) else { fail NotFound {} }
+        assert pin.rect.x >= 0.0 && !(site_layout(g) is .Some(p) && p.rect.overlaps(pin.rect)) && !(chain_layout(g) is .Some(p) && p.rect.overlaps(pin.rect))
+        click_at(mut g, pin.clear.center(), .Left)
+        assert g.pinned.is_none() && g.site_open == .Some(id)
+        // The compact status is all there, with as much of the chain as fits below it.
+        let node = g.world.buildings[id].node
+        g.hover = .Some(node)
+        let status = describe(g, node)
+        let lines = status.clone()
+        push_chain_summary(g, id, mut lines)
+        assert lines.view_of()[0..status.len()] == status.view_of()
+        let high = (lines.len().to_f32() * LINE + LINES_MARGIN + scene.BOTTOM_BAR + 10.0 + scene.TOP_BAR) * g.view.ui
+        assert lines.len() == status.len() || high <= height.to_f32()
+        assert height < 600 || lines.len() > status.len() + 2
+    }
+}
+
+test "supply chain: a hover kept through a change of scale or window is fitted again" {
+    let g = game_of("--demo bottleneck --seed 7 --warmup 11000 --size 1280x240")
+    press(mut g, .Space)
+    g.view.scale = 0.5
+    let node = g.world.buildings[first_kind(g, .Bakery)].node
+    g.look_at(node)
+    let at = g.screen_of(node)
+    act(mut g, [.MouseMove { x: at.x, y: at.y }])
+    let roomy = g.words.inspector.len()
+    assert g.hover == .Some(node) && roomy > describe(g, node).len() + 2
+    act(mut g, [.KeyDown { key: .LeftControl, repeat: false }])
+    for _ in 0..2 { press(mut g, .Equal) }
+    g.settle()
+    let fits: fn(Game) -> bool = { g => (g.words.inspector.len().to_f32() * LINE + LINES_MARGIN + scene.BOTTOM_BAR + 10.0 + scene.TOP_BAR) * g.view.ui <= g.view.screen_h }
+    assert g.paused && g.hover == .Some(node) && g.words.inspector.len() < roomy && fits(g)
+    let low = g.words.inspector.len()
+    g.view.screen_h = 800.0
+    g.look_at(node)
+    for _ in 0..2 { act(mut g, [.MouseMove { x: g.screen_of(node).x, y: g.screen_of(node).y }]) }
+    assert g.hover == .Some(node) && g.words.inspector.len() > low && fits(g)
+}
+
+test "supply chain: a plan in hand speaks for itself, and its restoration yard starts a new trail" {
+    let g = game_of("--demo --seed 7 --warmup 6000 --size 1280x900")
+    open_office(mut g)
+    let bakery = first_kind(g, .Bakery)
+    open_by_click(mut g, bakery)
+    assert g.words.inspector.any({ l => l.starts_with("Efficiency ") })
+    g.run(.Tool(.Draft { kind: .Well }))
+    g.settle()
+    assert g.hover.is_some() && g.words.inspector[0] == "Well plan" && !g.words.inspector.any({ l => l.starts_with("Efficiency ") })
+    // Follow the chain and confirm a restoration, all before the next frame.
+    let ruins = [r.node for r in g.world.ruins.all()]
+    for n in ruins { assert g.order(.DiscoverRuin(n)) }
+    let ruin = for n in ruins { if (try g.world.check_draft(.DigSite, n)).is_ok() { break n } } else { fail NotFound {} }
+    g.run(.Walk)
+    g.run(.Tool(.Inspect))
+    g.open_site(bakery)
+    g.settle()
+    g.run(.Trace(first_kind(g, .Mill)))
+    assert !g.chain.back.is_empty()
+    g.run(.Tool(.Draft { kind: .DigSite, site: .Some(ruin) }))
+    g.confirm_draft()
+    g.build_draft()
+    assert g.site_open is .Some(id) && g.world.buildings[id].kind == .DigSite && g.chain.back.is_empty()
+}
+
+test "supply chain: the smallest window still shows rows when a long line fills its width" {
+    let g = game_of("--demo bottleneck --seed 7 --warmup 11000 --size 320x240")
+    let bakery = first_kind(g, .Bakery)
+    g.open_site(bakery)
+    g.settle()
+    // The bakery's own delay, then a panel longer than any building has so far.
+    for extra in [0u32, 8] {
+        for _ in 0..extra { g.words.site.push("None in storehouse stock (Flour)") }
+        let .Some(site) = site_layout(g) else { fail NotFound {} }
+        let .Some(p) = chain_layout(g) else { fail NotFound {} }
+        assert !has_room_beside(site, g.view.ui) && p.rect.w > 250.0 && p.rect.x >= 0.0
+        assert p.rect.bottom() <= g.view.screen_h - scene.BOTTOM_BAR * g.view.ui && !p.rect.has(site.close.center())
+        let (i, r) = row_of(mut g, true, first_kind(g, .Mill))?
+        assert g.chain.rows[i].building.is_some() && is_over_hud(g, r.center()) && hud_hit(g, r.center(), false) == .Some(.Trace(first_kind(g, .Mill)))
+    }
+    // Find leaves the node in the middle, and the pin comes out once the panel closes.
+    let node = g.world.buildings[bakery].node
+    g.run(.Pin(node))
+    g.settle()
+    assert (g.screen_of(node).x - 160.0).abs() < 1.0
+    press(mut g, .Escape)
+    let .Some(pin) = pin_layout(g) else { fail NotFound {} }
+    assert g.site_open.is_none() && pin.rect.x >= 0.0
+    click_at(mut g, pin.clear.center(), .Left)
+    assert g.pinned.is_none()
+}

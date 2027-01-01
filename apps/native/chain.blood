@@ -1,0 +1,408 @@
+/// The supply chain under the open building's panel: who actually supplied it, whom it supplied, and
+/// what holds each of them up. The figures come from `sim.TransportMetrics`, which only watches.
+namespace native
+
+/// One line of the chain. A heading names a direction and a ware; the others are buildings below it.
+pub struct ChainRow {
+    pub is_heading: bool = false
+    pub upstream: bool
+    /// How many buildings it is away from the open one, less one.
+    pub depth: u32 = 0
+    /// Inspected by a click on the row, if it still stands.
+    pub building: Option<u32> = .None
+    /// Whether its own suppliers or customers are listed below it. `None` if there are none to list.
+    pub opened: Option<bool> = .None
+    /// Where `Find` goes: the flag that holds up the goods, or else the building.
+    pub place: Option<u32> = .None
+    pub title: str
+    pub pace: str = ""
+    pub note: str = ""
+    pub urgent: bool = false
+}
+
+/// A building whose own suppliers (or customers) the player asked to see in place.
+@derive(Copy, Eq)
+priv struct Branch {
+    upstream: bool
+    building: u32
+}
+
+/// The building itself is `Game.site_open`.
+pub struct Chain {
+    priv key: Option<(u32, u64, u64)> = .None
+    /// The buildings inspected on the way here.
+    pub back: Vec<u32> = []
+    priv branches: Vec<Branch> = []
+    /// The first row in sight.
+    pub first: u64 = 0
+    pub period: str = ""
+    pub work: str = ""
+    pub rows: Vec<ChainRow> = []
+}
+
+/// Opens the panel of a building, with a new trail.
+pub fn Game.open_site(mut g: Game, id: u32) {
+    g.close_panels()
+    g.chain = Chain {}
+    g.site_open = .Some(id)
+}
+
+/// Moves the panel to another building of the chain.
+pub fn Game.trace(mut g: Game, id: u32) {
+    let .Some(from) = g.site_open else { return }
+    if from == id { return }
+    let back = std.mem.take(mut g.chain.back)
+    back.push(from)
+    g.open_site(id)
+    g.chain.back = back
+}
+
+pub fn Game.trace_back(mut g: Game) {
+    let back = std.mem.take(mut g.chain.back)
+    if back.is_empty() { return }
+    let to = back[back.len() - 1]
+    back.truncate(back.len() - 1)
+    g.open_site(to)
+    g.chain.back = back
+}
+
+/// Lists a building's own suppliers or customers below it, or hides them again.
+pub fn Game.toggle_branch(mut g: Game, upstream: bool, building: u32) {
+    let b = Branch { upstream, building }
+    if g.chain.branches.contains(b) { g.chain.branches.retain { x => x != b } } else { g.chain.branches.push(b) }
+    g.edits += 1
+}
+
+/// Brings the chain up to date with the open building, about once a second of game time.
+priv fn refresh_chain(mut g: Game) {
+    let .Some(id) = g.site_open else {
+        if g.chain.key.is_some() { g.chain = Chain {} }
+        return
+    }
+    if !g.has_office() {
+        g.chain = Chain {}
+        return
+    }
+    let key = (id, g.world.tick / OVERVIEW_TICKS, g.edits)
+    if g.chain.key == .Some(key) { return }
+    let links = g.metrics.supply_links(g.world)
+    let rows: Vec<ChainRow> = []
+    for upstream in [true, false] { add_side(g, links, id, upstream, mut rows) }
+    g.chain.rows = move rows
+    g.chain.period = period_text(g)
+    g.chain.work = work_text(g, id)
+    g.chain.key = .Some(key)
+}
+
+/// How far back the observer remembers: to the start or the loading of the game.
+priv fn period_text(g: Game) -> str { "Deliveries over the last ${contracts.game_time(g.metrics.observed_ticks(g.world))}" }
+
+/// "Efficiency 82%, 2.1 a minute over 04:10", since it was finished or first seen, with the share of
+/// that time it stood still on purpose. Empty for a building without a trade.
+priv fn work_text(g: Game, id: u32) -> str {
+    let .Some(r) = g.metrics.work_report(g.world, id) else { return "" }
+    let wanted = if r.efficiency() is .Some(x) { "Efficiency ${percent(x)}" } else { "Not needed so far" }
+    let made = if g.world.buildings[id].kind.outputs().len() > 0 { ", ${tenths(r.per_minute())} a minute" } else { "" }
+    let paused = if r.paused_ticks > 0 { ", ${percent(r.paused_ticks.to_f32() / r.observed_ticks.to_f32())} paused at its target" } else { "" }
+    "$wanted$made over ${contracts.game_time(r.observed_ticks)}$paused"
+}
+
+priv fn percent(x: f32) -> str { "${(x * 100.0).round().to_u32()}%" }
+
+priv fn far_end(l: sim.SupplyLink, upstream: bool) -> sim.Party { if upstream { l.route.from } else { l.route.to } }
+
+/// Whether `l` leads on from building `id` in this direction.
+priv fn leads_on(l: sim.SupplyLink, id: u32, upstream: bool) -> bool {
+    (if upstream { l.route.to } else { l.route.from }) == .Building(id)
+}
+
+priv fn add_side(g: Game, links: [sim.SupplyLink], id: u32, upstream: bool, mut rows: Vec<ChainRow>) {
+    let heading: Option<(sim.Ware, bool)> = .None
+    let path: Vec<u32> = [id]
+    let b: view sim.Building = g.world.buildings[id]
+    for l in links {
+        // What a finished building was built from no longer matters to it.
+        if !leads_on(l, id, upstream) || (upstream && l.route.construction && b.is_active()) { continue }
+        let about = (l.route.ware, l.route.construction)
+        if heading != .Some(about) {
+            heading = .Some(about)
+            rows.push(ChainRow { is_heading: true, upstream, title: "${side_name(upstream)} · ${l.route.ware.name()}${if l.route.construction { " for construction" } else { "" }}" })
+        }
+        add_link(g, links, l, upstream, mut path, mut rows)
+    }
+    // Say so where nothing has moved, instead of suggesting who might deliver.
+    if !b.is_active() { return }
+    if upstream {
+        let slots = b.kind.inputs()
+        for slot in slots.items() { add_silence(links, id, true, slot.wares, mut rows) }
+    } else if b.kind.outputs().len() > 0 { add_silence(links, id, false, b.kind.outputs(), mut rows) }
+}
+
+priv fn side_name(upstream: bool) -> str { if upstream { "SUPPLIERS" } else { "CUSTOMERS" } }
+
+priv fn add_silence(links: [sim.SupplyLink], id: u32, upstream: bool, wares: sim.Wares, mut rows: Vec<ChainRow>) {
+    for l in links { if leads_on(l, id, upstream) && !(upstream && l.route.construction) && wares.has(l.route.ware) { return } }
+    let name = sim.slot_ware_label(wares, wares.items()[0])
+    rows.push(ChainRow { is_heading: true, upstream, title: "${side_name(upstream)} · $name: no deliveries seen yet" })
+}
+
+/// The building at the far end of `l`, and below it its own branch if that is open. `path` leads
+/// from the inspected building to here, so that a circular chain ends where it closes.
+priv fn add_link(g: Game, links: [sim.SupplyLink], l: sim.SupplyLink, upstream: bool, mut path: Vec<u32>, mut rows: Vec<ChainRow>) {
+    let depth = path.len().to_u32() - 1
+    let ware = if depth > 0 { "${l.route.ware.name()}: " } else { "" }
+    let coming = if l.in_transit > 0 { ", ${l.in_transit} on the way" } else { "" }
+    let row = ChainRow { upstream, depth, title: "" }
+    let status: (str, bool) = ("", false)
+    match far_end(l, upstream) {
+        .Removed(_) => {}
+        .Unknown => { status = ("Already on the road, or not seen leaving a building", false) }
+        .Building(id) => {
+            let b: view sim.Building = g.world.buildings[id]
+            row.building = .Some(id)
+            row.place = .Some(b.node)
+            if b.is_active() && b.kind.is_warehouse() {
+                status = (if upstream { "Shared stock: who filled it is unknown" } else { "Shared stock: who gets it in the end is unknown" }, false)
+            } else {
+                if path.contains(id) { status = ("The chain closes here: already above", false) }
+                else {
+                    status = status_of(g, id, mut row.place)
+                    if links.any({ x => leads_on(x, id, upstream) && !x.route.construction }) { row.opened = .Some(g.chain.branches.contains(Branch { upstream, building: id })) }
+                }
+                if g.metrics.work_report(g.world, id) is .Some(r) && r.efficiency() is .Some(x) {
+                    row.pace = percent(x)
+                    if b.kind.outputs().len() > 0 { row.pace.push(" · ${tenths(r.per_minute())}/min") }
+                }
+            }
+        }
+    }
+    // Held up goods matter more here than what the building is doing.
+    if l.delay is .Some(issue) {
+        status = (issue_text(g, issue, l.route.ware.name()), true)
+        if issue is .DelayedOnRoad { flag, .. } { row.place = .Some(g.world.flags[flag].node) }
+    }
+    row.title = "$ware${party_name(g, far_end(l, upstream), upstream)} · ${l.delivered} delivered$coming"
+    row.note = status.0
+    row.urgent = status.1
+    let deeper = row.opened == .Some(true)
+    rows.push(move row)
+    if !deeper { return }
+    let .Building(id) = far_end(l, upstream) else { return }
+    path.push(id)
+    for x in links { if leads_on(x, id, upstream) && !x.route.construction { add_link(g, links, x, upstream, mut path, mut rows) } }
+    path.truncate(path.len() - 1)
+}
+
+/// Storage says for itself that it hides where the goods came from, whatever else there is to tell.
+priv fn party_name(g: Game, p: sim.Party, upstream: bool) -> str {
+    match p {
+        .Removed(kind) => "${kind.name()} (removed)"
+        .Unknown => "Source unknown"
+        .Building(id) => {
+            let b: view sim.Building = g.world.buildings[id]
+            let pooled = if !b.is_active() || !b.kind.is_warehouse() { "" } else if upstream { ", source unknown" } else { ", pooled" }
+            "${place_label(g, b.node)}$pooled"
+        }
+    }
+}
+
+/// What a building is doing or waiting for, whether that is trouble, and where the trouble is if it
+/// is somewhere else.
+priv fn status_of(g: Game, id: u32, mut place: Option<u32>) -> (str, bool) {
+    let b: view sim.Building = g.world.buildings[id]
+    let doing = if b.is_active() { if b.kind.worker_walks_in() { activity(g, id) } else { "" } } else { "Under construction ${percent(b.build_fraction())}" }
+    let is_trouble: fn(sim.SupplyIssue) -> bool = { x => x is .RouteDisconnected | .StockUnavailable | .DelayedOnRoad { .. } }
+    let idle = false
+    if g.metrics.work_report(g.world, id) is .Some(r) {
+        idle = r.state is .MissingInputs | .NoWorker
+        if r.state == .OutputBlocked {
+            place = .Some(g.world.flags[b.flag].node)
+            return (doing, true)
+        }
+        // Inputs make no difference to these.
+        if r.state is .TargetMet | .NothingInReach { return (doing, is_warning(doing)) }
+    }
+    for d in g.metrics.diagnose_building(g.world, id.to_u64()) {
+        if is_trouble(d.issue) {
+            if d.issue is .DelayedOnRoad { flag, .. } { place = .Some(g.world.flags[flag].node) }
+            // A building still at work on its last supplies only falls behind later.
+            let now = if idle || doing.is_empty() { "" } else if doing.ends_with(".") { "$doing " } else { "$doing. " }
+            return ("$now${issue_text(g, d.issue, d.label())}", true)
+        }
+        if idle && d.issue is .OnTheRoad(_) { doing = "Waiting for ${d.label()}. ${issue_text(g, d.issue, "")}" }
+    }
+    (doing, is_warning(doing))
+}
+
+/// The most lines the inspector has room for below the top bar.
+priv fn inspector_lines(g: Game) -> u64 { lines_within(g.view.screen_h / g.view.ui - scene.TOP_BAR - scene.BOTTOM_BAR - 20.0) }
+
+/// The chain in a few lines, for a building under the mouse. What the inspector already says comes
+/// first, so a low window only gets as much of this as still fits.
+priv fn push_chain_summary(g: Game, id: u32, mut lines: Vec<str>) {
+    if g.metrics.work_report(g.world, id).is_none() { return }
+    let room = inspector_lines(g).saturating_sub(lines.len())
+    if room == 0 { return }
+    let out: Vec<str> = [work_text(g, id), period_text(g)]
+    let links = g.metrics.supply_links(g.world)
+    for upstream in [true, false] {
+        let more: u32 = 0
+        let shown: u32 = 0
+        for l in links {
+            if !leads_on(l, id, upstream) || l.route.construction { continue }
+            if shown == 4 {
+                more += 1
+                continue
+            }
+            shown += 1
+            let coming = if l.in_transit > 0 { ", ${l.in_transit} on the way" } else { "" }
+            out.push("${l.route.ware.name()} ${if upstream { "from" } else { "to" }} ${party_name(g, far_end(l, upstream), upstream)}: ${l.delivered}$coming")
+        }
+        if more > 0 { out.push("and $more more ${if upstream { "suppliers" } else { "customers" }}") }
+    }
+    if out.len() > room {
+        out.truncate(room - 1)
+        out.push("Click for the supply chain")
+    }
+    lines.append_move(out)
+}
+
+// ----------------------------------------------------------------- layout
+
+@derive(Copy)
+pub struct ChainPanel {
+    pub rect: Rect
+    pub back: Option<Rect>
+    /// Scroll buttons, when not everything fits.
+    pub up: Option<Rect>
+    pub down: Option<Rect>
+    pub first: u64
+    /// One past the last row in sight.
+    pub end: u64
+}
+
+priv const CHAIN_HEAD: f32 = 54.0
+priv const CHAIN_HEADING: f32 = 24.0
+priv const CHAIN_ROW: f32 = 46.0
+
+priv fn chain_row_h(r: ChainRow) -> f32 { if r.is_heading { CHAIN_HEADING } else { CHAIN_ROW } }
+
+/// Below the building's own panel, as high as the window allows, or beside it in a low window. In one
+/// that is narrow as well it covers the end of that panel if it has to, to show a row at least. The
+/// build menu needs the room.
+pub fn chain_layout(g: Game) -> Option<ChainPanel> {
+    if g.chain.key.is_none() || g.palette_open { return .None }
+    let site = site_layout(g)?
+    let s = g.view.ui
+    let v = g.view
+    let right = v.screen_w - 8.0 * s
+    let y = site.rect.bottom() + 6.0 * s
+    let below = 0.0 - scene.BOTTOM_BAR - 8.0 - CHAIN_HEAD - 6.0
+    if (v.screen_h - y) / s + below < CHAIN_HEADING + 3.0 * CHAIN_ROW {
+        if has_room_beside(site, s) {
+            right = site.rect.x - 6.0 * s
+            y = if pin_layout(g) is .Some(pin) { pin.rect.bottom() + 6.0 * s } else { site.rect.y }
+        } else { y = std.f32.min(y, v.screen_h + (below - CHAIN_HEADING - CHAIN_ROW) * s) }
+    }
+    let w = std.f32.min(660.0 * s, right - 8.0 * s)
+    let room = (v.screen_h - y) / s + below
+    let rows = g.chain.rows.view_of()
+    // Scrolling stops with the last row in sight.
+    let last = rows.len()
+    let tail: f32 = 0.0
+    while last > 0 && tail + chain_row_h(rows[last - 1]) <= room {
+        tail += chain_row_h(rows[last - 1])
+        last -= 1
+    }
+    let first = std.num.min(g.chain.first, last)
+    let end = first
+    let h: f32 = 0.0
+    while end < rows.len() && h + chain_row_h(rows[end]) <= room {
+        h += chain_row_h(rows[end])
+        end += 1
+    }
+    let rect = Rect { x: right - w, y, w, h: (CHAIN_HEAD + h + 6.0) * s }
+    let button_at: fn(Rect, f32, f32, f32) -> Rect = { r, left, width, s => Rect { x: r.right() - left * s, y: r.y + 6.0 * s, w: width * s, h: 24.0 * s } }
+    let scrolls = last > 0
+    .Some(ChainPanel {
+        rect
+        back: if g.chain.back.is_empty() { .None } else { .Some(button_at(rect, 126.0, 56.0, s)) }
+        up: if scrolls { .Some(button_at(rect, 64.0, 26.0, s)) } else { .None }
+        down: if scrolls { .Some(button_at(rect, 34.0, 26.0, s)) } else { .None }
+        first
+        end
+    })
+}
+
+/// Row `i`, which is in sight.
+pub fn chain_row(g: Game, p: ChainPanel, i: u64) -> Rect {
+    let s = g.view.ui
+    let y = CHAIN_HEAD
+    for k in p.first..i { y += chain_row_h(g.chain.rows[k]) }
+    let indent = 12.0 + std.num.min(g.chain.rows[i].depth, 6).to_f32() * 20.0
+    Rect { x: p.rect.x + indent * s, y: p.rect.y + y * s, w: p.rect.w - (indent + 12.0) * s, h: (chain_row_h(g.chain.rows[i]) - 4.0) * s }
+}
+
+/// The button before a row's name that opens its branch.
+pub fn branch_button(r: Rect, s: f32) -> Rect { Rect { x: r.x + 6.0 * s, y: r.y + 10.0 * s, w: 22.0 * s, h: 22.0 * s } }
+
+pub fn find_button(r: Rect, s: f32) -> Rect { Rect { x: r.right() - 54.0 * s, y: r.y + 9.0 * s, w: 48.0 * s, h: 24.0 * s } }
+
+/// What a click on the panel asks for.
+priv fn chain_hit(g: Game, p: ChainPanel, m: math.Vec2) -> Option<Action> {
+    let s = g.view.ui
+    if p.back is .Some(r) && r.has(m) { return .Some(.TraceBack) }
+    if p.up is .Some(r) && r.has(m) { return .Some(.ChainScroll { forward: false }) }
+    if p.down is .Some(r) && r.has(m) { return .Some(.ChainScroll { forward: true }) }
+    for i in p.first..p.end {
+        let row: view ChainRow = g.chain.rows[i]
+        let r = chain_row(g, p, i)
+        if row.is_heading || !r.has(m) { continue }
+        if row.place is .Some(n) && find_button(r, s).has(m) { return .Some(.Pin(n)) }
+        let .Some(building) = row.building else { return .None }
+        if row.opened.is_some() && branch_button(r, s).has(m) { return .Some(.Branch { upstream: row.upstream, building }) }
+        return .Some(.Trace(building))
+    }
+    .None
+}
+
+/// Scrolls by a few rows, or by one where a longer step could pass over a row unseen. Headings are
+/// half as high as rows, so six of any kind leave room for three.
+pub fn Game.scroll_chain(mut g: Game, forward: bool) {
+    let .Some(p) = chain_layout(g) else { return }
+    let step: u64 = if p.end - p.first >= 6 { 3 } else { 1 }
+    g.chain.first = if !forward { p.first.saturating_sub(step) } else if p.end < g.chain.rows.len() { p.first + step } else { p.first }
+}
+
+// ---------------------------------------------------------------- drawing
+
+pub fn Frame.add_chain(mut f: Frame, g: Game, p: ChainPanel) {
+    let s = g.view.ui
+    let r = p.rect
+    fill(mut f.hud, r, PANEL)
+    outline(mut f.hud, r, s, BUTTON_EDGE)
+    write(mut f.hud, g.chain.period, r.x + 12.0 * s, r.y + 18.0 * s, s, TEXT)
+    write_within(mut f.hud, g.chain.work, r.x + 12.0 * s, r.y + 38.0 * s, r.w - 24.0 * s, s, DIM)
+    if p.back is .Some(b) { button(mut f.hud, b, "Back", false, g.mouse, s) }
+    if p.up is .Some(b) { button(mut f.hud, b, "<", false, g.mouse, s) }
+    if p.down is .Some(b) { button(mut f.hud, b, ">", false, g.mouse, s) }
+    for i in p.first..p.end {
+        let row: view ChainRow = g.chain.rows[i]
+        let at = chain_row(g, p, i)
+        if row.is_heading {
+            write_within(mut f.hud, row.title, at.x, at.y + 12.0 * s, at.w, s, TITLE)
+            continue
+        }
+        let is_hot = at.has(g.mouse) && row.building.is_some()
+        fill(mut f.hud, at, if is_hot { BUTTON_HOVER } else { ROW })
+        outline(mut f.hud, at, s, if is_hot { BUTTON_ON } else { BUTTON_EDGE })
+        if row.opened is .Some(open) { button(mut f.hud, branch_button(at, s), if open { "-" } else { "+" }, open, g.mouse, s) }
+        if row.place.is_some() { button(mut f.hud, find_button(at, s), "Find", false, g.mouse, s) }
+        let x = at.x + 36.0 * s
+        let right = at.right() - 62.0 * s
+        let pace = text_width(row.pace, s)
+        write(mut f.hud, row.pace, right - pace, at.y + 12.0 * s, s, DIM)
+        write_within(mut f.hud, row.title, x, at.y + 12.0 * s, right - x - pace - 8.0 * s, s, TEXT)
+        write_within(mut f.hud, row.note, x, at.y + 30.0 * s, right - x, s, if row.urgent { WARN } else { DIM })
+    }
+}

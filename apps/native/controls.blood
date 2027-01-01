@@ -133,13 +133,16 @@ priv fn Game.resize(mut g: Game, key: platform.Key) {
     if g.view.scale != old { g.say("Display scale ${(g.view.scale * 100.0).round().to_u32()}%  (Ctrl +/- to change, Ctrl 0 to reset)") }
 }
 
-/// The wheel zooms the map. Over the HUD, and on foot, it turns the office's pages.
+/// The wheel zooms the map. Over the HUD, and on foot, it turns the office's pages or scrolls the
+/// supply chain.
 priv fn Game.wheel(mut g: Game, notches: f32) {
     if notches == 0.0 { return }
     if !g.on_foot && !is_over_hud(g, g.mouse) {
         g.zoom_at(g.mouse, if notches > 0.0 { ZOOM_STEP } else { 1.0 / ZOOM_STEP })
     } else if g.office_open {
         g.run(.OfficePage { forward: notches < 0.0 })
+    } else if chain_layout(g).is_some() {
+        g.run(.ChainScroll { forward: notches < 0.0 })
     }
 }
 
