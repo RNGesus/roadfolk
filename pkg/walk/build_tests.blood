@@ -276,6 +276,20 @@ test "neighbour light follows a tree past the camera, through growth and removal
     assert clear.grove_uniforms(receiver, .Tree, mut values) == 4 && values[3] == 0.0
 }
 
+test "tree aliases reuse the eight walk shadow rows" {
+    let bank = Models {}
+    for pine in [false, true] {
+        let count = if pine { live3d.PINES } else { live3d.OAKS }
+        for variant in 0..count {
+            let ids = bank.get(.Tree { pine, variant, young: false })
+            assert bank.get(.Tree { pine, variant: variant + count, young: false }).shade == ids.shade
+        }
+        let young = bank.get(.Tree { pine, variant: 0, young: true })
+        assert bank.get(.Tree { pine, variant: 1, young: true }).shade == young.shade
+    }
+    assert bank.tree_shades.len() == TREE_ROWS
+}
+
 test "tree sunlight preserves leaf UV and distinguishes open, filtered and blocked rays" {
     for pine in [false, true] {
         let kind = Kind.Tree { pine, variant: 0, young: false }

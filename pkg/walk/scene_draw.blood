@@ -150,8 +150,7 @@ priv fn tree_kind(n: u32, age: u32, palette: [Look]) -> Kind {
     let pine = scene.hash01(n.wrapping_mul(7).wrapping_add(3)) < palette[n].fir_share
     let young = age.to_f32() < sim.TREE_MATURE.to_f32() * live3d.YOUNG_UNTIL
     let variant = (n.wrapping_mul(2654435761) >> 7).to_u64()
-    let shape: u64 = if young { 0 } else { variant % (if pine { live3d.PINES } else { live3d.OAKS }) }
-    .Tree { pine, variant: shape, young }
+    tree_key(pine, variant, young)
 }
 
 priv fn stone_kind(n: u32, amount: u8) -> Kind {

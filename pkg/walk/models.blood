@@ -128,8 +128,16 @@ priv fn nature_meshes(mut bank: Models, kind: Kind) -> NatureMeshes {
     finish_nature(move b)
 }
 
+// The walk sheet has one row per mature variant and one sapling per
+// species. Keep public requests and staged scene warming on the same keys.
+priv fn tree_key(pine: bool, variant: u64, young: bool) -> Kind {
+    let shape: u64 = if young { 0 } else { variant % (if pine { live3d.PINES } else { live3d.OAKS }) }
+    .Tree { pine, variant: shape, young }
+}
+
 pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
     let kind: Kind = match key {
+        .Tree { pine, variant, young } => tree_key(pine, variant, young)
         .Animal(a, f) if f == 3 || f == STAND => .Animal(a, 1)
         _ => key
     }

@@ -1559,6 +1559,17 @@ test "neighbour sunlight reaches both trees and buildings" {
             let shaded: Vec<u8> = []
             provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
             let _ = st.ctx.read_framebuffer_rgba(mut shaded)?
+            // Exact overlap must not filter the same light twice.
+            let .Some(overlap) = std.mem.take(mut st.presenter.frame.walk) else { fail std.NotFound {} }
+            let count = overlap.grove.len()
+            for i in 0..count {
+                let tree = overlap.grove[i]
+                overlap.grove.push(tree)
+            }
+            st.presenter.frame.walk = .Some(move overlap)
+            provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
+            let _ = st.ctx.read_framebuffer_rgba(mut lit)?
+            assert lit == shaded
             let .Some(w) = std.mem.take(mut st.presenter.frame.walk) else { fail std.NotFound {} }
             w.grove.clear()
             st.presenter.frame.walk = .Some(move w)
