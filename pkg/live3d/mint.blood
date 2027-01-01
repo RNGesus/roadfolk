@@ -159,27 +159,88 @@ priv fn portico(mut g: Geo, mut rng: Rng) {
     lathe(mut g, Mat.Gold, 1.0, base.add(math.Vec3.new(0.0, 0.0, rise * 0.36)), math.Vec3.X, [(0.0, 0.0), (0.42, 0.0), (0.42, 0.1), (0.0, 0.14)], 12)
 }
 
-/// A tall arched window of small leaded panes in `f` at `u0`, `z0`, `w` wide and `h` to its
-/// crown: dark glass behind an iron lattice, a stone arch and sill.
+/// A tall arched window of diamond quarries in `f` at `u0`, `z0`, `w` wide and `h` to its crown:
+/// thick glass set deep in a stone arch, behind a lattice of stout cames over a broad sill. The
+/// glass lights up with the other windows while the mint is staffed.
 priv fn lattice_window(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let r: f32 = w * 0.5
-    let spring: f32 = z0 + h - r
-    f.boxed(mut g, Mat.Void, 1.0, (u0, u0 + w), (z0, spring + r), (-0.5, -0.4), 0.0)
-    // The lattice: upright and level iron bars, the uprights rising into the arch.
-    let bars: u64 = 4
-    for k in 1..bars {
-        let u: f32 = u0 + w * k.to_f32() / bars.to_f32()
-        let d = (u - u0 - r).abs()
-        let top: f32 = spring + std.f32.max((r * r - d * d), 0.0).sqrt() - 0.05
-        f.boxed(mut g, Mat.Iron, 1.0, (u - 0.05, u + 0.05), (z0, top), (-0.42, -0.34), 0.0)
-    }
-    let rows = std.f32.max(((spring - z0) / (w / bars.to_f32())).round(), 1.0).to_u64()
-    for k in 1..=rows {
-        let z: f32 = z0 + (spring - z0) * k.to_f32() / rows.to_f32()
-        f.boxed(mut g, Mat.Iron, 1.0, (u0, u0 + w), (z - 0.05, z + 0.05), (-0.42, -0.34), 0.0)
-    }
+    // Everything in it runs on a little way into the stone.
+    let l = Light { mid: u0 + r, foot: z0 - 0.05, spring: z0 + h - r, r: r + 0.08 }
+    // Each quarry was cast and set by hand: a stream of its own gives them their tones.
+    let own = own_stream(f.at(u0, z0, 0.0))
+    // Two quarries across and no more, so the lattice still shows at gameplay zoom. Glass and
+    // cames are one part, or the ink round each pane closes the small ones up.
+    let (half_w, half_h) = (w * 0.25, w * 0.32)
+    let across = math.Vec2.new(half_w, half_h).length()
+    g.one_part({ g =>
+        for row in 0..((h / half_h).ceil().to_u64() + 1) {
+            for col in 0..3 {
+                let c = math.Vec2.new(u0 + (col.to_f32() * 2.0 + (row % 2).to_f32()) * half_w, z0 + row.to_f32() * half_h)
+                // Palest towards the sky at the upper left.
+                let fall = std.f32.clamp(((c.x - u0) / w + (z0 + h - c.y) / h) * 0.5, 0.0, 1.0)
+                // Thick glass: the sky shows along each upper left edge, more on some than others.
+                let lit: f32 = own.range(0.19, 0.42) - half_w * half_h / across
+                let pane = lozenge(c, half_w, half_h)
+                glazing(mut g, f, l, .Steel, 1.1, pane, (-0.445, -0.445))
+                glazing(mut g, f, l, .Glass, (1.3 - 0.55 * fall) * jitter(mut own, 0.24), clip(pane, { p => p.sub(c).dot(math.Vec2.new(half_h, -half_w)) / across - lit }), (-0.435, -0.435))
+            }
+        }
+        // The lead cames, in two runs that cross.
+        for lean in [-1.0f32, 1.0] {
+            let d = math.Vec2.new(half_w * lean, half_h).scale(1.0 / across)
+            let side = math.Vec2.new(d.y, -d.x).scale(0.085)
+            for k in 0..8 {
+                let start = math.Vec2.new(u0 + (k.to_f32() * 2.0 - 5.0) * half_w, z0)
+                let (a, b) = (start.sub(d.scale(h * 2.0)), start.add(d.scale(h * 2.0)))
+                glazing(mut g, f, l, .Steel, 0.62, [a.sub(side), a.add(side), b.add(side), b.sub(side)], (-0.44, if lean > 0.0 { -0.35 } else { -0.37 }))
+            }
+        }
+    })
     arch_ring(mut g, mut rng, f, u0, z0, w, h, Mat.Limestone, MINT_EAVE - 0.5)
-    f.boxed(mut g, Mat.Limestone, 1.05, (u0 - 0.6, u0 + w + 0.6), (z0 - 0.35, z0), (-0.1, 0.35), BEVEL)
+    f.boxed(mut g, Mat.Limestone, 1.05, (u0 - 0.75, u0 + w + 0.75), (z0 - 0.45, z0), (-0.45, 0.55), BEVEL)
+}
+
+/// A diamond pane round `c`, anticlockwise.
+priv fn lozenge(c: math.Vec2, x: f32, y: f32) -> [math.Vec2; 4] {
+    [c.sub(math.Vec2.Y.scale(y)), c.add(math.Vec2.X.scale(x)), c.add(math.Vec2.Y.scale(y)), c.sub(math.Vec2.X.scale(x))]
+}
+
+/// An arched light: its middle, its sill, the spring of its arch and that arch's radius.
+@derive(Copy)
+priv struct Light {
+    mid: f32
+    foot: f32
+    spring: f32
+    r: f32
+}
+
+/// The part of a convex `shape` that lies in the light `l`.
+priv fn Light.cut(l: Light, shape: [math.Vec2]) -> Vec<math.Vec2> {
+    let (mid, spring, r) = (l.mid, l.spring, l.r)
+    let left: Vec<math.Vec2> = clip(clip(clip(shape, { p => p.y - l.foot }), { p => p.x - (mid - r) }), { p => mid + r - p.x })
+    for k in 1..8 {
+        let a: f32 = std.f32.PI * k.to_f32() / 8.0
+        let n = math.Vec2.new(a.cos(), a.sin())
+        left = clip(left, { p => r - p.sub(math.Vec2.new(mid, spring)).dot(n) })
+    }
+    left
+}
+
+/// A flat piece of `mat` in a light `l` of `f`, `shape` (anticlockwise seen from outside) cut to
+/// it, at depth `d.1`, with edges back to `d.0`.
+priv fn glazing(mut g: Geo, f: Frame, l: Light, mat: Mat, shade: f32, shape: [math.Vec2], d: (f32, f32)) {
+    let cut = l.cut(shape)
+    let p: Vec<math.Vec2> = []
+    for i in 0..cut.len() { if cut[i].distance(cut[(i + 1) % cut.len()]) > 0.02 { p.push(cut[i]) } }
+    if p.len() < 3 { return }
+    let uv: Vec<math.Vec2> = mapped(p, { q => math.Vec2.new(q.y, q.x) })
+    g.face(mat, shade, f.n, mapped(p, { q => f.at(q.x, q.y, d.1) }), uv)
+    if d.1 - d.0 < 0.01 { return }
+    for i in 0..p.len() {
+        let (a, b) = (p[i], p[(i + 1) % p.len()])
+        let n = unit3(f.u.scale(b.y - a.y).sub(math.Vec3.Z.scale(b.x - a.x)))
+        g.face(mat, shade, n, [f.at(a.x, a.y, d.1), f.at(a.x, a.y, d.0), f.at(b.x, b.y, d.0), f.at(b.x, b.y, d.1)], [math.Vec2.ZERO; 4])
+    }
 }
 
 /// A fly press (the screw press that struck coins) standing on its stone at `at`, in pose

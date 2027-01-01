@@ -217,6 +217,10 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   The walk draws one resident per occupied building at `Geo.station`, facing the opening.
   Override the default position after dressing the walls if the trade has a counter or
   workbench. Check the depth of the sill and the view past the mullion from both sides.
+- **Glass is `Mat.Glass`.** It is dim blue on the map, amber on foot while the building is staffed,
+  and lights up after dusk with the `Interior` rooms. Pale bevels of sky keep it from reading as a
+  board by day. The mint's leaded window has only two quarries across, in one ink part with
+  its cames: finer panes broke up into specks at zoom 2.8.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `live3d.walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion
@@ -318,7 +322,7 @@ tofu press (arched workshop, vats and press), brewery (open arch with casks, a c
 (paddock with live donkeys), the four mines (`mine.blood`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
-gold coin sign), headquarters and the Works Office (`storehouse.png` reference painting). The shared
+gold coin sign, an arched leaded window), headquarters and the Works Office (`storehouse.png` reference painting). The shared
 windmill model lives in `pkg/live3d/mill.blood`. The gatherer, soybean farm and tofu press
 share the forester, farm and brewery paintings respectively as lineup references.
 
