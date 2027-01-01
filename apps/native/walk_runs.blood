@@ -37,10 +37,11 @@ pub struct Run {
     pub tone: Tone
     pub model: [f32; 16]
     pub source: Source
+    pub grove_root: Option<math.Vec3>
 }
 
 /// Whether two runs differ in nothing but their triangles.
-pub fn Run.matches(r: Run, o: Run) -> bool { r.look == o.look && r.tone == o.tone && r.model == o.model }
+pub fn Run.matches(r: Run, o: Run) -> bool { r.look == o.look && r.tone == o.tone && r.model == o.model && r.grove_root == o.grove_root }
 
 priv fn run_of(d: walk.InstanceParams) -> Run {
     Run {
@@ -48,6 +49,9 @@ priv fn run_of(d: walk.InstanceParams) -> Run {
         tone: Tone { cut: d.cut, lamp: d.lamp, ghost: d.ghost, lighting: d.lighting, condition: d.condition, aloft: d.aloft }
         model: d.model
         source: .Kept(d.mesh_id)
+        grove_root: if d.lighting == .Tree || d.lighting == .Building {
+            .Some(math.Vec3.new(d.model[12], d.model[13], d.model[14]))
+        } else { d.footing }
     }
 }
 

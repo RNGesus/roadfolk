@@ -238,6 +238,58 @@ test "tree shadow follows the world sun on a slope at any yaw and growth scale" 
     }
 }
 
+test "neighbour light follows a tree past the camera, through growth and removal" {
+    let w = sim.World.new(7)
+    for n in 0..w.map.len() {
+        if w.map.at(n) is .Tree(_) { w.map.object.set(n, .None) }
+    }
+    let tree = w.map.node(24, 32)
+    let next = w.map.node(25, 32)
+    w.map.object.set(tree, .Tree(sim.TREE_MATURE))
+    w.map.object.set(next, .Tree(sim.TREE_MATURE))
+    let s = WalkScene.new(w, w.regions())
+    let input = FrameInput { size: math.Vec2.new(960.0, 540.0) }
+    let at = point(w.map, tree)
+    let receiver = point(w.map, next)
+    let pose = WalkPose { pos: at.truncate().add(math.Vec2.X.scale(20.0)), focus: at.truncate() }
+    let values = Vec.filled(GROVE_FLOATS, 0.0f32)
+    w.tick = 1800
+    let a = s.frame(w, pose, input)
+    assert a.visible(at) && a.grove_uniforms(receiver, .Tree, mut values) == 12
+    assert values[0] == at.x && values[1] == at.y && values[11] == 0.0
+    let full = values.clone()
+    pose.pos.x += 4.0
+    let b = s.frame(w, pose, input)
+    assert !b.visible(at) && b.grove_uniforms(receiver, .Building, mut values) == 12
+    assert values == full
+    w.tick = sunlight.DAY / 2
+    let night = s.frame(w, pose, input)
+    assert night.grove.is_empty()
+    assert night.draws.any({ d => d.node == .Some(tree) && d.surface is .Shadow(_) })
+    w.tick = 1800
+    w.map.object.set(tree, .Tree(1))
+    let young = s.frame(w, pose, input)
+    assert young.grove_uniforms(receiver, .Tree, mut values) == 12
+    assert values[3] > full[3] && values[6] != full[6]
+    w.map.object.set(tree, .None)
+    let clear = s.frame(w, pose, input)
+    assert clear.grove_uniforms(receiver, .Tree, mut values) == 4 && values[3] == 0.0
+}
+
+test "tree aliases reuse the eight walk shadow rows" {
+    let bank = Models {}
+    for pine in [false, true] {
+        let count = if pine { live3d.PINES } else { live3d.OAKS }
+        for variant in 0..count {
+            let ids = bank.get(.Tree { pine, variant, young: false })
+            assert bank.get(.Tree { pine, variant: variant + count, young: false }).shade == ids.shade
+        }
+        let young = bank.get(.Tree { pine, variant: 0, young: true })
+        assert bank.get(.Tree { pine, variant: 1, young: true }).shade == young.shade
+    }
+    assert bank.tree_shades.len() == TREE_ROWS
+}
+
 test "tree sunlight preserves leaf UV and distinguishes open, filtered and blocked rays" {
     for pine in [false, true] {
         let kind = Kind.Tree { pine, variant: 0, young: false }

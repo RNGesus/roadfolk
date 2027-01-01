@@ -39,6 +39,8 @@ pub struct ModelIds {
 pub struct Models {
     pub meshes: Vec<Mesh> = []
     pub shades: Vec<sunlight.Shade> = []
+    /// Stable row of the shared walk shadow sheet for each tree variant.
+    pub tree_shades: Vec<u64> = []
     priv landmarks: Vec<Landmark> = []
     /// The body mesh of each superseded landmark. Uploaders retire its
     /// buffer on the next frame. Mesh IDs stay unique for this scene.
@@ -126,8 +128,16 @@ priv fn nature_meshes(mut bank: Models, kind: Kind) -> NatureMeshes {
     finish_nature(move b)
 }
 
+// The walk sheet has one row per mature variant and one sapling per
+// species. Keep public requests and staged scene warming on the same keys.
+priv fn tree_key(pine: bool, variant: u64, young: bool) -> Kind {
+    let shape: u64 = if young { 0 } else { variant % (if pine { live3d.PINES } else { live3d.OAKS }) }
+    .Tree { pine, variant: shape, young }
+}
+
 pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
     let kind: Kind = match key {
+        .Tree { pine, variant, young } => tree_key(pine, variant, young)
         .Animal(a, f) if f == 3 || f == STAND => .Animal(a, 1)
         _ => key
     }
@@ -139,6 +149,7 @@ pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
             let ready = nature_meshes(mut bank, kind)
             if std.mem.take(mut ready.shade) is .Some(picture) {
                 shade = .Some(bank.shades.len())
+                if kind is .Tree { .. } { bank.tree_shades.push(bank.shades.len()) }
                 bank.shades.push(move picture)
             }
             ink = .Some(bank.store(move ready.ink))

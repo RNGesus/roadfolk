@@ -624,7 +624,9 @@ test "walk architecture lights the castle, its apron and live rotor independentl
     valid(bank.meshes[bank.buildings[id].1.at(0.0)])
     let _ = bank.building(.Mill, w.hq_size())
     assert bank.rotor.is_some()
-    valid(foundation(w, looks(w.map, w.regions()), w.hq.to_u64(), base(w.map, w.buildings[w.hq])))
+    let platform = Mesh {}
+    valid(foundation(w, looks(w.map, w.regions()), w.hq.to_u64(), base(w.map, w.buildings[w.hq]), mut platform))
+    valid(platform)
     valid(scaffolding(4.0, 7.0))
 }
 
