@@ -35,7 +35,7 @@ pub fn painted_island_radius(kind: sim.RuinKind) -> f32 {
 
 /// The slab was drawn in painting coordinates. Put its axis through the
 /// landmark node before turning the entire shrine into model space.
-priv fn shrine_point(p: math.Vec2) -> math.Vec2 {
+pub fn shrine_point(p: math.Vec2) -> math.Vec2 {
     rotate2(from_angle(HARBOUR_TURN), p.sub(SHRINE_ORIGIN))
 }
 

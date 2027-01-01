@@ -7,6 +7,10 @@ pub struct Dot {
     pub radius: f32
     pub color: math.Vec4
     pub brush: Brush
+    /// Hard-edged chipped fleck: samples the opaque centre texel of the brush
+    /// texture so dust chips match the pixel sprites and faceted stonework.
+    pub chip: bool = false
+    pub spin: f32 = 0.0
 }
 
 pub fn brush_pixels(brush: Brush) -> Vec<u8> {
@@ -59,11 +63,18 @@ priv fn draw_dots(mut f: WalkFrame, mut dots: Vec<Dot>) {
         let up = if dot.brush == .Puff { math.Vec3.Z } else { f.camera.up }
         let c = dot.color.clamp(math.Vec4.ZERO, math.Vec4.ONE)
         let q = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
+        let (ca, sa) = if dot.chip { (dot.spin.cos(), dot.spin.sin()) } else { (1.0f32, 0.0f32) }
         for i in 0..4 {
             let d = CORNERS[i]
-            let p = dot.pos.add(f.camera.right.scale(dot.radius * d.x)).sub(up.scale(dot.radius * d.y))
+            let (rx, ry) = if dot.chip {
+                let x = d.x
+                let y = d.y * 0.72
+                (x * ca - y * sa, x * sa + y * ca)
+            } else { (d.x, d.y) }
+            let p = dot.pos.add(f.camera.right.scale(dot.radius * rx)).sub(up.scale(dot.radius * ry))
+            let (u, v) = if dot.chip { (0.5f32, 0.5f32) } else { (d.x * 0.5 + 0.5, d.y * 0.5 + 0.5) }
             q[i] = scene.SceneLitVertex {
-                x: p.x, y: p.y, z: p.z, u: d.x * 0.5 + 0.5, v: d.y * 0.5 + 0.5
+                x: p.x, y: p.y, z: p.z, u, v
                 r: (c.x * 255.0).to_u8(), g: (c.y * 255.0).to_u8(), b: (c.z * 255.0).to_u8(), a: (c.w * 255.0).to_u8()
             }
         }

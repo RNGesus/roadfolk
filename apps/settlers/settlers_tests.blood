@@ -5,6 +5,7 @@ test "shipped gestures match the eye-level bake, including shirt masks and stand
     provide { std.sys.Host } {
         let sheet = shipped()?
         gestures(mut sheet, true)?
+        crew(mut sheet, true)?
         let stride = sheet.w.to_u64() * 4
         for f in 0..pixfolk.FACINGS {
             for gesture in pixfolk.GESTURES {
@@ -19,6 +20,27 @@ test "shipped gestures match the eye-level bake, including shirt masks and stand
                             let dst = (cell.body * cell.height + y) * stride + cell.left * 4
                             let feet = (stand.body * stand.height + y + stand.anchor.1 - cell.anchor.1) * stride + left * 4
                             assert sheet.pixels[dst..dst + width].eq(sheet.pixels[feet..feet + width])
+                        }
+                    }
+                }
+            }
+            for frame in 0..pixfolk.CREW_FRAMES {
+                for v in 0..pixfolk.VARIANTS {
+                    let id = v.to_u32()
+                    let stand = pixfolk.walk_cells(.Quarry, id, DIRECTIONS[f], .Standing, false)
+                    let cell = pixfolk.WalkCells.crew(id, f, frame)
+                    let offset = cell.anchor.0 - stand.anchor.0
+                    let width = stand.width * 4
+                    for y in stand.anchor.1..stand.height {
+                        let dst = (cell.body * cell.height + y) * stride + (cell.left + offset) * 4
+                        let feet = (stand.body * stand.height + y) * stride + stand.left * 4
+                        assert sheet.pixels[dst..dst + width].eq(sheet.pixels[feet..feet + width])
+                    }
+                    for y in stand.anchor.1 - 2..stand.anchor.1 {
+                        for x in 0..stand.width {
+                            let dst = (cell.body * cell.height + y) * stride + (cell.left + offset + x) * 4 + 3
+                            let feet = (stand.body * stand.height + y) * stride + (stand.left + x) * 4 + 3
+                            assert sheet.pixels[dst] == sheet.pixels[feet]
                         }
                     }
                 }
@@ -74,6 +96,14 @@ test "comparison pages reach every wearable pose and gesture key exactly once" {
                     let c = pixfolk.WalkCells.gesture(v.to_u32(), f, g, frame)
                     assert eye.contains(c.body * c.height * pixfolk.ATLAS_WIDTH + c.left)
                 }
+            }
+        }
+    }
+    for frame in 0..pixfolk.CREW_FRAMES {
+        for f in 0..pixfolk.FACINGS {
+            for v in 0..pixfolk.VARIANTS {
+                let c = pixfolk.WalkCells.crew(v.to_u32(), f, frame)
+                assert eye.contains(c.body * c.height * pixfolk.ATLAS_WIDTH + c.left)
             }
         }
     }

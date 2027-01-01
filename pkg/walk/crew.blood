@@ -1,0 +1,294 @@
+/// Walk-only restoration crew reaction: brush dust off newly repaired stone,
+/// step back briefly to admire the work, then walk clear out of sight.
+namespace walk
+
+priv const CREW_SWEEP_SECONDS: f32 = 1.98
+priv const CREW_STOW_SECONDS: f32 = 2.22
+priv const CREW_BRUSH_SECONDS: f32 = 2.36
+priv const CREW_STEP_SECONDS: f32 = 0.80
+priv const CREW_ADMIRE_SECONDS: f32 = 1.50
+priv const CREW_EXIT_SECONDS: f32 = 1.70
+priv const CREW_SECONDS: f32 = CREW_BRUSH_SECONDS + CREW_STEP_SECONDS + CREW_ADMIRE_SECONDS + CREW_EXIT_SECONDS
+priv const CREW_STROKE_SECONDS: f32 = 0.66
+priv const CREW_DUST_LIFE: f32 = 0.56
+priv const CREW_SHIRT: [u8; 3] = [90, 110, 150]
+/// Lift contact shadows just above landmark ground aprons (0.075..0.11) so boots stay grounded.
+priv const CREW_APRON_LIFT: f32 = 0.16
+
+@derive(Copy, Eq, Show)
+priv enum CrewPhase { Brushing, Stepping, Admiring, Leaving }
+
+@derive(Copy)
+priv struct CrewReaction {
+    ruin: u32
+    tier: u8
+    variant: u32
+    start: f32
+    /// Hold the start clock while a staged landmark replacement is still baking.
+    waiting: bool = false
+}
+
+priv struct CrewSpot {
+    origin: math.Vec3
+    turn: math.Vec2
+    work: math.Vec3
+    admire: math.Vec3
+    stone: math.Vec3
+    /// Local-space exit polyline starting at admire_local, ending behind solid masonry.
+    exit_path: Vec<math.Vec2>
+    floor: Floor
+}
+
+priv struct CrewPose {
+    phase: CrewPhase
+    at: math.Vec3
+    cells: pixfolk.WalkCells
+    floor: Floor
+}
+
+priv fn crew_ring(degrees: f32, r: f32) -> math.Vec2 { axis(degrees * DEG).scale(r) }
+
+priv fn crew_world(origin: math.Vec3, turn: math.Vec2, local: math.Vec2) -> math.Vec2 {
+    origin.truncate().add(rotate(turn, local))
+}
+
+priv fn watchtower_step_z(map: sim.Map, origin: math.Vec3, turn: math.Vec2, local_x: f32) -> f32 {
+    origin.z + live3d.watchtower_entry_z(local_x, { p =>
+        if surface(map, crew_world(origin, turn, p)) is .Some((_, h)) { h - origin.z } else { 0.0 }
+    })
+}
+
+/// Height and contact floor on the Harbour Light's C-shaped stone quay (long arm
+/// x in [6.5, 12.8], return arm y in [13.4, 18.0] x in [1.1, 6.7], short arm
+/// y in [-22.5, -15.7] x in [-2.0, 6.7]), transitioning smoothly onto the real
+/// landward beach/grass when stepping off the return arm's inland end.
+priv fn harbour_surface(map: sim.Map, origin: math.Vec3, turn: math.Vec2, local: math.Vec2) -> (math.Vec3, Floor) {
+    let xy = crew_world(origin, turn, local)
+    let land = grounded(map, xy)
+    let top = origin.z + live3d.QUAY_HIGH
+    let on_long = local.x >= 6.5 && local.x <= 12.8 && local.y >= -22.5 && local.y <= 18.0
+    let on_return = local.x >= 1.1 && local.x <= 6.7 && local.y >= 13.4 && local.y <= 18.0
+    let on_short = local.x >= -2.0 && local.x <= 6.7 && local.y >= -22.5 && local.y <= -15.7
+    if on_long || on_return || on_short {
+        let z = land.z.max(top)
+        return (xy.extend(z), .Pen(z + 0.08))
+    }
+    // Parabolic hop off the beach end of the stone return arm (x = 1.1 -> -4.8) onto dry landward grass.
+    if local.x > -4.8 && local.x < 1.1 && local.y >= 8.2 {
+        let u = ((1.1 - local.x) / 5.9).clamp(0.0, 1.0)
+        let arc = 1.35 * (std.f32.PI * u).sin()
+        let z = top + (land.z - top) * (u * u) + arc
+        let floor: Floor = if u < 0.15 { .Pen(top + 0.08) } else { .Apron(CREW_APRON_LIFT) }
+        return (xy.extend(z.max(land.z)), floor)
+    }
+    (land, .Apron(CREW_APRON_LIFT))
+}
+
+priv fn crew_surface(map: sim.Map, kind: sim.RuinKind, origin: math.Vec3, turn: math.Vec2, local: math.Vec2, climbing: bool) -> (math.Vec3, Floor) {
+    if kind == .HarbourLight { return harbour_surface(map, origin, turn, local) }
+    let xy = crew_world(origin, turn, local)
+    if kind == .Watchtower && climbing {
+        let z = watchtower_step_z(map, origin, turn, local.x)
+        return (xy.extend(z), .Pen(z + 0.04))
+    }
+    (grounded(map, xy), .Apron(CREW_APRON_LIFT))
+}
+
+/// Stand beside the newly repaired stonework, step straight back along the same
+/// line of sight to admire it, then walk behind solid masonry out of view.
+priv fn crew_spot(map: sim.Map, ruin: sim.Ruin, tier: u8) -> CrewSpot {
+    let (origin, yaw) = place(map, ruin)
+    let turn = axis(yaw)
+    let (work_local, admire_local, exit_path, stone_local): (math.Vec2, math.Vec2, Vec<math.Vec2>, math.Vec2) = match ruin.kind {
+        .Watchtower => (
+            math.Vec2.new(21.0, 3.6), math.Vec2.new(24.4, 4.8),
+            [math.Vec2.new(24.4, 4.8), math.Vec2.new(19.0, 2.0), math.Vec2.new(9.0, 1.8)],
+            math.Vec2.new(13.2, 2.2)
+        )
+        .Shrine => (
+            live3d.shrine_point(math.Vec2.new(8.6, 1.8)), live3d.shrine_point(math.Vec2.new(7.4, 6.0)),
+            [live3d.shrine_point(math.Vec2.new(7.4, 6.0)), live3d.shrine_point(math.Vec2.new(8.0, -13.5)), live3d.shrine_point(math.Vec2.new(14.2, -16.0))],
+            live3d.shrine_point(math.Vec2.new(10.6, -1.0))
+        )
+        .StoneRing => if tier >= 2 {
+            (
+                crew_ring(58.0, 41.6), crew_ring(54.8, 46.2),
+                [crew_ring(54.8, 46.2), crew_ring(72.5, 43.2), crew_ring(74.0, 29.0)],
+                crew_ring(62.8, 35.5)
+            )
+        } else {
+            (
+                math.Vec2.new(4.8, 4.8), math.Vec2.new(8.4, 8.4),
+                [math.Vec2.new(8.4, 8.4), math.Vec2.new(13.5, 14.5), math.Vec2.new(18.5, 22.5)],
+                math.Vec2.new(-2.9, -2.6)
+            )
+        }
+        .HarbourLight => (
+            math.Vec2.new(7.4, 2.0), math.Vec2.new(7.4, 6.2),
+            [math.Vec2.new(7.4, 6.2), math.Vec2.new(7.4, 14.4), math.Vec2.new(1.4, 14.4), math.Vec2.new(-5.0, 9.2), math.Vec2.new(-10.5, 8.6)],
+            math.Vec2.new(7.4, -2.5)
+        )
+    }
+    let (work, floor) = crew_surface(map, ruin.kind, origin, turn, work_local, false)
+    let (admire, _) = crew_surface(map, ruin.kind, origin, turn, admire_local, false)
+    let stone_xy = crew_world(origin, turn, stone_local)
+    CrewSpot { origin, turn, work, admire, stone: stone_xy.extend(work.z + 2.1), exit_path, floor }
+}
+
+priv fn crew_active(w: sim.World, c: CrewReaction) -> bool {
+    w.dig_site(c.ruin) is .Some(b) && w.buildings[b].is_active() && w.buildings[b].digs_done() == c.tier
+}
+
+priv fn start_crew(mut life: CarrierLife, ruin: u32, tier: u8, variant: u32, now: f32) {
+    life.crew.retain { c => c.ruin != ruin }
+    life.crew.push(CrewReaction { ruin, tier, variant, start: now })
+}
+
+priv fn sync_crew(mut s: WalkScene, w: sim.World, now: f32) {
+    for c in mut s.life.crew {
+        if landmark_stale(s.models, w, c.ruin) {
+            c.waiting = true
+            c.start = now
+        } else if c.waiting {
+            c.waiting = false
+            c.start = now
+        }
+    }
+}
+
+priv fn crew_pose(map: sim.Map, ruin: sim.Ruin, c: CrewReaction, forward: math.Vec2, now: f32) -> Option<CrewPose> {
+    if c.waiting { return .None }
+    let elapsed = now - c.start
+    if elapsed < 0.0 || elapsed >= CREW_SECONDS { return .None }
+    let spot = crew_spot(map, ruin, c.tier)
+    let toward = spot.stone.truncate()
+    if elapsed < CREW_BRUSH_SECONDS {
+        let dir = screen_dir(toward.sub(spot.work.truncate()), forward)
+        // Finish the third sweep on the low pose, stow the brush at the belt, then relax to standing.
+        let cells = if elapsed >= CREW_STOW_SECONDS {
+            pixfolk.walk_cells(.Quarry, c.variant, dir, .Standing, false)
+        } else if elapsed >= CREW_SWEEP_SECONDS {
+            pixfolk.crew_cells(c.variant, dir, 5)
+        } else {
+            let stroke = (elapsed / CREW_STROKE_SECONDS).fract()
+            let last = elapsed >= 2.0 * CREW_STROKE_SECONDS
+            let frame: u64 = if stroke < 0.25 { 0 } else if stroke < 0.55 { 1 } else if last || stroke < 0.80 { 2 } else { 3 }
+            pixfolk.crew_cells(c.variant, dir, frame)
+        }
+        return .Some(CrewPose { phase: .Brushing, at: spot.work, cells, floor: spot.floor })
+    }
+    if elapsed < CREW_BRUSH_SECONDS + CREW_STEP_SECONDS {
+        let u = ((elapsed - CREW_BRUSH_SECONDS) / CREW_STEP_SECONDS).clamp(0.0, 1.0)
+        let t = u * u * (3.0 - 2.0 * u)
+        let xy = spot.work.truncate().lerp(spot.admire.truncate(), t)
+        let at = if ruin.kind == .HarbourLight {
+            xy.extend(spot.work.z + (spot.admire.z - spot.work.z) * t)
+        } else { grounded(map, xy) }
+        let dir = screen_dir(toward.sub(xy), forward)
+        return .Some(CrewPose {
+            phase: .Stepping, at
+            cells: pixfolk.walk_cells(.Quarry, c.variant, dir, .Walking(u * 1.5), false), floor: spot.floor
+        })
+    }
+    let admire_end = CREW_BRUSH_SECONDS + CREW_STEP_SECONDS + CREW_ADMIRE_SECONDS
+    if elapsed < admire_end {
+        let hold = elapsed - CREW_BRUSH_SECONDS - CREW_STEP_SECONDS
+        let dir = screen_dir(toward.sub(spot.admire.truncate()), forward)
+        let cells = if hold < 0.12 || hold >= CREW_ADMIRE_SECONDS - 0.18 {
+            pixfolk.walk_cells(.Quarry, c.variant, dir, .Standing, false)
+        } else {
+            pixfolk.crew_cells(c.variant, dir, 4)
+        }
+        return .Some(CrewPose { phase: .Admiring, at: spot.admire, cells, floor: spot.floor })
+    }
+    let u = ((elapsed - admire_end) / CREW_EXIT_SECONDS).clamp(0.0, 1.0)
+    let total: f32 = 0.0
+    for i in 0..spot.exit_path.len() - 1 {
+        total += length(spot.exit_path[i + 1].sub(spot.exit_path[i]))
+    }
+    let remain = u * total
+    let seg: u64 = spot.exit_path.len() - 2
+    let seg_t: f32 = 1.0
+    for i in 0..spot.exit_path.len() - 1 {
+        let d = length(spot.exit_path[i + 1].sub(spot.exit_path[i]))
+        if remain <= d || i == spot.exit_path.len() - 2 {
+            seg = i
+            seg_t = if d > 0.001 { (remain / d).clamp(0.0, 1.0) } else { 1.0 }
+            break
+        }
+        remain -= d
+    }
+    let a_local = spot.exit_path[seg]
+    let b_local = spot.exit_path[seg + 1]
+    let local = a_local.lerp(b_local, seg_t)
+    let (at, floor) = crew_surface(map, ruin.kind, spot.origin, spot.turn, local, seg >= 1)
+    let heading = rotate(spot.turn, b_local.sub(a_local))
+    let dir = screen_dir(heading, forward)
+    .Some(CrewPose {
+        phase: .Leaving, at
+        cells: pixfolk.walk_cells(.Quarry, c.variant, dir, .Walking(u * 3.5), false), floor
+    })
+}
+
+priv fn draw_crew(mut out: Folk, world: sim.World, v: FolkView, right: math.Vec3, visible: math.Vec3 -> bool, life: CarrierLife) {
+    for c in life.crew {
+        if !crew_active(world, c) { continue }
+        let .Some(ruin) = world.ruins.at(c.ruin) else { continue }
+        let .Some(pose) = crew_pose(world.map, ruin, c, v.forward, v.seconds) else { continue }
+        if !visible(pose.at) || length(pose.at.sub(v.eye).truncate()) < NEAREST { continue }
+        // Layered contact ellipses match the grounded darkness under nearby rocks and grass tufts.
+        for r in [math.Vec2.new(2.9, 2.3), math.Vec2.new(2.1, 1.6), math.Vec2.new(1.5, 1.1)] {
+            out.contacts.add(world.map, pose.at, math.Vec2.X, r, pose.floor)
+        }
+        for quad in settler(pose.cells, pose.at, right, CREW_SHIRT) { out.draws.push(quad.clone()) }
+    }
+}
+
+/// Crisp, hard-edged chipped stone-dust flecks tumbling off each downward brush sweep.
+priv fn crew_dots(mut dots: Vec<Dot>, world: sim.World, cam: Camera, visible: math.Vec3 -> bool, now: f32, life: CarrierLife) {
+    for c in life.crew {
+        if c.waiting || !crew_active(world, c) { continue }
+        let elapsed = now - c.start
+        if elapsed < 0.0 || elapsed >= CREW_SWEEP_SECONDS + CREW_DUST_LIFE { continue }
+        let .Some(ruin) = world.ruins.at(c.ruin) else { continue }
+        let spot = crew_spot(world.map, ruin, c.tier)
+        if !visible(spot.work) || length(spot.work.sub(cam.eye).truncate()) < NEAREST { continue }
+        let aim = live3d.unit2(spot.stone.truncate().sub(spot.work.truncate()))
+        let dir = screen_dir(spot.stone.truncate().sub(spot.work.truncate()), cam.forward.truncate())
+        let f = pixfolk.facing(dir)
+        let side_sign: f32 = if f == 0 || f == 3 { 1.0 } else { -1.0 }
+        let open = live3d.unit2(cam.right.truncate()).scale(side_sign)
+        let origin = spot.work.add(aim.scale(0.55).add(open.scale(1.45)).extend(2.05))
+        for stroke in 0u32..3 {
+            let start = stroke.to_f32() * CREW_STROKE_SECONDS + 0.14
+            for fleck in 0u32..8 {
+                let age = elapsed - (start + fleck.to_f32() * 0.036)
+                let span = CREW_DUST_LIFE * (0.68 + 0.10 * (fleck % 4).to_f32())
+                if age <= 0.0 || age >= span { continue }
+                let u = age / span
+                let h0 = scene.hash01(c.ruin ^ stroke.wrapping_mul(53) ^ fleck.wrapping_mul(17))
+                let h1 = scene.hash01(c.ruin ^ stroke.wrapping_mul(97) ^ fleck.wrapping_mul(31) ^ 7)
+                // Separate trajectories so crisp chips fan outward and tumble down under gravity.
+                let start_z = 0.28 - fleck.to_f32() * 0.10 + (h1 - 0.5) * 0.26
+                let start_s = (fleck.to_f32() - 3.0) * 0.20 + (h0 - 0.5) * 0.34
+                let out_v = 0.95 + 1.65 * h0
+                let back_v = 0.22 + 0.90 * h1
+                let drift = open.scale(0.18 + start_s + out_v * u).sub(aim.scale(back_v * u))
+                let fall = start_z - (0.35 + 1.45 * h1) * u * u
+                let pos = origin.add(drift.extend(fall))
+                let fade = (u * 10.0).min(1.0) * (1.0 - u)
+                // Pair crisp bright chalk chips with dark stone grains so they read against both pale and dark stone.
+                let dark = fleck % 2 == 1
+                let rgb = if dark { math.Vec3.new(0.24, 0.19, 0.15) } else { math.Vec3.new(1.0, 0.98, 0.90) }
+                let alpha = (if dark { 0.90 } else { 0.96 }) * fade
+                let spin = h0 * 6.283 + (if fleck % 2 == 0 { 3.2 } else { -3.2 }) * u
+                dots.push(Dot {
+                    distance: pos.sub(cam.eye).length()
+                    pos, radius: (if dark { 0.12 } else { 0.14 }) + 0.04 * (1.0 - u)
+                    color: rgb.extend(alpha)
+                    brush: .Puff, chip: true, spin
+                })
+            }
+        }
+    }
+}

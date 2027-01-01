@@ -104,7 +104,7 @@ depth along the view to separate overlapping limbs. The original comparison
 covered outdoor walkers. The walk now also uses the lower camera for field work.
 
 When the walk builds the scene (`Trail.open` in `apps/native/trail.blood`) it loads the [settler atlas](../assets/walk-settlers.png)
-(2048 × 1536 pixels)
+(2048 × 1728 pixels)
 alongside the [animal atlas](../assets/walk-animals.png), and bakes every ware icon procedurally via `pixfolk.ware`. The map and walk use the same facing, trade and worker ID.
 
 | Group | Layout | Cell | Foot anchor |
@@ -113,6 +113,7 @@ alongside the [animal atlas](../assets/walk-animals.png), and bakes every ware i
 | Field work | 8 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
 | Greeting, stretch, glance | 4 directions × 3 frames each starting at x = 1856 | 32 × 38 | (16, 34) |
 | Brow wipe | 4 directions × 4 frames in the same strip width | 24 × 38 | (12, 34) |
+| Restoration crew | 4 directions × 6 frames below y = 1536 (3 bodies + shared shirt) | 48 × 48 | (24, 38) |
 
 Each walking group includes four directions, four strides and standing, with and
 without a load. Each action includes three frames in each direction. The wider

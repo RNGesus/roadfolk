@@ -368,5 +368,6 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             out.draws.push(facing.draw(kind, stride(a.moving, a.phase), v.right(), bake.HERD_UNIT))
         }
     }
+    draw_crew(mut out, world, v, v.right(), visible, life)
     out
 }

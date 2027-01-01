@@ -234,11 +234,13 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
     for d in scratch.ink { f.draws.push(d.clone()) }
 }
 
-priv fn actors(mut f: WalkFrame, mut s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose) {
+priv fn actors(mut f: WalkFrame, mut s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose, mut dots: Vec<Dot>) {
+    sync_crew(mut s, world, input.seconds)
     let ahead = if input.camera.is_some() { perp(f.camera.right.truncate()) } else { pose.forward() }
     let v = FolkView { eye: f.camera.eye, forward: ahead, alpha: input.alpha, seconds: input.seconds,
         contact_alpha: input.contact_alpha, contact_size: input.contact_size }
     let people = folk(world, s.herd, v, { w => s.wares[w.idx()] }, { p => f.visible(p) }, s.life)
+    crew_dots(mut dots, world, f.camera, { p => f.visible(p) }, input.seconds, s.life)
     f.contact_strength = people.contacts.strength
     if !people.contacts.mesh.indices.is_empty() {
         let id = f.store(move people.contacts.mesh)
@@ -300,7 +302,7 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     draw_ruins(mut f, world, mut s.models, input.seconds, mut scratch.dots, knob)
     landmarks(mut s.models, mut f, mut scratch.dots)
     draw_portals(mut f, world, mut s.models, mut scratch.dots, knob)
-    actors(mut f, mut s, world, input, pose)
+    actors(mut f, mut s, world, input, pose, mut scratch.dots)
     if pose.sailing && input.camera.is_none() {
         let at = camera.eye.sub(math.Vec3.Z.scale(BOAT_EYE))
         f.draws.push(InstanceParams { pass: .Actors, mesh_id: personal_boat(mut s.models), model: model_at(at, pose.yaw), lighting: .Scenery })

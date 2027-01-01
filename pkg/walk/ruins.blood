@@ -246,6 +246,13 @@ priv fn landmark_key(world: sim.World, r: sim.Ruin) -> LandmarkKey {
     LandmarkKey { kind: r.kind, variant: r.variant, node: .Some(r.node), stage, site }
 }
 
+/// True while a previously displayed landmark is waiting for its staged replacement.
+priv fn landmark_stale(bank: Models, world: sim.World, ruin: u32) -> bool {
+    if !bank.defer_repairs { return false }
+    let stage = world.restoration(ruin)
+    bank.landmarks.any({ m => m.key.node == .Some(ruin) && m.key.stage != stage })
+}
+
 /// One unit of replacement work for a live walk. The caller budgets
 /// elapsed time. Returns true once all previously seen landmarks are current.
 pub fn WalkScene.step_restoration(mut s: WalkScene, world: sim.World) -> bool {

@@ -18,7 +18,7 @@ pub const QUAY_BACK: f32 = -2.0
 
 /// How deep the quay is from its water face, and how high its top stands.
 priv const QUAY_DEEP: f32 = 6.8
-priv const QUAY_HIGH: f32 = 5.2
+pub const QUAY_HIGH: f32 = 5.2
 
 /// How far towards the painting's left of the node the harbour light's pillars stand.
 priv const HARBOUR_LEFT: f32 = 0.85

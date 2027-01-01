@@ -18,6 +18,28 @@ priv fn tower_threshold(ground: math.Vec2 -> f32) -> f32 {
     std.f32.max(std.f32.max(toe, high - 0.5) + 2.94, back + 0.6)
 }
 
+priv fn step_rise(local_x: f32, a: f32, b: f32, x0: f32, x1: f32) -> f32 {
+    let u = ((x0 - local_x) / (x0 - x1)).clamp(0.0, 1.0)
+    a + (b - a) * u * u * (3.0 - 2.0 * u)
+}
+
+/// Exact stepped height along the watchtower entry stairs so walking boots plant
+/// flat on each stone tread and clear every riser cleanly.
+pub fn watchtower_entry_z(local_x: f32, ground: math.Vec2 -> f32) -> f32 {
+    let landing = tower_threshold(ground)
+    let g = ground(math.Vec2.new(local_x, 2.0))
+    let t1 = (landing - 1.88).max(g)
+    let t2 = (landing - 0.96).max(t1)
+    let t3 = landing.max(t2)
+    if local_x >= 18.65 { g }
+    else if local_x > 18.20 { step_rise(local_x, g, t1, 18.65, 18.20) }
+    else if local_x >= 16.40 { t1 }
+    else if local_x > 15.95 { step_rise(local_x, t1, t2, 16.40, 15.95) }
+    else if local_x >= 13.95 { t2 }
+    else if local_x > 13.50 { step_rise(local_x, t2, t3, 13.95, 13.50) }
+    else { t3 }
+}
+
 /// One jointed block. Lay the dressed face upwards, then turn the entire
 /// frame out towards the path. Long jamb stones run right into the reveal.
 priv fn entry_block(mut g: Geo, mut wear: Rng, left: f32, right: f32, lo: f32, hi: f32, front: f32, cut: f32, shade: f32) {
