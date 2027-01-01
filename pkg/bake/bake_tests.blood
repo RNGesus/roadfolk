@@ -513,6 +513,29 @@ test "live mill reuses the 4x target and turns both sails and ground shadow" {
     }
 }
 
+test "sail panels sample linen, not the painted frame or the meadow behind it" {
+    provide { std.sys.Host } {
+        let picture = image.decode(std.sys.Fs.read("assets/buildings/mill3d/linen.png")?, image.Caps.default())?
+        let cloth = live3d.sailcloth()
+        // Each panel is a quad. Walk across it, as the rasteriser does.
+        for q in 0..cloth.vertices.len() / 4 {
+            let (a, c) = (cloth.vertices[q * 4], cloth.vertices[q * 4 + 2])
+            let (b, d) = (cloth.vertices[q * 4 + 1], cloth.vertices[q * 4 + 3])
+            for i in 0..=4 {
+                for j in 0..=4 {
+                    let (s, t) = (i.to_f32() / 4.0, j.to_f32() / 4.0)
+                    let u: f32 = (a.u + (b.u - a.u) * s) * (1.0 - t) + (d.u + (c.u - d.u) * s) * t
+                    let v: f32 = (a.v + (b.v - a.v) * s) * (1.0 - t) + (d.v + (c.v - d.v) * s) * t
+                    let at: u64 = ((v * picture.h.to_f32()).to_u64() * picture.w.to_u64() + (u * picture.w.to_f32()).to_u64()) * 4
+                    let (red, green, blue) = (picture.pixels[at].to_i32(), picture.pixels[at + 1].to_i32(), picture.pixels[at + 2].to_i32())
+                    // Painted timber and grass hold much less blue than the darkest seam of the cloth.
+                    assert red > 130 && blue * 10 > red * 3 && green < red
+                }
+            }
+        }
+    }
+}
+
 test "placement helpers keep the footprint, palette baseline and map proportions" {
     let world = sim.World.new(7)
     let node = world.buildings[world.hq].node
