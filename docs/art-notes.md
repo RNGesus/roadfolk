@@ -54,6 +54,9 @@ building themes can be found in [the project history](https://github.com/RNGesus
   - moss on rocks read as round "broccoli balls": `live3d.moss` lays low pads along a block's edge,
     a few hanging over it. Bushes on open ground keep `live3d.bush`;
   - the walk lineup shows a donkey and foal in their pens. The fisher's boat is hauled up on two log rollers instead of trestles;
+  - the gold mine passed for the granite mine, and the fisher's boat for red planks. Gold needs a few large,
+    half-buried masses in warm stone, and the boat and net pale bare wood and cord
+    ([before and after](concepts/gold-mine-and-fisher/README.md));
   - the woodcutter's slit was the log bay's board wall ending flush with the end walls' plaster.
     The storehouse's lone crate moved from in front of the steps to the stack's far end;
   - fine hatching on the castle came from 16-bit depth in headless GPU captures. The capture

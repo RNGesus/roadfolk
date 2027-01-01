@@ -6,13 +6,13 @@ namespace live3d
 // bank, and the boat is hauled up on log rollers beside it.
 //
 // What it shows follows what it does (catches fish): fish drying on a rack at the end of the
-// landing, a net hung out on the wall, the boat with its oars, and barrels for the catch.
+// landing, a net hung out on the wall, the boat moored with its oars in it, and barrels for the catch.
 // The cottage, in model units around the node: the ridge runs along x, the gable faces +x.
 priv const FISHER_X0: f32 = -6.2
 priv const FISHER_X1: f32 = 0.8
 priv const FISHER_Y0: f32 = -6.0
 priv const FISHER_Y1: f32 = 1.6
-priv const FISHER_EAVE: f32 = 7.0
+priv const FISHER_EAVE: f32 = 7.6
 
 /// The landing's deck height and its front edge.
 priv const FISHER_DECK: f32 = 0.9
@@ -43,7 +43,10 @@ pub fn fisher() -> Model {
     masonry(mut g, mut rng, walls, (0.0, footing), Mat.Limestone)
     for (f, len, holes) in walls {
         plaster(mut g, mut rng, f, len, (footing, FISHER_EAVE - 0.5), holes)
-        half_timber(mut g, mut rng, f, len, (footing, FISHER_EAVE - 0.5), holes)
+        // No timbers behind the net: it hangs on plain pale plaster, as painted.
+        let beams: Vec<Hole> = holes.clone()
+        if f.n == math.Vec3.Y { beams.push(Hole { u: (0.9, 3.0), z: (2.6, 5.9) }) }
+        half_timber(mut g, mut rng, f, len, (footing, FISHER_EAVE - 0.5), beams)
         f.boxed(mut g, Mat.Oak, jitter(mut rng, 0.04), (-0.05, len + 0.05), (FISHER_EAVE - 0.55, FISHER_EAVE), (-WALL, 0.14), BEVEL)
     }
     dress(mut g, mut rng, back, back_holes, false)
@@ -94,19 +97,25 @@ pub fn fisher() -> Model {
     for k in 0..3 {
         let p = arm.add(math.Vec3.new(0.0, 0.8 + k.to_f32() * 0.72, 0.0))
         rope(mut g, Mat.Sack, p, p.sub(math.Vec3.Z.scale(0.45)), 0.04)
-        fish(mut g, p.sub(math.Vec3.Z.scale(0.4)), 1.3 + 0.1 * (k % 2).to_f32())
+        fish(mut g, p.sub(math.Vec3.Z.scale(0.4)), 1.7 + 0.1 * (k % 2).to_f32())
     }
     // The net hung out to dry on the long wall.
-    net(mut g, side, (0.4, 3.2), 5.6, 2.8)
+    net(mut g, side, (0.6, 3.3), 5.8, 3.5)
     // The boat hauled up on the bank beside the landing, its keel on two log rollers laid
     // across its path (low, so it reads as drawn up out of the water, not set on a stand), its
-    // oars across it.
+    // oars laid along one side.
     let boat_at = math.Vec3.new(-1.6, 4.4, 0.0)
     for x in [-2.0f32, 2.1] {
         let t = boat_at.add(math.Vec3.X.scale(x))
         log(mut g, mut rng, t.add(math.Vec3.new(0.0, -1.25, 0.26)), t.add(math.Vec3.new(0.1, 1.25, 0.26)), 0.26)
     }
-    boat(mut g, mut rng, boat_at.add(math.Vec3.Z.scale(0.58)), 8.2, 2.5)
+    boat(mut g, mut rng, boat_at.add(math.Vec3.Z.scale(0.58)), 8.2, 3.0)
+    // Its painter, made fast to the landing's corner post and hanging slack.
+    let (moor, bow) = (math.Vec3.new(FISHER_DX - 0.4, dy1 - 0.4, FISHER_DECK + 0.5), boat_at.add(math.Vec3.new(4.0, 0.0, 2.2)))
+    for i in 0..6u64 {
+        let (t0, t1) = (i.to_f32() / 6.0, (i + 1).to_f32() / 6.0)
+        rope(mut g, Mat.Sack, moor.lerp(bow, t0).sub(math.Vec3.Z.scale(3.2 * t0 * (1.0 - t0))), moor.lerp(bow, t1).sub(math.Vec3.Z.scale(3.2 * t1 * (1.0 - t1))), 0.11)
+    }
     shrub(mut g, mut rng, math.Vec3.new(FISHER_X0 + 0.6, FISHER_Y1 + 1.2, 0.0), 1.5)
     Model { geo: g, emitters: [], spin: .None, lamp: .None }
 }
@@ -132,19 +141,19 @@ priv fn fish(mut g: Geo, at: math.Vec3, len: f32) {
 }
 
 /// A fishing net hanging from pegs on wall `f` along `u`, its top at `z`, sagging `drop` deep:
-/// a coarse mesh of cords, its bottom gathered into a curve.
+/// a coarse diamond mesh of pale cords, its bottom gathered into a curve.
 priv fn net(mut g: Geo, f: Frame, u: (f32, f32), z: f32, drop: f32) {
-    let (cols, rows) = (6u64, 5u64)
-    for j in 0..=rows {
+    let (cols, rows) = (5u64, 6u64)
+    let knots: Vec<Vec<math.Vec3>> = generate_range(0, rows + 1, { j => generate_range(0, cols + 1, { i => net_at(i, j, f, u, z, drop, cols, rows) }) })
+    for j in 0..rows {
         for i in 0..cols {
-            rope(mut g, Mat.Wicker, net_at(i, j, f, u, z, drop, cols, rows), net_at(i + 1, j, f, u, z, drop, cols, rows), 0.05)
+            rope(mut g, Mat.Bone, knots[j][i], knots[j + 1][i + 1], 0.1)
+            rope(mut g, Mat.Bone, knots[j][i + 1], knots[j + 1][i], 0.1)
         }
+        // The side cords, and the foot cord below.
+        for i in [0u64, cols] { rope(mut g, Mat.Bone, knots[j][i], knots[j + 1][i], 0.11) }
     }
-    for i in 0..=cols {
-        for j in 0..rows {
-            rope(mut g, Mat.Wicker, net_at(i, j, f, u, z, drop, cols, rows), net_at(i, j + 1, f, u, z, drop, cols, rows), 0.05)
-        }
-    }
+    for i in 0..cols { rope(mut g, Mat.Bone, knots[rows][i], knots[rows][i + 1], 0.13) }
     // The cork line along the top, on its pegs.
     f.boxed(mut g, Mat.Oak, 0.9, (u.0 - 0.2, u.1 + 0.2), (z - 0.05, z + 0.3), (0.0, 0.25), 0.05)
 }
@@ -172,12 +181,12 @@ priv fn boat(mut g: Geo, mut rng: Rng, at: math.Vec3, len: f32, beam: f32) {
                 let n = unit3(p[1].sub(p[0]).cross(p[3].sub(p[0])))
                 if n.y * side < 0.0 { n = n.neg() }
                 let uv: Vec<math.Vec2> = mapped(p, { q => math.Vec2.new(q.x, q.z) })
-                // Tarred below, bare planks above, the top strake painted.
-                let mat = [Mat.DarkWood, Mat.Plank, Mat.Water][std.num.min(s, 2)]
+                // Oak below, paler planks above, all bare wood as painted.
+                let mat = [Mat.Oak, Mat.Plank, Mat.Plank][std.num.min(s, 2)]
                 g.face(mat, shade, n, p, uv)
                 // The inside, darker.
                 let inner: Vec<math.Vec3> = mapped(p, { q => q.sub(math.Vec3.Y.scale(side).scale(0.12)) })
-                g.face(Mat.Plank, shade * 0.62, n.neg(), inner, uv)
+                g.face(Mat.Plank, shade * 0.9, n.neg(), inner, uv)
             }
         }
     }
@@ -185,25 +194,25 @@ priv fn boat(mut g: Geo, mut rng: Rng, at: math.Vec3, len: f32, beam: f32) {
     for side in [-1.0f32, 1.0] {
         for i in 0..stations {
             let (t0, t1) = (i.to_f32() / stations.to_f32(), (i + 1).to_f32() / stations.to_f32())
-            rod(mut g, Mat.Red, Mat.Red, 0.95, boat_point(t0, 1.0, side, at, len, beam, depth), boat_point(t1, 1.0, side, at, len, beam, depth), 0.16, 5)
+            rod(mut g, Mat.Plank, Mat.Plank, 1.25, boat_point(t0, 1.0, side, at, len, beam, depth), boat_point(t1, 1.0, side, at, len, beam, depth), 0.16, 5)
         }
     }
     // Thwarts, and the oars laid across them.
-    for t in [0.36f32, 0.64] {
+    for t in [0.28f32, 0.5, 0.72] {
         let w: f32 = boat_width(t, beam) * 0.92
         let z: f32 = at.z + boat_sheer(t, depth) - 0.4
         block(
             mut g,
-            Mat.Oak,
-            0.95,
+            Mat.Plank,
+            1.2,
             math.Vec3.new(at.x - len * 0.5 + len * t - 0.3, at.y - w, z),
             math.Vec3.new(at.x - len * 0.5 + len * t + 0.3, at.y + w, z + 0.2),
             0.04,
         )
     }
-    for s in [-0.35f32, 0.35] {
-        let a = at.add(math.Vec3.new(-len * 0.32, s, depth + 0.2))
-        let b = at.add(math.Vec3.new(len * 0.36, s * 1.4, depth + 0.35))
+    for s in [-0.95f32, -0.6] {
+        let a = at.add(math.Vec3.new(-len * 0.32, s, depth - 0.1))
+        let b = at.add(math.Vec3.new(len * 0.22, s, depth - 0.1))
         rod(mut g, Mat.Plank, Mat.Plank, 1.0, a, b, 0.1, 5)
         let blade = b.sub(unit3(b.sub(a)).scale(0.2))
         cuboid(mut g, Mat.Plank, 1.0, blade, unit3(b.sub(a)).scale(1.3), math.Vec3.Y.scale(0.55), math.Vec3.Z.scale(0.08), 0.03)
@@ -215,7 +224,7 @@ priv fn net_at(i: u64, j: u64, f: Frame, u: (f32, f32), z: f32, drop: f32, cols:
     let t: f32 = j.to_f32() / rows.to_f32()
     // The bottom hangs in a curve; the middle bellies out from the wall.
     let depth: f32 = drop * t * (0.75 + 0.25 * (s * std.f32.PI).sin())
-    f.at(u.0 + (u.1 - u.0) * (s + (0.5 - s) * t * 0.3), z - depth, 0.2 + 0.35 * (s * std.f32.PI).sin() * t)
+    f.at(u.0 + (u.1 - u.0) * (s + (0.5 - s) * t * 0.45), z - depth, 0.2 + 0.35 * (s * std.f32.PI).sin() * t)
 }
 
 priv fn boat_width(t: f32, beam: f32) -> f32 { beam * 0.5 * std.f32.pow(std.f32.max((t * std.f32.PI).sin(), 0.0), 0.6) }
