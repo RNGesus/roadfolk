@@ -393,12 +393,12 @@ void main() {
             if (k == 10) {
                 // Sun on cloth or grain, and sun through it, add up past white. Clipped one
                 // channel at a time, pale linen turns lemon. Ease them down together instead,
-                // the brightest parts back to the material's own hue.
+                // the brightest parts back to the material's own hue and a little creamier.
                 float peak = max(max(c.r, max(c.g, c.b)), 0.001);
-                float high = max(peak - 0.62, 0.0);
-                float eased = min(peak, 0.62) + high / (1.0 + 2.2 * high);
-                vec3 hue = own / max(max(own.r, max(own.g, own.b)), 0.001);
-                c = mix(c / peak, hue, min(high * 2.0, 1.0)) * eased;
+                float high = max(peak - 0.7, 0.0);
+                float eased = min(peak, 0.7) + high / (1.0 + 2.0 * high);
+                vec3 hue = mix(own / max(max(own.r, max(own.g, own.b)), 0.001), vec3(1.0), min(high * 0.5, 0.2));
+                c = mix(c / peak, hue, min(high * 2.5, 1.0)) * eased;
             }
             if (k == 8) {
                 vec3 h = normalize(Sun + normalize(Eye - world));

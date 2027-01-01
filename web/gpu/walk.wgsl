@@ -316,12 +316,13 @@ fn material(v: Scene, k: i32, colour: vec3f, shadow: f32) -> vec3f {
     let l = dot(c, vec3f(0.299, 0.587, 0.114));
     c = mix(vec3f(l), c, 1.12 + 0.25 * (1.0 - sun));
     if k == 10 {
-        // Ease bright cloth and grain down without clipping a channel, back to their own hue.
+        // Ease bright cloth and grain down without clipping a channel, back to their own hue
+        // and a little creamier.
         let peak = max(max(c.r, max(c.g, c.b)), 0.001);
-        let high = max(peak - 0.62, 0.0);
-        let eased = min(peak, 0.62) + high / (1.0 + 2.2 * high);
-        let hue = colour / max(max(colour.r, max(colour.g, colour.b)), 0.001);
-        c = mix(c / peak, hue, min(high * 2.0, 1.0)) * eased;
+        let high = max(peak - 0.7, 0.0);
+        let eased = min(peak, 0.7) + high / (1.0 + 2.0 * high);
+        let hue = mix(colour / max(max(colour.r, max(colour.g, colour.b)), 0.001), vec3f(1), min(high * 0.5, 0.2));
+        c = mix(c / peak, hue, min(high * 2.5, 1.0)) * eased;
     }
     if k == 8 {
         let h = normalize(u.sun + normalize(u.eye - v.world));

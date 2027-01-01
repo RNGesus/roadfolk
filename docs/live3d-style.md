@@ -233,7 +233,9 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   (the map's leaf light alone left sides dark and undersides bright from the eye). Thin
   things (`live3d.WALK_THIN`: grain, the sailcloth, flag cloth) are lit on whichever side the
   eye sees, and where the sun is on their far side it shines through them, deep in their own
-  colour, most when the eye looks towards the sun. In the walk, the green parts of each tree
+  colour, most when the eye looks towards the sun. That light can add up past white, so the shader
+  eases all three channels down together and [keeps the hue](concepts/mill-sails/README.md). Give thin
+  materials the colour they should have in full sun. In the walk, the green parts of each tree
   filter sunlight, including the dark interior of the oak crown. They pass 25% of direct light.
   The branches and trunk block it. Keep the leaf surfaces opaque and let their fill and ground
   shadows show the difference. At night the cast fades out and a little green fill remains.
