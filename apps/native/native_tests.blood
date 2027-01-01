@@ -1540,6 +1540,37 @@ test "words: every node of a lively map can be described" {
 
 // ---------------------------------------------------------------- the GPU
 
+@tag("slow")
+@tag("gpu")
+test "neighbour sunlight reaches both trees and buildings" {
+    provide { platform.Gpu, std.sys.Host, Clock.Fixed, SaveStore.Empty } {
+        let app = app_of("--demo --warmup 7850 --walk --size 480x270 --seed 24 --look-at 27,33 --circle 8,1.25 --look-up 8")
+        let st = open_stage(platform.Context.headless(480, 270)?)?
+        for receiver in [walk.Lighting.Building, .Tree] {
+            st.show(mut app)?
+            // Isolate this receiver class. Redraw the identical geometry
+            // and self lighting with only the neighbouring casters removed.
+            let runs: Vec<Run> = []
+            for run in move st.presenter.frame.runs {
+                if run.tone.lighting == receiver { runs.push(move run) }
+            }
+            st.presenter.frame.runs = move runs
+            let lit: Vec<u8> = []
+            let shaded: Vec<u8> = []
+            provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
+            let _ = st.ctx.read_framebuffer_rgba(mut shaded)?
+            let .Some(w) = std.mem.take(mut st.presenter.frame.walk) else { fail std.NotFound {} }
+            w.grove.clear()
+            st.presenter.frame.walk = .Some(move w)
+            provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
+            let _ = st.ctx.read_framebuffer_rgba(mut lit)?
+            assert changed(lit, shaded) > 200
+        }
+        st.ctx.check()?
+        st.ctx.close()
+    }
+}
+
 /// All of a frame but the simulation and the mills' own renderer: time, HUD words, vertices and draws.
 @budget(max_heap_allocs: 0)
 priv fn draw_warm_frame(mut st: Stage, mut app: App, dt: f64) needs { platform.Gpu, SaveStore, Clock } fails { platform.Error } {

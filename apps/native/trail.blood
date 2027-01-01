@@ -142,6 +142,10 @@ priv fn MeshStore.send(mut s: MeshStore, ctx: platform.Context, parcel: Parcel) 
 pub struct Trail {
     priv ruin: Option<RuinShadow> = .None
     priv ruin_origin: platform.Uniform
+    priv grove: platform.Uniform
+    priv tree_row: platform.Uniform
+    priv tree_sheet: Option<platform.Texture> = .None
+    priv tree_rows: Vec<u64> = []
     priv sky: TrailPass
     priv ground: TrailPass
     priv shade: TrailPass
@@ -173,11 +177,15 @@ priv fn upload(ctx: platform.Context, im: assets.DecodedImage, options: platform
 pub fn Trail.open(ctx: platform.Context, root: str, linen_png: [u8]) -> Trail needs { platform.Gpu, std.sys.Fs } fails { platform.Error, assets.Error } {
     let ground = trail_pass(ctx, "walk")?
     ctx.set_uniform_i32(ctx.get_uniform_location(ground.shader, "RuinDepth"), 1)
+    ctx.set_uniform_i32(ctx.get_uniform_location(ground.shader, "TreeSheet"), 2)
+    let shade = trail_pass(ctx, "shade")?
     let t = Trail {
+        grove: ctx.get_uniform_location(ground.shader, "Grove")
+        tree_row: ctx.get_uniform_location(shade.shader, "TreeRow")
         ruin_origin: ctx.get_uniform_location(ground.shader, "Ruin")
         sky: trail_pass(ctx, "sky")?
         ground
-        shade: trail_pass(ctx, "shade")?
+        shade
         contact: trail_pass(ctx, "contact")?
         dots: trail_pass(ctx, "dots")?
         settlers: upload(ctx, assets.load_image(std.path.join(root, assets.SETTLERS_FILE))?, CRISP)?
@@ -204,6 +212,8 @@ pub fn Trail.forget(mut t: Trail, ctx: platform.Context) needs { platform.Gpu } 
     t.layout.clear(ctx)
     for s in t.shades { if s is .Some(texture) { ctx.destroy_texture(texture) } }
     t.shades.clear()
+    if std.mem.take(mut t.tree_sheet) is .Some(sheet) { ctx.destroy_texture(sheet) }
+    t.tree_rows.clear()
     t.revision = 0
 }
 
@@ -216,6 +226,21 @@ pub fn Trail.ready(mut t: Trail, ctx: platform.Context, s: walk.WalkScene, f: wa
     while t.retired < s.models.retired_landmarks.len() {
         t.models.retire(ctx, s.models.retired_landmarks[t.retired])
         t.retired += 1
+    }
+    // Each tree projection is uploaded once. Terrain binds a single
+    // row, models can sample all their neighbours in one draw.
+    while t.tree_rows.len() < s.models.tree_shades.len() {
+        let row = t.tree_rows.len()
+        let id = s.models.tree_shades[row]
+        let width = sunlight.WIDTH.to_u32()
+        let side = sunlight.SIDE.to_u32()
+        if t.tree_sheet.is_none() {
+            t.tree_sheet = .Some(ctx.empty_texture(width, side * walk.TREE_ROWS.to_u32(), platform.TextureOptions {})?)
+        }
+        if t.tree_sheet is .Some(sheet) {
+            ctx.update_texture(sheet, 0, row.to_u32() * side, width, side, s.models.shades[id].pixels)?
+        }
+        t.tree_rows.push(id)
     }
     let models = Parcel {}
     let layout = Parcel {}
@@ -233,6 +258,7 @@ pub fn Trail.ready(mut t: Trail, ctx: platform.Context, s: walk.WalkScene, f: wa
         }
         match d.surface {
             .Shadow(i) => {
+                if t.tree_rows.contains(i) { continue }
                 if t.shades.len() <= i {
                     t.shades.reserve(i + 1 - t.shades.len())
                     while t.shades.len() <= i { t.shades.push(.None) }
@@ -273,7 +299,7 @@ priv fn Trail.texture(t: Trail, ctx: platform.Context, surface: walk.Surface) ->
     match surface {
         .White | .Sky | .Contact => ctx.white_texture()
         .Linen => t.linen
-        .Shadow(i) => t.shades[i] ?? ctx.white_texture()
+        .Shadow(i) => if t.tree_rows.contains(i) { t.tree_sheet ?? ctx.white_texture() } else { t.shades[i] ?? ctx.white_texture() }
         .Sprite(.Settlers) => t.settlers
         .Sprite(.Animals) => t.animals
         .Sprite(.Ware(w)) => t.wares[w.idx()]
@@ -324,6 +350,7 @@ priv fn Trail.set_scene(t: Trail, ctx: platform.Context, f: walk.WalkFrame) need
     ctx.set_uniform_vec3(t.ground.sun, view.sun.x, view.sun.y, view.sun.z)
     ctx.set_uniform_vec3(t.ground.eye, view.eye.x, view.eye.y, view.eye.z)
     ctx.set_uniform_f32(t.ground.haze, view.haze)
+    ctx.bind_texture(2, t.tree_sheet ?? ctx.white_texture())
     if t.ruin is .Some(s) && f.draws.any({ d => d.lighting == .Ruin && s.mesh == .Some(d.mesh_id) }) {
         ctx.bind_texture(1, ctx.target_texture(s.target))
         let fade = ((205.0 - s.origin.distance(view.eye)) / 50.0).clamp(0.0, 1.0)
@@ -347,6 +374,7 @@ pub fn Trail.draw(t: Trail, ctx: platform.Context, w: walk.WalkFrame, f: Frame) 
     let look: Option<Look3d> = .None
     let tone = Tone {}
     set_tone(ctx, t.ground, tone)
+    let grove = Vec.filled(walk.GROVE_FLOATS, 0.0f32)
     let i: u64 = 0
     while i < f.runs.len() {
         let run: view Run = f.runs[i]
@@ -355,12 +383,21 @@ pub fn Trail.draw(t: Trail, ctx: platform.Context, w: walk.WalkFrame, f: Frame) 
         if look != .Some(run.look) {
             ctx.use_shader(u.shader)
             ctx.bind_texture(0, t.texture(ctx, run.look.surface))
+            if run.look.surface is .Shadow(id) {
+                for row in 0..t.tree_rows.len() {
+                    if t.tree_rows[row] == id { ctx.set_uniform_f32(t.tree_row, row.to_f32()) }
+                }
+            }
             set_look(ctx, run.look)
             look = .Some(run.look)
         }
         if u.shader == t.ground.shader && run.tone != tone {
             set_tone(ctx, u, run.tone)
             tone = run.tone
+        }
+        if run.tone.lighting == .Tree || run.tone.lighting == .Building {
+            let count = w.grove_uniforms(run.model, run.tone.lighting, mut grove)
+            ctx.set_uniform_array(t.grove, 4, grove.view_of()[0..count])
         }
         ctx.set_uniform_mat4(u.model, run.model)
         match run.source {

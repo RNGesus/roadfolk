@@ -1,5 +1,48 @@
 namespace walk
 
+pub const TREE_ROWS: u64 = live3d.OAKS + live3d.PINES + 2
+// Two vec4s per caster, plus a zero-scale terminator for short lists.
+priv const CASTS: u64 = 24
+pub const GROVE_FLOATS: u64 = CASTS * 8
+
+@derive(Copy)
+pub struct TreeCast {
+    at: math.Vec3
+    half: f32
+    row: u64
+    light: TreeLight
+}
+
+/// Only neighbours in a sun-facing strip can shade a model. Expand by
+/// the receiver's radius and allow for downhill terrain. Test each actual
+/// fragment against the same projection as the terrain in groveLight.
+pub fn WalkFrame.grove_uniforms(f: WalkFrame, model: [f32; 16], lighting: Lighting, mut out: [f32]) -> u64 requires out.len() == GROVE_FLOATS {
+    let root = math.Vec3.new(model[12], model[13], model[14])
+    let radius: f32 = if lighting == .Tree { 11.0 } else { 24.0 }
+    let i: u64 = 0
+    for tree in f.grove {
+        let d = tree.at.sub(root)
+        // The tree's own mesh already has its traced self lighting.
+        if d.x == 0.0 && d.y == 0.0 { continue }
+        let l = tree.light
+        let along = d.truncate().dot(l.along)
+        if along < -radius || along > radius + (tree.half + d.z + 2.0) * l.slope { continue }
+        if d.truncate().dot(perp(l.along)).abs() > radius + tree.half * 0.4 { continue }
+        out[i] = tree.at.x
+        out[i + 1] = tree.at.y
+        out[i + 2] = tree.at.z
+        out[i + 3] = 0.5 / tree.half
+        out[i + 4] = l.bearing * 8.0
+        out[i + 5] = l.blend
+        out[i + 6] = tree.row.to_f32()
+        out[i + 7] = 1.0 / l.slope
+        i += 8
+        if i == GROVE_FLOATS { return i }
+    }
+    out[i + 3] = 0.0
+    i + 4
+}
+
 // The oak has a plain dark-green core beneath its leaf boxes. Both filter
 // direct light. Only bark, roots, trunks and branches are opaque.
 priv fn tree_wood(v: scene.SceneLitVertex) -> bool { v.nw == live3d.Grain.Wood.code() }
@@ -74,8 +117,16 @@ priv fn tree_clip(v: scene.SceneLitVertex) -> u32 {
     mask
 }
 
-priv fn tree_shadow(mut f: WalkFrame, map: sim.Map, id: u64, n: u32, at: math.Vec3, half: f32, yaw: f32) {
+priv fn tree_shadow(mut f: WalkFrame, map: sim.Map, bank: Models, id: u64, n: u32, at: math.Vec3, half: f32, yaw: f32) {
     let l = tree_light(f.viewpoint.light, yaw)
+    if f.viewpoint.light.phase.y > 0.0 {
+        for row in 0..bank.tree_shades.len() {
+            if bank.tree_shades[row] == id {
+                f.grove.push(TreeCast { at, half, row, light: l })
+                break
+            }
+        }
+    }
     let patch = Mesh {}
     nearby_faces(map, n, half, { tri =>
         let a = tree_receiver(l, half, at, tri[0], 0.13)

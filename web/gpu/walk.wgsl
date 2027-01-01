@@ -14,14 +14,17 @@ struct View {
     ruin: vec4f,
     aloft: f32,
     haze: f32,
-    horizon: f32,
+    horizon: f32, // TreeRow in the terrain shadow pass
     strength: f32,
+    grove: array<vec4f, 48>,
 }
 @group(0) @binding(0) var<uniform> u: View;
 @group(0) @binding(1) var image: texture_2d<f32>;
 @group(0) @binding(2) var paintSampler: sampler;
 @group(0) @binding(3) var ruinDepth: texture_2d<f32>;
 @group(0) @binding(4) var depthSampler: sampler;
+@group(0) @binding(5) var treeSheet: texture_2d<f32>;
+@group(0) @binding(6) var treeSampler: sampler;
 
 struct Vertex {
     @location(0) pos: vec3f,
@@ -165,6 +168,35 @@ fn ruinLight(v: Scene, n: vec3f) -> f32 {
         }
     }
     return mix(light / weight, 1.0, smoothstep(4.0, 5.0, tiles));
+}
+
+fn treeLayer(sheet: texture_2d<f32>, s: sampler, row: f32, p: vec2f, i: f32) -> f32 {
+    if any(abs(p - 0.5) >= vec2f(0.499)) { return 0.0; }
+    let at = vec2f((p.x + floor(i * 0.25)) * 0.2, (row + p.y) / 8.0);
+    return textureSampleLevel(sheet, s, at, 0)[u32(i) % 4u];
+}
+fn treeCast(sheet: texture_2d<f32>, s: sampler, row: f32, p: vec2f, bearing: f32, slope: f32) -> f32 {
+    let a = floor(bearing) % 8.0;
+    let b = (a + 1.0) % 8.0;
+    let high = mix(treeLayer(sheet, s, row, p, a), treeLayer(sheet, s, row, p, b), fract(bearing));
+    let low = mix(treeLayer(sheet, s, row, p, a + 8.0), treeLayer(sheet, s, row, p, b + 8.0), fract(bearing));
+    return mix(high, low, slope);
+}
+fn groveLight(v: Scene) -> f32 {
+    let along = normalize(u.sun.xy);
+    var shade = 0.0;
+    for (var i = 0; i < 48; i += 2) {
+        let root = u.grove[i];
+        if root.w == 0.0 { break; }
+        let band = u.grove[i + 1];
+        let d = v.world - root.xyz;
+        let back = -dot(d.xy, along);
+        let p = vec2f(-back * band.w - d.z, dot(d.xy, vec2f(-along.y, along.x))) * root.w + 0.5;
+        if back <= 0.0 || p.x <= 0.0 || p.x > 0.7 || abs(p.y - 0.5) > 0.2 { continue; }
+        let cover = treeCast(treeSheet, treeSampler, band.z, p, band.x, band.y);
+        shade = max(shade, cover * smoothstep(0.0, 2.0, back));
+    }
+    return 1.0 - shade * (1.0 - smoothstep(65.0, 155.0, v.distanceToEye));
 }
 
 fn haze() -> vec3f {
@@ -315,6 +347,9 @@ fn material(v: Scene, k: i32, colour: vec3f, shadow: f32) -> vec3f {
         } else if u.ruin.w > 0.0 && u.occluded > 0.5 && u.occluded < 1.5 {
             shadow *= mix(1.0, ruinLight(v, v.nrm.xyz), u.ruin.w);
         }
+        if (u.occluded == 2.0 || u.occluded == 4.0) && u.day.y > 0.0 && v.distanceToEye < 155.0 {
+            shadow = min(shadow, groveLight(v));
+        }
         c = material(v, k, c, shadow * u.day.y);
         if k == 12 { emissive = 1.0; }
     }
@@ -386,16 +421,14 @@ fn layer(p: vec2f, i: f32) -> f32 {
     let tree = uv.z > 1.5;
     if tree && max(d.x, d.y) > 0.2 && (uv.x > 0.7 || uv.x < 0.0 || abs(uv.y - 0.5) > 0.2) { discard; }
     if !tree && max(d.x, d.y) < uv.z { discard; }
-    let near = layer(v.uv, 17.0);
+    var near = 0.0;
     var sun = 0.0;
     if tree {
         let bearing = max(0.0, uv.z - 2.0);
-        let a = floor(bearing) % 8.0;
-        let b = (a + 1.0) % 8.0;
-        let high = mix(layer(uv.xy, a), layer(uv.xy, b), fract(bearing));
-        let low = mix(layer(uv.xy, a + 8.0), layer(uv.xy, b + 8.0), fract(bearing));
-        sun = mix(high, low, v.data.w) * u.day.y;
+        near = treeLayer(image, paintSampler, u.horizon, v.uv, 17.0);
+        sun = treeCast(image, paintSampler, u.horizon, uv.xy, bearing, v.data.w) * u.day.y;
     } else {
+        near = layer(v.uv, 17.0);
         let i = floor(u.day.x);
         sun = mix(layer(uv.xy, i), layer(uv.xy, i + 1.0), fract(u.day.x)) * u.day.y;
     }

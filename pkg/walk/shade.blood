@@ -190,7 +190,47 @@ varying highp vec3 tanV;
 varying highp float distanceToEye;
 "
 
+// Use the very same blurred projections and angular interpolation on
+// the terrain and raised receivers. Root contact is terrain only.
+priv fn tree_sampler(mut source: str) {
+    source.push("const float treeRows = ${TREE_ROWS}.0;\n")
+    source.push(r"
+float treeLayer(sampler2D sheet, float row, vec2 p, float i) {
+    if (max(abs(p.x - 0.5), abs(p.y - 0.5)) >= 0.499) return 0.0;
+    vec4 c = texture2D(sheet, vec2((p.x + floor(i * 0.25)) * 0.2, (row + p.y) / treeRows));
+    float channel = mod(i, 4.0);
+    return channel < 1.5 ? (channel < 0.5 ? c.r : c.g) : (channel < 2.5 ? c.b : c.a);
+}
+float treeCast(sampler2D sheet, float row, vec2 p, float bearing, float slope) {
+    float a = mod(floor(bearing), 8.0);
+    float b = mod(a + 1.0, 8.0);
+    float high = mix(treeLayer(sheet, row, p, a), treeLayer(sheet, row, p, b), fract(bearing));
+    float low = mix(treeLayer(sheet, row, p, a + 8.0), treeLayer(sheet, row, p, b + 8.0), fract(bearing));
+    return mix(high, low, slope);
+}
+")
+}
+
 priv const SCENE_FRAGMENT_MAIN: str = r"
+uniform sampler2D TreeSheet;
+float groveLight() {
+    vec2 along = normalize(Sun.xy);
+    float shade = 0.0;
+    for (int i = 0; i < groveSize; i += 2) {
+        vec4 root = Grove[i];
+        if (root.w == 0.0) break;
+        vec4 band = Grove[i + 1];
+        vec3 d = world - root.xyz;
+        float back = -dot(d.xy, along);
+        vec2 p = vec2(-back * band.w - d.z, dot(d.xy, vec2(-along.y, along.x))) * root.w + 0.5;
+        if (back <= 0.0 || p.x <= 0.0 || p.x > 0.7 || abs(p.y - 0.5) > 0.2) continue;
+        // Beyond the trunk, never in front of it. Union, not repeated
+        // attenuation: light through overlapping crowns stays green.
+        float cover = treeCast(TreeSheet, band.z, p, band.x, band.y);
+        shade = max(shade, cover * smoothstep(0.0, 2.0, back));
+    }
+    return 1.0 - shade * (1.0 - smoothstep(65.0, 155.0, distanceToEye));
+}
 void main() {
     vec3 haze = mix(mix(vec3(0.80,0.86,0.83), vec3(1.0,0.70,0.48), Day.z), vec3(0.20,0.26,0.41), Day.w);
     if (nrm.w > 10.5 && nrm.w < 11.5) {
@@ -234,6 +274,9 @@ void main() {
         } else if (Ruin.w > 0.0 && Occluded > 0.5 && Occluded < 1.5) {
             // A nearby portal plinth retains its own baked self-shadow.
             shadow *= mix(1.0, ruinLight(n), Ruin.w);
+        }
+        if ((Occluded == 2.0 || Occluded == 4.0) && Day.y > 0.0 && distanceToEye < 155.0) {
+            shadow = min(shadow, groveLight());
         }
         shadow *= Day.y;
         float g = 1.0;
@@ -394,6 +437,8 @@ pub fn scene_fragment() -> str {
     source.push(bake.HIGHLAND_LIGHT)
     source.push(bake.RING_LIGHT)
     ruin_receiver(mut source)
+    tree_sampler(mut source)
+    source.push("const int groveSize = ${CASTS * 2};\nuniform vec4 Grove[groveSize];\n")
     source.push(SCENE_FRAGMENT_MAIN)
     source
 }
@@ -447,6 +492,7 @@ precision highp float;
 "
 
 priv const SHADE_FRAGMENT_MAIN: str = r"
+uniform float TreeRow;
 varying highp vec2 uv;
 varying highp vec3 projectionUV;
 varying highp float treeSlope;
@@ -457,16 +503,11 @@ void main() {
     if (tree && max(d.x, d.y) > 0.2 &&
         (projectionUV.x > 0.7 || projectionUV.x < 0.0 || abs(projectionUV.y - 0.5) > 0.2)) discard;
     if (!tree && max(d.x, d.y) < projectionUV.z) discard;
-    float contact = layer(uv, 17.0);
+    float contact = tree ? treeLayer(Texture, TreeRow, uv, 17.0) : layer(uv, 17.0);
     float sun;
     if (tree) {
         float bearing = max(0.0, projectionUV.z - 2.0);
-        float a = mod(floor(bearing), 8.0);
-        float b = mod(a + 1.0, 8.0);
-        vec2 p = projectionUV.xy;
-        float high = mix(layer(p, a), layer(p, b), fract(bearing));
-        float low = mix(layer(p, a + 8.0), layer(p, b + 8.0), fract(bearing));
-        sun = mix(high, low, treeSlope) * Day.y;
+        sun = treeCast(Texture, TreeRow, projectionUV.xy, bearing, treeSlope) * Day.y;
     } else {
         sun = castShade(projectionUV.xy);
     }
@@ -488,6 +529,7 @@ void main() {
 pub fn shade_fragment() -> str {
     let source = SHADE_FRAGMENT_HEADER.clone()
     source.push(sunlight.SAMPLE)
+    tree_sampler(mut source)
     source.push(SHADE_FRAGMENT_MAIN)
     source
 }

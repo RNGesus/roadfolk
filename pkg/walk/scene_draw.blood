@@ -222,7 +222,7 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
     // Draw them before the rocks so contact shade cannot cover the soil fan.
     scratch.trees.sort_by { a, b => Ord.cmp(a.0, b.0) }
     for (id, n, at, half, yaw) in scratch.trees {
-        tree_shadow(mut f, map, id, n, at, half, yaw)
+        tree_shadow(mut f, map, bank, id, n, at, half, yaw)
     }
     scratch.casters.sort_by { a, b => Ord.cmp(a.0, b.0) }
     for (id, n, root) in scratch.casters {

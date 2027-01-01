@@ -96,6 +96,7 @@ pub struct WalkFrame {
     pub horizon: f32
     pub revision: u64
     pub contact_strength: f32 = 0.0
+    pub grove: Vec<TreeCast> = []
     pub draws: Vec<InstanceParams> = []
     pub meshes: Vec<Mesh> = []
 }
