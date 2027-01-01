@@ -139,5 +139,5 @@ priv fn tree_shadow(mut f: WalkFrame, map: sim.Map, bank: Models, id: u64, n: u3
         }
     })
     let mesh_id = f.store(move patch)
-    f.draws.push(InstanceParams { pass: .Scenery, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false, node: .Some(n) })
+    f.draws.push(InstanceParams { pass: .Roads, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false, node: .Some(n) })
 }

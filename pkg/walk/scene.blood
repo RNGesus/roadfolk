@@ -352,13 +352,18 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
         let building = world.buildings[i]
         let model: Option<u64> = if building.kind == .DigSite { .None } else { models.building(building.kind, size) }
         let at = base(map, building)
-        let ground = foundation(world, palette, i, at)
+        let platform = Mesh {}
+        let apron = foundation(world, palette, i, at, mut platform)
+        if !apron.indices.is_empty() {
+            let path = b.layout.store(move apron)
+            b.layout.tracks.push((point(map, building.node), path))
+        }
         if !building.is_active() {
             let centre = board_centre(map, building)
-            site_board(mut ground, centre)
+            site_board(mut platform, centre)
             b.layout.boards.push((i.to_u32(), centre))
         }
-        let id = b.layout.store(move ground)
+        let id = b.layout.store(move platform)
         b.layout.sites.push((at, id, model))
         return false
     }

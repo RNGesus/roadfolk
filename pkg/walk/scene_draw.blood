@@ -132,13 +132,14 @@ priv fn scenery(mut f: WalkFrame, mut ink: Vec<InstanceParams>, mut bank: Models
     draw_nature(mut f, mut ink, bank, ids, node, at, yaw, scale, kind is .Tree { .. })
 }
 
-priv fn draw_nature(mut f: WalkFrame, mut ink: Vec<InstanceParams>, bank: Models, ids: ModelIds, node: Option<u32>, at: math.Vec3, yaw: f32, scale: f32, tree: bool) {
+priv fn draw_nature(mut f: WalkFrame, mut ink: Vec<InstanceParams>, bank: Models, ids: ModelIds, node: Option<u32>, at: math.Vec3, yaw: f32, scale: f32, tree: bool, pass: Pass = .Scenery) {
     let lighting: Lighting = if tree { .Tree } else if ids.shade.is_some() { .Granite } else { .Scenery }
-    let d = InstanceParams { pass: .Scenery, mesh_id: ids.mesh, node, model: model_at(at, yaw, scale), lighting }
+    let d = InstanceParams { pass, mesh_id: ids.mesh, node, model: model_at(at, yaw, scale), lighting }
     if tree { d.condition = tree_condition(tree_light(f.viewpoint.light, yaw)) }
     if !bank.meshes[ids.mesh].indices.is_empty() { f.draws.push(d.clone()) }
     if ids.ink is .Some(id) && !bank.meshes[id].indices.is_empty() {
         d.mesh_id = id
+        d.pass = .Scenery
         d.lighting = .Scenery
         d.ink_hull = true
         d.cull_face = .Front
@@ -158,38 +159,51 @@ priv fn stone_kind(n: u32, amount: u8) -> Kind {
     .Stones { shape: (variant >> 3) % live3d.STONE_SHAPES, size: live3d.stone_size(amount) }
 }
 
-priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look], o: Obstacles, mut bank: Models, seconds: f32,
-                     mut scratch: FrameScratch) {
+// Terrain shadows sit 0.13 above the ground to clear the paths. Draw
+// them over the flat aprons but before the raised platforms, whose caps
+// can be only 0.06 above the upper side of a slope.
+priv fn tree_ground(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look], mut bank: Models, mut scratch: FrameScratch) {
     for n in l.scenery {
+        let .Tree(age) = map.at(n) else { continue }
         let p = point(map, n)
         let visible = f.visible(p)
-        // A low sun can throw a tall fir's shadow into the view even
-        // when the tree itself is behind the camera.
-        if !visible && (!(map.at(n) is .Tree { .. }) || !within_view(f, p, 42.0)) { continue }
-        match map.at(n) {
-            .Tree(age) => {
-                let kind = tree_kind(n, age, palette)
-                let .Tree { young, .. } = kind else { continue }
-                let scale = tree_size(n, age)
-                let at = if age >= sim.TREE_MATURE && l.trees.lookup(n) is .Some((root, id)) {
-                    if visible { f.draws.push(InstanceParams { pass: .Scenery, mesh_id: id, node: .Some(n) }) }
-                    root
-                } else {
-                    let (root, patch) = tree_foot(map, p, scale)
-                    if visible { f.append(.Scenery, move patch) }
-                    root
-                }
-                let yaw = scene.hash01(n) * std.f32.TAU
-                let size = if young { scale / live3d.YOUNG_SIZE } else { scale }
-                let ids = bank.get(kind)
-                if ids.shade is .Some(id) {
-                    let half = bank.shades[id].half * size
-                    if at.sub(f.camera.eye).dot(f.camera.forward) < 155.0 + half * 1.5 {
-                        scratch.trees.push((id, n, at, half, yaw))
-                    }
-                }
-                if visible { draw_nature(mut f, mut scratch.ink, bank, ids, .Some(n), at, yaw, size, true) }
+        if !visible && !within_view(f, p, 42.0) { continue }
+        let kind = tree_kind(n, age, palette)
+        let .Tree { young, .. } = kind else { continue }
+        let scale = tree_size(n, age)
+        let at = if age >= sim.TREE_MATURE && l.trees.lookup(n) is .Some((root, id)) {
+            if visible { f.draws.push(InstanceParams { pass: .Roads, mesh_id: id, node: .Some(n) }) }
+            root
+        } else {
+            let (root, patch) = tree_foot(map, p, scale)
+            if visible { f.append(.Roads, move patch) }
+            root
+        }
+        let yaw = scene.hash01(n) * std.f32.TAU
+        let size = if young { scale / live3d.YOUNG_SIZE } else { scale }
+        let ids = bank.get(kind)
+        if ids.shade is .Some(id) {
+            let half = bank.shades[id].half * size
+            if at.sub(f.camera.eye).dot(f.camera.forward) < 155.0 + half * 1.5 {
+                scratch.trees.push((id, n, at, half, yaw))
             }
+        }
+        // Keep contact on the flared bases as well as on the ground.
+        if visible { draw_nature(mut f, mut scratch.ink, bank, ids, .Some(n), at, yaw, size, true, .Roads) }
+    }
+    // Adjacent receivers with the same atlas form a single streamed draw.
+    scratch.trees.sort_by { a, b => Ord.cmp(a.0, b.0) }
+    for (id, n, at, half, yaw) in scratch.trees {
+        tree_shadow(mut f, map, bank, id, n, at, half, yaw)
+    }
+}
+
+priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, o: Obstacles, mut bank: Models, seconds: f32, mut scratch: FrameScratch) {
+    for n in l.scenery {
+        if map.at(n) is .Tree(_) { continue }
+        let p = point(map, n)
+        if !f.visible(p) { continue }
+        match map.at(n) {
             .Rock(amount) => {
                 let kind = stone_kind(n, amount)
                 let root = sunk(map, p, o.rock(amount).0)
@@ -216,12 +230,6 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
             }
             _ => {}
         }
-    }
-    // Adjacent receivers with the same atlas form a single streamed draw.
-    // Draw them before the rocks so contact shade cannot cover the soil fan.
-    scratch.trees.sort_by { a, b => Ord.cmp(a.0, b.0) }
-    for (id, n, at, half, yaw) in scratch.trees {
-        tree_shadow(mut f, map, bank, id, n, at, half, yaw)
     }
     scratch.casters.sort_by { a, b => Ord.cmp(a.0, b.0) }
     for (id, n, root) in scratch.casters {
@@ -291,9 +299,10 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     for (at, id) in s.layout.tracks {
         if f.visible(at) { f.draws.push(InstanceParams { pass: .Roads, mesh_id: id }) }
     }
+    tree_ground(mut f, world.map, s.layout, s.palette, mut s.models, mut scratch)
     draw_sites(mut f, world, mut s, mut scratch.dots)
     draw_yards(mut f, world, s.layout, mut s.models)
-    draw_scenery(mut f, world.map, s.layout, s.palette, s.obstacles, mut s.models, input.seconds, mut scratch)
+    draw_scenery(mut f, world.map, s.layout, s.obstacles, mut s.models, input.seconds, mut scratch)
     draw_ruins(mut f, world, mut s.models, input.seconds, mut scratch.dots, knob)
     landmarks(mut s.models, mut f, mut scratch.dots)
     draw_portals(mut f, world, mut s.models, mut scratch.dots, knob)

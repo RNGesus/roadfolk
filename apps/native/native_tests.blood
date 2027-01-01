@@ -1559,10 +1559,35 @@ test "neighbour sunlight continues over a raised foundation" {
 priv fn neighbour_light(view: str, receivers: [walk.Lighting]) needs { platform.Gpu, std.sys.Fs, std.sys.Env }
         fails { platform.Error, assets.Error, std.sys.IoError, std.NotFound } {
     provide { Clock.Fixed, SaveStore.Empty } {
-        let app = app_of("--demo --walk --size 480x270 $view")
+        let args = args_of("--demo --walk --size 480x270 $view")
+        let app = App.new(args, 1.0, false)
+        for _ in 0..args.warmup { app.game.step() }
+        if receivers[0] == .Open {
+            // Flat on the west under the evening cast, falling away on
+            // the east. The lifted terrain decal clears the western cap.
+            let mine = app.game.world.map.node(26, 32)
+            let height = app.game.world.map.height[mine]
+            let ring = app.game.world.map.neighbors(mine)
+            for n in ring.items() { app.game.world.map.height[n] = height }
+            let east = app.game.world.map.node(27, 32)
+            app.game.world.map.height[east] = height - 2
+        }
+        assert (try app.set_scene(args)) is .Ok(_)
+        app.game.settle()
         let st = open_stage(platform.Context.headless(480, 270)?)?
         for receiver in receivers {
             st.show(mut app)?
+            let with_ground: Vec<u8> = []
+            if receiver == .Open {
+                let ground: Vec<Run> = []
+                for run in move st.presenter.frame.runs {
+                    let tree = run.look.surface is .Shadow(id) && st.studio.trails[0].tree_rows.contains(id)
+                    if tree || (run.tone.lighting == .Open && run.grove_root.is_some()) { ground.push(move run) }
+                }
+                st.presenter.frame.runs = move ground
+                provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
+                let _ = st.ctx.read_framebuffer_rgba(mut with_ground)?
+            }
             // Isolate this receiver class. Redraw the identical geometry
             // and self lighting with only the neighbouring casters removed.
             let runs: Vec<Run> = []
@@ -1591,6 +1616,15 @@ priv fn neighbour_light(view: str, receivers: [walk.Lighting]) needs { platform.
             provide { RenderSink.Gpu(st.ctx, st.studio) } { st.presenter.show(app)? }
             let _ = st.ctx.read_framebuffer_rgba(mut lit)?
             assert changed(lit, shaded) > 200
+            if receiver == .Open {
+                // Ignore partially covered silhouette pixels.
+                let extra: u64 = 0
+                for i in 0..lit.len() / 4 {
+                    let p = i * 4
+                    if lit[p].to_i32() > shaded[p].to_i32() + 10 && with_ground[p].to_i32() + 3 < shaded[p].to_i32() { extra += 1 }
+                }
+                assert extra < 60
+            }
         }
         st.ctx.check()?
         st.ctx.close()
