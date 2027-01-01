@@ -63,7 +63,7 @@ The [Farm](farm.blood) shares the yard door jamb with the adjacent window and ke
 | Model | Vertices | Indices | Extra poses |
 | --- | ---: | ---: | ---: |
 | Bakery | 75,639 | 110,349 | 5 |
-| Forester | 51,207 | 73,497 | 0 |
+| Forester | 51,761 | 74,085 | 0 |
 | Woodcutter | 43,644 | 62,724 | 0 |
 | Sawmill | 59,510 | 86,418 | 0 |
 | Toolmaker | 54,398 | 78,648 | 0 |
@@ -83,7 +83,7 @@ The [Farm](farm.blood) shares the yard door jamb with the adjacent window and ke
 | GraniteMine | 34,360 | 45,930 | 0 |
 | IronSmelter | 127,873 | 185,925 | 4 |
 | Armory | 81,768 | 123,840 | 0 |
-| Mint | 80,787 | 117,003 | 6 |
+| Mint | 81,048 | 117,330 | 6 |
 | Headquarters (Castle) | 455,795 | 672,519 | 0 |
 | WorksOffice | 59,748 | 86,970 | 0 |
 | DigSite | 19,089 | 27,927 | 12 |
@@ -151,8 +151,8 @@ Clusters follow walk slot order. All 30 stay inside their declared clearance rad
 | QuarryDressedBlocks | 3,512 | 4,608 |
 | QuarryMasonTrestle | 5,074 | 7,194 |
 | QuarryStoneSled | 4,464 | 6,354 |
-| ForesterNursery | 10,742 | 14,856 |
-| ForesterPottingBench | 3,974 | 5,460 |
+| ForesterNursery | 11,528 | 15,792 |
+| ForesterPottingBench | 4,760 | 6,396 |
 | ForesterWaterButt | 4,204 | 5,928 |
 | SawmillPlanks | 2,400 | 3,312 |
 | SawmillLogs | 1,448 | 1,800 |

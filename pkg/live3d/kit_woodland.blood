@@ -39,34 +39,66 @@ priv fn leaf_in_tri(p: [math.Vec3; 3], toward: math.Vec3, k: f32, mut g: Geo, ma
     g.face(mat, shade * k, n, ordered, uv)
 }
 
-/// A young tree `h` tall: a straight stem with plump leaves in turned pairs up its upper
-/// half and a tuft at the tip, as a nursery sapling grows.
+/// A young tree `h` tall, as forester.png paints it: a clear slender stem, three pairs of plump
+/// leaves held up on short twigs, each pair across the one below, and one leaf upright at the
+/// tip. The crown is narrower than it is tall, so a row of them keeps air between the trees.
 pub fn sapling(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32) {
-    let top = at.add(math.Vec3.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), h * 0.86))
-    rod(mut g, .Bark, .Bark, 1.0, at, top, 0.13, 6)
-    let tiers: i64 = 4
-    let a = rng.range(0.0, std.f32.TAU)
-    for i in 0..tiers {
-        let t: f32 = i.to_f32() / (tiers - 1).to_f32()
-        let z = at.add((top.sub(at)).scale((0.5 + 0.42 * t)))
-        let len: f32 = h * (0.37 - 0.09 * t)
+    let top = at.add(math.Vec3.new(rng.range(-0.05, 0.05), rng.range(-0.05, 0.05), h * 0.76))
+    // The leaves draw from a stream of their own, and the model's gives up what the
+    // first saplings took, so nothing laid after a tree moves.
+    for _ in 0..16 { let _ = rng.range(0.0, 1.0) }
+    let own = own_stream(at)
+    rod(mut g, .Trunk, .Trunk, 0.8, at, top, h * 0.026, 6)
+    let pairs: [(f32, f32, f32); 3] = [(0.47, 0.235, 0.65), (0.64, 0.26, 0.75), (0.81, 0.235, 0.95)]
+    for i in 0..pairs.len() {
+        let (t, len, rise) = pairs[i]
+        let root = at.add(top.sub(at).scale(t))
+        // Across the last pair, and never end on to the map's camera.
+        let a: f32 = (i % 2).to_f32() * std.f32.PI * 0.5 + own.range(-0.16, 0.16)
         for side in [-1.0f32, 1.0] {
             let out = math.Vec3.new(a.cos(), a.sin(), 0.0).scale(side)
-            let shade = jitter(mut rng, 0.08)
-            let rise: f32 = 0.55 + 0.25 * t
-            // Held up to the light, the face turned to the sky.
-            let face = math.Vec3.Z.sub(out.scale(rise).scale(0.6))
-            broad_leaf(mut g, shade * 1.12, z, out.add(math.Vec3.Z.scale(rise)), face, len, len * 0.8)
+            let dir = unit3(out.add(math.Vec3.Z.scale((rise + own.range(-0.08, 0.08)))))
+            let base = root.add(dir.scale(h * 0.065))
+            rod(mut g, .Trunk, .Trunk, 0.8, root, base.add(dir.scale(h * 0.02)), h * 0.013, 4)
+            young_leaf(mut g, jitter(mut own, 0.06), base, dir, h * len)
         }
-        a += std.f32.PI * 0.5 + rng.range(-0.35, 0.35)
     }
-    for i in 0..3 {
-        let b: f32 = a + i.to_f32() / 3.0 * std.f32.TAU
-        let shade = jitter(mut rng, 0.08)
-        let out = math.Vec3.new(b.cos(), b.sin(), 0.0)
-        broad_leaf(mut g, shade * 1.12, top, out.scale(0.45).add(math.Vec3.Z), math.Vec3.Z.scale(0.45).sub(out), h * 0.24, h * 0.2)
-    }
+    young_leaf(mut g, 1.06, top.sub(math.Vec3.Z.scale(h * 0.01)), math.Vec3.Z, h * 0.28)
 }
+
+/// One plump leaf of a [`sapling`], `len` long from `base` along `dir`: broad below its middle,
+/// pointed at the tip and as thick as it needs to show from its edge too. Pale above and a deeper
+/// green below, with the fold of the midrib between a lighter and a darker half. It turns its
+/// upper side to the sun and the map's camera, as far as its stalk lets it.
+priv fn young_leaf(mut g: Geo, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32) {
+    let s = unit3(dir.cross(math.Vec3.new(0.5, 0.5, 0.45)))
+    let up = s.cross(dir)
+    g.one_part({ g =>
+        for face in [1.0f32, -1.0] {
+            for side in [-1.0f32, 1.0] {
+                let tone: f32 = shade * if face > 0.0 { 1.16 + 0.11 * side } else { 0.98 + 0.06 * side }
+                // Anticlockwise from the side it shows.
+                let turn: [(u64, f32); 4] = if face * side > 0.0 { [(0, 0.0), (0, 1.0), (1, 1.0), (1, 0.0)] } else { [(0, 0.0), (1, 0.0), (1, 1.0), (0, 1.0)] }
+                for i in 0..3 {
+                    let p: Vec<math.Vec3> = []
+                    let n: Vec<math.Vec3> = []
+                    for (step, edge) in turn {
+                        // Both halves meet in one point at the tip.
+                        if i + step == 3 && edge > 0.0 { continue }
+                        let (along, wide, thick) = YOUNG_LEAF[i + step]
+                        let round = up.scale(face * (1.0 - 0.55 * edge)).add(s.scale(side * edge))
+                        p.push(base.add(dir.scale(along * len)).add(s.scale(side * edge * wide * len)).add(up.scale(face * (1.0 - edge) * thick * len)))
+                        n.push(unit3(round.add(dir.scale(along - 0.45))))
+                    }
+                    g.smooth(.Leaf, tone, n, p, Vec.filled(p.len(), math.Vec2.ZERO))
+                }
+            }
+        }
+    })
+}
+
+/// Along a [`young_leaf`]: how far, how wide to each side, how thick at the midrib.
+priv const YOUNG_LEAF: [(f32, f32, f32); 4] = [(0.0, 0.05, 0.04), (0.28, 0.36, 0.19), (0.64, 0.3, 0.16), (1.0, 0.0, 0.0)]
 
 /// A pine `h` tall at `at`, its lowest boughs reaching `r`: a short trunk under five tiers of
 /// thick drooping boughs, as hunter.png paints it. Each bough swells to a rounded tip that hangs

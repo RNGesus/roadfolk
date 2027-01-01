@@ -9,6 +9,8 @@ pub enum Mat {
     Moss
     Limestone
     Interior
+    /// Leaded panes: near-black blue glass (mint.png), lit from behind with the rooms.
+    Glass
     Plaster
     Oak
     Plank
@@ -162,6 +164,7 @@ pub fn Mat.rgb(value: Mat) -> (u8, u8, u8) {
         .HotBread => (212, 118, 48)
         .Void => (40, 26, 20)
         .Interior => (108, 61, 33)
+        .Glass => (34, 46, 54)
         .Endgrain => (226, 170, 104)
         .Bark => (110, 68, 38)
         .Water => (64, 118, 140)
@@ -226,7 +229,7 @@ pub fn Mat.grain(value: Mat) -> Grain {
         .Lichen => .Plain
         .RuneCyan | .RuneAmber | .RuneViolet | .RuneCrimson => .Rune
         .Plaster => .Plaster
-        .Interior => .Interior
+        .Interior | .Glass => .Interior
         .Oak | .Trunk | .Plank | .DarkWood | .Bark | .Wicker | .Thatch | .Driftwood => .Wood
         .Sack | .Hay | .Red | .Banner => .Cloth
         .Ember | .Flame | .Blaze | .HotBread | .Lamp => .Glow

@@ -110,7 +110,7 @@ Parts:
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
   `leaf`, `cask` (a barrel on any axis, e.g. lying in a rack), `pine` (tiers of thick drooping boughs),
   `bush` (broad leaves shingled over a dark heart, for shrubs at the foot of rock and walls),
-  `broad_leaf` (its blunt leaf, also for vines and saplings), `sheaf` (bound wheat, ears up),
+  `broad_leaf` (its blunt leaf, also for vines), `sheaf` (bound wheat, ears up),
   `straw_heap`, `hay_bale` (ragged at both ends), `leaf_in`
   (a pointed leaf in any `Mat`, used for the oak, fir and wheat blades).
 - Use `corbel_ring` and `cone_roof` for the overhanging stone course and steep
@@ -217,6 +217,20 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   The walk draws one resident per occupied building at `Geo.station`, facing the opening.
   Override the default position after dressing the walls if the trade has a counter or
   workbench. Check the depth of the sill and the view past the mullion from both sides.
+- **Glass is `Mat.Glass`.** It is near black by day and lights up after dusk with the `Interior`
+  rooms of a staffed building. The map lights every `Interior` face to one flat amber, so keep the
+  glow down with its area: each pane of the mint's leaded window is lit at its heart and plain dark
+  glass towards its leads. Leads and frame follow `mint.png`. It has only
+  two quarries across, in one ink part with its leads: finer panes broke up into specks at
+  zoom 2.8. Tint the stone round a lit window towards the glass (`amber` in `mint.blood`), or the
+  light looks stuck on.
+- **An open arch reads first as a dark doorway.** Set what it shows well back, over an open floor and
+  under a dark crown, in browner colours than the props outside, with a low `Model.lamp`
+  (0.75 in the tofu press, whose copper and shelves stand 1.2 to 4.1 behind the wall). Brighter and
+  nearer the front, they filled the arch like a display cabinet. The press hides the right of the
+  arch from the map, so the copper stands on the left.
+- **A sill stands 0.02 over its bed.** Flush with the course below, the two swap ink with the camera
+  and a dark band crawls along the sill.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `live3d.walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion
@@ -257,7 +271,9 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   Leaf cubes may be turned any way (`live3d.leaf_box`): each face's uv packs where on the
   face a point is with the turn of the face's axes, which `leaf_frame` unpacks. The cubes sit in a random arrangement, never a voxel grid; each
   species has three such crowns, picked per node. The
-  buildings' saplings and planters use broad pointed leaves (`leaf`), as their paintings do;
+  buildings' planters hold `sapling`s as `forester.png` paints them: a clear stem, three pairs of
+  plump pale leaves and one upright at the tip. The leaves are thick enough to show from their
+  edges, and the crown is narrow enough to leave air between neighbours;
   the low `bush` at the foot of rock and walls is a round dome of overlapping leaves, not balls.
 - **Say the product with colour.** Buildings that share a shape (the four mines) tell apart by
   colour at gameplay zoom: dark coal-seamed rock and a coal heap, rust-red rock and ore, gold
@@ -312,11 +328,11 @@ chopping block), sawmill (open shed with the turning blade, lean-to, plank stack
 (`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone), storehouse,
 quarry (block outcrop with a gantry crane), fisher, wild soybean gatherer (cabin with baskets),
 well (stone ring, windlass, tiled hood), farm, soybean farm (shed and planted beds),
-tofu press (arched workshop, vats and press), brewery (open arch with casks, a cask rack, hops), donkey breeder
+tofu press (arched workshop with a copper of soy milk, vats and press), brewery (open arch with casks, a cask rack, hops), donkey breeder
 (paddock with live donkeys), the four mines (`mine.blood`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
-gold coin sign), headquarters and the Works Office (`storehouse.png` reference painting). The shared
+gold coin sign, an arched leaded window), headquarters and the Works Office (`storehouse.png` reference painting). The shared
 windmill model lives in `pkg/live3d/mill.blood`. The gatherer, soybean farm and tofu press
 share the forester, farm and brewery paintings respectively as lineup references.
 
