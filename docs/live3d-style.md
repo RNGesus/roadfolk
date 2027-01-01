@@ -224,11 +224,13 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   two quarries across, in one ink part with its leads: finer panes broke up into specks at
   zoom 2.8. Tint the stone round a lit window towards the glass (`amber` in `mint.blood`), or the
   light looks stuck on.
+- **An open arch reads first as a dark doorway.** Set what it shows well back, over an open floor and
+  under a dark crown, in browner colours than the props outside, with a low `Model.lamp`
+  (0.75 in the tofu press, whose copper and shelves stand 1.2 to 4.1 behind the wall). Brighter and
+  nearer the front, they filled the arch like a display cabinet. The press hides the right of the
+  arch from the map, so the copper stands on the left.
 - **A sill stands 0.02 over its bed.** Flush with the course below, the two swap ink with the camera
   and a dark band crawls along the sill.
-- **Show one big thing just inside an open arch.** The tofu press hides the right of its own arch
-  from the map, so the copper of soy milk stands on the left over its fire. The shelves of
-  tofu behind it are for the walk. A `Model.lamp` inside the arch lights both.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `live3d.walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion

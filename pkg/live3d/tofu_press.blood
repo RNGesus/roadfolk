@@ -36,7 +36,7 @@ pub fn tofu_press() -> Model {
     }
     dress(mut g, mut rng, back, back_holes, true)
     dress(mut g, mut rng, rear, rear_holes, true)
-    arched_opening(mut g, mut rng, front, arch_u, arch_z, arch_w, arch_h, 2.6, Mat.Limestone, TOFU_STONE)
+    arched_opening(mut g, mut rng, front, arch_u, arch_z, arch_w, arch_h, TOFU_DEEP, Mat.Limestone, TOFU_STONE)
     let lamp = tofu_boiler(mut g, front, arch_u, arch_z, arch_w)
     steps(mut g, mut rng, front, arch_u - 0.6, arch_u + arch_w + 0.6, 2, arch_z * 0.5, 0.75)
     let roof = Gable {
@@ -76,45 +76,45 @@ pub fn tofu_press() -> Model {
     Model { geo: g, emitters: [(Emit.Smoke, smoke)], lamp: .Some((lamp, TOFU_LAMP)) }
 }
 
-priv const TOFU_LAMP: f32 = 0.95
+priv const TOFU_LAMP: f32 = 0.75
 
-/// What the arch opens on, close behind the wall: soy milk warming in a copper over its fire, and
-/// finished blocks on the shelves of a plank partition. From the map the press hides the right
-/// of the arch, so the copper stands on the left. Returns where the light hangs, inside the
-/// arch and before everything it lights.
+/// How deep the workshop's arch goes in.
+priv const TOFU_DEEP: f32 = 4.2
+
+/// What the arch opens on, well back over an open floor and under a dark crown, so that it still
+/// reads first as a deep doorway: soy milk warming in a browned copper over its embers, and
+/// finished blocks on shelves behind. From the map the press hides the right of the arch, so
+/// the copper stands on the left. Returns where the light hangs, low over the copper.
 priv fn tofu_boiler(mut g: Geo, f: Frame, u: f32, z: f32, w: f32) -> math.Vec3 {
     let own = own_stream(f.at(u, z, -1.0))
-    let plank: f32 = w / 5.0
-    for i in 0..5 {
-        let a = u + i.to_f32() * plank
-        f.boxed(mut g, .Plank, 0.82 * jitter(mut own, 0.08), (a + 0.02, a + plank - 0.02), (z, z + 4.5), (-2.5, -2.36), 0.05)
-    }
-    for a in [u, u + w - 0.05] { f.boxed(mut g, .Plank, 0.72, (a, a + 0.05), (z, z + 4.5), (-2.36, -WALL), 0.0) }
+    let back: f32 = -TOFU_DEEP
     // A shelf right across over the copper, a shorter one below it on the right.
-    for (a, top, blocks) in [(u + 0.05, z + 2.4, 4u64), (u + 2.35, z + 1.05, 2)] {
-        f.boxed(mut g, .Oak, 1.1, (a, u + w - 0.05), (top - 0.2, top), (-2.36, -1.42), 0.05)
+    for (a, top, blocks) in [(u + 0.05, z + 2.15, 4u64), (u + 2.3, z + 0.95, 2)] {
+        f.boxed(mut g, .Oak, 0.9, (a, u + w - 0.05), (top - 0.2, top), (back + 0.1, back + 1.0), 0.05)
         for i in 0..blocks {
             let c = u + w - 0.55 - i.to_f32() * 0.98
-            f.boxed(mut g, .Bone, 1.1 * jitter(mut own, 0.03), (c - 0.39, c + 0.39), (top, top + 0.64), (-2.25, -1.52), 0.1)
+            f.boxed(mut g, .Bone, 0.95 * jitter(mut own, 0.04), (c - 0.37, c + 0.37), (top, top + 0.56), (back + 0.18, back + 0.9), 0.1)
         }
     }
-    f.boxed(mut g, .Oak, 0.95, (u + 2.25, u + 2.47), (z, z + 2.2), (-2.34, -1.44), 0.05)
-    // The hearth is open to the front on its embers, and the copper sits down into it.
-    let at = u + 1.2
-    let c = f.at(at, z, -1.2)
+    f.boxed(mut g, .Oak, 0.8, (u + 2.2, u + 2.42), (z, z + 1.95), (back + 0.12, back + 0.96), 0.05)
+    let (at, d) = (u + 0.98, -2.05f32)
+    let c = f.at(at, z, d)
     for side in [-1.0f32, 1.0] {
-        let edge = at + side * 0.7
-        f.boxed(mut g, .Limestone, jitter(mut own, 0.04), (edge - 0.27, edge + 0.27), (z, z + 0.85), (-2.1, -0.56), BEVEL)
+        let edge = at + side * 0.62
+        f.boxed(mut g, .Limestone, 0.8 * jitter(mut own, 0.04), (edge - 0.24, edge + 0.24), (z, z + 0.72), (d - 0.75, d + 0.55), BEVEL)
     }
-    f.boxed(mut g, .Ember, 0.85, (at - 0.43, at + 0.43), (z, z + 0.16), (-2.0, -0.8), 0.06)
-    for (x, d, turn) in [(-0.2f32, -0.95f32, 0.3f32), (0.12, -1.3, -0.35)] {
-        let log = math.Vec3.X.scale(turn).add(f.u).scale(0.34)
-        let middle = f.at(at + x, z + 0.25, d)
-        rod(mut g, .Bark, .Flame, 0.8, middle.sub(log), middle.add(log), 0.12, 6)
+    // A few embers raked together on their ash, no two alike, and a log burning down in them.
+    for (x, y, size, mat) in [
+        (-0.16f32, 0.28f32, 0.21f32, Mat.Flame), (0.13, 0.33, 0.16, .Coal), (0.03, 0.06, 0.24, .Flame), (0.26, 0.07, 0.15, .Ember),
+        (-0.24, -0.02, 0.17, .Coal), (-0.06, -0.24, 0.2, .Ember), (0.2, -0.22, 0.18, .Flame),
+    ] {
+        stone(mut g, mut own, mat, f.at(at + x, z, d + y), math.Vec3.new(size, size * 0.8, size * 0.6), x * 9.0)
     }
-    lathe(mut g, .Copper, 1.0, c, math.Vec3.Z, [(0.3, 0.5), (0.68, 0.68), (0.88, 1.05), (0.9, 1.5), (0.84, 1.66), (0.97, 1.72), (0.97, 1.84), (0.84, 1.84), (0.82, 1.62)], 16)
-    lathe(mut g, .Bone, 1.2, c, math.Vec3.Z, [(0.86, 1.7), (0.45, 1.75), (0.0, 1.76)], 16)
-    f.at(u + 2.0, z + 3.6, -0.75)
+    let log = f.u.scale(0.3).add(f.n.scale(0.12))
+    rod(mut g, .Bark, .Flame, 0.7, f.at(at, z + 0.22, d + 0.14).sub(log), f.at(at, z + 0.22, d + 0.14).add(log), 0.1, 6)
+    lathe(mut g, .Copper, 0.55, c, math.Vec3.Z, [(0.28, 0.44), (0.6, 0.58), (0.78, 0.92), (0.8, 1.3), (0.74, 1.44), (0.86, 1.5), (0.86, 1.6), (0.74, 1.6), (0.72, 1.4)], 16)
+    lathe(mut g, .Bone, 1.05, c, math.Vec3.Z, [(0.76, 1.47), (0.4, 1.52), (0.0, 1.53)], 16)
+    f.at(u + 1.7, z + 2.7, -1.0)
 }
 
 /// The two feet carry the bed and uprights. The tenons show through the lintel.
