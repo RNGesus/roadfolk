@@ -130,43 +130,43 @@ priv const WORKER_GOLDEN: [Golden; 24] = [
 /// By walk frame: pack donkey, donkey, pig, foal, piglet.
 priv const ANIMAL_GOLDEN: [Golden; 20] = [
     // pack donkey 0
-    Golden { scene: 0x1b35e0c8390d5f9d, turned: 0xd6a6eae326d51565, voxels: 0x5080e3373dc8c7b5, solid: 612, field: 0x943665a293abb0a6 },
+    Golden { scene: 0xb8cd058390e6d80e, turned: 0x5e1a409f926aa111, voxels: 0xee582fad2769f317, solid: 588, field: 0xd7daa3457750ed57 },
     // donkey 0
-    Golden { scene: 0x289b39ea1074f14e, turned: 0xc1636d70d0c01189, voxels: 0x0d913a2676e3e6b6, solid: 560, field: 0x7144bc22389f619b },
+    Golden { scene: 0x4619e5668abf2cad, turned: 0x96bcf91d7b33af47, voxels: 0x86ded32b8649ef54, solid: 536, field: 0x49ed8bf9d46dd28e },
     // pig 0
     Golden { scene: 0x6f4f5423c427457f, turned: 0xd5d242b5fd3b2ea5, voxels: 0x9df1ac301b717d0c, solid: 295, field: 0x34ba4d9f253ae3d5 },
     // young donkey 0
-    Golden { scene: 0x3fe9347f6ce5a646, turned: 0xe92810d213def603, voxels: 0x59d1cd16a94ade70, solid: 133, field: 0xce36974ab3f6aaa0 },
+    Golden { scene: 0x141f879de4ad42b9, turned: 0x6f933b2021f47e2b, voxels: 0x75db8300a7f0123e, solid: 124, field: 0xd9d1c35d3a813800 },
     // young pig 0
     Golden { scene: 0xe6d99249e97fec48, turned: 0x74388752cdd88b65, voxels: 0x280d9fe1d889a7a9, solid: 58, field: 0x5bba454ddbcc805a },
     // pack donkey 1
-    Golden { scene: 0x7ade89a7353b7e81, turned: 0x1ab91ea0cc77329d, voxels: 0xfb15565767a6e13c, solid: 632, field: 0x266481fbe22be141 },
+    Golden { scene: 0xf9bdfbcd5eeca12a, turned: 0x0581250f8755b8b0, voxels: 0x7bf0528dc4fd1e7e, solid: 608, field: 0x77f0fa826ca5f6a1 },
     // donkey 1
-    Golden { scene: 0x1db4e6aca333b962, turned: 0xf6a412cb17afcea8, voxels: 0x9110f104696b53bf, solid: 580, field: 0x3d251b0367090b8c },
+    Golden { scene: 0xb18285f2f33fb119, turned: 0x3afc9dc48d1d311d, voxels: 0x70d7cbd3fb621fbd, solid: 556, field: 0x3c267f2a4afc57ec },
     // pig 1
     Golden { scene: 0xf8e7287f8819d0a6, turned: 0x543d7ac2aac07d41, voxels: 0x810375672e6fa139, solid: 298, field: 0x8a2192c858a780c5 },
     // young donkey 1
-    Golden { scene: 0x98f5361475fabc1d, turned: 0xb0c9dffee43c0f10, voxels: 0x571fd7984eacfafd, solid: 138, field: 0xc69413a4b44d7138 },
+    Golden { scene: 0xb4c9fb2b0be062de, turned: 0xb1c160071b04de04, voxels: 0x4951b4b9071386bd, solid: 128, field: 0xb8dfc3b2dc9ab8f1 },
     // young pig 1
     Golden { scene: 0x0e7f20f0cce7dd05, turned: 0x7bf28a1e84efa7bd, voxels: 0xa64ba02bb353b4d9, solid: 60, field: 0xc78ce412da912f47 },
     // pack donkey 2
-    Golden { scene: 0xc8248df62a3cb2c5, turned: 0x70304a603cea1c1d, voxels: 0xe77ef1a9198110e7, solid: 612, field: 0x31d4721185f8aa13 },
+    Golden { scene: 0x9aafab3d718682e6, turned: 0xdcae73dd4cf7491a, voxels: 0x3dc9361b17c243a4, solid: 588, field: 0x9ad7b5b8bee30406 },
     // donkey 2
-    Golden { scene: 0x69450363b1637176, turned: 0xc499f038bb768901, voxels: 0x0bde49372494a164, solid: 560, field: 0x5bf1faa753d0dfda },
+    Golden { scene: 0x7ebae9af4e2707c5, turned: 0x1ece3ac6b9c8db4f, voxels: 0xeb8e479894b10867, solid: 536, field: 0xd761bccf2ad3237b },
     // pig 2
     Golden { scene: 0xa88ba6c3e4d8ce87, turned: 0x2e0705df339d7465, voxels: 0xba7345f42fe3fd6c, solid: 295, field: 0x619c39651d696f5b },
     // young donkey 2
-    Golden { scene: 0x10edeb610c4de22a, turned: 0x94d98c62fef2dee0, voxels: 0x47860c8daaaade50, solid: 133, field: 0x1c4346b4993bb9b5 },
+    Golden { scene: 0x5a1709dae89d2c2d, turned: 0xffca8e19a98d420b, voxels: 0x284bb23c17c9875c, solid: 124, field: 0x4bd6252e22c0c6bf },
     // young pig 2
     Golden { scene: 0xffef6792af0ee2d8, turned: 0x01a6287a75a5da58, voxels: 0x646066f944c47209, solid: 58, field: 0x6db69f280f1ceac1 },
     // pack donkey 3
-    Golden { scene: 0x7ade89a7353b7e81, turned: 0x1ab91ea0cc77329d, voxels: 0xfb15565767a6e13c, solid: 632, field: 0x266481fbe22be141 },
+    Golden { scene: 0xf9bdfbcd5eeca12a, turned: 0x0581250f8755b8b0, voxels: 0x7bf0528dc4fd1e7e, solid: 608, field: 0x77f0fa826ca5f6a1 },
     // donkey 3
-    Golden { scene: 0x1db4e6aca333b962, turned: 0xf6a412cb17afcea8, voxels: 0x9110f104696b53bf, solid: 580, field: 0x3d251b0367090b8c },
+    Golden { scene: 0xb18285f2f33fb119, turned: 0x3afc9dc48d1d311d, voxels: 0x70d7cbd3fb621fbd, solid: 556, field: 0x3c267f2a4afc57ec },
     // pig 3
     Golden { scene: 0xf8e7287f8819d0a6, turned: 0x543d7ac2aac07d41, voxels: 0x810375672e6fa139, solid: 298, field: 0x8a2192c858a780c5 },
     // young donkey 3
-    Golden { scene: 0x98f5361475fabc1d, turned: 0xb0c9dffee43c0f10, voxels: 0x571fd7984eacfafd, solid: 138, field: 0xc69413a4b44d7138 },
+    Golden { scene: 0xb4c9fb2b0be062de, turned: 0xb1c160071b04de04, voxels: 0x4951b4b9071386bd, solid: 128, field: 0xb8dfc3b2dc9ab8f1 },
     // young pig 3
     Golden { scene: 0x0e7f20f0cce7dd05, turned: 0x7bf28a1e84efa7bd, voxels: 0xa64ba02bb353b4d9, solid: 60, field: 0xc78ce412da912f47 },
 ]

@@ -12,11 +12,10 @@ Left to right: the painting, the model before, the model now.
 ![Donkey breeder](donkeys.png)
 ![Donkey breeder at play zoom](donkeys-play-zoom.png)
 
-- Dun donkeys with pale bellies stand on golden straw inside a lighter fence. Before, cold grey coats
-  on dark earth merged with the dark fence. The coat also shows on pack donkeys and the donkey ware,
-  and the lighter fence round the farm and the bakery's garden.
-- The pens keep their size and place, which the herds walk by. On foot the donkeys are drawn from
-  their own sheet and keep its grey coat.
+- The grey donkeys stand on golden straw inside a lighter fence. Before, they merged with dark earth and
+  a dark fence. They keep their grey coat on purpose: a dun one was tried and turned down. The lighter
+  fence also shows round the farm and the bakery's garden.
+- The pens keep their size and place, which the herds walk by.
 
 The straw and the sawdust lie 0.12 up, clear of the foundation cap the walk lays at 0.06 under a sloping
 site. Level with it, they flickered as the camera moved.

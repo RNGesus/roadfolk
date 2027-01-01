@@ -32,12 +32,12 @@ priv const GOLDEN: [(u64, u64); 25] = [
     (0x55c334fa2e5d6063, 21386),
     (0xa9fa82610ab7aa59, 9246),
     (0x9b0cc60c0883c72d, 10018),
-    (0x20d2de92f3d61775, 6416),
+    (0xf6956abfda8c1985, 6416),
     (0xf80ca983cfa60b31, 3226),
     (0x77f7d671da3c4525, 1372),
-    (0x77ffb380e59f0085, 6160),
-    (0xcf67c0f19a066b55, 2650),
-    (0x732edd25d8db8ebb, 2846),
+    (0x0b40c198615f151d, 6160),
+    (0x8d16caea3f4ca7ad, 2650),
+    (0xd5ac7ce15f6a188b, 2846),
 ]
 
 @derive(Copy)
@@ -152,11 +152,11 @@ test "Map RGBA: shoot" { check_group(15) }
 test "Map RGBA: gather" { check_group(16) }
 test "Rust RGBA: deer" { check_group(17) }
 test "Rust RGBA: stag" { check_group(18) }
-test "Map RGBA: pack-donkey" { check_group(19) }
+test "Rust RGBA: pack-donkey" { check_group(19) }
 test "Rust RGBA: pig" { check_group(20) }
 test "Rust RGBA: piglet" { check_group(21) }
-test "Map RGBA: donkey" { check_group(22) }
-test "Map RGBA: foal" { check_group(23) }
+test "Rust RGBA: donkey" { check_group(22) }
+test "Rust RGBA: foal" { check_group(23) }
 test "RGBA: wares" { check_group(24) }
 
 test "walk atlas positions and eye-level lighting" {
