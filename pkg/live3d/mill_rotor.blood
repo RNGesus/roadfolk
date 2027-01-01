@@ -39,6 +39,35 @@ priv fn rotor_block(mut g: Geo, origin: math.Vec3, a: math.Vec3, b: math.Vec3, c
     rotor_quad(mut g, [o, o.add(c), o.add(b).add(c), o.add(b)], color)
 }
 
+/// A squared timber from `a` to `b`, `deep` along the axle and `wide` across, with its two front
+/// edges planed off. They catch the light, as the painted frame's do.
+priv fn rotor_beam(mut g: Geo, a: math.Vec3, b: math.Vec3, deep: f32, wide: math.Vec3, color: [u8; 3]) {
+    let bevel: f32 = 0.09
+    let side = unit3(wide)
+    let (x, half) = (math.Vec3.X, wide.scale(0.5))
+    // The outline at one end, back to front and round again.
+    let outline: [math.Vec3; 6] = [
+        half.neg(),
+        half.neg().add(x.scale(deep - bevel)),
+        half.neg().add(side.scale(bevel)).add(x.scale(deep)),
+        half.add(side.scale(-bevel)).add(x.scale(deep)),
+        half.add(x.scale(deep - bevel)),
+        half,
+    ]
+    let tone: [f32; 6] = [0.80, 1.34, 1.06, 1.34, 0.80, 0.72]
+    for i in 0..6 {
+        let (p, q) = (outline[i], outline[(i + 1) % 6])
+        let shade: [u8; 3] = [rotor_channel(color[0], tone[i]), rotor_channel(color[1], tone[i]), rotor_channel(color[2], tone[i])]
+        rotor_quad(mut g, [a.add(p), b.add(p), b.add(q), a.add(q)], shade)
+    }
+    for (end, flip) in [(a, false), (b, true)] {
+        for i in [1u64, 3] {
+            let quad: [math.Vec3; 4] = [end.add(outline[0]), end.add(outline[i]), end.add(outline[i + 1]), end.add(outline[i + 2])]
+            rotor_quad(mut g, if flip { [quad[3], quad[2], quad[1], quad[0]] } else { quad }, color)
+        }
+    }
+}
+
 /// How far out from the hub the sail's crossbars sit, from the first to the last. The cloth is
 /// laced to the frame at each, so these are also where its panels meet.
 priv const BARS: u64 = 5
@@ -87,14 +116,15 @@ pub fn rotor() -> Geo {
     let g = Geo.new()
     let wood: [u8; 3] = [142, 85, 39]
     let bar: [u8; 3] = [126, 74, 34]
-    let rope: [u8; 3] = [194, 160, 114]
+    let rope: [u8; 3] = [216, 184, 136]
     for i in 0..4 {
         let (s, c) = (i.to_f32() * std.f32.HALF_PI).sin_cos()
         let radial = math.Vec3.new(0.0, c, s)
         let across = math.Vec3.new(0.0, -s, c)
         let axle = math.Vec3.X
-        rotor_block(mut g, across.neg().scale(0.2), axle.scale(0.47), radial.scale(11.35), across.scale(0.4), wood)
-        rotor_block(mut g, radial.scale(SAIL_ROOT - 0.2).add(across.scale(3.08)).add(axle.scale(0.5)), axle.scale(0.3), radial.scale(SAIL_TIP - SAIL_ROOT + 0.4), across.scale(0.28), wood)
+        rotor_beam(mut g, math.Vec3.ZERO, radial.scale(11.35), 0.47, across.scale(0.4), wood)
+        let rail = across.scale(3.22).add(axle.scale(0.5))
+        rotor_beam(mut g, rail.add(radial.scale(SAIL_ROOT - 0.2)), rail.add(radial.scale(SAIL_TIP + 0.2)), 0.3, across.scale(0.28), wood)
         for k in 0..BARS {
             let r = bar_radius(k)
             // Behind the cloth, so its seam lies over the bar. The first and last stand clear of

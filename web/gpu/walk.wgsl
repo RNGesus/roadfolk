@@ -382,17 +382,19 @@ fn material(v: Scene, k: i32, colour: vec3f, shadow: f32) -> vec3f {
         c = min(c, vec3f(0.68)) + high / (1.0 + 2.8 * high);
         c += vec3f(0.022, 0.018, 0.014) * (1.0 - smoothstep(0.0, 0.26, max(c.r, max(c.g, c.b))));
     }
-    c = saturate(c);
+    // Cloth and grain wait for their own limit below, or each channel would be cut off here.
+    let thin = kind > 9.5 && kind < 10.5;
+    c = clamp(c, vec3f(0), vec3f(select(1.0, 4.0, thin)));
     c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * select(0.25, 0.10, surface);
     let lum = dot(c, vec3f(0.299, 0.587, 0.114));
     c = mix(c, c * vec3f(0.90, 0.97, 1.10), (1.0 - smoothstep(0.0, 0.45, lum)) * 0.6);
     c = mix(c, c * vec3f(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
     c = mix(vec3f(lum), c, 1.12);
     c = (c - 0.5) * 1.05 + 0.5;
-    // Scale back bright cloth and grain that the grade lifts past white, paling to cream.
-    if kind > 9.5 && kind < 10.5 {
+    // Scale them back below white, hue and all, paling to cream the further they went.
+    if thin {
         let over = max(1.0, max(c.r, max(c.g, c.b)));
-        c = mix(c / over, vec3f(1), min((over - 1.0) * 1.5, 0.4));
+        c = mix(c / over, vec3f(1.0, 0.95, 0.70), min((over - 1.0) * 1.5, 0.4));
     }
     let fade = smoothstep(65.0, 205.0, v.distanceToEye) * u.haze * (1.0 - 0.5 * emissive);
     return vec4f(mix(saturate(c), haze(), fade), 1.0);

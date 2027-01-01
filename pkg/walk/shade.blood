@@ -434,18 +434,19 @@ void main() {
         c = min(c, vec3(0.68)) + high / (1.0 + 2.8 * high);
         c += vec3(0.022, 0.018, 0.014) * (1.0 - smoothstep(0.0, 0.26, max(c.r, max(c.g, c.b))));
     }
-    c = clamp(c, 0.0, 1.0);
+    // Cloth and grain wait for their own limit below, or each channel would be cut off here.
+    bool thin = kind > 9.5 && kind < 10.5;
+    c = clamp(c, 0.0, thin ? 4.0 : 1.0);
     c += c * smoothstep(0.78, 1.0, max(c.r, max(c.g, c.b))) * (surface ? 0.10 : 0.25);
     float lum = dot(c, vec3(0.299, 0.587, 0.114));
     c = mix(c, c * vec3(0.90, 0.97, 1.10), smoothstep(0.45, 0.0, lum) * 0.6);
     c = mix(c, c * vec3(1.05, 1.00, 0.93), smoothstep(0.55, 1.0, lum) * 0.5);
     c = mix(vec3(lum), c, 1.12);
     c = (c - 0.5) * 1.05 + 0.5;
-    // The grade lifts bright cloth and grain past white again. Scale them back, hue and all,
-    // paling to cream the further they went.
-    if (kind > 9.5 && kind < 10.5) {
+    // Scale cloth and grain back below white, hue and all, paling to cream the further they went.
+    if (thin) {
         float over = max(1.0, max(c.r, max(c.g, c.b)));
-        c = mix(c / over, vec3(1.0), min((over - 1.0) * 1.5, 0.4));
+        c = mix(c / over, vec3(1.0, 0.95, 0.70), min((over - 1.0) * 1.5, 0.4));
     }
     gl_FragColor = vec4(mix(clamp(c, 0.0, 1.0), haze, smoothstep(65.,205.,distanceToEye) * Haze * (1.0 - 0.5 * emissive)), 1.0);
 }"

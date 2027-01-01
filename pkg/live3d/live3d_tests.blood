@@ -761,7 +761,7 @@ test "large site headquarters and mill tower match Rust, with the laced sails' o
     rust_building(tower, (106588, 153852, (-7.172508, -7.942376, 0.0), (7.9265985, 8.052814, 28.066978)), [], .None)
     let wood = rotor()
     let linen = sailcloth()
-    rust_mesh(wood, (2976, 4464, (-1.8, -11.35, -11.35), (1.28, 11.35, 11.35)))
+    rust_mesh(wood, (3104, 4656, (-1.8, -11.35, -11.35), (1.28, 11.35, 11.35)))
     rust_mesh(linen, (1536, 2304, (0.2448, -11.1, -11.1), (0.736200, 11.1, 11.1)))
     for v in linen.vertices {
         assert v.nw == WALK_THIN && (normal(v).length() - 1.0).abs() < 0.00001
