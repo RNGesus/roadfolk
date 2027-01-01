@@ -282,7 +282,7 @@ priv fn play(args: contracts.Args) needs { platform.Gpu, std.sys.Fs, std.sys.Env
     session.close()
 }
 
-priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+priv fn run(args: contracts.Args, argv: [str], started: u64) needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, Clock, SaveStore } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
     let mode = args.mode()
     if args.screenshot is .Some(path) && (try std.path.parent(path)) is .Ok(parent) && !parent.is_empty() {
         std.sys.Fs.make_dir_all(parent)?
@@ -309,6 +309,11 @@ priv fn run(args: contracts.Args, started: u64) needs { platform.Gpu, std.sys.Fs
             std.sys.Stdio.write_out("$files: ${args.width}x${args.height}, tick ${app.game.world.tick}, checksum ${sim.hex16(app.game.world.checksum())}\n")?
         }
         .Bench => std.sys.Stdio.write_out(bench(args, args.bench_frames ?? 1, started)?.summary())?
+        .Film => {
+            let dir = args.film ?? "film"
+            let reel = film(args, argv, dir)?
+            std.sys.Stdio.write_out("$dir: ${reel.frames.len()} frames at ${reel.fps} fps, ${reel.width}x${reel.height}, checksum ${reel.checksum}\n")?
+        }
         .Play => play(args)?
     }
 }
@@ -338,13 +343,19 @@ priv fn review_args(argv: Vec<str>) -> contracts.ParseResult {
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, platform.Gpu, Clock.Live } {
         let started = Clock.now_ns()
-        let parsed = review_args(std.os.args())
+        let argv = contracts.expand_shot(std.os.args(), { path => read_shot(path)? }) catch {
+            BadScene { why } => {
+                std.sys.Stdio.eprintln(why)
+                return 2
+            }
+        }
+        let parsed = review_args(argv)
         if !parsed.errors.is_empty() {
             std.sys.Stdio.eprintln(parsed.complaint().trim())
             return 2
         }
         let trouble = try {
-            provide { SaveStore.Disk(save_folder(), parsed.args.mode() == .Play) } { run(parsed.args, started)? }
+            provide { SaveStore.Disk(save_folder(), parsed.args.mode() == .Play) } { run(parsed.args, argv, started)? }
             return 0
         } catch {
             BadScene { why } => {

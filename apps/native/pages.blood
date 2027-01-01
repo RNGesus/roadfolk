@@ -7,6 +7,7 @@ priv const FIELD: scene.Rgba = scene.Rgba { r: 28, g: 23, b: 18 }
 priv const DISABLED: scene.Rgba = scene.Rgba { r: 43, g: 40, b: 34 }
 
 pub fn Frame.add_app(mut f: Frame, app: App, art: Art) needs { SaveStore, Clock } {
+    if app.hides_hud { return }
     if app.menu.mode() == .Play { f.add_hud(app.game, art) }
     if app.layout() is .Some(l) { f.add_page(app, l) }
     let v = app.game.view

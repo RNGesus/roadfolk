@@ -353,6 +353,8 @@ pub struct Camera {
     pub right: math.Vec3
     pub up: math.Vec3
     pub size: math.Vec2
+    /// Vertical field of view in radians.
+    pub fov: f32 = FOVY
 }
 
 pub fn WalkPose.camera(p: WalkPose, map: sim.Map, size: math.Vec2) -> Camera {
@@ -362,16 +364,26 @@ pub fn WalkPose.camera(p: WalkPose, map: sim.Map, size: math.Vec2) -> Camera {
     Camera { eye, forward, right, up: right.cross(forward), size }
 }
 
+/// A camera at `eye` turned to `aim`, level with the horizon. None if they coincide.
+pub fn Camera.facing(eye: math.Vec3, aim: math.Vec3, size: math.Vec2, fov: f32) -> Option<Camera> {
+    let forward = live3d.unit3(aim.sub(eye))
+    if forward == math.Vec3.ZERO { return .None }
+    let right = live3d.unit3(forward.cross(math.Vec3.Z))
+    // Straight up or down has no level of its own.
+    if right == math.Vec3.ZERO { right = math.Vec3.X }
+    .Some(Camera { eye, forward, right, up: right.cross(forward), size, fov })
+}
+
 pub fn Camera.ray(cam: Camera, mouse: math.Vec2) -> math.Vec3 {
     let x = 2.0 * mouse.x / cam.size.x - 1.0
     let y = 1.0 - 2.0 * mouse.y / cam.size.y
     let offset = cam.right.scale(x * cam.size.x / cam.size.y).add(cam.up.scale(y))
-    live3d.unit3(cam.forward.add(offset.scale((FOVY * 0.5).tan())))
+    live3d.unit3(cam.forward.add(offset.scale((cam.fov * 0.5).tan())))
 }
 
 /// OpenGL right-handed projection times view, column-major.
 pub fn Camera.matrix(cam: Camera) -> [f32; 16] {
-    let scale: f32 = 1.0 / (FOVY * 0.5).tan()
+    let scale: f32 = 1.0 / (cam.fov * 0.5).tan()
     let x = cam.right.scale(scale * cam.size.y / cam.size.x)
     let y = cam.up.scale(scale)
     let w = cam.forward
@@ -384,7 +396,7 @@ pub fn Camera.project(cam: Camera, p: math.Vec3) -> Option<math.Vec2> {
     let d = p.sub(cam.eye)
     let depth = d.dot(cam.forward)
     if depth < NEAR || depth > FAR { return .None }
-    let scale = cam.size.y * 0.5 / (depth * (FOVY * 0.5).tan())
+    let scale = cam.size.y * 0.5 / (depth * (cam.fov * 0.5).tan())
     let pixel = cam.size.scale(0.5).add(math.Vec2.new(d.dot(cam.right), -d.dot(cam.up)).scale(scale))
     if pixel.x < 0.0 || pixel.x > cam.size.x || pixel.y < 0.0 || pixel.y > cam.size.y { .None } else { .Some(pixel) }
 }

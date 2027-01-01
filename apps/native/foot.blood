@@ -143,6 +143,7 @@ pub fn Game.walk_frame(mut g: Game) -> walk.WalkFrame {
         size: g.screen_size(), alpha: g.alpha(), seconds: g.time.to_f32()
         contact_alpha: g.knobs.contact.0, contact_size: g.knobs.contact.1
         preview: walk.Preview { tool: walk_tool(g.tool), hover: g.hover, road_start: g.road_start, confirming: g.removal.is_some() }
+        camera: g.camera
     }
     let pose = g.treks[0].player.pose
     let knobs: view Knobs = g.knobs

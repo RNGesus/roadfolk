@@ -25,6 +25,8 @@ pub struct App {
     priv detected_scale: f32
     /// Real seconds since the start.
     priv clock: f64 = 0.0
+    /// Films leave out everything that lies over the picture.
+    pub hides_hud: bool = false
     /// A short note in the corner.
     pub note: str = ""
     priv note_until: f64 = 0.0

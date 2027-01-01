@@ -1,0 +1,121 @@
+namespace builder
+
+const FILM_HELP: str = """
+    Usage: tools/film --out FILE.mp4 [--frames DIR] [GAME OPTIONS]
+           tools/film --frames DIR [GAME OPTIONS]
+
+    Record a camera move through the game in one run and encode it with FFmpeg.
+      --out FILE.mp4   Write H.264 video
+      --frames DIR     Keep the PNGs and film.json in a new or empty directory.
+                       Without --out this needs no FFmpeg
+    Everything else goes to the game: --shot, --subject, --camera, --seconds, --fps,
+    --size, --seed, --demo, --warmup... See docs/films.md.
+
+    """
+
+/// The part of the game's film.json that the encoder needs.
+@derive(Copy, std.Json)
+struct FilmFrame { frame: u32 }
+@derive(std.Json)
+struct FilmReel { fps: u32, frames: Vec<FilmFrame> }
+
+struct FilmOptions {
+    out: str = ""
+    frames: str = ""
+    game: Vec<str> = []
+}
+
+fn film_options(cwd: str, args: Vec<str>) -> FilmOptions fails { std.sys.IoError } {
+    let opts = FilmOptions {}
+    let i: u64 = 0
+    while i < args.len() {
+        let key = args[i]
+        i += 1
+        if key == "--film" { fail invalid("Use --frames DIR to keep the PNGs, not --film") }
+        // The game runs from the checkout's root, so paths are made absolute here.
+        let tune = key == "--tune" && i < args.len() && !args[i].starts_with("--")
+        if !tune && !(key is "--out" | "--frames" | "--shot" | "--save-shot") { opts.game.push(key.clone()); continue }
+        let value = args.get_cloned(i) ?? ""
+        i += 1
+        if value.is_empty() || value.starts_with("--") { fail invalid("Missing value for $key") }
+        let path = std.path.join(cwd, value)
+        if key == "--out" { opts.out = path }
+        else if key == "--frames" { opts.frames = path }
+        else { opts.game.append_move([key.clone(), path]) }
+    }
+    if opts.out.is_empty() && opts.frames.is_empty() { fail invalid("Choose --out FILE.mp4, --frames DIR or both. Try --help") }
+    if !opts.out.is_empty() && !opts.out.ends_with(".mp4") { fail invalid("--out needs a name that ends in .mp4") }
+    opts
+}
+
+/// `$FFMPEG`, one on the PATH, or mise's. Empty if there is none.
+fn find_ffmpeg() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Env.var_non_empty("FFMPEG") ?? std.sys.which("ffmpeg", .AllowScripts) ?? ""
+    if !exe.is_empty() { return exe }
+    let mise = std.sys.command("mise")
+    mise.args = ["which", "ffmpeg"]
+    let found = std.sys.Process.run(mise) ?? return ""
+    found.stdout.trim()
+}
+
+fn encode(ffmpeg: str, dir: str, out: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let reel = std.json.decode<FilmReel>(read("$dir/film.json")?) catch { _ => fail invalid("$dir/film.json is damaged") }
+    let parent = std.path.parent(out) ?? "."
+    std.sys.Fs.make_dir_all(parent)?
+    // Only a finished film takes the place of an older one. A folder of its own keeps anything else safe.
+    let stage = std.r#test.TempDir.new_in(parent, "film-")?
+    defer stage.close_quiet()
+    let part = stage.join("film.mp4")?
+    let cmd = std.sys.command(ffmpeg)
+    cmd.args = ["-loglevel", "error", "-nostdin", "-y", "-framerate", "${reel.fps}", "-start_number", "1", "-i", "$dir/frame-%06d.png",
+                "-frames:v", "${reel.frames.len()}", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                "-c:v", "libx264", "-crf", "16", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-movflags", "+faststart", "-an", part.clone()]
+    if inherit(mut cmd)? != 0 { fail invalid("FFmpeg failed") }
+    std.sys.Fs.rename(part, out)?
+}
+
+fn film(b: Build, cwd: str, args: Vec<str>) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    for arg in args {
+        if arg == "--help" || arg == "-h" {
+            std.sys.Stdio.write_out(FILM_HELP)?
+            return 0
+        }
+    }
+    let opts = film_options(cwd, args)?
+    let ffmpeg = ""
+    if !opts.out.is_empty() {
+        // Ask now: the recording takes longer than finding out.
+        ffmpeg = find_ffmpeg()
+        let probe = std.sys.command(ffmpeg)
+        probe.args = ["-version"]
+        let version: Option<std.sys.Output> = try std.sys.Process.run(probe)
+        if version.is_none() {
+            fail invalid("FFmpeg is not available. Install it or set FFMPEG to its path. To record only the PNGs, use --frames DIR without --out")
+        }
+    }
+    let dir = opts.frames.clone()
+    if dir.is_empty() {
+        std.sys.Fs.make_dir_all("${b.root}/target/film")?
+        dir = std.r#test.TempDir.keep(std.r#test.TempDir.new_in("${b.root}/target/film", "frames-")?)
+    }
+    let cmd = game_command(b)?
+    cmd.args = ["--film", dir.clone()]
+    cmd.args.append_move(move opts.game)
+    let code = inherit(mut cmd)?
+    if code != 0 {
+        if opts.frames.is_empty() { std.sys.Fs.remove_tree(dir)? }
+        return code
+    }
+    if opts.out.is_empty() { return 0 }
+    encode(ffmpeg, dir, opts.out) catch {
+        e => {
+            std.sys.Stdio.eprintln("The recorded frames are still in $dir")
+            fail e
+        }
+    }
+    if opts.frames.is_empty() { std.sys.Fs.remove_tree(dir)? }
+    std.sys.Stdio.write_out("${opts.out}\n")?
+    0
+}

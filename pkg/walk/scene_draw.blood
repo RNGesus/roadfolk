@@ -235,7 +235,8 @@ priv fn draw_scenery(mut f: WalkFrame, map: sim.Map, l: Layout, palette: [Look],
 }
 
 priv fn actors(mut f: WalkFrame, mut s: WalkScene, world: sim.World, input: FrameInput, pose: WalkPose) {
-    let v = FolkView { eye: f.camera.eye, forward: pose.forward(), alpha: input.alpha, seconds: input.seconds,
+    let ahead = if input.camera.is_some() { perp(f.camera.right.truncate()) } else { pose.forward() }
+    let v = FolkView { eye: f.camera.eye, forward: ahead, alpha: input.alpha, seconds: input.seconds,
         contact_alpha: input.contact_alpha, contact_size: input.contact_size }
     let people = folk(world, s.herd, v, { w => s.wares[w.idx()] }, { p => f.visible(p) }, s.life)
     f.contact_strength = people.contacts.strength
@@ -275,10 +276,11 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
                           landmarks: (mut Models, mut WalkFrame, mut Vec<Dot>) -> (), knob: (str, str) -> f32) -> WalkFrame {
     s.sync(world)
     let scratch = std.mem.take(mut s.scratch)
-    let camera = pose.camera(world.map, input.size)
+    let camera = input.camera ?? pose.camera(world.map, input.size)
+    let pitch = if input.camera is .Some(c) { c.forward.z.asin() } else { pose.pitch }
     let light = sunlight.Light.at(world.tick)
     let viewpoint = View { projection: camera.matrix(), sun: light.world_sun(MODEL_YAW), eye: camera.eye, light }
-    let f = WalkFrame { camera, viewpoint, horizon: horizon(pose.pitch), revision: s.revision }
+    let f = WalkFrame { camera, viewpoint, horizon: horizon(pitch, camera.fov), revision: s.revision, free: input.camera.is_some() }
     f.draws.push(InstanceParams { pass: .Sky, mesh_id: 0, surface: .Sky, depth_test: false, depth_write: false })
     for id in 1..=2 {
         if !s.models.meshes[id].indices.is_empty() { f.draws.push(InstanceParams { pass: .Terrain, mesh_id: id }) }
@@ -299,7 +301,7 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     landmarks(mut s.models, mut f, mut scratch.dots)
     draw_portals(mut f, world, mut s.models, mut scratch.dots, knob)
     actors(mut f, mut s, world, input, pose)
-    if pose.sailing {
+    if pose.sailing && input.camera.is_none() {
         let at = camera.eye.sub(math.Vec3.Z.scale(BOAT_EYE))
         f.draws.push(InstanceParams { pass: .Actors, mesh_id: personal_boat(mut s.models), model: model_at(at, pose.yaw), lighting: .Scenery })
     }

@@ -185,6 +185,8 @@ pub struct Game {
     priv pending: Option<walk.SceneBuild> = .None
     /// The walk, if there has been one in this world. One at most.
     pub treks: Vec<Trek> = []
+    /// A film is being made from here. Nobody stands in the scene then.
+    pub camera: Option<walk.Camera> = .None
     /// Changes with every `Trek`, so that the renderer drops the last one's meshes.
     pub trek_revision: u32 = 0
     pub knobs: Knobs
@@ -277,7 +279,8 @@ pub fn Game.advance(mut g: Game, dt: f64, quiet_greetings: bool = false) {
         let pose = g.treks[0].player.pose
         let size = g.screen_size()
         g.treks[0].scene.advance(g.world, g.real_step, g.game_step)
-        g.treks[0].scene.update_carriers(g.world, pose, size, g.time.to_f32(), quiet_greetings)
+        if g.camera.is_some() { g.treks[0].scene.leave_carriers(g.world, g.time.to_f32()) }
+        else { g.treks[0].scene.update_carriers(g.world, pose, size, g.time.to_f32(), quiet_greetings) }
     }
     let stale = g.world.tick.saturating_sub(g.overview_tick) >= OVERVIEW_TICKS
     if stale && (g.office_open || g.shows_office()) { g.refresh_overview() }
