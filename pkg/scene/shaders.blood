@@ -148,7 +148,7 @@ void main() {
     vec2 cell = floor(wp / 5.0);
     float fl = hash(cell);
     vec2 jit = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.6 + 0.2;
-    float dotMask = smoothstep(0.75, 0.45, length((fract(wp / 5.0) - jit) * 5.0));
+    float dotMask = 1.0 - smoothstep(0.45, 0.75, length((fract(wp / 5.0) - jit) * 5.0));
     if (fl > 0.975 - 0.02 * smoothstep(0.5, 0.7, macro) && macro > 0.45) {
         vec3 petal = fl > 0.99 ? vec3(0.98, 0.86, 0.36) : (fl > 0.982 ? vec3(0.92, 0.55, 0.75) : vec3(0.97, 0.96, 0.99));
         grass = mix(grass, petal, 0.85 * fine * dotMask);

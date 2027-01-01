@@ -14,7 +14,7 @@ Before on the left, after on the right, with the same seed, tick and camera.
 ![The settlement at zoom 1](far-before-after.png)
 
 Two earlier tries looked like paving: outlining every cell gives even tiles, whatever their shape.
-Only draw an edge where the height changes.
+Edges are only strong where the height changes; between equal heights just a faint crack is left.
 
 ```sh
 tools/capture --demo --seed 7 --warmup 19200 --look-at 41,40 --zoom 2.8 --size 1000x700 --screenshot mine.png
