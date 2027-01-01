@@ -62,9 +62,14 @@ pub enum Cluster {
     GoldSluice
     GraniteWedges
     CastingLadle
+    ShieldRack
+    AssayBalance
+    DraftingBoard
+    FreightCart
+    GateBell
 }
 
-pub const CLUSTERS: [Cluster; 38] = [
+pub const CLUSTERS: [Cluster; 43] = [
     Cluster.WoodcutterFirewoodRack,
     Cluster.WoodcutterSawhorse,
     Cluster.WoodcutterStumps,
@@ -103,6 +108,11 @@ pub const CLUSTERS: [Cluster; 38] = [
     Cluster.GoldSluice,
     Cluster.GraniteWedges,
     Cluster.CastingLadle,
+    Cluster.ShieldRack,
+    Cluster.AssayBalance,
+    Cluster.DraftingBoard,
+    Cluster.FreightCart,
+    Cluster.GateBell,
 ]
 
 /// Horizontal bounding radius (walk/model units) used for dynamic clearance around roads,
@@ -147,6 +157,11 @@ pub fn Cluster.radius(this: Cluster) -> f32 {
         Cluster.GoldSluice => 3.45
         Cluster.GraniteWedges => 3.3
         Cluster.CastingLadle => 3.6
+        Cluster.ShieldRack => 3.3
+        Cluster.AssayBalance => 3.2
+        Cluster.DraftingBoard => 3.4
+        Cluster.FreightCart => 3.7
+        Cluster.GateBell => 3.3
     }
 }
 
@@ -191,6 +206,11 @@ pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
         Cluster.GoldSluice => (Wear.Earth, 3.6, 0.72)
         Cluster.GraniteWedges => (Wear.StoneDust, 2.75, 0.78)
         Cluster.CastingLadle => (Wear.Soot, 3.8, 0.82)
+        Cluster.ShieldRack => (Wear.Earth, 3.5, 0.72)
+        Cluster.AssayBalance => (Wear.Earth, 3.05, 0.86)
+        Cluster.DraftingBoard => (Wear.Earth, 3.6, 0.72)
+        Cluster.FreightCart => (Wear.Earth, 3.9, 0.72)
+        Cluster.GateBell => (Wear.Earth, 3.15, 0.84)
     }
 }
 
@@ -235,6 +255,11 @@ pub fn Cluster.build(this: Cluster) -> Geo {
         Cluster.GoldSluice => gold_sluice()
         Cluster.GraniteWedges => granite_wedges()
         Cluster.CastingLadle => casting_ladle()
+        Cluster.ShieldRack => shield_rack()
+        Cluster.AssayBalance => assay_balance()
+        Cluster.DraftingBoard => drafting_board()
+        Cluster.FreightCart => freight_cart()
+        Cluster.GateBell => gate_bell()
     }
 }
 

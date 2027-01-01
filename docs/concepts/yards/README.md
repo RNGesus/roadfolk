@@ -57,6 +57,12 @@ The [lineup](batch-3/yard-lineup.png) pairs the paintover on the left with the n
 
 The [lineup](batch-4/yard-lineup.png) compares the paintover and the game. The [capture notes](batch-4/prompts.md) give the seed, save setup and cameras for the [gameplay views](batch-4/yard-gameplay.png), [close-ups](batch-4/yard-close.png), [second angles](batch-4/approaches.png) and [smelter clip](batch-4/furnace.mp4).
 
+## Fifth batch
+
+[Issue 64](https://github.com/RNGesus/roadfolk/issues/64) gives the Armory a shield rack, the Mint a balance, the Works Office a drafting board, the Storehouse a loaded handcart and Headquarters a gate bell. Each group is optional, including the bell at the start of a settlement.
+
+The [lineup](batch-5/yard-lineup.png) compares the paintover and the game. The [capture notes](batch-5/prompts.md) match the [gameplay views](batch-5/yard-gameplay.png), [close-ups](batch-5/yard-close.png), [second angles](batch-5/yard-side.png) and [gate clip](batch-5/gate.mp4).
+
 ## Placement adjustments
 
 The current captures show the Fisher oars leaning against the mooring post, the Toolmaker bench and timber turned apart, and the Quarry work areas spread out along the approach. The Woodcutter and Bakery layouts are unchanged.
