@@ -132,7 +132,9 @@ priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3) -> 
         let _ = m.skirt(map, at, half, true)
         let q = [math.Vec3.ZERO; 4]
         for k in 0..4 { q[k] = p.truncate().add(rotate(axis(MODEL_YAW), CORNERS[k].scale(half))).extend(at.z + 0.06) }
-        m.face3(q, rgb(145, 134, 94))
+        // -3 is the level cap above the -2 dry stone. The -1 apron
+        // and flag approach already receive the terrain projection.
+        m.face3(q, rgb(145, 134, 94), math.Vec3.ZERO, -3.0)
     } else {
         let wear: f32 = if b.is_active() { 0.65 } else { 0.9 }
         let rings: [(f32, f32); 5] = [(0.0, 1.0), (0.85, 1.0), (1.08, 0.7), (1.28, 0.35), (1.5, 0.0)]

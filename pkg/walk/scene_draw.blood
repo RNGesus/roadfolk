@@ -70,7 +70,7 @@ priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, mut dot
         let (p, footing_id, model) = s.layout.sites[i]
         let node = b.node
         if !s.layout.meshes[footing_id - LAYOUT_BASE].indices.is_empty() {
-            f.draws.push(InstanceParams { pass: .Buildings, mesh_id: footing_id, node: .Some(node) })
+            f.draws.push(InstanceParams { pass: .Buildings, mesh_id: footing_id, node: .Some(node), footing: .Some(p) })
         }
         let .Some(id) = model else { continue }
         let a = s.models.buildings[id].1

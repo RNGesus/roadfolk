@@ -16,8 +16,7 @@ pub struct TreeCast {
 /// Only neighbours in a sun-facing strip can shade a model. Expand by
 /// the receiver's radius and allow for downhill terrain. Test each actual
 /// fragment against the same projection as the terrain in groveLight.
-pub fn WalkFrame.grove_uniforms(f: WalkFrame, model: [f32; 16], lighting: Lighting, mut out: [f32]) -> u64 requires out.len() == GROVE_FLOATS {
-    let root = math.Vec3.new(model[12], model[13], model[14])
+pub fn WalkFrame.grove_uniforms(f: WalkFrame, root: math.Vec3, lighting: Lighting, mut out: [f32]) -> u64 requires out.len() == GROVE_FLOATS {
     let radius: f32 = if lighting == .Tree { 11.0 } else { 24.0 }
     let i: u64 = 0
     for tree in f.grove {

@@ -252,10 +252,15 @@ void main() {
         // one face (a road's shoulder fading into the grass) blends between the two.
         float lit = clamp(length(nrm.xyz), 0.0, 1.0);
         if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
-        if (Ruin.w > 0.0 && kind > -1.5) {
+        if (Ruin.w > 0.0 && abs(kind + 2.0) > 0.5) {
             c *= 1.0 - 0.36 * Day.y * Ruin.w * (1.0 - ruinLight(vec3(0.,0.,1.)));
         }
-        if (kind < -1.5) {
+        // Only the raised platform (-3 cap, -2 sides) misses the
+        // terrain shadow pass. Keep the same cast strength as the grass.
+        if (kind < -1.5 && Day.y > 0.0 && distanceToEye < 155.0) {
+            c *= 1.0 - 0.34 * Day.y * (1.0 - groveLight());
+        }
+        if (abs(kind + 2.0) < 0.5) {
             // A footing's dry stone: courses with staggered joints, each stone its own shade.
             float row = floor(world.z / 0.9);
             float along = dot(world.xy, vec2(-nrm.y, nrm.x)) / 1.7 + row * 0.5;

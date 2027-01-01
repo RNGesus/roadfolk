@@ -1543,16 +1543,31 @@ test "words: every node of a lively map can be described" {
 @tag("slow")
 @tag("gpu")
 test "neighbour sunlight reaches both trees and buildings" {
-    provide { platform.Gpu, std.sys.Host, Clock.Fixed, SaveStore.Empty } {
-        let app = app_of("--demo --warmup 7850 --walk --size 480x270 --seed 24 --look-at 27,33 --circle 8,1.25 --look-up 8")
+    provide { platform.Gpu, std.sys.Host } {
+        neighbour_light("--warmup 7850 --seed 24 --look-at 27,33 --circle 8,1.25 --look-up 8", [.Building, .Tree])?
+    }
+}
+
+@tag("slow")
+@tag("gpu")
+test "neighbour sunlight continues over a raised foundation" {
+    provide { platform.Gpu, std.sys.Host } {
+        neighbour_light("--warmup 11300 --seed 4 --look-at 26,32 --circle -60,1.1 --look-up 3", [.Open])?
+    }
+}
+
+priv fn neighbour_light(view: str, receivers: [walk.Lighting]) needs { platform.Gpu, std.sys.Fs, std.sys.Env }
+        fails { platform.Error, assets.Error, std.sys.IoError, std.NotFound } {
+    provide { Clock.Fixed, SaveStore.Empty } {
+        let app = app_of("--demo --walk --size 480x270 $view")
         let st = open_stage(platform.Context.headless(480, 270)?)?
-        for receiver in [walk.Lighting.Building, .Tree] {
+        for receiver in receivers {
             st.show(mut app)?
             // Isolate this receiver class. Redraw the identical geometry
             // and self lighting with only the neighbouring casters removed.
             let runs: Vec<Run> = []
             for run in move st.presenter.frame.runs {
-                if run.tone.lighting == receiver { runs.push(move run) }
+                if run.tone.lighting == receiver && run.grove_root.is_some() { runs.push(move run) }
             }
             st.presenter.frame.runs = move runs
             let lit: Vec<u8> = []

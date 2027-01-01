@@ -250,7 +250,7 @@ test "neighbour light follows a tree past the camera, through growth and removal
     let s = WalkScene.new(w, w.regions())
     let input = FrameInput { size: math.Vec2.new(960.0, 540.0) }
     let at = point(w.map, tree)
-    let receiver = model_at(point(w.map, next), 0.0)
+    let receiver = point(w.map, next)
     let pose = WalkPose { pos: at.truncate().add(math.Vec2.X.scale(20.0)), focus: at.truncate() }
     let values = Vec.filled(GROVE_FLOATS, 0.0f32)
     w.tick = 1800

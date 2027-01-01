@@ -84,6 +84,8 @@ pub struct InstanceParams {
     pub depth_test: bool = true
     pub depth_write: bool = true
     pub node: Option<u32> = .None
+    /// Foundations are world-space meshes, so the model has no translation.
+    pub footing: Option<math.Vec3> = .None
 }
 
 pub fn InstanceParams.instance(d: InstanceParams) -> Instance {

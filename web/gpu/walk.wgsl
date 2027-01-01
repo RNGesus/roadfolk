@@ -219,10 +219,14 @@ fn ground(v: Scene, colour: vec3f) -> vec3f {
     let n = v.nrm.xyz;
     let lit = saturate(length(n));
     if lit > 0.001 { c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(n / lit, u.sun)), lit); }
-    if u.ruin.w > 0.0 && v.nrm.w > -1.5 {
+    if u.ruin.w > 0.0 && abs(v.nrm.w + 2.0) > 0.5 {
         c *= 1.0 - 0.36 * u.day.y * u.ruin.w * (1.0 - ruinLight(v, vec3f(0, 0, 1)));
     }
-    if v.nrm.w < -1.5 {
+    // Raised cap and stone sides only; terrain already receives this cast.
+    if v.nrm.w < -1.5 && u.day.y > 0.0 && v.distanceToEye < 155.0 {
+        c *= 1.0 - 0.34 * u.day.y * (1.0 - groveLight(v));
+    }
+    if abs(v.nrm.w + 2.0) < 0.5 {
         let row = floor(v.world.z / 0.9);
         let along = dot(v.world.xy, vec2f(-n.y, n.x)) / 1.7 + row * 0.5;
         let cell = vec2f(fract(along), fract(v.world.z / 0.9));

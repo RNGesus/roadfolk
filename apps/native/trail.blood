@@ -395,8 +395,8 @@ pub fn Trail.draw(t: Trail, ctx: platform.Context, w: walk.WalkFrame, f: Frame) 
             set_tone(ctx, u, run.tone)
             tone = run.tone
         }
-        if run.tone.lighting == .Tree || run.tone.lighting == .Building {
-            let count = w.grove_uniforms(run.model, run.tone.lighting, mut grove)
+        if run.grove_root is .Some(root) {
+            let count = w.grove_uniforms(root, run.tone.lighting, mut grove)
             ctx.set_uniform_array(t.grove, 4, grove.view_of()[0..count])
         }
         ctx.set_uniform_mat4(u.model, run.model)
