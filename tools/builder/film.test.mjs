@@ -21,7 +21,8 @@ function fixture(t) {
     chmodSync(join(bin, name), 0o755);
     return join(bin, name);
   };
-  const env = {...process.env, CI: 'true', XDG_CACHE_HOME: join(base, 'cache'), LOG: join(base, 'log'),
+  // CI: 'true' keeps shared bakes off. Blood's own cache stays where it is, outside the folders under test.
+  const env = {...process.env, CI: 'true', LOG: join(base, 'log'),
     ROADFOLK_BIN: script('game', `
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.LOG, JSON.stringify(args) + '\\n');
