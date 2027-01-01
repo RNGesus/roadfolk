@@ -12,6 +12,7 @@ export function fieldSchedule(env, schedule) {
   }
   reset();
   env.rf_now_ns = () => ++calls <= limit ? 1000000000n : 1020000000n;
+  // The tall and the ripe field, known by the size of their sprites: update these with the models.
   env.rf_wgpu_pose = (lit, parts, w, h, ...rest) => {
     const id = pose(lit, parts, w, h, ...rest);
     // Each pose precedes a final assembly step. Grant enough time
@@ -20,7 +21,7 @@ export function fieldSchedule(env, schedule) {
       stages.set(id, 35);
       limit = calls + (schedule === "split" ? 1 : 12);
     }
-    if (w === 140 && h === 130) {
+    if (w === 135 && h === 125) {
       stages.set(id, 36);
       limit = calls + 1;
     }

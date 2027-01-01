@@ -230,14 +230,18 @@ test "a field's bank tucks in under its bed's upright side on flat ground and sl
         let id = n.1 * w.map.w + n.0
         let mesh = Mesh {}
         let at = mesh.skirt(w.map, point(w.map, id), half, false)
-        let low = at.z
+        let (low, crest) = (at.z, 0u64)
         for v in mesh.vertices {
             let p = rotate(axis(-MODEL_YAW), math.Vec2.new(v.x - at.x, v.y - at.y))
             let reach = p.x.abs().max(p.y.abs())
             low = low.min(v.z)
             // The upper edge lies inside the bed: above its bevel, behind its side.
-            if v.z > at.z + 0.001 { assert v.z > at.z + upright && reach < half - 0.001 && reach > under } else { assert (reach - half).abs() < 0.001 }
+            if v.z > at.z + 0.001 {
+                crest += 1
+                assert v.z > at.z + upright && reach < half - 0.001 && reach > under
+            } else { assert (reach - half).abs() < 0.001 }
         }
+        assert crest * 2 == mesh.vertices.len()
         if at.z - low < 0.1 { flat = true } else { steep = true }
     }
     assert flat && steep
