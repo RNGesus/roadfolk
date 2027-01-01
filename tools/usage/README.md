@@ -2,7 +2,7 @@
 
 Summarise token usage across T3 Code, Pi and Claude Code. This directory is a
 standalone Blood package. It does not need the game, its workspace or its build
-scripts. On Linux, build with Blood 0.0.29 and its native toolchain:
+scripts. On Linux, build with Blood 0.0.30 and its native toolchain:
 
 ```sh
 ./install                    # install or update ~/.local/bin/token-report

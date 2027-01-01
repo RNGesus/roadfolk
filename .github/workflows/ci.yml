@@ -77,7 +77,7 @@ jobs:
       # the release archive against its SHA256SUMS.txt.
       - &setup-blood
         name: Install Blood
-        uses: anomalyco/blood/.github/actions/setup-blood@e81cbcb1b714fe58b5f7105029795fb684385674 # v0.0.29
+        uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
       # Checks each package against its hash in package.lock. --frozen can't fetch, so the diff makes
       # sure the lock file was up to date.
       - &fetch
