@@ -57,9 +57,14 @@ pub enum Cluster {
     GathererSortingBench
     SoybeanWateringCan
     TofuClothRack
+    CoalTub
+    OreWindlass
+    GoldSluice
+    GraniteWedges
+    CastingLadle
 }
 
-pub const CLUSTERS: [Cluster; 33] = [
+pub const CLUSTERS: [Cluster; 38] = [
     Cluster.WoodcutterFirewoodRack,
     Cluster.WoodcutterSawhorse,
     Cluster.WoodcutterStumps,
@@ -93,6 +98,11 @@ pub const CLUSTERS: [Cluster; 33] = [
     Cluster.GathererSortingBench,
     Cluster.SoybeanWateringCan,
     Cluster.TofuClothRack,
+    Cluster.CoalTub,
+    Cluster.OreWindlass,
+    Cluster.GoldSluice,
+    Cluster.GraniteWedges,
+    Cluster.CastingLadle,
 ]
 
 /// Horizontal bounding radius (walk/model units) used for dynamic clearance around roads,
@@ -132,6 +142,11 @@ pub fn Cluster.radius(this: Cluster) -> f32 {
         Cluster.GathererSortingBench => 3.10
         Cluster.SoybeanWateringCan => 3.55
         Cluster.TofuClothRack => 3.65
+        Cluster.CoalTub => 3.2
+        Cluster.OreWindlass => 3.3
+        Cluster.GoldSluice => 3.45
+        Cluster.GraniteWedges => 3.3
+        Cluster.CastingLadle => 3.6
     }
 }
 
@@ -171,6 +186,11 @@ pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
         Cluster.GathererSortingBench => (Wear.Earth, 3.40, 0.75)
         Cluster.SoybeanWateringCan => (Wear.Earth, 3.70, 0.78)
         Cluster.TofuClothRack => (Wear.Earth, 3.95, 0.74)
+        Cluster.CoalTub => (Wear.Soot, 3.3, 0.80)
+        Cluster.OreWindlass => (Wear.Earth, 3.5, 0.72)
+        Cluster.GoldSluice => (Wear.Earth, 3.6, 0.72)
+        Cluster.GraniteWedges => (Wear.StoneDust, 2.75, 0.78)
+        Cluster.CastingLadle => (Wear.Soot, 3.8, 0.82)
     }
 }
 
@@ -210,6 +230,11 @@ pub fn Cluster.build(this: Cluster) -> Geo {
         Cluster.GathererSortingBench => gatherer_sorting_bench()
         Cluster.SoybeanWateringCan => soybean_watering_can()
         Cluster.TofuClothRack => tofu_cloth_rack()
+        Cluster.CoalTub => coal_tub()
+        Cluster.OreWindlass => ore_windlass()
+        Cluster.GoldSluice => gold_sluice()
+        Cluster.GraniteWedges => granite_wedges()
+        Cluster.CastingLadle => casting_ladle()
     }
 }
 
