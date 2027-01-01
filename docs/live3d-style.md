@@ -217,10 +217,15 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   The walk draws one resident per occupied building at `Geo.station`, facing the opening.
   Override the default position after dressing the walls if the trade has a counter or
   workbench. Check the depth of the sill and the view past the mullion from both sides.
-- **Glass is `Mat.Glass`.** It is dim blue on the map, amber on foot while the building is staffed,
-  and lights up after dusk with the `Interior` rooms. Pale bevels of sky keep it from reading as a
-  board by day. The mint's leaded window has only two quarries across, in one ink part with
-  its cames: finer panes broke up into specks at zoom 2.8.
+- **Glass is `Mat.Glass`.** It is near black by day and lights up after dusk with the `Interior`
+  rooms of a staffed building. The map lights every `Interior` face to one flat amber, so keep the
+  glow down with its area: each pane of the mint's leaded window is lit at its heart and plain dark
+  glass towards its leads. Leads, frame and a few thin glints follow `mint.png`. It has only
+  two quarries across, in one ink part with its leads: finer panes broke up into specks at
+  zoom 2.8. Tint the stone round a lit window towards the glass (`amber` in `mint.blood`), or the
+  light looks stuck on.
+- **A sill stands 0.02 over its bed.** Flush with the course below, the two swap ink with the camera
+  and a dark band crawls along the sill.
 - **Show one big thing just inside an open arch.** The tofu press hides the right of its own arch
   from the map, so the copper of soy milk stands on the left over its fire. The shelves of
   tofu behind it are for the walk. A `Model.lamp` inside the arch lights both.

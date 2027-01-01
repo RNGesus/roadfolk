@@ -160,44 +160,106 @@ priv fn portico(mut g: Geo, mut rng: Rng) {
 }
 
 /// A tall arched window of diamond quarries in `f` at `u0`, `z0`, `w` wide and `h` to its crown:
-/// thick glass set deep in a stone arch, behind a lattice of stout cames over a broad sill. The
-/// glass lights up with the other windows while the mint is staffed.
+/// dark glass set deep in a stone arch, in a slim frame that takes the ends of its leads. While
+/// the mint is staffed each quarry glows from its heart, and is dark towards its leads.
 priv fn lattice_window(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let r: f32 = w * 0.5
-    // Everything in it runs on a little way into the stone.
-    let l = Light { mid: u0 + r, foot: z0 - 0.05, spring: z0 + h - r, r: r + 0.08 }
+    let l = Light { mid: u0 + r, foot: z0 + 0.08, spring: z0 + h - r, r: r - 0.1 }
     // Each quarry was cast and set by hand: a stream of its own gives them their tones.
     let own = own_stream(f.at(u0, z0, 0.0))
     // Two quarries across and no more, so the lattice still shows at gameplay zoom. Glass and
-    // cames are one part, or the ink round each pane closes the small ones up.
+    // leads are one part, or the ink round each pane closes the small ones up.
     let (half_w, half_h) = (w * 0.25, w * 0.32)
     let across = math.Vec2.new(half_w, half_h).length()
+    // The lamp in the room stands low in the middle.
+    let lamp = math.Vec2.new(l.mid, z0 + h * 0.36)
     g.one_part({ g =>
         for row in 0..((h / half_h).ceil().to_u64() + 1) {
             for col in 0..3 {
                 let c = math.Vec2.new(u0 + (col.to_f32() * 2.0 + (row % 2).to_f32()) * half_w, z0 + row.to_f32() * half_h)
-                // Palest towards the sky at the upper left.
-                let fall = std.f32.clamp(((c.x - u0) / w + (z0 + h - c.y) / h) * 0.5, 0.0, 1.0)
-                // Thick glass: the sky shows along each upper left edge, more on some than others.
-                let lit: f32 = own.range(0.19, 0.42) - half_w * half_h / across
-                let pane = lozenge(c, half_w, half_h)
-                glazing(mut g, f, l, .Steel, 1.1, pane, (-0.445, -0.445))
-                glazing(mut g, f, l, .Glass, (1.3 - 0.55 * fall) * jitter(mut own, 0.24), clip(pane, { p => p.sub(c).dot(math.Vec2.new(half_h, -half_w)) / across - lit }), (-0.435, -0.435))
+                glazing(mut g, f, l, .Iron, 0.45 * jitter(mut own, 0.2), lozenge(c, half_w, half_h), (-0.45, -0.45))
+                let heart = Light { mid: l.mid, foot: l.foot + 0.12, spring: l.spring, r: l.r - 0.12 }
+                let lit: f32 = (2.5 - 0.45 * c.distance(lamp)) * jitter(mut own, 0.25)
+                // Cast by hand: thicker, and so darker, to one side or another.
+                let (thin, off) = (own.range(0.68, 0.82), math.Vec2.new(own.range(-0.05, 0.05), own.range(-0.07, 0.07)))
+                glowing(mut g, f, heart.cut(lozenge(c.add(off), half_w * thin, half_h * thin)), lit, -0.445)
+                // A narrow slash of sky on a few of the whole ones, no two alike.
+                let (here, slant, wide, long) = (own.range(0.0, 1.0), own.range(0.28, 0.42), own.range(0.018, 0.042), own.range(0.4, 0.7))
+                if here < 0.4 && (c.x - l.mid).abs() < half_w * 1.1 && c.y > z0 + half_h * 0.9 {
+                    let d = math.Vec2.new(half_w, half_h).scale(long * 0.5)
+                    let m = c.add(math.Vec2.new(-half_w, half_h).scale(slant * 0.5))
+                    let side = math.Vec2.new(half_h, -half_w).scale(wide / across)
+                    glazing(mut g, f, l, .Steel, 0.6, [m.sub(d).sub(side), m.sub(d.scale(0.7)).add(side), m.add(d).add(side), m.add(d.scale(0.7)).sub(side)], (-0.44, -0.44))
+                }
             }
         }
-        // The lead cames, in two runs that cross.
+        // The leads, in two runs that cross, warm brown as the painting has them.
         for lean in [-1.0f32, 1.0] {
             let d = math.Vec2.new(half_w * lean, half_h).scale(1.0 / across)
-            let side = math.Vec2.new(d.y, -d.x).scale(0.085)
+            let side = math.Vec2.new(d.y, -d.x).scale(0.062)
             for k in 0..8 {
                 let start = math.Vec2.new(u0 + (k.to_f32() * 2.0 - 5.0) * half_w, z0)
                 let (a, b) = (start.sub(d.scale(h * 2.0)), start.add(d.scale(h * 2.0)))
-                glazing(mut g, f, l, .Steel, 0.62, [a.sub(side), a.add(side), b.add(side), b.sub(side)], (-0.44, if lean > 0.0 { -0.35 } else { -0.37 }))
+                glazing(mut g, f, l, .Oak, 1.3, [a.sub(side), a.add(side), b.add(side), b.sub(side)], (-0.45, if lean > 0.0 { -0.385 } else { -0.395 }))
             }
         }
+        // The frame stands a little over the leads and runs on into the stone.
+        let sheet: [math.Vec2; 4] = [math.Vec2.new(u0 - 1.0, z0 - 1.0), math.Vec2.new(u0 + w + 1.0, z0 - 1.0), math.Vec2.new(u0 + w + 1.0, z0 + h + 1.0), math.Vec2.new(u0 - 1.0, z0 + h + 1.0)]
+        let (inner, outer) = (l.cut(sheet), Light { mid: l.mid, foot: z0 - 0.05, spring: l.spring, r: r + 0.08 }.cut(sheet))
+        assert inner.len() == outer.len()
+        for i in 0..inner.len() {
+            let k = (i + 1) % inner.len()
+            let (a, b) = (inner[i], inner[k])
+            let n = unit3(math.Vec3.Z.scale(b.x - a.x).sub(f.u.scale(b.y - a.y)))
+            g.face(.Oak, 1.15, f.n, mapped([outer[i], outer[k], b, a], { q => f.at(q.x, q.y, -0.34) }), [math.Vec2.ZERO; 4])
+            g.face(.Oak, 1.05, n, [f.at(a.x, a.y, -0.34), f.at(b.x, b.y, -0.34), f.at(b.x, b.y, -0.45), f.at(a.x, a.y, -0.45)], [math.Vec2.ZERO; 4])
+        }
     })
+    let first = g.vertices.len()
     arch_ring(mut g, mut rng, f, u0, z0, w, h, Mat.Limestone, MINT_EAVE - 0.5)
-    f.boxed(mut g, Mat.Limestone, 1.05, (u0 - 0.75, u0 + w + 0.75), (z0 - 0.45, z0), (-0.45, 0.55), BEVEL)
+    // The sill's top stands clear of the course it caps, or the two swap ink and seam with
+    // the camera. It reaches in behind the glass, so its back edge never shows.
+    f.boxed(mut g, Mat.Limestone, 1.05, (u0 - 0.75, u0 + w + 0.75), (z0 - 0.45, z0 + MINT_SILL), (-0.7, 0.55), BEVEL)
+    amber(mut g, f, first)
+}
+
+/// How far the sill of the leaded window stands over its bed in the masonry.
+priv const MINT_SILL: f32 = 0.02
+
+/// Warms the stone laid since `first` towards the glass at the back of its reveal, fading out to
+/// the face of the wall: what the window throws on it.
+priv fn amber(mut g: Geo, f: Frame, first: u64) {
+    for i in first..g.vertices.len() {
+        let v = g.vertices[i]
+        let k = std.f32.clamp((0.25 - position(v).sub(f.o).dot(f.n)) / 0.65, 0.0, 1.0)
+        v.r = channel(v.r, 1.0 + 0.07 * k)
+        v.g = channel(v.g, 1.0 - 0.1 * k)
+        v.b = channel(v.b, 1.0 - 0.34 * k)
+        g.vertices[i] = v
+    }
+}
+
+/// The lit heart of a quarry, `shape` cut to the window, at depth `d`: `lit` times as bright in
+/// the middle as at its edge.
+priv fn glowing(mut g: Geo, f: Frame, shape: [math.Vec2], lit: f32, d: f32) {
+    if shape.len() < 3 { return }
+    let c = shape[0]
+    for q in shape[1..] { c = c.add(q) }
+    c = c.scale(1.0 / shape.len().to_f32())
+    // The slivers up under the arch stay dark.
+    let area: f32 = sum_scalar(generate_range(0, shape.len(), { i => perp_dot(shape[i].sub(c), shape[(i + 1) % shape.len()].sub(c)) })) * 0.5
+    if area < 0.07 { return }
+    for i in 0..shape.len() {
+        let (a, b) = (shape[i], shape[(i + 1) % shape.len()])
+        if a.distance(b) < 0.001 { continue }
+        let first = g.vertices.len()
+        g.face(.Glass, 0.6, f.n, [f.at(c.x, c.y, d), f.at(a.x, a.y, d), f.at(b.x, b.y, d)], [math.Vec2.ZERO; 3])
+        let v = g.vertices[first]
+        v.r = channel(v.r, std.f32.max(lit, 1.0) / 0.6)
+        v.g = channel(v.g, std.f32.max(lit, 1.0) / 0.6)
+        v.b = channel(v.b, std.f32.max(lit, 1.0) / 0.6)
+        g.vertices[first] = v
+    }
 }
 
 /// A diamond pane round `c`, anticlockwise.
