@@ -103,13 +103,8 @@ fn sheet(opts: Variants, tiles: Vec<Tile>) needs { std.sys.Fs, std.sys.Env, std.
     for path in ["/usr/share/fonts/truetype/freefont/FreeSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"] {
         if std.sys.Fs.exists(path)? { font = "fontfile=$path"; break }
     }
-    let exe = std.sys.Env.var_non_empty("FFMPEG") ?? std.sys.which("ffmpeg", .AllowScripts) ?? ""
-    if exe.is_empty() {
-        let mise = std.sys.command("mise")
-        mise.args = ["which", "ffmpeg"]
-        let installed = std.sys.Process.run(mise) ?? fail invalid("Set FFMPEG to the ffmpeg executable")
-        exe = installed.stdout.trim()
-    }
+    let exe = find_ffmpeg()
+    if exe.is_empty() { fail invalid("Set FFMPEG to the ffmpeg executable") }
     let cmd = std.sys.command(exe)
     cmd.args = ["-loglevel", "error", "-y"]
     let filters: Vec<str> = []

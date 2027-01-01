@@ -1438,3 +1438,20 @@ test "appearance: the map and walk use the same bodies for carriers, recruits an
         assert (variant == 2) == people[i].appearance.female()
     }
 }
+
+test "a film's camera looks level at its aim, and its field of view decides what fits" {
+    let eye = math.Vec3.new(10.0, -40.0, 12.0)
+    let aim = math.Vec3.new(4.0, 3.0, 20.0)
+    let .Some(cam) = Camera.facing(eye, aim, SCREEN, 40.0 * DEG) else { return assert false }
+    assert cam.right.z == 0.0 && cam.up.z > 0.9 && cam.right.dot(cam.forward).abs() < 0.0001
+    let .Some(middle) = cam.project(aim) else { return assert false }
+    assert length(middle.sub(SCREEN.scale(0.5))) < 0.01
+    // A point 20 degrees up is at the top edge, and the walk's wider view has room over it.
+    let high = eye.add(cam.forward.scale((19.9 * DEG).cos())).add(cam.up.scale((19.9 * DEG).sin()))
+    let over = eye.add(cam.forward.scale((20.1 * DEG).cos())).add(cam.up.scale((20.1 * DEG).sin()))
+    assert cam.project(high).is_some() && cam.project(over).is_none()
+    assert Camera { fov: FOVY, ..cam }.project(over).is_some()
+    assert Camera.facing(eye, eye, SCREEN, 1.0).is_none()
+    let .Some(down) = Camera.facing(eye, eye.sub(math.Vec3.Z), SCREEN, 1.0) else { return assert false }
+    assert down.right == math.Vec3.X && down.project(eye.sub(math.Vec3.Z.scale(5.0))).is_some()
+}

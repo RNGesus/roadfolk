@@ -174,6 +174,8 @@ ffprobe -v error -count_frames -show_entries \
 
 Expect one H.264 video stream at 680×840, with 60 frames at 30 fps over two seconds and no audio.
 
+For a moving camera, or matched before-and-after clips of a landmark, use [`tools/film`](films.md).
+
 ## 4. Tune live
 
 Numbers that are a matter of taste (opacity, size, rise, colour mix, sway) live in `assets/tune.txt`, not in

@@ -54,7 +54,7 @@ pub fn uniforms(viewpoint: View, inst: Instance) -> [f32; 58] {
 
 /// The sky in `SKY_VERTEX`/`SKY_FRAGMENT` is a screen-space quad fading to haze over 60% of the screen.
 /// Use a full-screen clip-space quad and a normalized horizon measured from the top.
-pub fn horizon(pitch: f32) -> f32 { 0.5 + pitch.tan() / (2.0 * (FOVY * 0.5).tan()) }
+pub fn horizon(pitch: f32, fov: f32 = FOVY) -> f32 { 0.5 + pitch.tan() / (2.0 * (fov * 0.5).tan()) }
 
 pub const SKY_VERTEX: str = r"#version 100
 attribute vec3 position;

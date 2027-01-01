@@ -282,3 +282,6 @@ pub fn WalkScene.update_carriers(mut s: WalkScene, w: sim.World, pose: WalkPose,
     let sight: Option<Camera> = if pose.sailing { .None } else { .Some(pose.camera(w.map, size)) }
     s.life.update(w, sight, s.obstacles, now, quiet)
 }
+
+/// The same with nobody there to greet.
+pub fn WalkScene.leave_carriers(mut s: WalkScene, w: sim.World, now: f32) { s.life.update(w, .None, s.obstacles, now, false) }

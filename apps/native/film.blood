@@ -1,0 +1,280 @@
+/// `--film DIR`: a camera move through the running settlement, filmed off screen at a fixed rate.
+/// The game goes on at its own 60 Hz while the camera travels, and nobody walks in the picture.
+namespace native
+
+/// How long smoke and carriers settle in before the first frame, in ticks of the 60 Hz clock.
+priv const FILM_LEAD: u32 = 300
+
+// --------------------------------------------------------------- subjects
+
+/// What a shot is about. Carriers move, everything else stands.
+@derive(Copy)
+pub struct FilmSubject {
+    /// On the ground.
+    pub at: math.Vec3
+    pub radius: f32
+    pub height: f32
+    pub carrier: Option<u32> = .None
+}
+
+/// How fast the camera catches up with a carrier, per second. Corners come out round.
+priv const FOLLOW: f32 = 8.0
+
+priv fn subject_at(world: sim.World, models: walk.Models, n: u32) -> FilmSubject {
+    let map = world.map
+    if world.ruins.at(n) is .Some(r) {
+        let model = live3d.ruin_model(r.kind, r.variant, world.restoration(r.node))
+        return FilmSubject { at: walk.place(map, r).0, radius: live3d.painted_island_radius(r.kind), height: model.height }
+    }
+    if map.at(n) is .Building(i) {
+        let b = world.buildings[i]
+        return FilmSubject { at: walk.base(map, b), radius: live3d.footprint_half(b.size_on(map)) * 1.41421356, height: models.building_height(b.kind) }
+    }
+    // Empty ground is framed about as large as a tree.
+    FilmSubject { at: walk.point(map, n), radius: 12.0, height: 8.0 }
+}
+
+/// Carriers are framed with a little of their road.
+priv fn carrier_subject(world: sim.World, id: u32, alpha: f32) -> FilmSubject {
+    FilmSubject { at: walk.actor(world.map, world.carriers[id].walker, id, math.Vec2.Y, alpha).at, radius: 9.0, height: 5.0, carrier: .Some(id) }
+}
+
+/// The carrier on foot or with a donkey who walks most from tick `from` to tick `to`, counted from now.
+priv fn busiest_carrier(world: sim.World, from: u64, to: u64) -> Option<u32> {
+    let w = world.clone()
+    let steps: Vec<u32> = Vec.filled(w.carriers.len(), 0)
+    for t in 0..to {
+        w.tick()
+        if t < from { continue }
+        for i in 0..steps.len() {
+            let c = w.carriers[i]
+            if c.walker.is_moving() && w.roads[c.road].boat.is_none() { steps[i] += 1 }
+        }
+    }
+    let best: Option<u32> = .None
+    let most: u32 = 0
+    for i in 0..steps.len() {
+        if steps[i] > most {
+            best = .Some(i.to_u32())
+            most = steps[i]
+        }
+    }
+    best
+}
+
+priv fn node_named(text: str) -> Option<(u32, u32)> {
+    let parts = text.split(",")
+    if parts.len() != 2 { return .None }
+    let x = std.num.parse_u32(parts[0].trim()) ?? return .None
+    let y = std.num.parse_u32(parts[1].trim()) ?? return .None
+    .Some((x, y))
+}
+
+/// What `--subject` names in this world.
+priv fn find_subject(g: Game, shot: contracts.Shot) -> FilmSubject fails { BadScene } {
+    let world: view sim.World = g.world
+    let models: view walk.Models = g.treks[0].scene.models
+    if node_named(shot.subject) is .Some((x, y)) {
+        if x >= world.map.w || y >= world.map.h { fail BadScene { why: "--subject: $x,$y is outside the ${world.map.w}x${world.map.h} map" } }
+        return subject_at(world, models, world.map.node(x, y))
+    }
+    let name = std.text.lower(shot.subject)
+    if name == "carrier" {
+        let second = sim.TICKS_PER_SECOND.to_f64()
+        let from = FILM_LEAD.to_f64() / contracts.FILM_CLOCK.to_f64()
+        let .Some(id) = busiest_carrier(world, (from * second).to_u64(), ((from + shot.seconds) * second).to_u64()) else {
+            fail BadScene { why: "--subject carrier: nobody walks during this shot; try --demo --warmup 12000" }
+        }
+        return carrier_subject(world, id, g.alpha())
+    }
+    let key = name.replace(" ", "").replace("-", "")
+    for b in world.buildings {
+        if std.text.lower(b.kind.name().replace(" ", "")) == key { return subject_at(world, models, b.node) }
+    }
+    for r in world.ruins.all() {
+        if live3d.ruin_slug(r.kind).contains(name) { return subject_at(world, models, r.node) }
+    }
+    fail BadScene { why: "--subject: this map has no \"${shot.subject}\"" }
+}
+
+/// Moves with the subject for a step of the clock.
+fn FilmSubject.follow(mut s: FilmSubject, g: Game) {
+    let .Some(id) = s.carrier else { return }
+    let there = carrier_subject(g.world, id, g.alpha()).at
+    s.at = s.at.lerp(there, 1.0 - (-FOLLOW * CAPTURE_STEP.to_f32()).exp())
+}
+
+// ------------------------------------------------------------------ moves
+
+priv fn point_of(p: [f32; 3]) -> math.Vec3 { math.Vec3.new(p[0], p[1], p[2]) }
+
+/// The keys of a preset round `s`. Distance and height follow from the subject's size unless given.
+pub fn preset_keys(shot: contracts.Shot, s: FilmSubject, aspect: f32) -> Vec<contracts.Key> {
+    let degree = std.f32.PI / 180.0
+    // From here all of the subject is in the picture.
+    let fit = s.radius + (s.height * 0.5).max(s.radius / aspect) / (shot.fov * 0.5 * degree).tan()
+    let (near, rise): (f32, f32) = match shot.preset {
+        .Orbit => (1.1, 0.35)
+        .Flyover => (1.3, 0.55)
+        .Tracking => (1.5, 0.35)
+        .Reveal => (1.2, 0.3)
+        .CloseUp => (0.8, 0.12)
+    }
+    let d = shot.distance ?? fit * near
+    let h = shot.height ?? s.height * 0.4 + d * rise
+    let around: fn(contracts.Shot, f32, f32, f32, f32) -> [f32; 3] = { shot, d, degrees, out, up =>
+        let a = (shot.angle + degrees) * (std.f32.PI / 180.0)
+        [a.sin() * out * d, -a.cos() * out * d, up]
+    }
+    let keys: Vec<contracts.Key> = []
+    match shot.preset {
+        .Orbit => {
+            for i in 0..16 { keys.push(contracts.Key { eye: around(shot, d, i.to_f32() * 22.5, 1.0, h), aim: [0.0, 0.0, s.height * 0.45] }) }
+            keys.push(keys[0])
+        }
+        // Ends above the subject, looking on ahead, so that the picture never flips round.
+        .Flyover => {
+            for (out, aim, up) in [(1.0f32, 0.0f32, 0.4f32), (0.7, 0.0, 0.35), (0.42, -0.15, 0.25), (0.25, -0.35, 0.1)] {
+                keys.push(contracts.Key { eye: around(shot, d, 0.0, out, h), aim: around(shot, d, 0.0, aim, s.height * up) })
+            }
+        }
+        .Tracking => {
+            for degrees in [-20.0f32, 0.0, 20.0] { keys.push(contracts.Key { eye: around(shot, d, degrees, 1.0, h), aim: [0.0, 0.0, s.height * 0.5] }) }
+        }
+        .Reveal => {
+            for (degrees, out, up, aim) in [(40.0f32, 0.35f32, 0.2f32, 0.2f32), (24.0, 0.38, 0.6, 0.5), (8.0, 0.6, 1.05, 0.6), (0.0, 1.0, 1.0, 0.45)] {
+                keys.push(contracts.Key { eye: around(shot, d, degrees, out, h * up), aim: [0.0, 0.0, s.height * aim] })
+            }
+        }
+        .CloseUp => {
+            for (degrees, out) in [(-14.0f32, 1.0f32), (0.0, 0.88), (10.0, 0.78)] {
+                keys.push(contracts.Key { eye: around(shot, d, degrees, out, h), aim: [0.0, 0.0, s.height * 0.55] })
+            }
+        }
+    }
+    keys
+}
+
+priv fn spline(a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, u: f32) -> math.Vec3 {
+    let bend = a.scale(2.0).sub(b.scale(5.0)).add(c.scale(4.0)).sub(d).scale(u * u)
+    let twist = b.sub(c).scale(3.0).add(d).sub(a).scale(u * u * u)
+    b.scale(2.0).add(c.sub(a).scale(u)).add(bend).add(twist).scale(0.5)
+}
+
+/// The camera and the point it looks at, from the subject, at `t` from 0 to 1: a Catmull-Rom curve
+/// through the keys. One that ends where it began goes round without a jolt.
+pub fn pose_at(keys: [contracts.Key], t: f32) -> (math.Vec3, math.Vec3) requires keys.len() > 1 {
+    let last = keys.len() - 1
+    let along = t.clamp(0.0, 1.0) * last.to_f32()
+    let i = std.num.min(along.to_u64(), last - 1)
+    let closed = keys[0] == keys[last]
+    let before = if i > 0 { i - 1 } else if closed { last - 1 } else { 0 }
+    let after = if i + 2 <= last { i + 2 } else if closed { 1 } else { last }
+    let (a, b, c, d) = (keys[before], keys[i], keys[i + 1], keys[after])
+    let u = along - i.to_f32()
+    (spline(point_of(a.eye), point_of(b.eye), point_of(c.eye), point_of(d.eye), u),
+        spline(point_of(a.aim), point_of(b.aim), point_of(c.aim), point_of(d.aim), u))
+}
+
+/// Keeps the camera clear of the land and water below it.
+priv fn above_ground(map: sim.Map, eye: math.Vec3) -> math.Vec3 {
+    let xy = eye.truncate()
+    let .Some((_, land)) = walk.surface(map, xy) else { return eye }
+    xy.extend(eye.z.max(land.max(walk.water(map, xy) ?? land) + 1.5))
+}
+
+// ------------------------------------------------------------------- film
+
+/// One frame's entry in film.json.
+@derive(std.Json)
+pub struct Exposure {
+    /// Counted from 1, like the files.
+    pub frame: u32
+    /// Ticks of the 60 Hz clock since the first frame.
+    pub step: u32
+    /// The simulation's.
+    pub tick: u64
+    /// In walk units on the map: east, north, up.
+    pub eye: Vec<f64>
+    pub aim: Vec<f64>
+}
+
+/// What film.json says. It is written last, so a folder without one is an unfinished film.
+@derive(std.Json)
+pub struct Reel {
+    pub fps: u32
+    pub width: u32
+    pub height: u32
+    pub fov: f64
+    /// Of the world at the last frame.
+    pub checksum: str = ""
+    pub frames: Vec<Exposure> = []
+}
+
+priv fn numbers(v: math.Vec3) -> Vec<f64> { [v.x.to_f64(), v.y.to_f64(), v.z.to_f64()] }
+
+/// The camera and the point it looks at, `step` ticks of the 60 Hz clock into the shot.
+priv fn film_camera(g: Game, shot: contracts.Shot, keys: [contracts.Key], s: FilmSubject, step: u32) -> (walk.Camera, math.Vec3) fails { BadScene } {
+    let part = step.to_f64() / (shot.seconds * contracts.FILM_CLOCK.to_f64())
+    let (eye, aim) = pose_at(keys, shot.ease.at(part.to_f32()))
+    let target = s.at.add(aim)
+    let .Some(camera) = walk.Camera.facing(above_ground(g.world.map, s.at.add(eye)), target, g.screen_size(), shot.fov * (std.f32.PI / 180.0)) else {
+        fail BadScene { why: "--key: the camera meets the point it looks at" }
+    }
+    (camera, target)
+}
+
+/// Films `args` into `dir`. `argv` is what they were read from, for `--save-shot`.
+pub fn film(args: contracts.Args, argv: [str], dir: str) -> Reel needs { platform.Gpu, std.sys.Fs, std.sys.Env, std.tasks.Tasks, SaveStore, Clock } fails { platform.Error, assets.Error, image.Error, std.sys.IoError, BadScene } {
+    let shot: view contracts.Shot = args.shot
+    std.sys.Fs.make_dir_all(dir)?
+    if !std.sys.Fs.list(dir)?.is_empty() { fail BadScene { why: "--film: $dir is not empty" } }
+    let app = App.new(args, 1.0, false)
+    app.tune_once(args)?
+    app.hides_hud = !shot.hud
+    let st = open_stage(platform.Context.headless(args.width, args.height, args.allow_software)?)?
+    st.debug_parts = args.debug_parts
+    for _ in 0..args.warmup { app.game.step() }
+    app.set_scene(args)?
+    if !app.game.on_foot { fail BadScene { why: "--film: ${app.note}" } }
+    // A save may have been made in fast forward.
+    app.game.speed = 1
+    app.game.paused = false
+    app.fit(args.width, args.height)
+
+    let size = app.game.screen_size()
+    let subject = find_subject(app.game, shot)?
+    let keys = if shot.keys.is_empty() { preset_keys(shot, subject, size.x / size.y) } else { shot.keys.clone() }
+    if args.save_shot is .Some(path) {
+        let folder = std.path.parent(path) ?? ""
+        if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.write_text(path, contracts.shot_text(argv, keys))?
+    }
+
+    st.prepare(app)?
+    app.game.camera = .Some(film_camera(app.game, shot, keys, subject, 0)?.0)
+    for _ in 0..FILM_LEAD {
+        app.game.advance(CAPTURE_STEP)
+        subject.follow(app.game)
+    }
+    let every = contracts.FILM_CLOCK / shot.fps
+    let reel = Reel { fps: shot.fps, width: args.width, height: args.height, fov: shot.fov.to_f64() }
+    for i in 0..shot.frames() {
+        if i > 0 {
+            for _ in 0..every {
+                app.game.advance(CAPTURE_STEP)
+                subject.follow(app.game)
+            }
+        }
+        let (camera, aim) = film_camera(app.game, shot, keys, subject, i * every)?
+        app.game.camera = .Some(camera)
+        app.game.settle()
+        st.show(mut app)?
+        st.save_picture(sequence_path(std.path.join(dir, "frame.png"), i + 1))?
+        reel.frames.push(Exposure { frame: i + 1, step: i * every, tick: app.game.world.tick, eye: numbers(camera.eye), aim: numbers(aim) })
+    }
+    reel.checksum = sim.hex16(app.game.world.checksum())
+    st.ctx.close()
+    std.sys.Fs.write_atomic(std.path.join(dir, "film.json"), std.bytes.of_str("${std.json.encode(reel)}\n"))?
+    reel
+}

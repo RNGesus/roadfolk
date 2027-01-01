@@ -138,7 +138,7 @@ priv layer Clock.Fixed: Clock {
     fn unix_seconds() -> f64 { 0.0 }
 }
 
-priv layer SaveStore.Empty: SaveStore {
+pub layer SaveStore.Empty: SaveStore {
     fn read(_key: str) -> Option<Vec<u8>> { .None }
     fn write(_key: str, _bytes: [u8]) fails { StoreError } { assert false }
     fn delete(_key: str) fails { StoreError } { assert false }

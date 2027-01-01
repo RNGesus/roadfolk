@@ -1,0 +1,171 @@
+/// Film shots: the options of `--film` and the text files they are kept in.
+namespace contracts
+
+@derive(Copy, Eq, Show)
+pub enum Preset { Orbit, Flyover, Tracking, Reveal, CloseUp }
+
+@derive(Copy, Eq, Show)
+pub enum Ease { Linear, In, Out, Smooth }
+
+/// Where the camera is and what it looks at, in walk units from the subject: east, north, up.
+@derive(Copy, Eq, Show)
+pub struct Key {
+    pub eye: [f32; 3]
+    pub aim: [f32; 3]
+}
+
+pub struct Shot {
+    /// Used while there are no keys.
+    pub preset: Preset = .Orbit
+    /// A path of the shot's own, evenly spaced in time.
+    pub keys: Vec<Key> = []
+    /// "X,Y", "carrier", "headquarters", or a building or ruin by name.
+    pub subject: str = "headquarters"
+    pub seconds: f64 = 8.0
+    pub fps: u32 = 30
+    /// Degrees, from top to bottom.
+    pub fov: f32 = 40.0
+    pub ease: Ease = .Smooth
+    /// Walk units, in place of what fits the subject.
+    pub distance: Option<f32> = .None
+    pub height: Option<f32> = .None
+    /// Degrees round the subject from south, by way of east.
+    pub angle: f32 = 0.0
+    pub hud: bool = false
+}
+
+/// Ticks of the fixed clock that captures run on.
+pub const FILM_CLOCK: u32 = 60
+
+pub fn Shot.frames(s: Shot) -> u32 { (s.seconds * s.fps.to_f64()).round().to_u32() }
+
+pub fn Ease.at(e: Ease, t: f32) -> f32 {
+    match e {
+        .Linear => t
+        .In => t * t
+        .Out => t * (2.0 - t)
+        .Smooth => t * t * (3.0 - 2.0 * t)
+    }
+}
+
+pub fn Key.text(k: Key) -> str { "${k.eye[0]},${k.eye[1]},${k.eye[2]} ${k.aim[0]},${k.aim[1]},${k.aim[2]}" }
+
+/// Options that choose a path. `Key` lines replace them all in a saved shot.
+priv const PATH_FLAGS: [str; 5] = ["--camera", "--key", "--distance", "--height", "--angle"]
+
+/// The arguments a shot file stands for: a line "subject 36,55" is `--subject 36,55`. Empty lines
+/// and those that start with # don't count.
+pub fn shot_args(text: str) -> Vec<str> {
+    let args: Vec<str> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let .Ok(at) = try line.find(" ") else {
+            args.push("--$line")
+            continue
+        }
+        args.push("--${line[..at]}")
+        args.push(line[at..].trim())
+    }
+    args
+}
+
+/// Puts a file's arguments where `--shot FILE` stands, so that whatever follows overrides them.
+pub fn expand_shot(argv: [str], read: str -> str fails E) -> Vec<str> fails E {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < argv.len() {
+        if argv[i] == "--shot" && i + 1 < argv.len() && !is_flag(argv[i + 1]) {
+            out.append_move(shot_args(read(argv[i + 1])?))
+            i += 1
+        } else { out.push(argv[i].clone()) }
+        i += 1
+    }
+    out
+}
+
+/// A shot file that films `argv` again along `keys`. An option given twice is kept as it was last.
+pub fn shot_text(argv: [str], keys: [Key]) -> str {
+    let lines: Vec<(str, str)> = []
+    let i: u64 = 0
+    while i < argv.len() {
+        let flag = argv[i].clone()
+        i += 1
+        let value = ""
+        if i < argv.len() && !is_flag(argv[i]) {
+            value = argv[i].trim()
+            i += 1
+        }
+        if flag == "--film" || flag == "--save-shot" || PATH_FLAGS[..].any({ f => f == flag }) { continue }
+        lines.retain { l => l.0 != flag }
+        lines.push((flag, value))
+    }
+    let out = "# A Roadfolk shot. Each key is the camera's place and the point it looks at,\n# in walk units east, north and up from the subject.\n"
+    for (flag, value) in lines { out.push("${flag[2..]} $value".trim()); out.push("\n") }
+    for k in keys { out.push("key ${k.text()}\n") }
+    out
+}
+
+priv fn within(text: str, flag: str, low: f32, high: f32) -> f32 fails { Bad } {
+    let v = std.num.parse_f32(text.trim()) catch { _ => fail wants(flag, "a number from $low to $high") }
+    if !std.f32.is_finite(v) || v < low || v > high { fail wants(flag, "a number from $low to $high") }
+    v
+}
+
+priv fn key(text: str) -> Key fails { Bad } {
+    let bad = wants("--key", "two different points like \"24,-23,7 16,-8,6\", up to 2000 from the subject")
+    let values: Vec<f32> = []
+    let points = [p.clone() for p in text.split(" ") if !p.is_empty()]
+    for p in points {
+        let parts = p.split(",")
+        if parts.len() != 3 { fail bad }
+        for part in parts { values.push(within(part, "--key", -2000.0, 2000.0) catch { _ => fail bad }) }
+    }
+    if points.len() != 2 { fail bad }
+    let k = Key { eye: [values[0], values[1], values[2]], aim: [values[3], values[4], values[5]] }
+    if k.eye == k.aim { fail bad }
+    k
+}
+
+/// Takes the value of one option. Between `--camera` and `--key` the last one counts.
+fn Shot.set(mut s: Shot, flag: str, value: str) fails { Bad } {
+    match flag {
+        "--subject" => { s.subject = value.trim() }
+        "--camera" => {
+            s.preset = match value {
+                "orbit" => .Orbit
+                "flyover" => .Flyover
+                "tracking" => .Tracking
+                "reveal" => .Reveal
+                "close-up" => .CloseUp
+                _ => fail wants(flag, "one of: orbit, flyover, tracking, reveal, close-up")
+            }
+            s.keys.clear()
+        }
+        "--key" => { s.keys.push(key(value)?) }
+        "--distance" => { s.distance = .Some(within(value, flag, 1.0, 1000.0)?) }
+        "--height" => { s.height = .Some(within(value, flag, 0.0, 1000.0)?) }
+        "--angle" => { s.angle = within(value, flag, -360.0, 360.0)? }
+        "--fov" => { s.fov = within(value, flag, 10.0, 100.0)? }
+        "--ease" => {
+            s.ease = match value {
+                "linear" => .Linear
+                "in" => .In
+                "out" => .Out
+                "smooth" => .Smooth
+                _ => fail wants(flag, "one of: linear, in, out, smooth")
+            }
+        }
+        "--seconds" => {
+            let v = std.num.parse_f64(value.trim()) ?? 0.0
+            if !std.f64.is_finite(v) || v <= 0.0 { fail wants(flag, "a finite positive number") }
+            s.seconds = v
+        }
+        "--fps" => {
+            let n = std.num.parse_u32(value.trim()) ?? 0
+            if n == 0 || FILM_CLOCK % n != 0 { fail wants(flag, "a divisor of 60 such as 15, 20, 30 or 60") }
+            s.fps = n
+        }
+        _ => {}
+    }
+}

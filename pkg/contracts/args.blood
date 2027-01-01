@@ -52,6 +52,24 @@ pub const HELP: str = """
       --bench-frames N       Draw N frames off screen after the warmup and print their timings
       --allow-software       Accept a CPU renderer (llvmpipe); refused by default
 
+    Film (tools/film also encodes an MP4, see docs/films.md):
+      --film DIR             Write a camera move as PNGs and film.json to an empty directory
+      --shot FILE            Take options from a shot file; later options override it
+      --save-shot FILE       Keep the shot, with its camera positions, to edit or film again
+      --subject NAME         Film X,Y, headquarters, a building kind, a ruin or carrier
+                             (default: headquarters)
+      --camera NAME          Move by orbit, flyover, tracking, reveal or close-up (default: orbit)
+      --key "X,Y,Z X,Y,Z"    Move by your own camera and aim points, east, north and up from
+                             the subject; repeat for each, 2 or more
+      --distance N           Set a camera move's distance in walk units (a map step is 18)
+      --height N             Set a camera move's height in walk units
+      --angle DEGREES        Turn a camera move round its subject (default: 0, from the south)
+      --fov DEGREES          Set the vertical field of view, 10-100 (default: 40)
+      --ease NAME            linear, in, out or smooth (default: smooth)
+      --seconds N            Set the length (default: 8, up to 3600 frames)
+      --fps N                Set the frame rate, a divisor of 60 (default: 30)
+      --hud                  Keep the HUD in the picture
+
     """
 
 @derive(Copy, Eq, Show)
@@ -100,6 +118,12 @@ pub struct Args {
     /// Counted from 1.
     pub screenshot_frame: u32 = 10
     pub screenshot_count: u32 = 1
+    /// Where `--film` puts its frames.
+    pub film: Option<str> = .None
+    pub shot: Shot = Shot {}
+    /// An option of `shot` was given.
+    pub has_shot: bool = false
+    pub save_shot: Option<str> = .None
     pub palette: bool = false
     pub stock: bool = false
     pub bench_frames: Option<u32> = .None
@@ -118,6 +142,8 @@ pub enum Mode {
     Report
     /// Draw off screen up to `screenshot_frame`, write the PNG and exit.
     Screenshot
+    /// Draw a camera move off screen into `film` and exit.
+    Film
     /// Open a window and play.
     Play
 }
@@ -127,6 +153,7 @@ pub fn Args.mode(args: Args) -> Mode {
     if args.bench_frames.is_some() { return .Bench }
     if args.headless || args.sim_only { return .Report }
     if args.screenshot.is_some() { return .Screenshot }
+    if args.film.is_some() { return .Film }
     .Play
 }
 
@@ -312,6 +339,19 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
             if count < 2 || count > 600 { fail wants(flag, "a frame count from 2 to 600") }
             args.screenshot_count = count
         }
+        "--film" => {
+            args.film = .Some(need_value(mut it, flag)?)
+            args.walk = true
+        }
+        "--save-shot" => { args.save_shot = .Some(need_value(mut it, flag)?) }
+        "--subject" | "--camera" | "--key" | "--distance" | "--height" | "--angle" | "--fov" | "--ease" | "--seconds" | "--fps" => {
+            args.shot.set(flag, need_value(mut it, flag)?)?
+            args.has_shot = true
+        }
+        "--hud" => {
+            args.shot.hud = true
+            args.has_shot = true
+        }
         "--bench-frames" => { args.bench_frames = .Some(positive_count(mut it, flag)?) }
         "--minutes" => {
             let text = need_value(mut it, flag)?
@@ -366,6 +406,24 @@ priv fn validate(mut a: Args, mut errors: Vec<str>) {
         errors.push("--animals needs --turntable without --kinds, --ruins or --debug-parts")
     } else if a.turntable.is_some() && (!sheets || [v for v in turn_subjects if v].len() != 1) {
         errors.push("--turntable requires --walk-lineup DIR with one of --kinds, --ruins or --animals and no other capture")
+    }
+    let s: view Shot = a.shot
+    if a.film.is_none() {
+        if a.has_shot || a.save_shot.is_some() { errors.push("--subject, --camera and the other film options need --film DIR") }
+    } else if report_or_bench || a.screenshot.is_some() || a.lineup || a.walk_lineup.is_some() || a.walk_test || a.menu.is_some() {
+        errors.push("--film cannot run with another capture, report, test or menu")
+    } else if a.look_at.is_some() || a.look_up.is_some() || a.circle.is_some() {
+        errors.push("--film takes --subject and --camera or --key in place of --look-at, --look-up and --circle")
+    } else if s.keys.len() == 1 {
+        errors.push("--key: a move takes 2 or more")
+    } else if !s.keys.is_empty() && (s.distance.is_some() || s.height.is_some() || s.angle != 0.0) {
+        errors.push("--distance, --height and --angle shape a --camera move; with --key, change the keys")
+    } else if a.width % 2 == 1 || a.height % 2 == 1 {
+        errors.push("--film needs a --size of even numbers, as video does")
+    } else {
+        let frames = s.seconds * s.fps.to_f64()
+        if (frames - frames.round()).abs() > 0.000001 { errors.push("--seconds times --fps must be a whole number of frames") }
+        else if frames < 2.0 || frames > 3600.0 { errors.push("--film records 2 to 3600 frames") }
     }
     if a.walk_test {
         if report_or_bench || a.lineup || a.walk_lineup.is_some() {

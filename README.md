@@ -97,6 +97,9 @@ the first-person view, and `--screenshot-frame N` to advance N frames at a fixed
 are created at startup. Native captures use headless EGL on the GPU. They work without
 an X11 display. The interactive desktop window uses X11.
 
+To record a camera move as an MP4, for example round a landmark or after a carrier, use
+[`tools/film`](docs/films.md).
+
 For a [short motion study](docs/art-review.md#record-motion-in-the-running-game), add
 `--screenshot-count 120` to capture two seconds in one run. The first file is
 `shot-000001.png` at the requested frame. A single screenshot still uses `shot.png`.
