@@ -527,11 +527,12 @@ test "all quarry cuts use measured crags and active trade yards occupy dry separ
         assert (r - ROCKS[i].0).abs() < 0.002 && (h - ROCKS[i].1).abs() < 0.002
     }
     let _ = sim.scenario.build_scenario(mut w, .Economy)
-    assert compute_placements(w, o).is_empty()
+    let initial = compute_placements(w, o)
+    assert initial.len() == 1 && initial[0].cluster == .GateBell
     while w.tick < 12000 { w.tick() }
     let before = layout_signature(w)
     let props = compute_placements(w, o)
-    assert !props.is_empty()
+    assert props.len() > initial.len()
     let palette = looks(w.map, w.regions())
     for i in 0..props.len() {
         let p = props[i]
@@ -566,24 +567,34 @@ test "mine and smelter yards keep approaches open and skip crowded plots" {
     )
 }
 
+test "workshop, storage and civic yards keep approaches open and skip crowded plots" {
+    check_trade_yards([.Armory, .Mint, .WorksOffice, .Storehouse], [.ShieldRack, .AssayBalance, .DraftingBoard, .FreightCart])
+}
+
 priv fn check_trade_yards(kinds: [sim.BuildingKind], expected: [live3d.Cluster], seed: u64 = 7) {
     let w = sim.World.new(seed)
     for k in kinds {
         assert sim.scenario.auto_place(mut w, k).is_some()
     }
-    assert compute_placements(w, Obstacles.new(w)).is_empty()
+    // Only the starting headquarters is active during construction.
+    let initial = compute_placements(w, Obstacles.new(w))
+    assert initial.len() == 1 && initial[0].cluster == .GateBell
     while w.tick < 9600 { w.tick() }
     let o = Obstacles.new(w)
     let props = compute_placements(w, o)
-    assert props.len() == expected.len()
-    for i in 0..props.len() { assert props[i].cluster == expected[i] }
+    assert props.len() == expected.len() + 1 && props[0].cluster == .GateBell
+    for i in 0..expected.len() { assert props[i + 1].cluster == expected[i] }
     for p in props {
         let at = p.pos.truncate()
         let r = p.cluster.radius()
         assert o.obstruction(w.map, at) <= 0.0
+        for other in props {
+            if other != p { assert length(at.sub(other.pos.truncate())) >= r + other.cluster.radius() + 0.45 }
+        }
         for b in w.buildings {
             let door = point(w.map, b.node).truncate()
             let flag = point(w.map, w.flags[b.flag].node).truncate()
+            assert box_distance(at, door) >= live3d.footprint_half(b.size_on(w.map)) + r
             assert length(flag.sub(at)) >= r + 3.3
             assert segment_distance(door, flag, at) >= r + 2.4
         }
@@ -595,11 +606,10 @@ priv fn check_trade_yards(kinds: [sim.BuildingKind], expected: [live3d.Cluster],
             }
         }
     }
-    // Fill the surrounding tiles, leaving the buildings and flags in place.
-    for b in w.buildings {
-        let nearby = w.map.neighbors(b.node)
-        for n in nearby.items() {
-            if w.map.at(n) is .None | .Tree(_) { w.map.object.set(n, .Field(0)) }
+    // Cover two rings for the castle, keeping buildings and flags in place.
+    for n in 0..w.map.len() {
+        if w.map.at(n) is .None | .Tree(_) && w.buildings.any({ b => w.map.dist(n, b.node) <= 2 }) {
+            w.map.object.set(n, .Field(0))
         }
     }
     assert compute_placements(w, o).is_empty()

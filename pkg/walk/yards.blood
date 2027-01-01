@@ -20,9 +20,13 @@ pub fn Placement.model(p: Placement) -> live3d.Model {
 // direction and the extra clearance beyond the square footprint.
 priv fn yard_slot(cluster: live3d.Cluster) -> (f32, Vec<(f32, f32, f32)>) {
     match cluster {
-        .CoalTub | .OreWindlass | .GoldSluice | .GraniteWedges | .CastingLadle => {
+        .CoalTub | .OreWindlass | .GoldSluice | .GraniteWedges | .CastingLadle
+        | .ShieldRack | .AssayBalance | .DraftingBoard | .FreightCart => {
             // Try both sides of the flag path before retreating round the hill.
             let turn: f32 = match cluster {
+                .ShieldRack | .AssayBalance => -0.72
+                .DraftingBoard => 0.94
+                .FreightCart => 0.32
                 .OreWindlass => -1.32
                 .GoldSluice => -0.81
                 .GraniteWedges => -0.56
@@ -31,6 +35,8 @@ priv fn yard_slot(cluster: live3d.Cluster) -> (f32, Vec<(f32, f32, f32)>) {
             }
             (-MODEL_YAW + turn, [(1.0, 0.04, 2.2), (-0.25, 1.0, 2.2), (1.0, 0.54, 2.2), (1.0, -0.54, 1.8), (-1.0, 0.36, 1.8), (-0.12, -1.0, 1.6)])
         }
+        // Stand outside the castle's reserved ring, clear of the gate towers.
+        .GateBell => (-MODEL_YAW + 0.77, [(-0.04, 1.0, 4.6), (1.0, 0.18, 4.6), (-1.0, -0.04, 4.6), (0.04, -1.0, 4.6)])
         .WoodcutterFirewoodRack => (-MODEL_YAW, [(-0.60, 1.0, 4.0), (-1.0, 0.88, 1.15), (-1.0, 0.08, 1.20), (0.0, -1.0, 1.20), (-1.0, -0.95, 1.30), (1.0, -0.82, 1.20)])
         .WoodcutterSawhorse => (-MODEL_YAW - 0.28, [(1.0, 0.27, 1.45), (0.95, -0.78, 1.35), (-0.75, -1.0, 1.35), (-1.0, -0.25, 1.40), (1.0, -0.15, 1.45)])
         .WoodcutterStumps => (-MODEL_YAW + 0.25, [(-1.0, -0.45, 1.10), (-0.25, -1.0, 1.15), (0.45, -1.0, 1.15), (-1.0, 0.35, 1.15), (1.0, 0.08, 0.75)])

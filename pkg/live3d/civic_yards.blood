@@ -1,0 +1,138 @@
+namespace live3d
+
+priv fn shield_rack() -> Geo {
+    let g = Geo.new()
+    yard_bearers(mut g, math.Vec3.ZERO, 2.36, 3.26)
+    for z in [0.35f32, 2.64] {
+        block(mut g, .Plank, 0.9, math.Vec3.new(-2.51, -0.51, z), math.Vec3.new(2.51, -0.14, z + 0.38), 0.06)
+    }
+    for x in [-1.06f32, 0.0, 1.06] {
+        let p = math.Vec3.new(x, -0.04, 4.65)
+        rod(mut g, .Plank, .Endgrain, 0.98, math.Vec3.new(x, -0.04, YARDS_FOOT), p, 0.12, 8)
+        lathe(mut g, .Iron, 1.34, p, math.Vec3.Z, [(0.16, -0.29), (0.18, 0.16), (0.0, 0.22)], 8)
+        lathe(mut g, .Steel, 1.18, p, math.Vec3.Z, [(0.13, 0.06), (0.35, 0.35), (0.0, 1.40)], 5)
+    }
+    let n = math.Vec3.Y.neg()
+    for (x, paint) in [(-1.11f32, Mat.Red), (1.11, .Banner)] {
+        let c = math.Vec3.new(x, -0.31, 1.67)
+        lathe(mut g, .Oak, 1.0, c, n, [(0.0, 0.0), (1.02, 0.0), (1.02, 0.23)], 20)
+        lathe(mut g, .Steel, 1.04, c, n, [(0.92, -0.03), (1.07, 0.02), (1.07, 0.26), (1.01, 0.32), (0.88, 0.31), (0.86, 0.21)], 20)
+        lathe(mut g, paint, 1.12, c, n, [(0.96, 0.21), (0.75, 0.34), (0.0, 0.41)], 20)
+        lathe(mut g, .Gold, 0.98, c, n, [(0.41, 0.34), (0.4, 0.46), (0.31, 0.48), (0.24, 0.64), (0.0, 0.72)], 12)
+    }
+    g
+}
+
+priv fn assay_balance() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0xB411)
+    bench(mut g, mut rng, math.Vec3.new(0.0, 0.0, -0.2), math.Vec3.X, 5.2, 2.45, 1.96)
+    let base = math.Vec3.new(0.0, 0.25, 1.76)
+    let pivot = base.add(math.Vec3.Z.scale(2.81))
+    lathe(mut g, .Copper, 1.13, base, math.Vec3.Z, [(0.6, 0.0), (0.6, 0.14), (0.27, 0.29), (0.13, 0.49), (0.13, 2.84)], 12)
+    ball(mut g, .Gold, 1.0, pivot, 0.26, 1.16)
+    let beam = math.Vec3.new(1.71, 0.0, 0.12)
+    rod(mut g, .Copper, .Gold, 1.18, pivot.sub(beam), pivot.add(beam), 0.105, 8)
+    for s in [-1.0f32, 1.0] {
+        let hook = pivot.add(beam.scale(s))
+        let pan = hook.sub(math.Vec3.Z.scale(1.47))
+        ball(mut g, .Gold, 1.0, hook, 0.16, 1.1)
+        for i in 0..3 {
+            let rim = pan.add(round(std.f32.TAU * i.to_f32() / 3.0).scale(0.66))
+            rope(mut g, .DarkWood, hook, rim, 0.043)
+        }
+        lathe(mut g, .Gold, 1.0, pan, math.Vec3.Z, [(0.0, -0.35), (0.43, -0.31), (0.74, -0.08), (0.74, 0.03), (0.62, 0.04), (0.4, -0.18), (0.0, -0.21)], 16)
+    }
+    for (x, count) in [(-1.96f32, 3u64), (-1.22, 5), (1.63, 1)] {
+        for i in 0..count {
+            let p = math.Vec3.new(x, -0.72, 1.76 + 0.14 * i.to_f32())
+            lathe(mut g, .Gold, jitter(mut rng, 0.11), p, math.Vec3.Z, [(0.27, 0.0), (0.32, 0.03), (0.32, 0.11), (0.27, 0.14), (0.0, 0.14)], 12)
+        }
+    }
+    g
+}
+
+priv fn drafting_board() -> Geo {
+    let g = Geo.new()
+    let x = math.Vec3.X
+    let slope = math.Vec3.new(0.0, 0.6, 0.8)
+    let normal = math.Vec3.new(0.0, -0.8, 0.6)
+    let foot = math.Vec3.new(-0.49, -1.12, 1.45)
+    for dx in [-1.68f32, 1.68] {
+        let p = foot.add(x.scale(dx))
+        for d in [0.24f32, 2.91] {
+            let head = p.add(slope.scale(d)).sub(normal.scale(0.16))
+            strut(mut g, .Oak, math.Vec3.new(p.x, head.y, YARDS_FOOT), head, x, 0.38)
+        }
+    }
+    cuboid(mut g, .Oak, 1.18, foot.sub(x.scale(2.21)).sub(normal.scale(0.31)), x.scale(4.42), slope.scale(3.21), normal.scale(0.31), 0.06)
+    cuboid(mut g, .Plaster, 1.32, foot.sub(x.scale(1.49)).add(slope.scale(0.21)), x.scale(2.98), slope.scale(2.78), normal.scale(0.15), 0.02)
+    for dx in [-1.66f32, 1.66] {
+        let start = foot.add(x.scale(dx)).add(normal.scale(0.20)).add(slope.scale(0.14))
+        let end = start.add(slope.scale(2.93))
+        rod(mut g, .Sack, .Endgrain, 1.09, start, end, 0.23, 12)
+        cylinder(mut g, .Oak, 1.08, start.sub(slope.scale(0.12)), end.add(slope.scale(0.12)), 0.10, 8)
+    }
+    // Draw the elevation on the same incline as the sheet.
+    let page = foot.add(normal.scale(0.158))
+    for (u, v, a, b) in [
+        (-1.0f32, 0.8f32, 1.0f32, 0.8f32), (-0.74, 0.8, -0.74, 1.75), (0.74, 0.8, 0.74, 1.75),
+        (-1.0, 1.56, 0.0, 2.5), (0.0, 2.5, 1.0, 1.56), (-0.21, 0.8, -0.21, 1.35),
+        (-0.21, 1.35, 0.21, 1.35), (0.21, 1.35, 0.21, 0.8), (-1.0, 0.53, 0.36, 0.53),
+    ] {
+        rope(mut g, .Banner, page.add(x.scale(u)).add(slope.scale(v)), page.add(x.scale(a)).add(slope.scale(b)), 0.052)
+    }
+    let pole = math.Vec3.new(2.53, -0.38, 0.0)
+    cylinder(mut g, .Iron, 1.26, pole.add(math.Vec3.Z.scale(YARDS_FOOT)), pole.add(math.Vec3.Z.scale(0.28)), 0.53, 10)
+    for i in 0..9 {
+        let p = pole.add(math.Vec3.Z.scale(0.24 + i.to_f32() * 0.47))
+        cylinder(mut g, if i % 2 == 0 { .Red } else { .Plaster }, 1.1, p, p.add(math.Vec3.Z.scale(0.47)), 0.17, 8)
+    }
+    g
+}
+
+priv fn freight_cart() -> Geo {
+    let g = Geo.new()
+    let rng = Rng.new(0xCA47)
+    let axle = math.Vec3.new(-1.05, 0.0, 1.23)
+    let half = math.Vec3.Y.scale(1.82)
+    rod(mut g, .Oak, .Iron, 1.2, axle.sub(half), axle.add(half), 0.27, 10)
+    for s in [-1.0f32, 1.0] {
+        wheel(mut g, mut rng, axle.add(math.Vec3.Y.scale(s * 1.4)), math.Vec3.Y, 1.31, 0.32, 8)
+        let root = math.Vec3.new(0.62, s * 0.78, 1.52)
+        rod(mut g, .Oak, .Endgrain, 1.18, root, root.add(math.Vec3.new(2.78, 0.0, -1.54)), 0.17, 8)
+    }
+    block(mut g, .Plank, 0.91, math.Vec3.new(-2.83, -1.12, 1.44), math.Vec3.new(1.16, 1.12, 1.84), 0.08)
+    crate_box(mut g, mut rng, math.Vec3.new(-1.63, 0.0, 1.84), math.Vec3.X, 2.04)
+    sack(mut g, mut rng, math.Vec3.new(0.27, 0.0, 1.82), 0.81, 1.94)
+    g
+}
+
+priv fn gate_bell() -> Geo {
+    let g = Geo.new()
+    for x in [-2.08f32, 2.08] {
+        block(mut g, .Ashlar, 1.12, math.Vec3.new(x - 0.56, -0.93, YARDS_FOOT), math.Vec3.new(x + 0.56, 0.93, 0.82), 0.13)
+        block(mut g, .Oak, 1.17, math.Vec3.new(x - 0.36, -0.38, 0.73), math.Vec3.new(x + 0.36, 0.38, 5.6), 0.07)
+        block(mut g, .Copper, 0.92, math.Vec3.new(x - 0.43, -0.43, 0.79), math.Vec3.new(x + 0.43, 0.43, 1.06), 0.04)
+        ball(mut g, .Iron, 1.4, math.Vec3.new(x, -0.5, 5.23), 0.19, 1.0)
+    }
+    block(mut g, .Plank, 0.87, math.Vec3.new(-2.85, -0.5, 4.85), math.Vec3.new(2.85, 0.5, 5.65), 0.1)
+    let up = math.Vec3.Z
+    let bell = up.scale(2.0)
+    lathe(mut g, .Copper, 1.25, bell, up, [
+        (0.0, 1.83), (0.51, 1.71), (0.69, 0.67), (1.14, 0.0), (1.35, 0.0), (1.35, 0.18),
+        (1.12, 0.34), (0.91, 0.79), (0.73, 1.93), (0.54, 2.17), (0.0, 2.24),
+    ], 24)
+    lathe(mut g, .Gold, 0.9, bell, up, [(1.31, 0.03), (1.39, 0.06), (1.39, 0.17), (1.29, 0.21)], 24)
+    lathe(mut g, .Gold, 0.86, bell, up, [(0.75, 1.73), (0.83, 1.76), (0.82, 1.87), (0.72, 1.9)], 24)
+    cylinder(mut g, .Iron, 1.19, up.scale(1.75), up.scale(4.92), 0.17, 10)
+    ball(mut g, .Iron, 1.32, up.scale(1.8), 0.29, 1.1)
+    let pull = math.Vec3.new(1.45, -0.39, 0.57)
+    rope(mut g, .Wicker, pull, pull.add(up.scale(4.36)), 0.085)
+    ball(mut g, .Plank, 1.0, pull, 0.19, 1.36)
+    // A small pennant in the gatehouse colours.
+    block(mut g, .Gold, 0.94, math.Vec3.new(-0.65, -0.66, 4.53), math.Vec3.new(0.65, -0.46, 5.9), 0.07)
+    block(mut g, .Banner, 1.0, math.Vec3.new(-0.54, -0.73, 4.64), math.Vec3.new(0.54, -0.64, 5.79), 0.03)
+    ball(mut g, .Gold, 1.0, math.Vec3.new(0.0, -0.68, 5.22), 0.24, 1.42)
+    g
+}
