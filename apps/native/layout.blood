@@ -311,12 +311,14 @@ pub struct PinBanner {
     pub clear: Rect
 }
 
+/// In the middle, or as far left of an open building panel as it has to be.
 pub fn pin_layout(g: Game) -> Option<PinBanner> {
     if g.pinned.is_none() { return .None }
     let s = g.view.ui
+    let right = (if site_layout(g) is .Some(p) { p.rect.x } else { g.view.screen_w }) - 10.0 * s
     let clear_w = text_width("Clear", s) + 16.0 * s
-    let w = std.f32.min(text_width(g.words.pin, s) + clear_w + 28.0 * s, g.view.screen_w - 20.0 * s)
-    let r = Rect { x: (g.view.screen_w - w) / 2.0, y: scene.TOP_BAR * s + 8.0 * s, w, h: 30.0 * s }
+    let w = std.f32.min(text_width(g.words.pin, s) + clear_w + 28.0 * s, std.f32.max(right - 10.0 * s, clear_w + 10.0 * s))
+    let r = Rect { x: std.f32.min((g.view.screen_w - w) / 2.0, right - w), y: scene.TOP_BAR * s + 8.0 * s, w, h: 30.0 * s }
     .Some(PinBanner { rect: r, clear: Rect { x: r.right() - clear_w - 5.0 * s, y: r.y + 3.0 * s, w: clear_w, h: 24.0 * s } })
 }
 

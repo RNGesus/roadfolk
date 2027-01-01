@@ -234,11 +234,14 @@ priv fn status_of(g: Game, id: u32, mut place: Option<u32>) -> (str, bool) {
     (doing, is_warning(doing))
 }
 
-/// The chain in a few lines, for a building under the mouse.
-priv fn push_chain_summary(g: Game, id: u32, mut out: Vec<str>) {
+/// The chain in a few lines, for a building under the mouse. What the inspector already says comes
+/// first, so a low window only gets as much of this as still fits.
+priv fn push_chain_summary(g: Game, id: u32, mut lines: Vec<str>) {
     if g.metrics.work_report(g.world, id).is_none() { return }
-    out.push(work_text(g, id))
-    out.push(period_text(g))
+    let high = g.view.screen_h / g.view.ui - scene.TOP_BAR - scene.BOTTOM_BAR - 20.0
+    let room = lines_within(high).saturating_sub(lines.len())
+    if room == 0 { return }
+    let out: Vec<str> = [work_text(g, id), period_text(g)]
     let links = g.metrics.supply_links(g.world)
     for upstream in [true, false] {
         let more: u32 = 0
@@ -255,6 +258,11 @@ priv fn push_chain_summary(g: Game, id: u32, mut out: Vec<str>) {
         }
         if more > 0 { out.push("and $more more ${if upstream { "suppliers" } else { "customers" }}") }
     }
+    if out.len() > room {
+        out.truncate(room - 1)
+        out.push("Click for the supply chain")
+    }
+    lines.append_move(out)
 }
 
 // ----------------------------------------------------------------- layout

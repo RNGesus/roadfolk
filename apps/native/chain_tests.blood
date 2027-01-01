@@ -224,3 +224,28 @@ test "supply chain: a load dropped where a new building splits its road is that 
     }
     assert false
 }
+
+test "supply chain: a pin stays clearable beside the panel, and hovering stays clear of the top bar" {
+    for (width, height, kind) in [(1280u32, 800u32, sim.BuildingKind.Bakery), (1280, 300, .Bakery), (1280, 240, .Bakery), (800, 600, .Bakery), (1280, 800, .Well)] {
+        let g = game_of("--demo bottleneck --seed 7 --warmup 11000 --size ${width}x$height")
+        let id = first_kind(g, kind)
+        g.open_site(id)
+        g.settle()
+        g.run(.Pin(g.world.buildings[first_kind(g, .Mill)].node))
+        g.settle()
+        let .Some(pin) = pin_layout(g) else { fail NotFound {} }
+        assert pin.rect.x >= 0.0 && !(site_layout(g) is .Some(p) && p.rect.overlaps(pin.rect)) && !(chain_layout(g) is .Some(p) && p.rect.overlaps(pin.rect))
+        click_at(mut g, pin.clear.center(), .Left)
+        assert g.pinned.is_none() && g.site_open == .Some(id)
+        // The compact status is all there, with as much of the chain as fits below it.
+        let node = g.world.buildings[id].node
+        g.hover = .Some(node)
+        let status = describe(g, node)
+        let lines = status.clone()
+        push_chain_summary(g, id, mut lines)
+        assert lines.view_of()[0..status.len()] == status.view_of()
+        let high = (lines.len().to_f32() * LINE + LINES_MARGIN + scene.BOTTOM_BAR + 10.0 + scene.TOP_BAR) * g.view.ui
+        assert lines.len() == status.len() || high <= height.to_f32()
+        assert height < 600 || lines.len() > status.len() + 2
+    }
+}

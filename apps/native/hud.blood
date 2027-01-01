@@ -350,15 +350,21 @@ priv fn Frame.add_inspector(mut f: Frame, g: Game) {
     f.add_lines(g, g.words.inspector, if g.palette_open { palette_layout(g).rect.right() + 10.0 * s } else { 10.0 * s }, g.view.screen_h)
 }
 
+priv const LINE: f32 = 20.0
+priv const LINES_MARGIN: f32 = 12.0
+
+/// How many lines `add_lines` fits in a height, at scale 1.
+priv fn lines_within(high: f32) -> u64 { std.f32.max((high - LINES_MARGIN) / LINE, 0.0).to_u64() }
+
 /// Lines of text on a panel, from `top` down but clear of the bottom bar.
 priv fn Frame.add_lines(mut f: Frame, g: Game, lines: [str], x: f32, top: f32) {
     let s = g.view.ui
     let w: f32 = 0.0
     for l in lines { w = std.f32.max(w, text_width(l, s)) }
-    let h = (lines.len().to_f32() * 20.0 + 12.0) * s
+    let h = (lines.len().to_f32() * LINE + LINES_MARGIN) * s
     let y = std.f32.min(top, g.view.screen_h - (scene.BOTTOM_BAR + 10.0) * s - h)
     fill(mut f.hud, Rect { x, y, w: w + 20.0 * s, h }, PANEL)
-    for i in 0..lines.len() { write(mut f.hud, lines[i], x + 10.0 * s, y + (16.0 + i.to_f32() * 20.0) * s, s, if is_warning(lines[i]) { WARN } else { TEXT }) }
+    for i in 0..lines.len() { write(mut f.hud, lines[i], x + 10.0 * s, y + (16.0 + i.to_f32() * LINE) * s, s, if is_warning(lines[i]) { WARN } else { TEXT }) }
 }
 
 /// Read the sign just above its face, leaving the mouse and pick ray alone.
