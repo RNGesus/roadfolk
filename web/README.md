@@ -45,7 +45,7 @@ including when serving the checkout at `/web/`.
 
 ## Frontend contract
 
-Use Blood 0.0.28 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
+Use Blood 0.0.29 with `--target wasm32-unknown-unknown --emit cdylib`. The entry
 package needs `common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }`
 in its FFI manifest. The only permitted imports are the functions implemented by
 the platform and browser bridge in module `env`. The host uses exported `memory`,
@@ -145,7 +145,7 @@ No map state, atlas coordinates, live mills or world-specific ruins are stored.
 
 ## Verification
 
-Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.28.
+Run `node web/test_abi.mjs` with Node 22.7+ and Blood 0.0.29.
 With no arguments this runs the ABI checks, bake cache, GPU, recovery and all
 game scenarios. To run just the affected checks from the checkout root, use
 

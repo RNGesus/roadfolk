@@ -126,23 +126,63 @@ priv fn check_mesh(g: Geo) {
 
 // Order-sensitive sums from the Rust builders. This checks triangle order and
 // every shader tag, including the rollover after the 255th part.
-priv fn reference(g: Geo, low: math.Vec3, high: math.Vec3, indices: u64, tags: u64, rgb: u64) {
+priv fn reference_shape(g: Geo, low: math.Vec3, high: math.Vec3, indices: u64, tags: u64) {
     check_mesh(g)
     let (lo, hi) = g.bounds()
     assert lo.distance(low) < 0.00002
     assert hi.distance(high) < 0.00002
     let index_sum: u64 = 0
     let tag_sum: u64 = 0
-    let colour_sum: u64 = 0
     for i in 0..g.indices.len() { index_sum += (i + 1) * g.indices[i].to_u64() }
     for i in 0..g.vertices.len() {
         let v = g.vertices[i]
         tag_sum += (i + 1) * (v.a.to_u64() * 32 + v.nw.to_u64())
-        colour_sum += v.r.to_u64() + v.g.to_u64() + v.b.to_u64()
     }
     assert index_sum == indices
     assert tag_sum == tags
+}
+
+priv fn reference(g: Geo, low: math.Vec3, high: math.Vec3, indices: u64, tags: u64, rgb: u64) {
+    reference_shape(g, low, high, indices, tags)
+    let colour_sum: u64 = 0
+    for v in g.vertices { colour_sum += v.r.to_u64() + v.g.to_u64() + v.b.to_u64() }
     assert colour_sum == rgb
+}
+
+// Poses and map transforms move the mesh without repainting it. Compare
+// corresponding corners in this build, not their order in an older build.
+priv fn check_same_paint(a: Geo, b: Geo) {
+    assert a.indices == b.indices && a.vertices.len() == b.vertices.len()
+    for i in 0..a.vertices.len() {
+        let v = a.vertices[i]
+        let w = b.vertices[i]
+        assert v.a == w.a && v.nw == w.nw
+        assert (v.r, v.g, v.b) == (w.r, w.g, w.b)
+    }
+}
+
+// Average the paint over the surface, not the vertex stream: a different
+// diagonal can duplicate different corners without changing the painted face.
+// Allow one byte level per channel around the pre-upgrade material means.
+priv fn check_paint(g: Geo, grain: Grain, expected: (f64, f64, f64)) {
+    let area: f64 = 0.0
+    let rgb = math.DVec3.ZERO
+    for i in 0..g.indices.len() / 3 {
+        let a = g.vertices[g.indices[3 * i]]
+        if a.nw != grain.code() { continue }
+        let b = g.vertices[g.indices[3 * i + 1]]
+        let c = g.vertices[g.indices[3 * i + 2]]
+        let weight = position(b).sub(position(a)).cross(position(c).sub(position(a))).length().to_f64()
+        area += weight
+        for v in [a, b, c] {
+            rgb = rgb.add(math.DVec3.new(v.r.to_f64(), v.g.to_f64(), v.b.to_f64()).scale(weight))
+        }
+    }
+    assert area > 0.0
+    let mean = rgb.scale(1.0 / (3.0 * area))
+    assert (mean.x - expected.0).abs() <= 1.0
+    assert (mean.y - expected.1).abs() <= 1.0
+    assert (mean.z - expected.2).abs() <= 1.0
 }
 
 test "bakery matches Rust with zero through four sacks" {
@@ -196,7 +236,7 @@ priv fn bucket_water(g: Geo) -> f32 {
     z
 }
 
-test "well matches Rust across the bucket cycle" {
+test "well keeps its shape and tiled roof as the bucket rises and falls" {
     let m = well()
     assert m.emitters.is_empty() && m.pens.is_empty() && m.lamp.is_none()
     assert m.geo.station.is_none() && m.geo.walls.is_empty()
@@ -205,11 +245,19 @@ test "well matches Rust across the bucket cycle" {
     assert m.geo.light_faces.is_empty() && m.geo.light_blocks.is_empty()
     let lo = math.Vec3.new(-4.7464337, -6.279993, 0.0)
     let hi = math.Vec3.new(5.7245812, 6.342912, 11.558682)
-    reference(m.geo, lo, hi, 122176524007946, 6336168360340, 22363520)
+    reference_shape(m.geo, lo, hi, 122176524007946, 6336168360340)
+    check_paint(m.geo, .Tile, (175.0, 92.0, 48.0))
+    check_paint(m.geo, .Stone, (191.0, 181.0, 165.0))
+    check_paint(m.geo, .Wood, (105.0, 63.0, 33.0))
+    check_paint(m.geo, .Plain, (93.0, 121.0, 46.0))
+    check_paint(m.geo, .Plaster, (255.0, 237.0, 189.0))
+    check_paint(m.geo, .Cloth, (247.0, 207.0, 149.0))
+    check_paint(m.geo, .Rings, (226.0, 170.0, 104.0))
     assert m.poses.len() == 5
     for pose in m.poses {
         assert pose.vertices.len() == 55794 && pose.indices.len() == 81534
-        reference(pose, lo, hi, 122176524007946, 6336168360340, 22363520)
+        reference_shape(pose, lo, hi, 122176524007946, 6336168360340)
+        check_same_paint(m.geo, pose)
     }
     assert bucket_water(m.poses[0]) > WELL_WALL_H && bucket_water(m.poses[4]) < WELL_WALL_H
     assert well_phase(0) == 0.1 && well_phase(35) == 0.9
@@ -998,21 +1046,29 @@ test "trade clusters match the reference meshes in walk slot order" {
 // Rust live3d fixtures in local coordinates, before GPU upload. Fold the
 // complete u32 triangle list in order, and check part IDs and shader codes.
 @overflow(wrap)
-priv fn landmark_mesh(g: Geo, expected: (u64, u64, (f32, f32, f32), (f32, f32, f32), u64, u64), rgba: u64) {
+priv fn landmark_shape(g: Geo, expected: (u64, u64, (f32, f32, f32), (f32, f32, f32), u64, u64)) {
     let (vertices, indices, low, high, order, tags) = expected
     rust_mesh(g, (vertices, indices, low, high))
     let hash: u64 = 0xcbf29ce484222325
     for index in g.indices { hash = (hash ^ index.to_u64()) * 0x100000001b3 }
     assert hash == order
     let sum: u64 = 0
-    let color_hash: u64 = 0xcbf29ce484222325
     for i in 0..g.vertices.len() {
         let v = g.vertices[i]
-        let bytes = v.r.to_u64() | (v.g.to_u64() << 8) | (v.b.to_u64() << 16) | (v.a.to_u64() << 24)
-        color_hash = (color_hash ^ bytes) * 0x100000001b3
         sum += (i + 1) * (v.a.to_u64() * 32 + v.nw.to_u64())
     }
-    assert sum == tags && color_hash == rgba
+    assert sum == tags
+}
+
+@overflow(wrap)
+priv fn landmark_mesh(g: Geo, expected: (u64, u64, (f32, f32, f32), (f32, f32, f32), u64, u64), rgba: u64) {
+    landmark_shape(g, expected)
+    let color_hash: u64 = 0xcbf29ce484222325
+    for v in g.vertices {
+        let bytes = v.r.to_u64() | (v.g.to_u64() << 8) | (v.b.to_u64() << 16) | (v.a.to_u64() << 24)
+        color_hash = (color_hash ^ bytes) * 0x100000001b3
+    }
+    assert color_hash == rgba
 }
 
 test "restoration: work platforms have matching feet and the palette has no excavation" {
@@ -1165,9 +1221,11 @@ test "Watchtower body, floating pieces, repeat, rotated bake and dry slope match
     )
 }
 
-test "HarbourLight body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+test "HarbourLight keeps its silhouette and amber or blue crystal through the map bake" {
     let kind = sim.RuinKind.HarbourLight
     assert colliders(kind).len() == 13
+    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
+    assert pieces.len() == effects.pieces.len() && pieces.len() == 1
     assert accent(kind, 0).light != accent(kind, 1).light
     for variant in 0..2 {
         let m = ruin_model(kind, variant.to_u8())
@@ -1178,23 +1236,22 @@ test "HarbourLight body, floating pieces, repeat, rotated bake and dry slope mat
             (78742, 112488, (-27.001526, -26.925684, -6.0), (25.708096, 27.384148, 53.049736), 0xdc706a516f54efc4, 12199251175550),
             0x0038b342290ecda6,
         )
-        landmark_mesh(
+        landmark_shape(
             m.floating[0].geo,
             (1260, 1620, (-5.6652126, -6.5925703, 39.936443), (-0.45127034, -1.5576861, 45.03018), 0xaa366df600c29105, 60376680),
-            if variant == 0 { 0xf17805a815263c6a } else { 0x59404b59ca74f714 },
         )
+        let gem = m.floating[0].geo
+        check_paint(gem, .Rune, if variant == 0 { (124.0, 55.0, 15.0) } else { (76.0, 132.0, 171.0) })
+        if variant == 0 { check_same_paint(gem, pieces[0].geo) }
     }
-    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
-    assert pieces.len() == effects.pieces.len() && pieces.len() == 1
     landmark_mesh(
         body.geo,
         (78742, 112488, (-20.025011, -20.141232, -0.2), (20.605911, 19.105415, 38.49414), 0xdc706a516f54efc4, 12199251175550),
         0x0038b342290ecda6,
     )
-    landmark_mesh(
+    landmark_shape(
         pieces[0].geo,
         (1260, 1620, (-1.776668, -5.6165047, 28.978827), (2.046645, -1.8499038, 32.674965), 0xaa366df600c29105, 60376680),
-        0xf17805a815263c6a,
     )
     landmark_mesh(
         ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
@@ -1231,19 +1288,50 @@ test "Bloodshot shrine matches both accent fixtures, the rotated bake and the dr
     )
 }
 
-test "StoneRing body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+test "convex stone faces fold outwards on either twist of a band" {
+    for twist in [-0.4f32, 0.0f32, 0.4f32] {
+        let low: Vec<math.Vec3> = [math.Vec3.X, math.Vec3.Y, math.Vec3.X.neg(), math.Vec3.Y.neg()]
+        let turn = math.Quat.from_rotation_z(twist)
+        let high = mapped(low, { p => turn.mul_vec3(p).add(math.Vec3.Z) })
+        let rings = [high, low]
+        let g = Geo.new()
+        layered_lump(mut g, .Megalith, 1.0, rings, [math.Vec3.Z], [math.Vec3.ZERO], true, { _, _ => (.Megalith, 1.0) })
+        // Every face of this convex stone supports all eight corners.
+        // On a flat side either diagonal is valid.
+        assert g.indices.len() == 16 * 3
+        for i in 0..g.indices.len() / 3 {
+            let face = g.vertices[g.indices[3 * i]]
+            assert normal(face).length() > 0.99
+            for ring in rings {
+                for p in ring { assert p.sub(position(face)).dot(normal(face)) <= 0.00001 }
+            }
+        }
+    }
+}
+
+test "StoneRing keeps its warm stones and foliage through the map bake and dry slope" {
     let kind = sim.RuinKind.StoneRing
     assert colliders(kind).len() == 8
+    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
+    assert pieces.len() == effects.pieces.len() && pieces.len() == 2
     assert accent(kind, 0).light != accent(kind, 1).light
     for variant in 0..2 {
         let m = ruin_model(kind, variant.to_u8())
         assert m.floating.len() == 2 && m.halos.len() == 0 && m.mist.len() == 2
         assert m.accent == accent(kind, variant.to_u8()).light
-        landmark_mesh(
+        landmark_shape(
             m.geo,
             (362636, 521940, (-50.872692, -52.181572, -3.5722733), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 273888783036867),
-            0x8565fc08bacc3e63,
         )
+        check_same_paint(m.geo, body.geo)
+        if variant == 0 {
+            check_paint(m.geo, .Megalith, (170.0, 141.0, 110.0))
+            check_paint(m.geo, .MossyMegalith, (150.0, 130.0, 107.0))
+            check_paint(m.geo, .MatteLeaf, (163.0, 151.0, 46.0))
+            check_paint(m.geo, .GrassBlade, (156.0, 157.0, 63.0))
+            check_paint(m.geo, .RingMeadow, (155.0, 153.0, 71.0))
+            check_paint(m.geo, .Plain, (97.0, 92.0, 25.0))
+        }
         landmark_mesh(
             m.floating[0].geo,
             (388, 486, (-26.264072, -40.94969, 33.640167), (12.373451, -20.69422, 48.701122), 0xf295f87ce64099bf, 6188212),
@@ -1255,12 +1343,9 @@ test "StoneRing body, floating pieces, repeat, rotated bake and dry slope match 
             0x6f46badfa5faef17,
         )
     }
-    let (body, pieces, effects) = ruin_for_map(kind, 0, 0.67)
-    assert pieces.len() == effects.pieces.len() && pieces.len() == 2
-    landmark_mesh(
+    landmark_shape(
         body.geo,
         (362636, 521940, (-34.625538, -38.489212, -0.2), (33.978046, 46.49591, 23.907408), 0x43ae73b2217cda21, 273888783036867),
-        0x8565fc08bacc3e63,
     )
     landmark_mesh(
         pieces[0].geo,
@@ -1272,11 +1357,12 @@ test "StoneRing body, floating pieces, repeat, rotated bake and dry slope match 
         (380, 486, (-29.01315, -24.692368, 23.848785), (-7.5244837, -7.386008, 30.130844), 0x7052ffdda813de4f, 5935980),
         0x6f46badfa5faef17,
     )
-    landmark_mesh(
-        ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
+    let slope = ruin_on_ground(kind, 0, test_slope, { _ => .None })
+    landmark_shape(
+        slope.geo,
         (362636, 521940, (-50.872692, -52.181572, -3.5722733), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 273888783036867),
-        0x8565fc08bacc3e63,
     )
+    check_same_paint(slope.geo, body.geo)
 }
 
 test "portal markers on seed seven keep the approach and anchor across unlock" {

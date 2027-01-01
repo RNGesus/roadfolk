@@ -52,8 +52,7 @@ priv fn hash01(n: u32) -> f32 {
 
 // The sun
 
-/// Scales to unit length in `f32` alone, as Rust's glam does. `math` goes through `f64`, which rounds
-/// some shadow edges into another pixel.
+/// Keep the same reciprocal scaling for baked shadows and live lighting.
 priv fn unit(v: math.Vec3) -> math.Vec3 { v.scale(1.0 / v.dot(v).sqrt()) }
 
 /// The sun crosses the roofs from east (`hour` -1) over noon (0) to west (1). It stays high enough to
