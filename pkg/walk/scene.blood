@@ -26,7 +26,23 @@ pub enum Surface {
 }
 
 @derive(Copy, Eq)
-pub enum Tool { Inspect, Build(sim.BuildingKind), Flag, Road, Demolish }
+pub enum Tool {
+    Inspect
+    Build(sim.BuildingKind)
+    /// A building shown with its flag and road, where it was put down or else under the pointer.
+    Draft { kind: sim.BuildingKind, site: Option<u32> }
+    Flag
+    Road
+    Demolish
+}
+
+/// The building in hand, to place or to draft.
+pub fn Tool.building(t: Tool) -> Option<sim.BuildingKind> {
+    match t {
+        .Build(kind) | .Draft { kind, .. } => .Some(kind)
+        _ => .None
+    }
+}
 
 @derive(Copy)
 pub struct Preview {

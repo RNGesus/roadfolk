@@ -129,6 +129,14 @@ Open **B Build**, choose a building and point to a nearby site. Green outlines m
 Click to place the site, then point at an existing flag to preview the road and click to connect it.
 Use **1** for a standalone flag, **2** to start a road at a flag, and **F Map** to return to the overhead view.
 
+To check a building and its road before placing anything, choose the building and press **P**.
+The plan shows the footprint, the delivery flag and the shortest land road to your network with the
+building already in the way. Click to put it down and again to move it, and right-drag to look around.
+A [red flag and road](docs/concepts/building-drafts/blocked.png) mean the building blocks its own way
+out, and a flag that is already connected needs no road. **Enter** builds all of it at the usual cost,
+or nothing if the plan no longer works. **Esc** or a right-click discards it, as does returning to the map.
+Until then a plan reserves no land and orders no wares.
+
 To read a **site board**, put away your tool with **Esc**, walk up to the sign beside the
 scaffolding or restoration supplies, and look straight at it. The board shows what is here,
 incoming and missing, plus delivery estimates or the reason for a delay. It disappears when
@@ -208,6 +216,8 @@ fields and flags. To step into the walk somewhere other than home, add `--look-a
 | `1` / `2` | Flag tool / road tool |
 | `3` | Remove a building, road or flag. Click once to select, then click the same target to confirm. |
 | `B` | Build menu (hover a tile for cost, size and inputs/outputs) |
+| Walk: `P` | Plan the chosen building with its flag and road, or go back to building without a plan |
+| Walk: `Enter` | Build the plan |
 | `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far, each ware's stock target (**-**/**+**, Shift for 10) and **Keep all** |
 | `O` | Toggle the Works Office board (once a Works Office is built) |
 | `H` | Pin headquarters (and center on it in map view) |

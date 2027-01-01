@@ -1,0 +1,192 @@
+namespace native
+
+priv const CENTER: math.Vec2 = math.Vec2 { x: 480.0, y: 270.0 }
+
+/// Points the middle of the picture at the ground of `n`.
+priv fn aim(mut g: Game, n: u32) -> bool {
+    g.treks[0].player.pose.look_at(g.world.map, walk.point(g.world.map, n))
+    g.pick(CENTER) == .Some(n)
+}
+
+priv fn in_reach(mut g: Game, ok: (Game, u32) -> bool) -> u32 {
+    let here = g.treks[0].player.pose.node(g.world.map)
+    for n in g.world.nodes_within(here, 6) { if ok(g, n) && aim(mut g, n) { return n } }
+    assert false
+    here
+}
+
+priv fn farm_fits(g: Game, n: u32) -> bool { g.world.can_place(.Farm, n) && walk.build_clear(g.world, .Farm, n, g.treks[0].player.pose.pos) }
+
+/// On foot beside the headquarters with a farm chosen from the palette as a plan.
+priv fn planning_farm() -> Game {
+    let g = game_of("--seed 7 --size 960x540")
+    press(mut g, .F)
+    assert g.on_foot
+    press(mut g, .B)
+    let p = palette_layout(g)
+    let at = for i in 0..p.count { if p.tiles[i].kind == .Farm { break p.tiles[i].rect } } else { NOWHERE }
+    click_at(mut g, at.center(), .Left)
+    assert g.tool == .Build(.Farm) && g.words.help.contains("P: plan")
+    press(mut g, .P)
+    assert g.tool == .Draft { kind: .Farm } && g.words.help.starts_with("Farm plan: click a site")
+    g
+}
+
+/// The ghost of the flag at `gate` in the picture is red, for a way out that is blocked.
+priv fn is_flag_red(mut g: Game, gate: u32) -> bool {
+    let frame = g.walk_frame()
+    let .Some(flag) = frame.draws.find({ d => d.pass == .Placement && d.node == .Some(gate) }) else {
+        assert false
+        return false
+    }
+    flag.ghost.x > flag.ghost.y
+}
+
+/// The same with a plan put down that could be built.
+priv fn planned_farm() -> (Game, u32) {
+    let g = planning_farm()
+    let site = in_reach(mut g, { g, n => farm_fits(g, n) && (try g.world.check_draft(.Farm, n)) is .Ok(road) && !road.is_empty() })
+    click_at(mut g, CENTER, .Left)
+    assert g.tool == .Draft { kind: .Farm, site: .Some(site) }
+    (g, site)
+}
+
+priv fn down(button: platform.MouseButton) -> platform.Event { .MouseDown { button, x: CENTER.x, y: CENTER.y } }
+
+priv fn up(button: platform.MouseButton) -> platform.Event { .MouseUp { button, x: CENTER.x, y: CENTER.y } }
+
+priv fn key(key: platform.Key) -> platform.Event { .KeyDown { key, repeat: false } }
+
+/// One frame of play: its events, then what `App.update` does with them.
+priv fn turn(mut g: Game, events: [platform.Event]) {
+    act(mut g, events)
+    g.build_draft()
+    g.settle()
+}
+
+@tag("slow")
+test "draft: a farm in its own road's way is refused, stays editable and can be moved" {
+    let g = planning_farm()
+    let site = in_reach(mut g, { g, n => farm_fits(g, n) && g.world.connection(.Farm, n) is .Some(.Road(_)) })
+    let gate = g.world.building_gate(.Farm, site) ?? 0
+    let farm = g.world.footprint(.Large, site)
+    for n in g.world.map.neighbors(gate).items() {
+        if n != site && !farm.contains(n) && g.world.flag_at(n).is_none() { g.world.map.object.set(n, .Field { age: 0 }) }
+    }
+    assert farm_fits(g, site) && g.world.connection(.Farm, site) is .Some(.Blocked(_))
+    let before = g.world.to_bytes()
+    turn(mut g, [down(.Left), up(.Left)])
+    assert g.words.inspector.contains("Problem: The building blocks the only way for its road") && is_flag_red(mut g, gate)
+    turn(mut g, [key(.Enter)])
+    assert g.toast.contains("blocks the only way") && g.world.to_bytes() == before
+    assert g.tool == .Draft { kind: .Farm, site: .Some(site) }
+    let next = in_reach(mut g, { g, n => n != site && farm_fits(g, n) && (try g.world.check_draft(.Farm, n)).is_ok() })
+    turn(mut g, [down(.Left), up(.Left)])
+    assert g.world.to_bytes() == before && !is_flag_red(mut g, g.world.building_gate(.Farm, next) ?? 0)
+    turn(mut g, [key(.Enter)])
+    assert g.world.buildings.len() == 2 && g.world.buildings[1].node == next && g.world.connected_to_hq(g.world.buildings[1].flag)
+    // Its flag and road outlast it, so the same plan needs no road now.
+    assert g.order(.Demolish(next))
+    let roads = g.world.roads.len()
+    g.run(.Tool(.Draft { kind: .Farm, site: .Some(next) }))
+    g.settle()
+    assert g.words.inspector.contains("Already connected: no new road needed")
+    turn(mut g, [key(.Enter)])
+    assert g.world.buildings.len() == 2 && g.world.roads.len() == roads
+}
+
+@tag("slow")
+test "draft: a cancel beats a confirmation in the same frame, whichever came first" {
+    let (g, site) = planned_farm()
+    let draft = g.tool
+    let before = g.world.to_bytes()
+    let frames: [Vec<platform.Event>] = [
+        [key(.Enter), key(.Escape)],
+        [key(.Escape), key(.Enter)],
+        [key(.Enter), down(.Right), up(.Right)],
+        [down(.Right), up(.Right), key(.Enter)],
+        [down(.Right), key(.Enter), up(.Right)],
+        [down(.Left), down(.Right), up(.Right), up(.Left), key(.Enter)],
+        [key(.Enter), down(.Left), key(.Escape), up(.Left)],
+        [down(.Right), up(.Right), down(.Left), up(.Left), key(.Enter)],
+    ]
+    for events in frames {
+        g.tool = draft
+        turn(mut g, events)
+        assert g.tool == .Inspect && g.drag.is_none() && !g.wants_menu && g.world.to_bytes() == before
+        turn(mut g, [])
+        assert g.world.to_bytes() == before
+        g.close_panels()
+    }
+    // The right press waits for its release, a frame later, before anything is built.
+    g.tool = draft
+    turn(mut g, [key(.Enter), down(.Right)])
+    assert g.world.to_bytes() == before
+    turn(mut g, [up(.Right)])
+    assert g.tool == .Inspect && g.world.to_bytes() == before
+    // An open panel doesn't come between Esc and the plan.
+    g.tool = draft
+    turn(mut g, [key(.B), key(.Enter), key(.Escape)])
+    assert g.tool == .Inspect && g.world.to_bytes() == before
+    g.close_panels()
+    // The next deliberate click works.
+    g.run(.Tool(.Build(.Farm)))
+    assert aim(mut g, site)
+    turn(mut g, [down(.Left), up(.Left)])
+    assert g.world.buildings.len() == 2 && g.world.buildings[1].node == site && g.tool == .Road
+}
+
+@tag("slow")
+test "draft: looking around keeps the plan and a confirmation given meanwhile" {
+    let (g, site) = planned_farm()
+    let yaw = g.treks[0].player.pose.yaw
+    let away: platform.Event = .MouseMove { x: CENTER.x + 60.0, y: CENTER.y }
+    let release: platform.Event = .MouseUp { button: .Right, x: CENTER.x + 60.0, y: CENTER.y }
+    turn(mut g, [down(.Right), away])
+    turn(mut g, [release])
+    assert g.treks[0].player.pose.yaw != yaw && g.tool == .Draft { kind: .Farm, site: .Some(site) } && g.world.buildings.len() == 1
+    turn(mut g, [down(.Right), away, key(.Enter)])
+    assert g.world.buildings.len() == 1
+    turn(mut g, [release])
+    assert g.world.buildings.len() == 2 && g.world.connected_to_hq(g.world.buildings[1].flag)
+}
+
+@tag("slow")
+test "draft: losing focus, opening the menu and changing views never build" {
+    let (g, site) = planned_farm()
+    let draft = g.tool
+    let before = g.world.to_bytes()
+    // A press that spans the loss of focus moves nothing, and a confirmation is forgotten.
+    let next = in_reach(mut g, { _, n => n != site })
+    turn(mut g, [down(.Left), key(.Enter), .Focus(false), .Focus(true), up(.Left)])
+    assert next != site && g.tool == draft && g.world.to_bytes() == before
+    turn(mut g, [down(.Right), key(.Enter), .Focus(false)])
+    turn(mut g, [.Focus(true), up(.Right)])
+    assert g.tool == draft && g.world.to_bytes() == before
+    // So does a menu that opens in the same frame.
+    act(mut g, [key(.Enter)])
+    g.hold()
+    turn(mut g, [])
+    assert g.tool == draft && g.world.to_bytes() == before
+    // Another tool takes over without the old press.
+    for other in [platform.Key.P, .Digit1, .F] {
+        g.tool = draft
+        turn(mut g, [down(.Left), key(.Enter), key(other), up(.Left)])
+        assert !(g.tool is .Draft { .. }) && g.world.to_bytes() == before
+        if other == .F {
+            assert !g.on_foot && g.tool == .Inspect
+            turn(mut g, [key(.P), key(.Enter)])
+            assert g.tool == .Inspect && g.world.to_bytes() == before
+        }
+    }
+}
+
+@tag("slow")
+test "draft: the player can't be built over and is told to step aside" {
+    let (g, site) = planned_farm()
+    let before = g.world.to_bytes()
+    g.treks[0].player.pose.pos = walk.point(g.world.map, site).truncate()
+    turn(mut g, [key(.Enter)])
+    assert g.toast.starts_with("Step clear") && g.world.to_bytes() == before && g.tool == .Draft { kind: .Farm, site: .Some(site) }
+    assert g.words.inspector.contains("Problem: step clear of the footprint")
+}

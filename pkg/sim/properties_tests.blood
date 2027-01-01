@@ -21,6 +21,7 @@ priv enum HistoryStep {
     Post(u64, bool)
     Travel(u64, u64)
     Tick(u64)
+    Draft(BuildingKind, i32, i32)
 }
 
 priv fn draw_kind(mut t: std.Tape) -> BuildingKind {
@@ -29,7 +30,8 @@ priv fn draw_kind(mut t: std.Tape) -> BuildingKind {
 }
 
 priv fn draw_step(mut t: std.Tape) -> HistoryStep {
-    let tag = t.pick(36)
+    let tag = t.pick(39)
+    if tag >= 36 { return .Draft(draw_kind(mut t), t.int_span(-12, 12).to_i32(), t.int_span(-12, 12).to_i32()) }
     if tag >= 30 { return .Demolish(tag % 3, t.pick(64)) }
     if tag < 9 {
         let x = t.int_span(-12, 12).to_i32()
@@ -110,12 +112,14 @@ priv fn promised(mut w: World, cmd: Command) -> bool {
         .PlaceBuilding { kind, node: n } => .Some(w.can_place(kind, n))
         .BuildRoad { from, to } => .Some(w.find_road_path(from, to).is_some())
         .Demolish(n) => .Some((try w.demolition_at(n)).is_ok())
+        .BuildDraft { kind, node } => .Some((try w.check_draft(kind, node)).is_ok())
         _ => .None
     }
     let before = w.to_bytes()
     let supply = if cmd is .Demolish(_) { all_wares(w) } else { NO_STOCK }
     let buildings = w.buildings.len()
     let roads = w.roads.len()
+    let by_hand: Option<World> = if cmd is .BuildDraft { kind, node } { built_by_hand(w, kind, node) } else { .None }
     let accepted = w.try_apply(cmd)
     if expected is .Some(ok) && ok != accepted { return false }
     if !accepted { return w.to_bytes() == before }
@@ -132,8 +136,22 @@ priv fn promised(mut w: World, cmd: Command) -> bool {
             }
             false
         }
+        .BuildDraft { .. } => w.connected_to_hq(w.buildings[buildings].flag) &&
+            (w.water_routes() || (by_hand is .Some(twin) && twin.to_bytes() == w.to_bytes()))
         _ => true
     }
+}
+
+/// The draft at `node` built by ordinary orders: the building, then a road along the proposed way.
+/// With water routes the road tool may choose a shorter way by boat.
+priv fn built_by_hand(w: World, kind: BuildingKind, node: u32) -> Option<World> {
+    let .Ok(road) = try w.check_draft(kind, node) else { return .None }
+    let twin = w.clone()
+    if !twin.try_apply(.PlaceBuilding { kind, node }) { return .None }
+    if road.is_empty() { return .Some(twin) }
+    let from = twin.flags[twin.buildings[twin.buildings.len() - 1].flag].node
+    let to = road[road.len() - 1]
+    if twin.find_road_path(from, to) == .Some(road) && twin.try_apply(.BuildRoad { from, to }) { .Some(twin) } else { .None }
 }
 
 priv fn play_step(mut w: World, step: HistoryStep, check: bool = false) -> bool {
@@ -145,6 +163,7 @@ priv fn play_step(mut w: World, step: HistoryStep, check: bool = false) -> bool 
             .BuildRoad { from: w.flags[i % w.flags.len()].node, to: shifted(w.map, hq, x, y) }
         }
         .Place(kind, x, y) => .PlaceBuilding { kind, node: shifted(w.map, hq, x, y) }
+        .Draft(kind, x, y) => .BuildDraft { kind, node: shifted(w.map, hq, x, y) }
         .Auto(kind) => {
             let _ = sim.scenario.auto_place(mut w, kind)
             return true

@@ -1,0 +1,114 @@
+namespace sim
+
+/// A farm site whose flag has one way out, and that way runs through the farm.
+priv fn walled_farm() -> (World, u32) {
+    let w = World.new(7)
+    let site = w.map.node(33, 36)
+    let gate = w.building_gate(.Farm, site) ?? 0
+    let farm = w.footprint(.Large, site)
+    for n in w.map.neighbors(gate).items() {
+        if n != site && !farm.contains(n) { w.map.object.set(n, .Field { age: 0 }) }
+    }
+    (w, site)
+}
+
+test "draft: a farm, its flag and its road are built together as they were shown" {
+    let w = World.new(7)
+    let site = w.map.node(33, 36)
+    let gate = w.building_gate(.Farm, site) ?? 0
+    let before = w.to_bytes()
+    let road = w.check_draft(.Farm, site)?
+    assert w.connection(.Farm, site) == .Some(.Road(road.clone())) && w.to_bytes() == before
+    let farm = w.footprint(.Large, site)
+    assert !road.is_empty() && !road.any({ n => n == site || farm.contains(n) })
+    w.apply(.BuildDraft { kind: .Farm, node: site })?
+    assert w.buildings.len() == 2 && w.flags.len() == 2 && w.roads.len() == 1
+    assert w.flags[w.buildings[1].flag].node == gate && w.connected_to_hq(w.buildings[1].flag)
+    assert w.roads[0].path[0] == gate && w.roads[0].path.view_of()[1..] == road[..]
+}
+
+test "draft: the only way out runs through the farm, so nothing is built until it moves" {
+    let (w, site) = walled_farm()
+    let farm = w.footprint(.Large, site)
+    assert w.can_place(.Farm, site)
+    let .Some(.Blocked(path)) = w.connection(.Farm, site) else { fail NotFound {} }
+    assert path.any({ n => n == site || farm.contains(n) })
+    let before = w.to_bytes()
+    let sum = w.checksum()
+    let refused = try w.apply(.BuildDraft { kind: .Farm, node: site })
+    assert refused == .Err(Refused { why: "The building blocks the only way for its road" })
+    assert w.to_bytes() == before && w.checksum() == sum
+    // Ordinary building still leaves the connection to the player.
+    let plain = w.clone()
+    assert plain.try_apply(.PlaceBuilding { kind: .Farm, node: site }) && !plain.connected_to_hq(1)
+    let moved = for n in w.nodes_within(site, 4) { if (try w.check_draft(.Farm, n)).is_ok() { break n } } else { fail NotFound {} }
+    w.apply(.BuildDraft { kind: .Farm, node: moved })?
+    assert w.buildings.len() == 2 && w.connected_to_hq(w.buildings[1].flag)
+}
+
+test "draft: a flag without any way out and a spot without room say why" {
+    let w = World.new(7)
+    let hq = w.flags[w.hq_flag()].node
+    let site = for n in w.nodes_within(hq, 12) { if w.map.dist(n, hq) > 4 && w.can_place(.Farm, n) { break n } } else { fail NotFound {} }
+    let inside = w.footprint(.Large, site)
+    inside.push(site)
+    inside.push(w.building_gate(.Farm, site) ?? 0)
+    for n in inside { for m in w.map.neighbors(n).items() {
+        if !inside.contains(m) && w.road_open(m) { w.map.object.set(m, .Field { age: 0 }) }
+    } }
+    assert w.can_place(.Farm, site) && w.connection(.Farm, site) == .Some(.Blocked([]))
+    let before = w.to_bytes()
+    for (n, why) in [(site, "No road over land can connect this flag to your headquarters"), (w.buildings[w.hq].node, "Not enough room for a large building here")] {
+        assert (try w.check_draft(.Farm, n)) == .Err(Refused { why: why.clone() })
+        assert !w.try_apply(.BuildDraft { kind: .Farm, node: n }) && w.to_bytes() == before
+    }
+}
+
+test "draft: a flag on the network needs no road, and one off it still does" {
+    let w = World.new(7)
+    let site = w.map.node(33, 36)
+    assert w.try_apply(.PlaceFlag(w.building_gate(.Farm, site) ?? 0))
+    // A flag that leads nowhere is no connection.
+    assert w.connection(.Farm, site) is .Some(.Road(_))
+    w.apply(.BuildDraft { kind: .Farm, node: site })?
+    w.apply(.Demolish(site))?
+    assert w.can_place(.Farm, site) && w.connection(.Farm, site) == .Some(.Joined) && w.check_draft(.Farm, site)?.is_empty()
+    w.apply(.BuildDraft { kind: .Farm, node: site })?
+    assert w.roads.len() == 1 && w.flags.len() == 2 && w.connected_to_hq(w.buildings[1].flag)
+}
+
+test "draft: a road may end on another road, and its farm is supplied the same after a reload" {
+    let w = World.new(7)
+    let hq = w.flags[w.hq_flag()].node
+    w.apply(.BuildRoad { from: hq, to: w.map.node(29, 33) })?
+    let site = for n in w.nodes_within(hq, 8) {
+        if (try w.check_draft(.Woodcutter, n)) is .Ok(road) && !road.is_empty() && w.map.road[road[road.len() - 1]].is_some() { break n }
+    } else { fail NotFound {} }
+    w.apply(.BuildDraft { kind: .Woodcutter, node: site })?
+    // The joined road became two.
+    assert w.roads.len() == 3 && w.flags.len() == 4 && w.connected_to_hq(w.buildings[1].flag)
+    for _ in 0..400 {
+        if w.carriers.any({ c => c.carrying.is_some() }) { break }
+        w.tick()
+    }
+    assert w.carriers.any({ c => c.carrying.is_some() }) && !w.buildings[1].is_active()
+    let loaded = World.from_bytes(w.to_bytes())?
+    for _ in 0..6000 {
+        w.tick()
+        loaded.tick()
+    }
+    assert w.buildings[1].is_active() && w.to_bytes() == loaded.to_bytes() && w.checksum() == loaded.checksum()
+}
+
+test "draft: a restoration yard is connected like one placed by hand" {
+    let w = World.new(2)
+    let why = "Choose a ruin you have found on foot"
+    assert (try w.apply(.BuildDraft { kind: .DigSite, node: 3212 })) == .Err(Refused { why: why.clone() })
+    w.apply(.DiscoverRuin(3212))?
+    let gate = w.building_gate(.DigSite, 3212) ?? 0
+    let .Some(by_hand) = built_by_hand(w, .DigSite, 3212) else { fail NotFound {} }
+    w.apply(.BuildDraft { kind: .DigSite, node: 3212 })?
+    let site = w.dig_site(3212) ?? 0
+    assert w.flags[w.buildings[site].flag].node == gate && w.connected_to_hq(w.buildings[site].flag)
+    assert w.to_bytes() == by_hand.to_bytes()
+}

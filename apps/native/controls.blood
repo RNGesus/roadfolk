@@ -75,10 +75,7 @@ pub fn Game.handle(mut g: Game, event: platform.Event) {
         .MouseDown { button, .. } => g.button_down(button)
         .MouseUp { button, .. } => g.button_up(button)
         .Wheel { y, .. } => g.wheel(y)
-        .Focus(false) => if g.tool == .Demolish {
-            g.drag = .None
-            g.removal = .None
-        }
+        .Focus(false) => if g.tool is .Demolish | .Draft { .. } { g.disarm() }
         _ => {}
     }
 }
@@ -110,6 +107,8 @@ priv fn Game.press(mut g: Game, key: platform.Key) {
         .O => g.run(.Office)
         .F => g.run(.Walk)
         .Q => use_boat(mut g)
+        .P => g.toggle_draft()
+        .Enter | .KeypadEnter => g.confirm_draft()
         .R => g.run(.Regions)
         .Space => g.run(.Pause)
         .H => g.run(.Pin(g.world.buildings[g.world.hq].node))
