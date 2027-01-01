@@ -89,11 +89,11 @@ priv fn tofu_boiler(mut g: Geo, f: Frame, u: f32, z: f32, w: f32) -> math.Vec3 {
     let own = own_stream(f.at(u, z, -1.0))
     let back: f32 = -TOFU_DEEP
     // A shelf right across over the copper, a shorter one below it on the right.
-    for (a, top, blocks) in [(u + 0.05, z + 2.15, 4u64), (u + 2.3, z + 0.95, 2)] {
+    for (a, top, blocks, step) in [(u + 0.05, z + 2.15, 4u64, 0.98f32), (u + 2.3, z + 0.95, 2, 0.85)] {
         f.boxed(mut g, .Oak, 0.9, (a, u + w - 0.05), (top - 0.2, top), (back + 0.1, back + 1.0), 0.05)
         for i in 0..blocks {
-            let c = u + w - 0.55 - i.to_f32() * 0.98
-            f.boxed(mut g, .Bone, 0.95 * jitter(mut own, 0.04), (c - 0.37, c + 0.37), (top, top + 0.56), (back + 0.18, back + 0.9), 0.1)
+            let c = u + w - 0.55 - i.to_f32() * step
+            f.boxed(mut g, .Bone, 0.78 * jitter(mut own, 0.08), (c - 0.37, c + 0.37), (top, top + 0.56), (back + 0.18, back + 0.9), 0.1)
         }
     }
     f.boxed(mut g, .Oak, 0.8, (u + 2.2, u + 2.42), (z, z + 1.95), (back + 0.12, back + 0.96), 0.05)

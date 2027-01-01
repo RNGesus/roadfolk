@@ -83,7 +83,7 @@ The [Farm](farm.blood) shares the yard door jamb with the adjacent window and ke
 | GraniteMine | 34,360 | 45,930 | 0 |
 | IronSmelter | 127,873 | 185,925 | 4 |
 | Armory | 81,768 | 123,840 | 0 |
-| Mint | 81,026 | 117,312 | 6 |
+| Mint | 81,048 | 117,330 | 6 |
 | Headquarters (Castle) | 455,795 | 672,519 | 0 |
 | WorksOffice | 59,748 | 86,970 | 0 |
 | DigSite | 19,089 | 27,927 | 12 |

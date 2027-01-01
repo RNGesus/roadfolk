@@ -183,14 +183,6 @@ priv fn lattice_window(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: 
                 // Cast by hand: thicker, and so darker, to one side or another.
                 let (thin, off) = (own.range(0.68, 0.82), math.Vec2.new(own.range(-0.05, 0.05), own.range(-0.07, 0.07)))
                 glowing(mut g, f, heart.cut(lozenge(c.add(off), half_w * thin, half_h * thin)), lit, -0.445)
-                // A narrow slash of sky on a few of the whole ones, no two alike.
-                let (here, slant, wide, long) = (own.range(0.0, 1.0), own.range(0.28, 0.42), own.range(0.018, 0.042), own.range(0.4, 0.7))
-                if here < 0.4 && (c.x - l.mid).abs() < half_w * 1.1 && c.y > z0 + half_h * 0.9 {
-                    let d = math.Vec2.new(half_w, half_h).scale(long * 0.5)
-                    let m = c.add(math.Vec2.new(-half_w, half_h).scale(slant * 0.5))
-                    let side = math.Vec2.new(half_h, -half_w).scale(wide / across)
-                    glazing(mut g, f, l, .Steel, 0.6, [m.sub(d).sub(side), m.sub(d.scale(0.7)).add(side), m.add(d).add(side), m.add(d.scale(0.7)).sub(side)], (-0.44, -0.44))
-                }
             }
         }
         // The leads, in two runs that cross, warm brown as the painting has them.

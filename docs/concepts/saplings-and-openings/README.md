@@ -19,7 +19,7 @@ press added, because the demo has no mint.
 | Model | Vertices before | After |
 | --- | --- | --- |
 | Forester | 51,207 | 51,761 |
-| Mint (each pose) | 80,787 to 80,947 | 81,026 to 81,186 |
+| Mint (each pose) | 80,787 to 80,947 | 81,048 to 81,208 |
 | Tofu press | 90,906 | 93,334 |
 | Nursery bed | 10,742 | 11,528 |
 | Potting bench | 3,974 | 4,760 |
