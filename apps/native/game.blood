@@ -396,7 +396,7 @@ pub fn Game.order(mut g: Game, cmd: sim.Command) -> bool {
         if target is .Some(.Flag(_)) { g.metrics.sync_roads(g.world) }
         g.world.apply(cmd)?
         if !g.treks.is_empty() { g.treks[0].scene.life.sync(g.world) }
-        if target is .Some(removed) { g.after_demolition(removed) }
+        if target is .Some(removed) { g.after_demolition(removed) } else { g.metrics.after_edit(g.world) }
         if cmd is .BuildRoad { .. } | .PlaceFlag(_) | .PlaceBuilding { .. } { g.removal = .None }
         g.edits += 1
         true
@@ -513,6 +513,7 @@ pub fn Game.run(mut g: Game, action: Action) {
         .Regions => if !g.on_foot { g.show_regions = !g.show_regions }
         .Demo => {
             let built = sim.scenario.build_demo_economy(mut g.world).len()
+            g.metrics.after_edit(g.world)
             if !g.treks.is_empty() { g.treks[0].scene.life.sync(g.world) }
             g.edits += 1
             g.say("Demo: placed and connected $built buildings. Watch the carriers work!")
@@ -536,6 +537,8 @@ pub fn Game.run(mut g: Game, action: Action) {
                 g.say("Pinned (${p.0},${p.1}) – follow the bearing banner above.")
             } else {
                 g.look_at(node)
+                // An open supply chain stays open, so centre the node in what it leaves of the map.
+                if chain_layout(g) is .Some(p) { g.view.cam_x += (g.view.screen_w - p.rect.x) / 2.0 / g.view.z() }
                 g.say("Pinned (${p.0},${p.1}) – centered on the map.")
             }
         }

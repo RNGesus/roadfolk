@@ -68,6 +68,9 @@ test "supply chain: from a bakery to its mill and farm, on to two mines, and bac
     assert status_of(g, mill, mut place) == ("Waiting to send goods out", true) && place == .Some(g.world.flags[flag].node)
     g.world.buildings[mill].output = []
     assert status_of(g, mill, mut place).0.contains("Grain")
+    g.world.buildings[mill].work_timer = 9
+    assert status_of(g, mill, mut place).0.starts_with("Working...")
+    g.world.buildings[mill].work_timer = 0
     g.world.stock_target.put(.Flour, 0)
     assert status_of(g, mill, mut place) == ("Paused: enough in store", false)
     g.world = untouched.clone()
@@ -105,6 +108,16 @@ test "supply chain: a delay leads to its flag, a storehouse ends the trail, and 
     assert place is .Some(n) && g.world.flag_at(n) is .Some(f) && f != g.world.hq_flag()
     click_at(mut g, find_button(r, g.view.ui).center(), .Left)
     assert g.pinned == place && g.site_open == .Some(bakery)
+    assert place is .Some(n) && !is_over_hud(g, g.screen_of(n))
+    // A delay doesn't hide that stock is pooled, on either side.
+    assert g.chain.rows[i].title.contains(", pooled ·")
+    let delayed = sim.SupplyLink {
+        route: sim.SupplyRoute { ware: .Flour, construction: false, from: .Building(hq), to: .Building(bakery) }, delivered: 0, in_transit: 1
+        delay: .Some(.DelayedOnRoad { flag: 0, dwell_ticks: 300, flag_full: false, carrier_blocked: false })
+    }
+    let shown: Vec<ChainRow> = []
+    add_side(g, [delayed], bakery, true, mut shown)
+    assert shown[1].title.contains(", source unknown ·") && shown[1].note.starts_with("Delayed: Flour")
     // Storage can still be inspected itself, and this one doesn't fit on one page.
     let (_, r) = row_of(mut g, false, hq)?
     click_at(mut g, r.center(), .Left)
@@ -160,4 +173,54 @@ test "supply chain: needs a finished office, and a cancelled or outdated trail n
     assert g.site_open.is_none() && g.chain.back.is_empty()
     open_by_click(mut g, first_kind(g, .Bakery))
     assert g.chain.rows.any({ r => r.title.starts_with("Mill (removed) ") && r.building.is_none() && r.place.is_none() })
+}
+
+test "supply chain: every row can be reached in a low window, in both directions" {
+    for height in [300u32, 360, 480, 800] {
+        let g = game_of("--demo --seed 7 --warmup 6000 --size 1280x$height")
+        open_office(mut g)
+        for id in [first_kind(g, .Bakery), g.world.hq] {
+            g.open_site(id)
+            g.settle()
+            let rows = g.chain.rows.len()
+            for forward in [true, false] {
+                let seen: Vec<bool> = Vec.filled(rows, false)
+                for _ in 0..rows + 1 {
+                    let .Some(p) = chain_layout(g) else { fail NotFound {} }
+                    assert p.end > p.first && p.rect.x >= 0.0 && p.rect.bottom() <= height.to_f32() - scene.BOTTOM_BAR * g.view.ui
+                    for i in p.first..p.end { seen[i] = true }
+                    let b = if forward { p.down } else { p.up }
+                    if b is .Some(r) { click_at(mut g, r.center(), .Left) }
+                }
+                assert seen.all({ x => x })
+            }
+        }
+    }
+}
+
+test "supply chain: a load dropped where a new building splits its road is that building's" {
+    let g = game_of("--seed 7")
+    let start = g.world.flags[g.world.hq_flag()].node
+    // Planks for a well travel a long road, and there is room for another well along it.
+    for n in 0..g.world.map.len() {
+        if g.world.map.dist(start, n) != 6 || !g.world.can_place(.Well, n) { continue }
+        let w = g.world.clone()
+        if !w.try_apply(.PlaceBuilding { kind: .Well, node: n }) || !w.try_apply(.BuildRoad { from: start, to: w.flags[1].node }) { continue }
+        let spot: Option<u32> = .None
+        for m in 0..w.map.len() {
+            if w.can_place(.Well, m) && w.building_gate(.Well, m) is .Some(gate) && gate != start && w.map.road[gate].is_some() { spot = .Some(m) }
+        }
+        let .Some(other) = spot else { continue }
+        assert g.order(.PlaceBuilding { kind: .Well, node: n }) && g.order(.BuildRoad { from: start, to: g.world.flags[1].node })
+        while g.world.carriers[0].carrying.is_none() || g.world.tick % 4 != 3 { g.step() }
+        // The load loses its customer, and the new one claims it at once.
+        assert g.order(.Demolish(n)) && g.order(.PlaceBuilding { kind: .Well, node: other })
+        g.step()
+        assert g.world.buildings[1].state is .Construction { delivered, .. } && delivered.at(.Plank) == 1
+        let links = g.metrics.supply_links(g.world)
+        assert links.any({ l => l.route.ware == .Plank && l.route.to == .Building(1) && l.delivered == 1 })
+        assert !links.any({ l => l.route.to == .Building(g.world.hq) })
+        return
+    }
+    assert false
 }

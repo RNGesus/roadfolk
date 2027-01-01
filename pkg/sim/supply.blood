@@ -222,7 +222,7 @@ pub fn TransportMetrics.supply_links(m: TransportMetrics, w: World) -> Vec<Suppl
         at.insert(r, out.len())
         out.push(SupplyLink { route: r, delivered: m.routes.lookup(r) ?? 0, in_transit: 0, delay: .None })
     }
-    let carriers = snapshot_goods(w).carrier_by_slot
+    let carriers = carriers_by_slot(w)
     for i in 0..w.goods.len() {
         let g = w.goods.vals[i]
         let .Some(to) = g.dest else { continue }

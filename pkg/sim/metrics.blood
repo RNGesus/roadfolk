@@ -363,6 +363,10 @@ pub fn TransportMetrics.after_demolition(mut m: TransportMetrics, w: World, remo
     snapshot_transport(mut m, w)
 }
 
+/// Look again after a command that removed nothing. Splitting a road drops a carried load at the new
+/// flag, and its trace has to know before the next tick hands it over there.
+pub fn TransportMetrics.after_edit(mut m: TransportMetrics, w: World) { snapshot_transport(mut m, w) }
+
 priv fn snapshot_transport(mut m: TransportMetrics, w: World, ticking: bool = false) {
     sync_sizes(mut m, w)
     if ticking { complete_gone_goods(mut m, w) }
@@ -639,13 +643,16 @@ priv fn snapshot_goods(w: World) -> SnapshotGoods {
     for i in 0..w.goods.len() {
         if w.goods.vals[i].dest is .Some(d) { by_dest[d].push(i) }
     }
-    let carrier_by_slot: Vec<Option<u64>> = Vec.filled(w.goods.len(), .None)
+    SnapshotGoods { by_dest, carrier_by_slot: carriers_by_slot(w) }
+}
+
+/// Who carries each good, in the order of `World.goods`.
+priv fn carriers_by_slot(w: World) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = Vec.filled(w.goods.len(), .None)
     for ci in 0..w.carriers.len() {
-        if w.carriers[ci].carrying is .Some(gid) && w.goods.find(gid) is .Some(slot) && carrier_by_slot[slot].is_none() {
-            carrier_by_slot[slot] = .Some(ci)
-        }
+        if w.carriers[ci].carrying is .Some(gid) && w.goods.find(gid) is .Some(slot) && out[slot].is_none() { out[slot] = .Some(ci) }
     }
-    SnapshotGoods { by_dest, carrier_by_slot }
+    out
 }
 
 /// Diagnose unmet construction or input wares for building `bi` (the Works Office and site-board

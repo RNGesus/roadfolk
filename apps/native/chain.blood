@@ -154,18 +154,15 @@ priv fn add_link(g: Game, links: [sim.SupplyLink], l: sim.SupplyLink, upstream: 
     let coming = if l.in_transit > 0 { ", ${l.in_transit} on the way" } else { "" }
     let row = ChainRow { upstream, depth, title: "" }
     let status: (str, bool) = ("", false)
-    let name = match far_end(l, upstream) {
-        .Removed(kind) => "${kind.name()} (removed)"
-        .Unknown => {
-            status = ("Already on the road, or not seen leaving a building", false)
-            "Source unknown"
-        }
+    match far_end(l, upstream) {
+        .Removed(_) => {}
+        .Unknown => { status = ("Already on the road, or not seen leaving a building", false) }
         .Building(id) => {
             let b: view sim.Building = g.world.buildings[id]
             row.building = .Some(id)
             row.place = .Some(b.node)
             if b.is_active() && b.kind.is_warehouse() {
-                status = (if upstream { "Storage: shared stock, earlier source unknown" } else { "Storage: shared stock, later customers unknown" }, false)
+                status = (if upstream { "Shared stock: who filled it is unknown" } else { "Shared stock: who gets it in the end is unknown" }, false)
             } else {
                 if path.contains(id) { status = ("The chain closes here: already above", false) }
                 else {
@@ -177,7 +174,6 @@ priv fn add_link(g: Game, links: [sim.SupplyLink], l: sim.SupplyLink, upstream: 
                     if b.kind.outputs().len() > 0 { row.pace.push(" · ${tenths(r.per_minute())}/min") }
                 }
             }
-            place_label(g, b.node)
         }
     }
     // Held up goods matter more here than what the building is doing.
@@ -185,7 +181,7 @@ priv fn add_link(g: Game, links: [sim.SupplyLink], l: sim.SupplyLink, upstream: 
         status = (issue_text(g, issue, l.route.ware.name()), true)
         if issue is .DelayedOnRoad { flag, .. } { row.place = .Some(g.world.flags[flag].node) }
     }
-    row.title = "$ware$name · ${l.delivered} delivered$coming"
+    row.title = "$ware${party_name(g, far_end(l, upstream), upstream)} · ${l.delivered} delivered$coming"
     row.note = status.0
     row.urgent = status.1
     let deeper = row.opened == .Some(true)
@@ -197,13 +193,28 @@ priv fn add_link(g: Game, links: [sim.SupplyLink], l: sim.SupplyLink, upstream: 
     path.truncate(path.len() - 1)
 }
 
+/// Storage says for itself that it hides where the goods came from, whatever else there is to tell.
+priv fn party_name(g: Game, p: sim.Party, upstream: bool) -> str {
+    match p {
+        .Removed(kind) => "${kind.name()} (removed)"
+        .Unknown => "Source unknown"
+        .Building(id) => {
+            let b: view sim.Building = g.world.buildings[id]
+            let pooled = if !b.is_active() || !b.kind.is_warehouse() { "" } else if upstream { ", source unknown" } else { ", pooled" }
+            "${place_label(g, b.node)}$pooled"
+        }
+    }
+}
+
 /// What a building is doing or waiting for, whether that is trouble, and where the trouble is if it
 /// is somewhere else.
 priv fn status_of(g: Game, id: u32, mut place: Option<u32>) -> (str, bool) {
     let b: view sim.Building = g.world.buildings[id]
     let doing = if b.is_active() { if b.kind.worker_walks_in() { activity(g, id) } else { "" } } else { "Under construction ${percent(b.build_fraction())}" }
     let is_trouble: fn(sim.SupplyIssue) -> bool = { x => x is .RouteDisconnected | .StockUnavailable | .DelayedOnRoad { .. } }
+    let idle = false
     if g.metrics.work_report(g.world, id) is .Some(r) {
+        idle = r.state is .MissingInputs | .NoWorker
         if r.state == .OutputBlocked {
             place = .Some(g.world.flags[b.flag].node)
             return (doing, true)
@@ -214,9 +225,11 @@ priv fn status_of(g: Game, id: u32, mut place: Option<u32>) -> (str, bool) {
     for d in g.metrics.diagnose_building(g.world, id.to_u64()) {
         if is_trouble(d.issue) {
             if d.issue is .DelayedOnRoad { flag, .. } { place = .Some(g.world.flags[flag].node) }
-            return (issue_text(g, d.issue, d.label()), true)
+            // A building still at work on its last supplies only falls behind later.
+            let now = if idle || doing.is_empty() { "" } else if doing.ends_with(".") { "$doing " } else { "$doing. " }
+            return ("$now${issue_text(g, d.issue, d.label())}", true)
         }
-        if b.is_active() && d.issue is .OnTheRoad(_) { doing = "Waiting for ${d.label()}. ${issue_text(g, d.issue, "")}" }
+        if idle && d.issue is .OnTheRoad(_) { doing = "Waiting for ${d.label()}. ${issue_text(g, d.issue, "")}" }
     }
     (doing, is_warning(doing))
 }
@@ -237,13 +250,8 @@ priv fn push_chain_summary(g: Game, id: u32, mut out: Vec<str>) {
                 continue
             }
             shown += 1
-            let other = match far_end(l, upstream) {
-                .Building(b) => place_label(g, g.world.buildings[b].node)
-                .Removed(kind) => "${kind.name()} (removed)"
-                .Unknown => "an unknown source"
-            }
             let coming = if l.in_transit > 0 { ", ${l.in_transit} on the way" } else { "" }
-            out.push("${l.route.ware.name()} ${if upstream { "from" } else { "to" }} $other: ${l.delivered}$coming")
+            out.push("${l.route.ware.name()} ${if upstream { "from" } else { "to" }} ${party_name(g, far_end(l, upstream), upstream)}: ${l.delivered}$coming")
         }
         if more > 0 { out.push("and $more more ${if upstream { "suppliers" } else { "customers" }}") }
     }
@@ -269,15 +277,22 @@ priv const CHAIN_ROW: f32 = 46.0
 
 priv fn chain_row_h(r: ChainRow) -> f32 { if r.is_heading { CHAIN_HEADING } else { CHAIN_ROW } }
 
-/// Below the building's own panel, as high as the window allows. The build menu needs the room.
+/// Below the building's own panel, as high as the window allows, or beside it in a low window. The
+/// build menu needs the room.
 pub fn chain_layout(g: Game) -> Option<ChainPanel> {
     if g.chain.key.is_none() || g.palette_open { return .None }
     let site = site_layout(g)?
     let s = g.view.ui
     let v = g.view
-    let w = std.f32.min(660.0 * s, v.screen_w - 16.0 * s)
+    let right = v.screen_w - 8.0 * s
     let y = site.rect.bottom() + 6.0 * s
-    let room = (v.screen_h - y) / s - scene.BOTTOM_BAR - 8.0 - CHAIN_HEAD - 6.0
+    let below = 0.0 - scene.BOTTOM_BAR - 8.0 - CHAIN_HEAD - 6.0
+    if (v.screen_h - y) / s + below < CHAIN_HEADING + 3.0 * CHAIN_ROW {
+        right = site.rect.x - 6.0 * s
+        y = if pin_layout(g) is .Some(pin) { pin.rect.bottom() + 6.0 * s } else { site.rect.y }
+    }
+    let w = std.f32.min(660.0 * s, right - 8.0 * s)
+    let room = (v.screen_h - y) / s + below
     let rows = g.chain.rows.view_of()
     // Scrolling stops with the last row in sight.
     let last = rows.len()
@@ -293,7 +308,7 @@ pub fn chain_layout(g: Game) -> Option<ChainPanel> {
         h += chain_row_h(rows[end])
         end += 1
     }
-    let rect = Rect { x: v.screen_w - w - 8.0 * s, y, w, h: (CHAIN_HEAD + h + 6.0) * s }
+    let rect = Rect { x: right - w, y, w, h: (CHAIN_HEAD + h + 6.0) * s }
     let button_at: fn(Rect, f32, f32, f32) -> Rect = { r, left, width, s => Rect { x: r.right() - left * s, y: r.y + 6.0 * s, w: width * s, h: 24.0 * s } }
     let scrolls = last > 0
     .Some(ChainPanel {
@@ -338,10 +353,12 @@ priv fn chain_hit(g: Game, p: ChainPanel, m: math.Vec2) -> Option<Action> {
     .None
 }
 
-/// Scrolls by a few rows, and no further than there are any.
+/// Scrolls by a few rows, or by one where a longer step could pass over a row unseen. Headings are
+/// half as high as rows, so six of any kind leave room for three.
 pub fn Game.scroll_chain(mut g: Game, forward: bool) {
     let .Some(p) = chain_layout(g) else { return }
-    g.chain.first = if !forward { p.first.saturating_sub(3) } else if p.end < g.chain.rows.len() { p.first + 3 } else { p.first }
+    let step: u64 = if p.end - p.first >= 6 { 3 } else { 1 }
+    g.chain.first = if !forward { p.first.saturating_sub(step) } else if p.end < g.chain.rows.len() { p.first + step } else { p.first }
 }
 
 // ---------------------------------------------------------------- drawing
