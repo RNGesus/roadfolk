@@ -94,13 +94,15 @@ pub fn Mesh.skirt(mut m: Mesh, map: sim.Map, centre: math.Vec3, half: f32, stone
     let ring = rim(map, centre.truncate(), half, MODEL_YAW)
     let top = centre.z
     for p in ring { top = top.max(p.z) }
+    // A field's bank comes up to the widest line of the bed's rounded edge, so no grass shows between.
+    let brim: f32 = if stone { 0.0 } else { live3d.SOIL_EDGE * NATURE_SCALE }
     let c = if stone { rgb(166, 150, 122) } else { rgb(108, 82, 55) }
     for i in 0..24 {
         let a = ring[i]
         let b = ring[(i + 1) % 24]
         let n = live3d.unit3(b.sub(a).cross(math.Vec3.Z))
         if n.dot(a.sub(centre)) < 0.0 { n = n.scale(-1.0) }
-        m.face3([a, b, b.truncate().extend(top), a.truncate().extend(top)], c, n, if stone { -2.0 } else { -1.0 })
+        m.face3([a, b, b.truncate().extend(top + brim), a.truncate().extend(top + brim)], c, n, if stone { -2.0 } else { -1.0 })
     }
     centre.truncate().extend(top)
 }

@@ -27,18 +27,15 @@ priv fn mat_rgb(mat: Mat) -> math.Vec3 {
 }
 
 /// Ripe gold, in the painting's steps: cream glints (FCEF95), honey flanks, amber crevices
-/// (A55302), over straw a good step darker than the ears, so the two part at night too. The walk
-/// has no sky shade between the ears and grades bright things warm, which bleaches them to peach.
-/// There every step starts a little darker and yellower, and comes out as the painting's.
-priv fn ripe_paint(look: Look) -> GrainPaint {
+/// (A55302), over straw a good step darker than the ears, so the two part at night too.
+priv fn ripe_paint() -> GrainPaint {
     let (gold, amber) = (mat_rgb(.Wheat), mat_rgb(.Tile))
-    let tint = if look == .Walk { math.Vec3.new(0.87, 0.94, 0.85) } else { math.Vec3.ONE }
     GrainPaint {
-        crest: gold.lerp(mat_rgb(.Hay).lerp(mat_rgb(.Plaster), 0.45), 0.72).scale(1.05).mul(tint),
-        body: gold.mul(tint),
-        crevice: gold.lerp(amber, 0.4).scale(0.74).mul(tint),
-        straw: gold.lerp(amber, 0.18).scale(0.9).mul(tint),
-        leaf: gold.lerp(mat_rgb(.Hay), 0.5).scale(0.94).mul(tint),
+        crest: gold.lerp(mat_rgb(.Hay).lerp(mat_rgb(.Plaster), 0.45), 0.72).scale(1.05),
+        body: gold,
+        crevice: gold.lerp(amber, 0.4).scale(0.74),
+        straw: gold.lerp(amber, 0.18).scale(0.9),
+        leaf: gold.lerp(mat_rgb(.Hay), 0.5).scale(0.94),
     }
 }
 
@@ -143,6 +140,26 @@ priv fn straw(mut g: Geo, rgb: math.Vec3, a: math.Vec3, b: math.Vec3, r: f32) {
     }
 }
 
+/// One straw bent along the curve that leaves `path[0]` towards `path[1]` and ends at `path[2]`.
+priv fn bowed_straw(mut g: Geo, rgb: math.Vec3, path: [math.Vec3; 3], r: f32) {
+    g.next_part()
+    let first = g.vertices.len().to_u32()
+    let side = unit3(path[1].sub(path[0]).cross(path[2].sub(path[1])))
+    let bends: u32 = 5
+    for i in 0..=bends {
+        let t: f32 = i.to_f32() / bends.to_f32()
+        let (a, b) = (path[0].lerp(path[1], t), path[1].lerp(path[2], t))
+        let up = side.cross(unit3(b.sub(a)))
+        for arm in [side, up, side.neg(), up.neg()] { let _ = grain_point(mut g, rgb.scale(0.8 + 0.18 * t), a.lerp(b, t).add(arm.scale(r)), arm) }
+    }
+    for i in 0..bends {
+        for k in 0..4u32 {
+            let (a, b) = (i * 4 + k, i * 4 + (k + 1) % 4)
+            grain_faces(mut g, first, [a, b, b + 4, a, b + 4, a + 4])
+        }
+    }
+}
+
 /// A dry strap leaf from `from`: up beside the stems, then bent over along `along` by `bend`
 /// (0 stands nearly straight, 1 hangs), its flat side to `out`.
 priv fn dry_leaf(mut g: Geo, rgb: math.Vec3, from: math.Vec3, along: math.Vec3, out: math.Vec3, len: f32, w: f32, bend: f32) {
@@ -154,7 +171,7 @@ priv fn dry_leaf(mut g: Geo, rgb: math.Vec3, from: math.Vec3, along: math.Vec3, 
         let _ = grain_point(mut g, rgb.scale(0.84), p.add(wide), out.add(along.scale(0.5)))
         let _ = grain_point(mut g, rgb.scale(1.04), p.sub(wide), out.add(math.Vec3.Z.scale(0.8)))
     }
-    let _ = grain_point(mut g, rgb, from.add(along.scale(len * (0.3 + 0.6 * bend))).add(math.Vec3.Z.scale(len * (1.05 - 0.75 * bend))).add(out.scale(len * 0.06)), out.add(math.Vec3.Z))
+    let _ = grain_point(mut g, rgb, from.add(along.scale(len * (0.3 + 0.6 * bend))).add(math.Vec3.Z.scale(len * (1.12 - 0.5 * bend))).add(out.scale(len * 0.06)), out.add(math.Vec3.Z))
     grain_faces(mut g, first, [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6])
 }
 
@@ -202,8 +219,8 @@ priv fn back_inside(p: math.Vec3, half: math.Vec2, margin: f32) -> math.Vec3 {
 /// A stand of ripe wheat on the ground at `centre`, `half` to each side, as `wheat.png`'s: ears
 /// at uneven heights over a mass of straw, so no soil shows between them, its sides broken by
 /// dry leaves and a few ears hanging over. Nothing reaches past `half`.
-priv fn ripe_stand(mut g: Geo, mut rng: Rng, centre: math.Vec3, half: math.Vec2, look: Look) {
-    let paint = ripe_paint(look)
+priv fn ripe_stand(mut g: Geo, mut rng: Rng, centre: math.Vec3, half: math.Vec2) {
+    let paint = ripe_paint()
     let wave = rng.range(0.0, std.f32.TAU)
     // The straw: stems packed side by side, pleats of light and shade, closed on top.
     g.one_part({ g => straw_mass(mut g, mut rng, paint, Plot { centre, half: half.sub(math.Vec2.splat(0.16)), corner: 0.7 }) })
@@ -243,16 +260,16 @@ priv fn ripe_stand(mut g: Geo, mut rng: Rng, centre: math.Vec3, half: math.Vec2,
     // Leaves and hanging ears round the sides, at no one height.
     let edge = Plot { centre, half: half.sub(math.Vec2.splat(0.23)), corner: 0.6 }
     let around = plot_round(edge)
-    let leaves: u64 = 44
+    let leaves: u64 = 36
     for i in 0..leaves {
         let (at, out) = plot_edge(edge, (i.to_f32() + rng.range(0.1, 0.9)) * around / leaves.to_f32())
         let way: f32 = if rng.f() < 0.5 { 1.0 } else { -1.0 }
         let z = rng.range(0.1, 1.2)
         let size = rng.range(1.2, 2.0)
-        let bend = rng.range(0.1, 1.0)
+        let bend = rng.range(0.1, 0.7)
         let along = math.Vec3.Z.cross(out).scale(way)
         let back = back_inside(at.add(along.scale(size * (0.3 + 0.6 * bend))).sub(centre), half, 0.22)
-        dry_leaf(mut g, paint.leaf.scale(rng.range(0.9, 1.06)), at.add(back).add(math.Vec3.Z.scale(z)), along, out, size, rng.range(0.16, 0.24), bend)
+        dry_leaf(mut g, paint.leaf.scale(rng.range(0.9, 1.06)), at.add(back).add(math.Vec3.Z.scale(z)), along, out, size, rng.range(0.22, 0.32), bend)
     }
     let drooping: u64 = 7
     for i in 0..drooping {
@@ -261,11 +278,11 @@ priv fn ripe_stand(mut g: Geo, mut rng: Rng, centre: math.Vec3, half: math.Vec2,
         let side = math.Vec3.Z.cross(out).scale(way)
         let neck = at.add(math.Vec3.Z.scale(rng.range(1.6, 2.6)))
         let hang = side.sub(math.Vec3.Z.scale(rng.range(0.8, 1.7)))
-        let bend = neck.add(side.scale(0.35)).add(math.Vec3.Z.scale(0.12))
-        let back = back_inside(bend.add(unit3(hang).scale(1.6)).sub(centre), half, 0.35)
-        straw(mut g, paint.straw, neck.sub(side.scale(0.2)).sub(math.Vec3.Z.scale(0.5)).add(back), neck.add(back), 0.07)
-        straw(mut g, paint.straw, neck.add(back), bend.add(back), 0.065)
-        ear(mut g, paint, jitter(mut rng, 0.06), bend.add(back), hang, 1.6, 0.3, 0.6)
+        let bend = neck.add(side.scale(0.5))
+        let back = back_inside(bend.add(unit3(hang).scale(1.6)).sub(centre), half, 0.4)
+        // The stalk arches over and runs on into the ear.
+        bowed_straw(mut g, paint.straw, [neck.sub(math.Vec3.Z.scale(0.9)).add(back), bend.sub(hang.scale(0.5)).add(back), bend.add(unit3(hang).scale(0.15)).add(back)], 0.085)
+        ear(mut g, paint, jitter(mut rng, 0.06), bend.add(back), hang, 1.6, 0.36, 0.6)
     }
 }
 

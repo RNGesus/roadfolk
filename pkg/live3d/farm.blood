@@ -291,7 +291,7 @@ priv fn wheat_plot(mut g: Geo) {
         let tall = rng.range(0.55, 0.9)
         tuft(mut g, mut rng, at.add(out.scale(0.3)).add(math.Vec3.Z.scale(0.05)), tall, FARM_PLOT.x + FARM_PLOT_HALF + 0.75)
     }
-    ripe_stand(mut g, mut rng, FARM_PLOT, math.Vec2.splat(FARM_PLOT_HALF), .Map)
+    ripe_stand(mut g, mut rng, FARM_PLOT, math.Vec2.splat(FARM_PLOT_HALF))
 }
 
 /// A bank of earth round `bed`: up from the grass outside it, over an uneven crest and down to

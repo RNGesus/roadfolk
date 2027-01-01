@@ -724,13 +724,16 @@ priv const ROW_GAP: f32 = 0.68
 /// Height of the ridges the plants grow on.
 priv const RIDGE: f32 = 0.26
 
+/// How high the widest line of the bed's rounded edge lies: half its thickness.
+pub const SOIL_EDGE: f32 = 0.05
+
 /// The ploughed bed under a field: dark earth with a ridge along every row, the furrows between
 /// them in shade. Drawn flat on the ground under roads.
 pub fn soil() -> Model {
     let rng = Rng.new(401)
     let g = Geo.new()
     let h = FIELD_HALF
-    block(mut g, Mat.Mud, 0.8, math.Vec3.new(-h, -h, 0.0), math.Vec3.new(h, h, 0.1), 0.08)
+    block(mut g, Mat.Mud, 0.8, math.Vec3.new(-h, -h, 0.0), math.Vec3.new(h, h, 2.0 * SOIL_EDGE), 0.08)
     for k in 0..ROWS {
         let y = row_y(k)
         block(mut g, Mat.Mud, jitter(mut rng, 0.06), math.Vec3.new(-h + 0.2, y - 0.23, 0.0), math.Vec3.new(h - 0.2, y + 0.23, RIDGE), 0.1)
@@ -744,17 +747,12 @@ priv fn row_y(k: u64) -> f32 {
 
 /// The plants of a field at growth `stage`: rows on the soil's ridges, or when ripe a full stand
 /// that hides the soil (grain.blood has the ears and the stand).
-pub fn field_plants(stage: u64) -> Model { field_crop(stage, .Map) }
-
-/// The same plants for the walk, in the colours its light needs.
-pub fn walk_field(stage: u64) -> Model { field_crop(stage, .Walk) }
-
-priv fn field_crop(stage: u64, look: Look) -> Model {
+pub fn field_plants(stage: u64) -> Model {
     let rng = Rng.new(503 + stage)
     let g = Geo.new()
     let golden: f32 = std.f32.PI * (3.0 - 5f32.sqrt())
     if stage == FIELD_STAGES - 1 {
-        ripe_stand(mut g, mut rng, math.Vec3.ZERO, math.Vec2.splat(FIELD_HALF), look)
+        ripe_stand(mut g, mut rng, math.Vec3.ZERO, math.Vec2.splat(FIELD_HALF))
         return Model { geo: g, fine: true }
     }
     let ears = turning_paint()
