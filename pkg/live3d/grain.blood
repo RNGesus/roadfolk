@@ -21,29 +21,24 @@ priv struct GrainPaint {
     leaf: math.Vec3
 }
 
-priv fn mat_rgb(mat: Mat) -> math.Vec3 {
-    let c = mat.rgb()
-    math.Vec3.new(c.0.to_f32(), c.1.to_f32(), c.2.to_f32())
-}
-
 /// Ripe gold, in the painting's steps: cream glints (FCEF95), honey flanks, amber crevices
 /// (A55302), over straw a good step darker than the ears, so the two part at night too.
 priv fn ripe_paint() -> GrainPaint {
-    let (gold, amber) = (mat_rgb(.Wheat), mat_rgb(.Tile))
+    let (gold, amber) = (rgb_vector(.Wheat), rgb_vector(.Tile))
     GrainPaint {
-        crest: gold.lerp(mat_rgb(.Hay).lerp(mat_rgb(.Plaster), 0.45), 0.72).scale(1.05),
+        crest: gold.lerp(rgb_vector(.Hay).lerp(rgb_vector(.Plaster), 0.45), 0.72).scale(1.05),
         body: gold,
         crevice: gold.lerp(amber, 0.4).scale(0.74),
         straw: gold.lerp(amber, 0.18).scale(0.9),
-        leaf: gold.lerp(mat_rgb(.Hay), 0.5).scale(0.94),
+        leaf: gold.lerp(rgb_vector(.Hay), 0.5).scale(0.94),
     }
 }
 
 /// The same ear on its way there: straw-yellow with green still in it, on a green stalk.
 priv fn turning_paint() -> GrainPaint {
-    let (straw, green) = (mat_rgb(.Hay), mat_rgb(.Shoot))
+    let (straw, green) = (rgb_vector(.Hay), rgb_vector(.Shoot))
     GrainPaint {
-        crest: straw.lerp(mat_rgb(.Plaster), 0.25),
+        crest: straw.lerp(rgb_vector(.Plaster), 0.25),
         body: straw.lerp(green, 0.36).scale(0.92),
         crevice: straw.lerp(green, 0.6).scale(0.58),
         straw: green,
@@ -149,7 +144,7 @@ priv fn bowed_straw(mut g: Geo, rgb: math.Vec3, path: [math.Vec3; 3], r: f32) {
     for i in 0..=bends {
         let t: f32 = i.to_f32() / bends.to_f32()
         let (a, b) = (path[0].lerp(path[1], t), path[1].lerp(path[2], t))
-        let up = side.cross(unit3(b.sub(a)))
+        let up = unit3(b.sub(a)).cross(side)
         for arm in [side, up, side.neg(), up.neg()] { let _ = grain_point(mut g, rgb.scale(0.8 + 0.18 * t), a.lerp(b, t).add(arm.scale(r)), arm) }
     }
     for i in 0..bends {
@@ -172,7 +167,8 @@ priv fn dry_leaf(mut g: Geo, rgb: math.Vec3, from: math.Vec3, along: math.Vec3, 
         let _ = grain_point(mut g, rgb.scale(1.04), p.sub(wide), out.add(math.Vec3.Z.scale(0.8)))
     }
     let _ = grain_point(mut g, rgb, from.add(along.scale(len * (0.3 + 0.6 * bend))).add(math.Vec3.Z.scale(len * (1.12 - 0.5 * bend))).add(out.scale(len * 0.06)), out.add(math.Vec3.Z))
-    grain_faces(mut g, first, [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6])
+    // Seen from outside the crop, either way the leaf leans.
+    grain_faces(mut g, first, if along.cross(math.Vec3.Z).dot(out) < 0.0 { [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6] } else { [1, 0, 3, 3, 0, 2, 3, 2, 5, 5, 2, 4, 5, 4, 6] })
 }
 
 /// A plot with rounded corners, walked round its edge.

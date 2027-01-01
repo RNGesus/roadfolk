@@ -23,6 +23,23 @@ test "grain: the tall and ripe crops stay on their bed, light enough to draw by 
     }
 }
 
+test "grain: straw, leaves and ears wind their faces outward" {
+    let paint = ripe_paint()
+    let g = Geo.new()
+    straw(mut g, paint.straw, math.Vec3.ZERO, math.Vec3.new(0.2, 0.1, 1.0), 0.08)
+    bowed_straw(mut g, paint.straw, [math.Vec3.ZERO, math.Vec3.new(0.1, 0.0, 1.0), math.Vec3.new(0.9, 0.2, 0.8)], 0.08)
+    for way in [1.0f32, -1.0] {
+        dry_leaf(mut g, paint.leaf, math.Vec3.ZERO, math.Vec3.Y.scale(way), math.Vec3.X, 1.6, 0.3, 0.4)
+    }
+    ear(mut g, paint, 1.0, math.Vec3.ZERO, math.Vec3.new(0.1, 0.0, 1.0), 2.0, 0.44, 0.2)
+    for t in 0..g.indices.len() / 3 {
+        let v = [0u64, 1, 2].map({ k => g.vertices[g.indices[3 * t + k].to_u64()] })
+        let face = position(v[1]).sub(position(v[0])).cross(position(v[2]).sub(position(v[0])))
+        let lit = normal(v[0]).add(normal(v[1])).add(normal(v[2]))
+        assert face.dot(lit) > 0.0
+    }
+}
+
 test "grain: a ripe crop has an uneven top and covers its bed" {
     let tops = crop_tops(field_plants(4).geo)
     let (low, high) = (100.0f32, 0.0f32)
@@ -46,8 +63,8 @@ test "grain: the farm's plot keeps inside its fence and footprint" {
     wheat_plot(mut g)
     check_mesh(g)
     let (lo, hi) = g.bounds()
-    // The fence posts end 0.18 past their middles at x = 2.8 and y = -2.7.
-    assert lo.x > 2.98 && hi.y < -2.88 && lo.z >= 0.0
+    // The fence posts are 0.42 wide, their middles at x = 2.8 and y = -2.7.
+    assert lo.x > 3.01 && hi.y < -2.91 && lo.z >= 0.0
     let edge = footprint_half(.Large) + 0.25
     assert hi.x <= edge && lo.y >= -edge
 }

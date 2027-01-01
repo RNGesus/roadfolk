@@ -214,6 +214,35 @@ test "granite ground projection follows terrain height and keeps contact fixed" 
     assert changed
 }
 
+test "a field's bank tucks in under its bed's upright side on flat ground and slopes" {
+    let w = sim.World.new(7)
+    let half = live3d.FIELD_HALF * NATURE_SCALE
+    // Where the soil's rounded lower edge turns upright, and how far in its underside starts.
+    let soil = live3d.soil().geo
+    let (upright, under) = (100.0f32, 0.0f32)
+    for v in soil.vertices {
+        if v.x.abs() > live3d.FIELD_HALF - 0.0001 { upright = upright.min(v.z * NATURE_SCALE) }
+        if v.z == 0.0 { under = under.max(v.x.abs() * NATURE_SCALE) }
+    }
+    assert upright > 0.0 && under < half
+    let (flat, steep) = (false, false)
+    for n in [(29u32, 10u32), (27, 34), (31, 35), (12, 20), (40, 8)] {
+        let id = n.1 * w.map.w + n.0
+        let mesh = Mesh {}
+        let at = mesh.skirt(w.map, point(w.map, id), half, false)
+        let low = at.z
+        for v in mesh.vertices {
+            let p = rotate(axis(-MODEL_YAW), math.Vec2.new(v.x - at.x, v.y - at.y))
+            let reach = p.x.abs().max(p.y.abs())
+            low = low.min(v.z)
+            // The upper edge lies inside the bed: above its bevel, behind its side.
+            if v.z > at.z + 0.001 { assert v.z > at.z + upright && reach < half - 0.001 && reach > under } else { assert (reach - half).abs() < 0.001 }
+        }
+        if at.z - low < 0.1 { flat = true } else { steep = true }
+    }
+    assert flat && steep
+}
+
 test "tree shadow follows the world sun on a slope at any yaw and growth scale" {
     let root = math.Vec3.new(8.0, -2.0, 1.7)
     for tick in [7900u64, 0, 1700] {
