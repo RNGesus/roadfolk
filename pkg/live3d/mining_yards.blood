@@ -115,27 +115,52 @@ priv fn gold_sluice() -> Geo {
         let p = head.add(fall.scale(d))
         for y in [-0.88f32, 0.88] {
             block(mut g, .Oak, 1.1, math.Vec3.new(p.x - 0.22, y - 0.22, YARDS_FOOT), math.Vec3.new(p.x + 0.22, y + 0.22, p.z), 0.05)
+            block(mut g, .Iron, 1.25, math.Vec3.new(p.x - 0.26, y - 0.26, YARDS_FOOT), math.Vec3.new(p.x + 0.26, y + 0.26, 0.42), 0.04)
         }
         block(mut g, .Oak, 0.91, p.sub(math.Vec3.new(0.25, 1.39, 0.40)), p.add(math.Vec3.new(0.25, 1.39, -0.04)), 0.05)
     }
     cuboid(mut g, .Oak, 1.0, head.sub(math.Vec3.Y.scale(1.21)), fall.scale(4.14), math.Vec3.Y.scale(2.42), up.scale(0.22), 0.055)
-    cuboid(mut g, .Water, 1.65, head.add(math.Vec3.new(0.1, -1.02, 0.21)), fall.scale(3.96), math.Vec3.Y.scale(2.04), up.scale(0.12), 0.02)
+    for y in [-1.12f32, 1.12] {
+        let start = math.Vec3.new(-2.20, y - 0.10, 0.39)
+        cuboid(mut g, .Plank, 0.91, start, math.Vec3.new(2.03, 0.0, 0.95), math.Vec3.Y.scale(0.20), up.scale(0.24), 0.04)
+        rod(mut g, .Iron, .Steel, 0.89, math.Vec3.new(-2.06, y, 0.57), math.Vec3.new(-2.06, y * 1.13, 0.57), 0.085, 8)
+    }
+    // Keep the stream just below the riffles. Thin broken streaks catch the sky.
+    let water = head.add(up.scale(0.43))
+    let lip = water.add(fall.scale(4.09))
+    let across = math.Vec3.Y.scale(1.02)
+    let inlet = water.add(fall.scale(0.21))
+    quad(mut g, .Water, 1.79, [inlet.sub(across), lip.sub(across), lip.add(across), inlet.add(across)])
+    quad(mut g, .Water, 1.32, [lip.sub(across), lip.sub(across).sub(up.scale(0.23)), lip.add(across).sub(up.scale(0.23)), lip.add(across)])
+    for i in 0..4 {
+        for y in [-0.84f32, -0.16, 0.79] {
+            let at = water.add(fall.scale(0.31 + 0.88 * i.to_f32())).add(math.Vec3.new(0.0, y + rng.range(-0.09, 0.09), 0.014))
+            let run = fall.scale(rng.range(0.32, 0.62))
+            let w = math.Vec3.Y.scale(0.075)
+            quad(mut g, .Fish, 1.54, [at, at.add(run.scale(0.5)).sub(w), at.add(run), at.add(run.scale(0.3)).add(w)])
+        }
+    }
     for y in [-1.25f32, 1.0] {
         cuboid(mut g, .Plank, 0.94, head.add(math.Vec3.new(0.0, y, 0.14)), fall.scale(4.14), math.Vec3.Y.scale(0.25), up.scale(0.47), 0.05)
     }
     for i in 0..5 {
         let p = head.add(fall.scale(0.21 + 0.88 * i.to_f32()))
-        block(mut g, .Oak, 1.26, p.add(math.Vec3.new(-0.08, -1.02, 0.18)), p.add(math.Vec3.new(0.08, 1.02, 0.47)), 0.03)
+        block(mut g, .Oak, 1.26, p.add(math.Vec3.new(-0.08, -1.02, 0.18)), p.add(math.Vec3.new(0.08, 1.02, 0.54)), 0.03)
         if i > 0 {
             for y in [-0.54f32, 0.32] {
-                let clump = p.add(math.Vec3.new(-0.28, y + rng.range(-0.18, 0.18), 0.39))
-                nugget(mut g, mut rng, .Gold, clump, if i % 2 == 0 { 0.24 } else { 0.17 })
+                let clump = p.add(math.Vec3.new(-0.28, y + rng.range(-0.18, 0.18), 0.48))
+                nugget(mut g, mut rng, .Gold, clump, if i % 2 == 0 { 0.20 } else { 0.15 })
             }
         }
     }
-    let pan = math.Vec3.new(2.26, -0.28, -0.16)
-    lathe(mut g, .Copper, 1.27, pan, up, [(0.64, 0.0), (1.02, 0.42), (1.04, 0.52), (0.94, 0.55), (0.55, 0.19)], 20)
-    disc(mut g, .Copper, 0.82, pan.add(up.scale(0.18)), up, 0.59, 20)
+    let pan = math.Vec3.new(2.26, -0.28, -0.14)
+    lathe(mut g, .OldCopper, 1.09, pan, up, [
+        (0.66, 0.0), (1.02, 0.51), (1.03, 0.61), (0.97, 0.65), (0.90, 0.59), (0.64, 0.33),
+    ], 16)
+    lathe(mut g, .Copper, 0.79, pan, up, [(0.82, 0.46), (0.66, 0.42), (0.0, 0.37)], 16)
+    for x in [-0.24f32, 0.15] {
+        nugget(mut g, mut rng, .Gold, pan.add(math.Vec3.new(x, 0.08, 0.36)), 0.14)
+    }
     g
 }
 
@@ -152,40 +177,32 @@ priv fn granite_wedges() -> Geo {
     for x in [-1.53f32, 1.53] {
         rod(mut g, .Iron, .Steel, 0.8, math.Vec3.new(x, -1.30, 0.70), math.Vec3.new(x, -1.39, 0.70), 0.095, 8)
     }
-    // A rough split opens along the wedge line, with unequal broken arrises.
-    for (y, cuts, tone) in [
-        (-1.09f32, [0.24f32, 0.12, 0.16, 0.26, 0.11, 0.27, 0.22, 0.13], 1.17f32),
-        (0.36, [0.13, 0.22, 0.14, 0.21, 0.18, 0.13, 0.24, 0.16], 1.04),
-    ] {
-        cuboid_where(mut g, .Granite, tone, math.Vec3.new(-2.39, y, 0.96),
-            [math.Vec3.X.scale(4.78), math.Vec3.Y.scale(1.36), math.Vec3.Z.scale(1.43)], cuts, { _ => true })
+    // A single chipped slab; bury the tapered points in its uneven top.
+    let slab = Boulder {
+        at: math.Vec3.new(0.0, 0.24, 0.95), size: math.Vec3.new(4.76, 2.88, 1.22),
+        turn: -0.04, tip: math.Vec2.ZERO, open: false,
     }
-    // A dark fissure narrows as it runs down the cut face.
-    let crack = [(-1.38f32, 2.26f32, 0.038f32), (-1.09, 1.91, 0.027), (-1.18, 1.77, 0.022), (-1.01, 1.37, 0.0)]
-    for i in 1..crack.len() {
-        let (x, z, r) = crack[i - 1]
-        let (u, v, s) = crack[i]
-        let a = math.Vec3.new(x - r, -1.10, z)
-        let b = math.Vec3.new(u - s, -1.10, v)
-        let c = math.Vec3.new(x + r, -1.10, z)
-        g.face(.Granite, 0.48, math.Vec3.Y.neg(), [a, b, c], [math.Vec2.ZERO; 3])
-        if s > 0.0 {
-            g.face(.Granite, 0.48, math.Vec3.Y.neg(), [c, b, math.Vec3.new(u + s, -1.10, v)], [math.Vec2.ZERO; 3])
-        }
+    slab.build(mut g, mut rng, .Granite)
+    for (x, z) in [(-1.28f32, 2.95f32), (0.0, 2.84), (1.28, 3.0)] {
+        let p = math.Vec3.new(x, 0.19, z)
+        prism(mut g, .Iron, 1.48, [
+            math.Vec2.new(-0.08, -1.05), math.Vec2.new(0.08, -1.05), math.Vec2.new(0.25, 0.0), math.Vec2.new(-0.25, 0.0),
+        ], math.Vec3.X, p.add(math.Vec3.Y.scale(0.20)), p.sub(math.Vec3.Y.scale(0.20)))
+        block(mut g, .Steel, 0.85, p.sub(math.Vec3.new(0.29, 0.25, 0.10)), p.add(math.Vec3.new(0.29, 0.25, 0.09)), 0.04)
     }
-    g.face(.Granite, 0.53, math.Vec3.Y.neg(), [
-        math.Vec3.new(-1.10, -1.10, 1.90), math.Vec3.new(-0.74, -1.10, 1.82), math.Vec3.new(-1.10, -1.10, 1.94),
-    ], [math.Vec2.ZERO; 3])
-    stone_chips(mut g, mut rng, math.Vec2.new(-1.1, -1.84), 0.70)
-    for (x, h) in [(-1.26f32, 1.17f32), (0.0, 1.04), (1.26, 1.24)] {
-        let p = math.Vec3.new(x, 0.32, 2.15)
-        lathe(mut g, .Iron, 1.26, p, math.Vec3.Z, [(0.13, 0.0), (0.23, h - 0.24), (0.30, h - 0.16), (0.30, h - 0.06), (0.24, h)], 8)
-        disc(mut g, .Steel, 0.78, p.add(math.Vec3.Z.scale(h)), math.Vec3.Z, 0.24, 8)
+    for (x, y, r) in [(-1.52f32, -1.73f32, 0.25f32), (-1.01, -1.88, 0.36), (-0.36, -2.05, 0.22)] {
+        nugget(mut g, mut rng, .Granite, math.Vec3.new(x, y, 0.08), r)
     }
-    // A broad head in front of the skid, sunk slightly into the slope.
-    block(mut g, .Steel, 0.82, math.Vec3.new(0.38, -2.40, -0.18), math.Vec3.new(1.98, -1.62, 0.91), 0.13)
-    block(mut g, .Iron, 1.27, math.Vec3.new(0.94, -2.45, -0.19), math.Vec3.new(1.42, -1.57, 0.96), 0.06)
-    rod(mut g, .Plank, .Endgrain, 1.12, math.Vec3.new(1.18, -2.01, 0.82), math.Vec3.new(0.41, -0.62, 2.78), 0.14, 8)
+    // A single dark forged head with bright striking faces, square to the haft.
+    let head = math.Vec3.new(1.25, -2.0, 0.40)
+    block(mut g, .Iron, 1.29, head.sub(math.Vec3.new(0.81, 0.38, 0.56)), head.add(math.Vec3.new(0.81, 0.38, 0.48)), 0.13)
+    for s in [-1.0f32, 1.0] {
+        let end = head.add(math.Vec3.X.scale(s * 0.80))
+        block(mut g, .Steel, 0.85, end.sub(math.Vec3.new(0.075, 0.30, 0.40)), end.add(math.Vec3.new(0.075, 0.30, 0.36)), 0.03)
+    }
+    let haft = math.Vec3.new(0.0, 1.06, 2.48)
+    cylinder(mut g, .Steel, 0.72, head, head.add(haft.scale(0.29)), 0.19, 8)
+    rod(mut g, .Plank, .Endgrain, 1.2, head.add(haft.scale(0.28)), head.add(haft), 0.14, 8)
     g
 }
 
