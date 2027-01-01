@@ -853,6 +853,21 @@ test "map trees, stone heaps, soil and grain stages match their reference meshes
     assert field_stage(-0.2) == 0 && field_stage(1.2) == 4 && field(99) == field(4)
 }
 
+test "the tor's two lowest cuts separate the overlapping granite tops" {
+    for size in 0..2 {
+        let (g, core) = stone_geometry(0, size)
+        // Only the main crag and its neighbour on the +Y side finish
+        // near the nominal cut. Keep both caps and the joint between them.
+        let caps: Map<u8, f32> = Map.new()
+        for v in g.vertices[0..core] {
+            if v.nz > 0.999 && (v.z - heap_cut(size)).abs() < 0.02 { caps.insert(v.a, v.z) }
+        }
+        assert caps.len() == 2
+        let ids = caps.keys_view()
+        assert (caps.get(ids[0])? - caps.get(ids[1])?).abs() > 0.001
+    }
+}
+
 test "quarrying preserves the granite below each cut" {
     for shape in 0..STONE_SHAPES {
         let lumps = heap_rock(shape)
