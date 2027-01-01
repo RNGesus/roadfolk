@@ -33,10 +33,10 @@ ROADFOLK_SAVE_DIR="$PWD/target/y4/save" "$bin" --continue --walk --size 1280x800
 
 | Trade | --look-at | Gameplay | Close | Second angle | Close crop x,y | Second crop x,y |
 | --- | --- | --- | --- | --- | --- | --- |
-| Coal Mine | 36,20 | 5,1.8 -5 | -33,1.29 -10 | -62,1.33 -11 | 80,191 | 386,188 |
-| Iron Mine | 39,17 | -43,1.81 -3 | -40,1.38 -8 | -62,1.57 -7 | 531,169 | 613,140 |
+| Coal Mine | 36,20 | 5,1.8 -5 | -42,1.34 -10 | -23,1.4 -11 | 158,191 | 24,152 |
+| Iron Mine | 39,17 | -43,1.81 -3 | -40,1.38 -8 | -62,1.57 -7 | 600,200 | 620,140 |
 | Gold Mine | 39,22 | 0,1.8 -5 | -33,1.22 -14 | -53,1.23 -12 | 161,210 | 486,147 |
-| Granite Mine | 35,22 | -5,1.59 1 | -27,1.22 -6 | -50,1.28 -7 | 230,114 | 560,81 |
+| Granite Mine | 35,22 | -5,1.59 1 | -29,1.18 -5 | -47,1.25 -6 | 268,126 | 500,81 |
 | Iron Smelter | 30,29 | 12,1.7 -5 | -28,1.25 -11 | -54,1.34 -10 | 145,231 | 350,175 |
 
 Gameplay strips use 1180 × 490 at (50,112), reduced to 800 pixels wide. The painter varied the strip heights and the apparent scale of the props, especially the coal tub. The lineup fits each painted strip (breaks at y = 282, 541, 809 and 1063) to its gameplay row. Both other cameras use 660 × 460 crops at native resolution. For the clip use the Iron Smelter close camera with `--screenshot-frame 1 --screenshot-count 120` and encode at 60 fps with `crop=796:520:180:160,fps=30`, silent H.264.

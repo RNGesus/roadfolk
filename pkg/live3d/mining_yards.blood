@@ -1,27 +1,58 @@
 namespace live3d
 
+// Straight-sided skips with recessed joints, forged bands and rivet heads.
+priv fn ore_skip(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, fill: Mat) {
+    let count: u64 = 16
+    let pitch = std.f32.TAU / count.to_f32()
+    cylinder(mut g, .Bark, 0.72, at, at.add(math.Vec3.Z.scale(h)), r * 0.96, count)
+    for i in 0..count {
+        let d = round((i.to_f32() + 0.5) * pitch)
+        let side = math.Vec3.Z.cross(d)
+        let start = at.add(d.scale(0.90 * r)).sub(side.scale(0.19 * r))
+        cuboid(mut g, .Plank, jitter(mut rng, 0.15) * 0.83, start,
+            d.scale(r * 0.10), side.scale(r * 0.38), math.Vec3.Z.scale(h), r * 0.02)
+    }
+    for z in [h * 0.22, h * 0.86] {
+        let p = at.add(math.Vec3.Z.scale(z))
+        let w = h * 0.075
+        lathe(mut g, .Iron, 1.24, p, math.Vec3.Z, [
+            (r * 0.97, -w), (r * 1.045, -w), (r * 1.07, -w * 0.73),
+            (r * 1.07, w * 0.73), (r * 1.045, w), (r * 0.97, w),
+        ], 32)
+        for i in 0..10 {
+            let d = round(i.to_f32() * std.f32.TAU / 10.0)
+            rod(mut g, .Iron, .Steel, 0.87, p.add(d.scale(r * 1.05)), p.add(d.scale(r * 1.10)), w * 0.48, 6)
+        }
+    }
+    disc(mut g, fill, 0.72, at.add(math.Vec3.Z.scale(h + 0.01)), math.Vec3.Z, r * 0.95, count)
+}
+
 priv fn coal_tub() -> Geo {
     let g = Geo.new()
     let rng = Rng.new(0xC04A)
-    let at = math.Vec3.new(-0.45, 0.0, -0.18)
-    barrel(mut g, mut rng, at, 2.26, 2.55, .Coal)
+    let at = math.Vec3.new(-0.53, 0.0, -0.17)
+    ore_skip(mut g, mut rng, at, 2.03, 2.68, .Coal)
     // Two overlapping courses inside the rim, then a broken crown.
-    for (count, radius, z, size) in [(12u64, 1.27f32, 2.30f32, 0.51f32), (7, 0.67, 2.65, 0.55), (1, 0.0, 3.0, 0.58)] {
+    for (count, radius, z, size) in [(15u64, 1.42f32, 2.60f32, 0.46f32), (8, 0.78, 2.89, 0.56), (3, 0.32, 3.18, 0.51)] {
         for i in 0..count {
             let p = at.add(round(std.f32.TAU * i.to_f32() / count.to_f32() + z).scale(radius))
             nugget(mut g, mut rng, .Coal, p.add(math.Vec3.Z.scale(z)), size)
         }
     }
-    // The socket stands proud of the blade, the ash shaft rests on the hoop.
-    let blade = math.Vec3.new(2.27, -0.95, 0.11)
-    prism(mut g, .Steel, 0.86, [
-        math.Vec2.new(0.0, -0.15), math.Vec2.new(0.43, 0.17), math.Vec2.new(0.51, 0.80),
-        math.Vec2.new(-0.51, 0.80), math.Vec2.new(-0.43, 0.17),
-    ], math.Vec3.X, blade, blade.sub(math.Vec3.Y.scale(0.15)))
-    let root = blade.add(math.Vec3.new(0.08, -0.15, 0.32))
-    let lean = math.Vec3.new(-0.40, 0.06, 1.0)
-    cylinder(mut g, .Iron, 1.3, root, root.add(lean.scale(0.78)), 0.17, 8)
-    rod(mut g, .Plank, .Endgrain, 1.23, root.add(lean.scale(0.71)), root.add(lean.scale(3.56)), 0.13, 8)
+    // Raised spine and shoulders on a broad, thick steel spade.
+    let blade = math.Vec3.new(2.15, -1.03, -0.14)
+    prism(mut g, .Steel, 0.88, [
+        math.Vec2.new(0.0, 0.0), math.Vec2.new(0.52, 0.40), math.Vec2.new(0.60, 1.18),
+        math.Vec2.new(-0.60, 1.18), math.Vec2.new(-0.52, 0.40),
+    ], math.Vec3.X, blade, blade.sub(math.Vec3.Y.scale(0.28)))
+    for x in [-0.31f32, 0.31] {
+        let p = blade.add(math.Vec3.new(x, -0.15, 1.17))
+        block(mut g, .Iron, 1.3, p.sub(math.Vec3.new(0.30, 0.22, 0.08)), p.add(math.Vec3.new(0.30, 0.22, 0.08)), 0.035)
+    }
+    let root = blade.add(math.Vec3.new(0.0, -0.26, 0.53))
+    let lean = math.Vec3.new(-0.42, 0.15, 1.0)
+    cylinder(mut g, .Iron, 1.15, root, root.add(lean.scale(0.94)), 0.17, 8)
+    rod(mut g, .Plank, .Endgrain, 1.23, root.add(lean.scale(0.91)), root.add(lean.scale(3.71)), 0.14, 8)
     g
 }
 
@@ -57,19 +88,19 @@ priv fn ore_windlass() -> Geo {
     block(mut g, .Iron, 1.2, grip.sub(math.Vec3.new(0.14, 0.15, 0.15)), grip.add(math.Vec3.new(0.14, 0.15, 1.21)), 0.05)
     rod(mut g, .Plank, .Endgrain, 1.1, grip, grip.add(math.Vec3.X.scale(0.86)), 0.14, 10)
 
-    let bucket = base.sub(math.Vec3.Y.scale(0.47))
-    let hook = bucket.add(math.Vec3.Z.scale(2.35))
+    // Suspend the skip clear of the slope; its bottom is closed from below.
+    let bucket = base.add(math.Vec3.new(0.0, -0.50, 0.44))
+    let hook = bucket.add(math.Vec3.Z.scale(2.31))
     cylinder(mut g, .Wicker, 0.89, hook, axle.sub(math.Vec3.Y.scale(0.56)), 0.095, 8)
+    ore_skip(mut g, mut rng, bucket, 0.89, 1.05, .Ore)
     for s in [-1.0f32, 1.0] {
-        cylinder(mut g, .Iron, 1.22, bucket.add(math.Vec3.new(s * 0.92, 0.0, 1.05)), hook, 0.09, 8)
+        cylinder(mut g, .Iron, 1.22, bucket.add(math.Vec3.new(s * 0.98, 0.0, 0.90)), hook, 0.09, 8)
     }
-    lathe(mut g, .Iron, 1.35, bucket, math.Vec3.Z, [(0.74, -0.18), (0.92, 1.0), (1.0, 1.06), (0.99, 1.22), (0.83, 1.22), (0.82, 1.06)], 16)
-    disc(mut g, .Ore, 0.65, bucket.add(math.Vec3.Z.scale(1.09)), math.Vec3.Z, 0.84, 16)
     for i in 0..6 {
         let p = bucket.add(round(i.to_f32() * std.f32.TAU / 6.0).scale(0.49))
-        nugget(mut g, mut rng, .Ore, p.add(math.Vec3.Z.scale(1.07)), 0.34)
+        nugget(mut g, mut rng, .Ore, p.add(math.Vec3.Z.scale(1.02)), 0.29)
     }
-    nugget(mut g, mut rng, .Ore, bucket.add(math.Vec3.Z.scale(1.20)), 0.50)
+    nugget(mut g, mut rng, .Ore, bucket.add(math.Vec3.Z.scale(1.09)), 0.45)
     g
 }
 
@@ -111,27 +142,58 @@ priv fn gold_sluice() -> Geo {
 priv fn granite_wedges() -> Geo {
     let g = Geo.new()
     let rng = Rng.new(0x6144)
+    // Two cross ties carry a crib of thick oak beams.
     for x in [-1.51f32, 1.51] {
-        block(mut g, .Oak, 1.18, math.Vec3.new(x - 0.45, -1.53, YARDS_FOOT), math.Vec3.new(x + 0.45, 1.94, 0.6), 0.09)
+        block(mut g, .Oak, 1.12, math.Vec3.new(x - 0.46, -1.42, YARDS_FOOT), math.Vec3.new(x + 0.46, 1.94, 0.46), 0.07)
     }
-    cut_stone(mut g, mut rng, math.Vec3.new(0.0, 0.32, 0.60), math.Vec3.new(4.88, 2.65, 1.48))
-    for (x, h) in [(-1.26f32, 0.88f32), (0.0, 0.74), (1.26, 0.95)] {
-        let p = math.Vec3.new(x, 0.32, 2.05)
+    for y in [-0.86f32, 0.22, 1.30] {
+        block(mut g, .Plank, 0.81, math.Vec3.new(-2.51, y - 0.46, 0.44), math.Vec3.new(2.51, y + 0.46, 0.96), 0.07)
+    }
+    for x in [-1.53f32, 1.53] {
+        rod(mut g, .Iron, .Steel, 0.8, math.Vec3.new(x, -1.30, 0.70), math.Vec3.new(x, -1.39, 0.70), 0.095, 8)
+    }
+    // A rough split opens along the wedge line, with unequal broken arrises.
+    for (y, cuts, tone) in [
+        (-1.09f32, [0.24f32, 0.12, 0.16, 0.26, 0.11, 0.27, 0.22, 0.13], 1.17f32),
+        (0.36, [0.13, 0.22, 0.14, 0.21, 0.18, 0.13, 0.24, 0.16], 1.04),
+    ] {
+        cuboid_where(mut g, .Granite, tone, math.Vec3.new(-2.39, y, 0.96),
+            [math.Vec3.X.scale(4.78), math.Vec3.Y.scale(1.36), math.Vec3.Z.scale(1.43)], cuts, { _ => true })
+    }
+    // A dark fissure narrows as it runs down the cut face.
+    let crack = [(-1.38f32, 2.26f32, 0.038f32), (-1.09, 1.91, 0.027), (-1.18, 1.77, 0.022), (-1.01, 1.37, 0.0)]
+    for i in 1..crack.len() {
+        let (x, z, r) = crack[i - 1]
+        let (u, v, s) = crack[i]
+        let a = math.Vec3.new(x - r, -1.10, z)
+        let b = math.Vec3.new(u - s, -1.10, v)
+        let c = math.Vec3.new(x + r, -1.10, z)
+        g.face(.Granite, 0.48, math.Vec3.Y.neg(), [a, b, c], [math.Vec2.ZERO; 3])
+        if s > 0.0 {
+            g.face(.Granite, 0.48, math.Vec3.Y.neg(), [c, b, math.Vec3.new(u + s, -1.10, v)], [math.Vec2.ZERO; 3])
+        }
+    }
+    g.face(.Granite, 0.53, math.Vec3.Y.neg(), [
+        math.Vec3.new(-1.10, -1.10, 1.90), math.Vec3.new(-0.74, -1.10, 1.82), math.Vec3.new(-1.10, -1.10, 1.94),
+    ], [math.Vec2.ZERO; 3])
+    stone_chips(mut g, mut rng, math.Vec2.new(-1.1, -1.84), 0.70)
+    for (x, h) in [(-1.26f32, 1.17f32), (0.0, 1.04), (1.26, 1.24)] {
+        let p = math.Vec3.new(x, 0.32, 2.15)
         lathe(mut g, .Iron, 1.26, p, math.Vec3.Z, [(0.13, 0.0), (0.23, h - 0.24), (0.30, h - 0.16), (0.30, h - 0.06), (0.24, h)], 8)
         disc(mut g, .Steel, 0.78, p.add(math.Vec3.Z.scale(h)), math.Vec3.Z, 0.24, 8)
     }
     // A broad head in front of the skid, sunk slightly into the slope.
     block(mut g, .Steel, 0.82, math.Vec3.new(0.38, -2.40, -0.18), math.Vec3.new(1.98, -1.62, 0.91), 0.13)
     block(mut g, .Iron, 1.27, math.Vec3.new(0.94, -2.45, -0.19), math.Vec3.new(1.42, -1.57, 0.96), 0.06)
-    rod(mut g, .Plank, .Endgrain, 1.12, math.Vec3.new(1.18, -2.01, 0.82), math.Vec3.new(0.18, -0.60, 2.42), 0.14, 8)
+    rod(mut g, .Plank, .Endgrain, 1.12, math.Vec3.new(1.18, -2.01, 0.82), math.Vec3.new(0.41, -0.62, 2.78), 0.14, 8)
     g
 }
 
 priv fn casting_ladle() -> Geo {
     let g = Geo.new()
     let base = math.Vec3.new(0.62, 0.55, 0.0)
-    yard_bearers(mut g, base, 1.91, 3.21)
-    let axle = base.add(math.Vec3.Z.scale(1.90))
+    yard_bearers(mut g, base, 1.91, 3.73)
+    let axle = base.add(math.Vec3.Z.scale(2.14))
     for s in [-1.0f32, 1.0] {
         rod(mut g, .Iron, .Steel, 0.95, axle.add(math.Vec3.X.scale(s * 1.10)), axle.add(math.Vec3.X.scale(s * 2.41)), 0.29, 12)
     }
@@ -143,14 +205,16 @@ priv fn casting_ladle() -> Geo {
     ], 20)
     lathe(mut g, .Iron, 1.58, axle, axis, [(1.13, -0.97), (1.26, -0.95), (1.29, -0.76), (1.19, -0.74)], 20)
     disc(mut g, .Flame, 1.0, axle.add(axis.scale(0.64)), axis, 1.12, 20)
-    disc(mut g, .Ember, 1.0, axle.add(axis.scale(0.66)), axis, 0.94, 20)
-    // Cast bars taper in section so the individual courses stay legible.
+    disc(mut g, .Ember, 0.80, axle.add(axis.scale(0.66)), axis, 0.77, 20)
+    // The cooling bed keeps the bottom course clear of the grass.
+    for y in [-1.04f32, -1.92] {
+        block(mut g, .Oak, 1.05, math.Vec3.new(-2.79, y - 0.25, YARDS_FOOT), math.Vec3.new(-0.18, y + 0.25, 0.31), 0.05)
+    }
     for row in 0..3 {
         for i in 0..(3 - row) {
-            let p = math.Vec3.new(-2.32 + i.to_f32() * 0.86 + row.to_f32() * 0.43, -0.75, -0.10 + row.to_f32() * 0.56)
-            prism(mut g, .Steel, if (i + row) % 2 == 0 { 0.94 } else { 1.12 }, [
-                math.Vec2.new(-0.42, 0.0), math.Vec2.new(0.42, 0.0), math.Vec2.new(0.29, 0.56), math.Vec2.new(-0.29, 0.56),
-            ], math.Vec3.X, p, p.sub(math.Vec3.Y.scale(1.44 - 0.12 * row.to_f32())))
+            let p = math.Vec3.new(-2.34 + i.to_f32() * 0.86 + row.to_f32() * 0.43, -1.48, 0.31 + row.to_f32() * 0.49)
+            let tone: f32 = if (i + row) % 2 == 0 { 0.92 } else { 1.10 }
+            block(mut g, .Steel, tone, p.sub(math.Vec3.new(0.405, 0.72, 0.0)), p.add(math.Vec3.new(0.405, 0.72, 0.49)), 0.105)
         }
     }
     g
