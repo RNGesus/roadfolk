@@ -19,6 +19,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
 - **A shared kit and lighting rig.** The buildings share materials sampled from the paintings,
   door and roof proportions, an overhead camera, lighting and ink. See
   [the live 3D design system](live3d-style.md) and [the painting-to-model guide](painting-to-model.md).
+- **Mountain ground.** Bare rock on the map is a few broad ledges with lit edges, not a grid of outlined
+  stones, and stays quieter than the mines on it ([before and after](concepts/mountain-ground/README.md)).
 - **Ground contact.** The roads are packed earth with rounded corners, ruts and a worn verge.
   Busy roads with a donkey are wider grey gravel. In the walk, sloped sites get stone footings
   down to the terrain; walls, roofs and signs need to read from every side.

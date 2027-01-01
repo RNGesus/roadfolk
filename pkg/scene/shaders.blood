@@ -92,6 +92,42 @@ uniform vec3 Light;
 const vec3 SUN = vec3(1.0, 0.95, 0.84);
 const vec3 SKY = vec3(0.62, 0.72, 0.92);
 
+// Broken rock at a point. Small angular cells stand at one of a few heights, and neighbours at the
+// same height join into one ledge. Gives how far the cell's edge is, how far the ground drops
+// across it, how much that side faces the sun, and the cell's height.
+float ledge(vec2 c) { return floor(4.0 * noise(c * 0.37 + 5.0) + 0.6 * hash(c + 7.3)); }
+vec4 crag(vec2 q, vec2 sun) {
+    vec2 cell = floor(q);
+    float near = 9.0;
+    float next = 9.0;
+    vec2 own = vec2(0.0);
+    vec2 other = vec2(0.0);
+    vec2 here = vec2(0.0);
+    vec2 there = vec2(0.0);
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 c = cell + vec2(float(x), float(y));
+            float h = hash(c);
+            vec2 at = c + 0.1 + 0.8 * vec2(h, fract(h * 57.0));
+            float r = dot(q - at, q - at);
+            if (r < near) {
+                next = near;
+                other = own;
+                there = here;
+                near = r;
+                own = c;
+                here = at;
+            } else if (r < next) {
+                next = r;
+                other = c;
+                there = at;
+            }
+        }
+    }
+    float height = ledge(own);
+    return vec4(sqrt(next) - sqrt(near), height - ledge(other), dot(normalize(there - here), sun), height);
+}
+
 void main() {
     vec2 wp = uv;
     vec2 p = wp / 32.0; // in node units
@@ -102,6 +138,7 @@ void main() {
     float macro = fbm(p * 0.35);
     float detail = noise(wp * 0.35);
     float edge = fbm(p * 2.2) - 0.5;
+    float stroke = noise(vec2(wp.x * 0.37 + wp.y * 0.21, wp.y * 0.65));
 
     // --- Grass: patchy meadow, dry spots, blade streaks, the odd flower
     vec3 grass = mix(vec3(0.24, 0.47, 0.16), vec3(0.40, 0.60, 0.20), smoothstep(0.30, 0.72, macro));
@@ -111,7 +148,7 @@ void main() {
     vec2 cell = floor(wp / 5.0);
     float fl = hash(cell);
     vec2 jit = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.6 + 0.2;
-    float dotMask = smoothstep(0.75, 0.45, length((fract(wp / 5.0) - jit) * 5.0));
+    float dotMask = 1.0 - smoothstep(0.45, 0.75, length((fract(wp / 5.0) - jit) * 5.0));
     if (fl > 0.975 - 0.02 * smoothstep(0.5, 0.7, macro) && macro > 0.45) {
         vec3 petal = fl > 0.99 ? vec3(0.98, 0.86, 0.36) : (fl > 0.982 ? vec3(0.92, 0.55, 0.75) : vec3(0.97, 0.96, 0.99));
         grass = mix(grass, petal, 0.85 * fine * dotMask);
@@ -121,12 +158,6 @@ void main() {
     vec3 sand = vec3(0.82, 0.74, 0.53);
     sand *= 1.0 + fine * (0.05 * sin(wp.x * 0.25 + wp.y * 0.12 + fbm(p * 1.5) * 6.0) + 0.08 * (detail - 0.5));
 
-    // --- Rock: strata bands and cracks
-    vec3 rock = mix(vec3(0.42, 0.39, 0.36), vec3(0.60, 0.56, 0.51), fbm(p * 1.2));
-    rock *= 0.92 + 0.10 * sin(wp.y * 0.18 + fbm(p * 0.8) * 8.0);
-    float crack = smoothstep(0.045, 0.0, abs(noise(wp * 0.08) - 0.5));
-    rock *= 1.0 - 0.35 * crack * fine;
-
     // --- Snow
     vec3 snow = vec3(0.93, 0.95, 0.99) * (0.96 + 0.06 * detail);
 
@@ -134,22 +165,42 @@ void main() {
     // brush marks, and warmer rock.
     {
         float patch = smoothstep(0.28, 0.73, macro);
-        float stroke = noise(vec2(wp.x * 0.37 + wp.y * 0.21, wp.y * 0.65));
         grass = mix(vec3(0.48, 0.54, 0.22), vec3(0.72, 0.70, 0.32), patch);
         grass += fine * (smoothstep(0.56, 0.76, stroke) - 0.25) * vec3(0.06, 0.055, 0.022);
         grass = mix(grass, vec3(0.98, 0.87, 0.52), dotMask * step(0.974, fl) * fine);
-        rock = mix(vec3(0.49, 0.46, 0.39), vec3(0.67, 0.62, 0.51), smoothstep(0.32, 0.72, macro));
     }
 
     float slope = 1.0 - n.z;
+
+    // --- Rock: broken ledges, lit where they face the sun and dark below it, with loose chips, and
+    // turf along the cracks where the mountain meets the meadow
+    float stony = attr.y + smoothstep(0.30, 0.55, slope) * 0.5;
+    vec3 rock = mix(vec3(0.52, 0.48, 0.40), vec3(0.69, 0.63, 0.52), smoothstep(0.32, 0.72, macro));
+    float ragged = 0.0;
+    if (stony > 0.02) {
+        vec4 s = crag(wp * vec2(0.058, 0.070) + 0.25 * vec2(noise(wp * 0.13), 2.0 * edge), normalize(Light.xy));
+        float drop = clamp(abs(s.y), 0.0, 1.0);
+        float crack = (1.0 - smoothstep(0.03, 0.10, s.x)) * fine;
+        float rim = (1.0 - smoothstep(0.08, 0.36, s.x)) * fine * drop;
+        ragged = (s.w - 1.8) * 0.10 * fine;
+        rock *= 0.84 + 0.10 * s.w;
+        rock *= 1.0 + fine * (0.07 * (detail - 0.5) + 0.07 * (smoothstep(0.52, 0.74, stroke) - 0.3));
+        // The high side catches the light or falls into shade; the low side only takes the shadow.
+        rock *= 1.0 + rim * (0.30 * s.z * step(0.5, s.y) - 0.24 * max(s.z, 0.0) * step(s.y, -0.5));
+        float turf = 1.0 - smoothstep(0.62, 0.95, attr.y + edge * 0.5);
+        rock = mix(rock, mix(vec3(0.31, 0.28, 0.24), grass * 0.85, turf), crack * (0.10 + 0.55 * drop));
+        rock = mix(rock, mix(vec3(0.37, 0.34, 0.29), vec3(0.80, 0.75, 0.64), step(0.955, fl)), dotMask * step(0.91, fl) * 0.65 * fine);
+    }
+
     // Beaches hug the shoreline: driven by the (noisy) water mask, not a free-floating field.
     // Water is flat: where a bank rises more than a height step above the water's level, the
     // water and its beach end, so they never climb a slope up the screen.
     float bank = nrm.z - 1.0 - edge * 1.6;
     float waterN = nrm.w + edge * 0.28 - max(bank, 0.0) * 0.6;
     float sandW = max(smoothstep(0.13, 0.30, waterN), smoothstep(0.55, 0.75, attr.x + edge * 0.25)) * (1.0 - smoothstep(0.4, 0.7, attr.y));
-    float rockW = smoothstep(0.40, 0.60, attr.y + edge * 0.5 + smoothstep(0.30, 0.55, slope) * 0.5);
-    float snowW = smoothstep(0.40, 0.60, attr.z + edge * 0.5 - slope * 0.3);
+    float soft = 0.10 - 0.06 * fine;
+    float rockW = smoothstep(0.50 - soft, 0.50 + soft, stony + edge * 0.5 + ragged);
+    float snowW = smoothstep(0.50 - soft, 0.50 + soft, attr.z + edge * 0.5 - slope * 0.3 + ragged * 0.4);
     vec3 col = mix(grass, sand, sandW);
     col = mix(col, rock, rockW);
     col = mix(col, snow, snowW);
