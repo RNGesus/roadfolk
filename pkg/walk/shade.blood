@@ -380,7 +380,8 @@ void main() {
             // Occluded corners go a warm dark brown, not grey, as in the bake.
             vec3 sky = mix(vec3(0.58, 0.50, 0.50), vec3(0.68, 0.68, 0.74), up) * mix(vec3(0.22, 0.17, 0.15), vec3(1.0), seen);
             vec3 light = min(sky + vec3(0.72, 0.64, 0.50) * sun * mix(0.55, 1.0, seen), vec3(1.15));
-            light += (vec3(0.45, 0.38, 0.22) + 0.5 * albedo) * through * 0.75;
+            vec3 own = c;
+            light += (vec3(0.45, 0.38, 0.22) + 0.5 * own) * through * 0.75;
             if (Lamp.w > 0.0) {
                 vec3 d = Lamp.xyz - world;
                 float dist = max(length(d), 0.001);
@@ -389,6 +390,16 @@ void main() {
             c *= light * mix(0.82, 1.0, Aloft > 0.5 ? 1.0 : smoothstep(0.0, 1.4, pos.z));
             float l = dot(c, vec3(0.299, 0.587, 0.114));
             c = mix(vec3(l), c, 1.12 + 0.25 * (1.0 - sun));
+            if (k == 10) {
+                // Sun on cloth or grain, and sun through it, add up past white. Clipped one
+                // channel at a time, pale linen turns lemon. Ease them down together instead,
+                // the brightest parts back to the material's own hue.
+                float peak = max(max(c.r, max(c.g, c.b)), 0.001);
+                float high = max(peak - 0.62, 0.0);
+                float eased = min(peak, 0.62) + high / (1.0 + 2.2 * high);
+                vec3 hue = own / max(max(own.r, max(own.g, own.b)), 0.001);
+                c = mix(c / peak, hue, min(high * 2.0, 1.0)) * eased;
+            }
             if (k == 8) {
                 vec3 h = normalize(Sun + normalize(Eye - world));
                 c += albedo * vec3(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;

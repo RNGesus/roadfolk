@@ -306,7 +306,7 @@ fn material(v: Scene, k: i32, colour: vec3f, shadow: f32) -> vec3f {
     let up = 0.5 + 0.5 * n.z;
     let fill = mix(vec3f(0.58, 0.50, 0.50), vec3f(0.68, 0.68, 0.74), up) * mix(vec3f(0.22, 0.17, 0.15), vec3f(1), v.seen);
     var light = min(fill + vec3f(0.72, 0.64, 0.50) * sun * mix(0.55, 1.0, v.seen), vec3f(1.15));
-    light += (vec3f(0.45, 0.38, 0.22) + 0.5 * v.albedo) * through * 0.75;
+    light += (vec3f(0.45, 0.38, 0.22) + 0.5 * colour) * through * 0.75;
     if u.lamp.w > 0.0 {
         let d = u.lamp.xyz - v.world;
         let dist = max(length(d), 0.001);
@@ -315,6 +315,14 @@ fn material(v: Scene, k: i32, colour: vec3f, shadow: f32) -> vec3f {
     c *= light * mix(0.82, 1.0, select(smoothstep(0.0, 1.4, v.pos.z), 1.0, u.aloft > 0.5));
     let l = dot(c, vec3f(0.299, 0.587, 0.114));
     c = mix(vec3f(l), c, 1.12 + 0.25 * (1.0 - sun));
+    if k == 10 {
+        // Ease bright cloth and grain down without clipping a channel, back to their own hue.
+        let peak = max(max(c.r, max(c.g, c.b)), 0.001);
+        let high = max(peak - 0.62, 0.0);
+        let eased = min(peak, 0.62) + high / (1.0 + 2.2 * high);
+        let hue = colour / max(max(colour.r, max(colour.g, colour.b)), 0.001);
+        c = mix(c / peak, hue, min(high * 2.0, 1.0)) * eased;
+    }
     if k == 8 {
         let h = normalize(u.sun + normalize(u.eye - v.world));
         c += v.albedo * vec3f(0.9, 0.8, 0.6) * pow(max(dot(n, h), 0.0), 28.0) * sun;
