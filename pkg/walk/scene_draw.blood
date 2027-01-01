@@ -305,7 +305,7 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
         let at = camera.eye.sub(math.Vec3.Z.scale(BOAT_EYE))
         f.draws.push(InstanceParams { pass: .Actors, mesh_id: personal_boat(mut s.models), model: model_at(at, pose.yaw), lighting: .Scenery })
     }
-    placement(mut f, world, input.preview, mut s.models)
+    placement(mut f, world, input.preview, mut s.models, input.seconds)
     draw_dots(mut f, mut scratch.dots)
     scratch.ink.clear()
     scratch.trees.clear()

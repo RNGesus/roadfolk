@@ -75,10 +75,7 @@ pub fn Game.handle(mut g: Game, event: platform.Event) {
         .MouseDown { button, .. } => g.button_down(button)
         .MouseUp { button, .. } => g.button_up(button)
         .Wheel { y, .. } => g.wheel(y)
-        .Focus(false) => if g.tool == .Demolish {
-            g.drag = .None
-            g.removal = .None
-        }
+        .Focus(false) => if g.tool is .Demolish | .Draft { .. } { g.disarm() }
         _ => {}
     }
 }
@@ -110,6 +107,8 @@ priv fn Game.press(mut g: Game, key: platform.Key) {
         .O => g.run(.Office)
         .F => g.run(.Walk)
         .Q => use_boat(mut g)
+        .P => g.toggle_draft()
+        .Enter | .KeypadEnter => g.confirm_draft()
         .R => g.run(.Regions)
         .Space => g.run(.Pause)
         .H => g.run(.Pin(g.world.buildings[g.world.hq].node))
@@ -163,9 +162,9 @@ priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
     // A right click can interrupt a left press before its release.
     if button == .Right && g.removal.is_some() { g.drag = .None }
     if button == .Right && g.on_foot {
-        let keys = walk.Input { pressed: true, mouse: g.mouse, over_ui: is_over_hud(g, g.mouse) }
-        let _ = g.treks[0].player.look(keys)
-        g.look = Look { held: true, disarmed: g.removal.is_some() }
+        let over_ui = is_over_hud(g, g.mouse)
+        let _ = g.treks[0].player.look(walk.Input { pressed: true, mouse: g.mouse, over_ui })
+        g.look = Look { held: true, disarmed: g.removal.is_some(), on_hud: if over_ui { .Some(g.mouse) } else { .None } }
         g.removal = .None
         return
     }
@@ -189,7 +188,9 @@ priv fn Game.button_up(mut g: Game, button: platform.MouseButton) {
     if button == .Right && g.on_foot {
         // A click can be followed by more clicks before the next frame.
         let click = g.treks[0].player.look(walk.Input { released: true, mouse: g.mouse })
-        if click && !g.look.disarmed { g.cancel() }
+        // A draft is discarded by a right click anywhere, the HUD included.
+        let on_hud = g.look.on_hud is .Some(from) && g.mouse.distance(from) <= DRAG_START * g.view.ui
+        if (click && !g.look.disarmed) || (on_hud && g.tool is .Draft { .. }) { g.cancel() }
         return
     }
     let .Some(drag) = g.drag else { return }

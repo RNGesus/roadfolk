@@ -55,7 +55,12 @@ pub fn help_text(g: Game) -> str {
             if g.world.water_routes() { "Connect flags. Blue route builds a boat at the first flag for ${sim.BOAT_PLANKS} planks." }
             else { "Click a flag to connect, or a free spot to go on from there. Esc or right-click: stop" }
         }
-        .Build(.DigSite) => "Select a ruin you found on foot (${bill_text(price(.DigSite))}). Esc to cancel"
+        .Draft { kind, site, .. } => if site.is_some() {
+            "Enter: build it all | Click: move the plan | Right-drag: look around | Esc or right-click: discard"
+        } else {
+            "${kind.name()} plan: click a site to see its flag and road there. P: build without a plan. Esc or right-click: discard"
+        }
+        .Build(.DigSite) => "Select a ruin you found on foot (${bill_text(price(.DigSite))}).${if g.on_foot { " P: plan it with its road." } else { "" }} Esc to cancel"
         .Build(kind) => {
             let where_to = match kind.size() {
                 .Mine => if g.on_foot { "on a mountain" } else { "on a mountain; the dots show what lies underneath" }
@@ -65,9 +70,26 @@ pub fn help_text(g: Game) -> str {
                 .Small if kind == .WildSoybeanGatherer => if g.on_foot { "near open grass beside mature trees" } else { "near green dots marking wild soybeans" }
                 .Small => "on a free spot"
             }
-            "${kind.name()}: place it $where_to (costs ${bill_text(kind.cost())}). Esc: cancel"
+            "${kind.name()}: place it $where_to (costs ${bill_text(kind.cost())}).${if g.on_foot { " P: plan it with its road." } else { "" }} Esc: cancel"
         }
     }
+}
+
+/// What a draft at `n` comes to: its cost and road, or what stands in the way.
+priv fn draft_text(g: Game, kind: sim.BuildingKind, n: u32, is_put_down: bool) -> Vec<str> {
+    let lines: Vec<str> = ["${kind.name()} plan", "Costs ${bill_text(price(kind))}"]
+    let road: Option<Vec<u32>> = try { .Some(g.world.check_draft(kind, n)?) } catch {
+        sim.Refused { why } => {
+            lines.push("Problem: $why")
+            .None
+        }
+    }
+    if road is .Some(path) {
+        lines.push(if path.is_empty() { "Already connected: no new road needed" } else { "New road: ${path.len()} step${if path.len() == 1 { "" } else { "s" }} to your network" })
+        if !walk.build_clear(g.world, kind, n, g.treks[0].player.pose.pos) { lines.push("Problem: step clear of the footprint") }
+        else if is_put_down { lines.push("Press Enter to build.") }
+    }
+    lines
 }
 
 priv fn removal_name(w: sim.World, target: sim.Demolition) -> str {

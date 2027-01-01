@@ -225,7 +225,11 @@ pub fn App.handle(mut app: App, event: platform.Event) needs { SaveStore, Clock,
         app.turn_page(event)
     } else {
         app.game.handle(event)
-        if std.mem.take(mut app.game.wants_menu) { let _ = app.menu.open(.Main, Clock.unix_seconds()) }
+        if std.mem.take(mut app.game.wants_menu) {
+            // The menu may close again before the next frame.
+            app.game.disarm()
+            let _ = app.menu.open(.Main, Clock.unix_seconds())
+        }
     }
 }
 
@@ -285,6 +289,7 @@ pub fn App.update(mut app: App, dt: f64, is_live: bool) needs { SaveStore, Clock
         .Play => {
             if is_live { app.game.glide(dt.to_f32()) } else { app.game.stand(dt.to_f32()) }
             app.game.await_walk()
+            app.game.build_draft()
             app.game.advance(dt, app.menu.options.quiet_greetings)
             app.game.discover()
             if app.menu.tick_autosave(dt, app.game.paused) && app.autosave() { app.tell("Autosaved", 2.0) }
