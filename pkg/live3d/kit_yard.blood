@@ -351,6 +351,10 @@ priv fn sheaf_p(d: math.Vec3, profile_point: (f32, f32), at: math.Vec3, h: f32) 
     at.add(d.scale(r)).add(math.Vec3.Z.scale((z * h)))
 }
 
+/// How high [`litter`] lies: clear of the cap of the raised foundation the walk lays under a sloping
+/// site, which ends at 0.06 and would flicker through it.
+pub const LITTER_Z: f32 = 0.12
+
 /// A thin spread of `mat`, such as straw or sawdust, over the ground from `lo` to `hi`. It lies in
 /// small patches because the walk only takes light at their corners: the corners of one big sheet
 /// sit under posts and walls and would darken all of it.
@@ -365,7 +369,7 @@ pub fn litter(mut g: Geo, mat: Mat, shade: f32, lo: math.Vec2, hi: math.Vec2) {
                 let a = lo.add(math.Vec2.new(i.to_f32() * step.x, j.to_f32() * step.y))
                 let b = a.add(step)
                 let flat = [a, math.Vec2.new(b.x, a.y), b, math.Vec2.new(a.x, b.y)]
-                g.face(mat, shade * jitter(mut rng, 0.04), math.Vec3.Z, mapped(flat, { p => p.extend(0.06) }), flat)
+                g.face(mat, shade * jitter(mut rng, 0.04), math.Vec3.Z, mapped(flat, { p => p.extend(LITTER_Z) }), flat)
             }
         }
     })

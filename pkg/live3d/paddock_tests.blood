@@ -40,3 +40,16 @@ test "sharing corner posts keeps the following random draws and ink IDs" {
     fence_ends(mut shared, mut b, math.Vec3.ZERO, end, 2.0, false, false)
     assert shared.part == full.part && a.f() == b.f()
 }
+
+test "straw and sawdust lie clear of the walk's foundation cap and the turning saw" {
+    // The cap under a sloping site, in `foundation` in pkg/walk/scene_ground.blood.
+    assert LITTER_Z >= 0.06 + 0.05
+    let saw = sawmill()
+    let .Some(spin) = saw.spin else {
+        assert false
+        return
+    }
+    let reach: f32 = 0.0
+    for i in spin.vertices.0..spin.vertices.1 { reach = reach.max(position(saw.geo.vertices[i]).sub(spin.centre).length()) }
+    assert spin.centre.z - reach > LITTER_Z
+}

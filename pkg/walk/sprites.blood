@@ -355,7 +355,7 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
         if b.kind != .DonkeyBreeder || !visible(point(map, b.node)) { continue }
         let origin = base(map, b)
         let turn = axis(MODEL_YAW)
-        let floor = origin.z + 0.06
+        let floor = origin.z + live3d.LITTER_Z
         herd.each_footprint(i, { pos, heading, young =>
             let at = origin.truncate().add(rotate(turn, pos.scale(bake.HERD_UNIT)))
             out.contacts.pen(map, at, rotate(turn, heading), bake.HERD_UNIT * (if young { 0.6 } else { 1.0 }), floor)
@@ -363,7 +363,7 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
         for a in herd.views(i) {
             let kind: pixfolk.AnimalKind = if a.young { .Foal } else { .Donkey }
             let at = origin.truncate().add(rotate(turn, a.pos.scale(bake.HERD_UNIT)))
-            let z = (surface(map, at) ?? (0, origin.z)).1.max(origin.z)
+            let z = (surface(map, at) ?? (0, origin.z)).1.max(floor)
             let facing = Facing.new(v.eye, at.extend(z + 0.05), MODEL_YAW + angle(a.heading))
             out.draws.push(facing.draw(kind, stride(a.moving, a.phase), v.right(), bake.HERD_UNIT))
         }
