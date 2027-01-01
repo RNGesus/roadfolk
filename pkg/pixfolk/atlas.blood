@@ -10,7 +10,9 @@ priv const GESTURE_LEFT: u64 = WORK_LEFT + WORK_WIDTH * FACINGS * vox.POSE_FRAME
 priv const GESTURE_STRIP: u64 = WALK_WIDTH * 3
 pub const ATLAS_WIDTH: u64 = GESTURE_LEFT + GESTURE_STRIP * 2
 priv const CREW_ROW: u64 = (VARIANTS + 1) * 8
-pub const CREW_FRAMES: u64 = 6
+pub const CREW_BRACE: u64 = 6
+pub const CREW_HOP: u64 = 7
+pub const CREW_FRAMES: u64 = 8
 pub const ATLAS_HEIGHT: u64 = CELL_HEIGHT * (CREW_ROW + VARIANTS + 1)
 
 @derive(Copy, Eq, Show)
@@ -77,7 +79,7 @@ pub fn work_cells(pose: vox.Pose, id: u32, dir: [f32; 2], frame: u64) -> WalkCel
 }
 
 /// Eye-level restoration crew strip below the shared outfit rows.
-/// Frames 0..3 brush dust off repaired stone; frame 4 steps back to admire.
+/// Four brush keys, admire, stow, brace and hop.
 pub fn WalkCells.crew(id: u32, f: u64, frame: u64) -> WalkCells {
     let col = (f % FACINGS) * CREW_FRAMES + frame % CREW_FRAMES
     WalkCells {

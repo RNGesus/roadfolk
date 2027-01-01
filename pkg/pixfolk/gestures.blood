@@ -103,7 +103,7 @@ priv fn crew_brush(mut s: vox.Scene, side: f32, grip: [f32; 3], tilt: f32) {
 }
 
 /// Hand-brushing dust off repaired stone (frames 0..3), admiring the work with
-/// hands on hips (frame 4), and stowing the brush at the belt (frame 5).
+/// hands on hips (4), stowing the brush (5), bracing (6) and hopping (7).
 pub fn render_crew(f: u64, frame: u64) -> Baked {
     let up = PX_PER_WORLD / (MODEL_H * DENSITY)
     let across = PX_PER_WORLD / (4.0 * DENSITY)
@@ -167,7 +167,7 @@ pub fn render_crew(f: u64, frame: u64) -> Baked {
             hands = [[2.24, 0.98, 2.94], [2.24, 3.02, 2.94]]
             pose.elbows = .Some([[1.86, -0.04, 3.86], [1.86, 4.04, 3.86]])
         }
-        _ => {
+        5 => {
             // Pull the brush hand inward to the apron belt to tuck the brush away.
             pose.forward = across * 0.25
             hands[arm] = [2.62, 2.0 + side * 1.16, 2.96]
@@ -176,11 +176,24 @@ pub fn render_crew(f: u64, frame: u64) -> Baked {
             elbows[other] = [1.86, 2.0 - side * 1.38, 3.46]
             pose.elbows = .Some(elbows)
         }
+        CREW_BRACE => {
+            // Sink into the takeoff and absorb the landing with both feet planted.
+            pose.forward = across
+            pose.lift = -3.0 * up
+            hands = [[2.98, 0.62, 2.58], [2.98, 3.38, 2.58]]
+            pose.elbows = .Some([[1.72, 0.36, 3.48], [1.72, 3.64, 3.48]])
+        }
+        _ => {
+            // Hold the arms out for balance and tuck one boot up behind.
+            hands = [[2.38, -0.55, 4.60], [2.38, 4.55, 4.60]]
+            pose.elbows = .Some([[1.94, 0.10, 4.42], [1.94, 3.90, 4.42]])
+        }
     }
     let shift = (pose.forward / across).round().to_i32()
     let rise = up / across * 0.125
     pose.lift += pose.forward * (if f < 2 { rise } else { -rise })
-    figure(mut s, 1.0, hands, 0.0, .None, .Quarry, pose)
+    if kind == CREW_HOP { figure(mut s, 1.0, hands, 0.85, .Some(0), .Quarry, pose) }
+    else { figure(mut s, 1.0, hands, 0.0, .None, .Quarry, pose) }
     // A slender dark wood handle gripped in hand, ending in a wooden stock over pale bristles.
     match kind {
         0 => crew_brush(mut s, side, [3.58, 1.24, 4.74], 1.0)

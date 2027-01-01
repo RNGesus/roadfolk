@@ -166,7 +166,7 @@ pub fn CarrierLife.tick(mut life: CarrierLife, w: sim.World, now: f32) {
     }
     life.working.retain { i => !w.buildings[i].is_active() }
     life.check_exchange(w, now)
-    life.crew.retain { c => crew_active(w, c) && (c.waiting || now < c.start + CREW_SECONDS) }
+    life.crew.retain { c => crew_live(w, c, now) }
 }
 
 priv fn CarrierLife.available(life: CarrierLife, w: sim.World, i: u32) -> bool {
@@ -271,7 +271,7 @@ pub fn CarrierLife.update(mut life: CarrierLife, w: sim.World, sight: Option<Cam
         life.roads[i] = r
     }
     life.check_exchange(w, now)
-    life.crew.retain { c => crew_active(w, c) && (c.waiting || now < c.start + CREW_SECONDS) }
+    life.crew.retain { c => crew_live(w, c, now) }
 }
 
 priv fn active_cue(life: CarrierLife, w: sim.World, c: sim.Carrier, now: f32) -> Option<Cue> {

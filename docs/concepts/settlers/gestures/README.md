@@ -106,30 +106,32 @@ restoration stage completes on foot, a crew member in the quarry mason outfit
 brushes warm stone dust off the newly repaired stonework across three sweeps,
 steps back along the same line of sight to admire the work with hands on hips,
 and walks away. The [Harbour Light exit](restoration-crew/harbour.mp4) shows
-the last two seconds from the waterfront and landward sides in sync.
+the last 3.5 seconds from the waterfront and landward sides in sync. The mason
+braces at the end of the quay, hops down to the sand, then walks past the
+pier and behind the bushes.
 
 The [gameplay sheet](restoration-crew/gameplay.png) and
 [close-up sheet](restoration-crew/close.png) pair matched before, brushing and
 admiring views across the watchtower, woodland shrine, stone ring and harbour
 light (with a fifth close-up row showing the front-right facing through the
 woodland shrine doorway). The [lineup](restoration-crew/lineup.png) compares
-the standing quarry mason against the four brush poses, the hands-on-hips
-admire pose and the belt stow pose in all four facings and three body variants.
+the standing quarry mason against the four brush poses, the admire and
+stow poses, and the brace and hop in all four facings and three body variants.
 
 ```sh
 out="$(mktemp -d)"
 tools/capture --seed 7 --look-at 56,44 --dig-stage 1,3 --walk \
     --circle 0,3.2 --look-up 8 --size 960x640 --screenshot-frame 160 \
-    --screenshot-count 420 --screenshot "$out/tower.png"
+    --screenshot-count 510 --screenshot "$out/tower.png"
 tools/capture --seed 7 --look-at 36,55 --dig-stage 1,3 --walk \
     --circle 0,2.8 --look-up 5 --size 960x640 --screenshot-frame 160 \
-    --screenshot-count 420 --screenshot "$out/shrine.png"
+    --screenshot-count 510 --screenshot "$out/shrine.png"
 tools/capture --seed 7 --look-at 18,5 --dig-stage 2,3 --walk \
     --circle 0,3.9 --look-up 4 --size 960x640 --screenshot-frame 340 \
-    --screenshot-count 420 --screenshot "$out/ring.png"
+    --screenshot-count 510 --screenshot "$out/ring.png"
 tools/capture --seed 474 --look-at 48,9 --dig-stage 1,3 --walk \
     --circle 0,3.5 --look-up 10 --size 960x640 --screenshot-frame 160 \
-    --screenshot-count 420 --screenshot "$out/harbour.png"
+    --screenshot-count 510 --screenshot "$out/harbour.png"
 ffmpeg -framerate 60 -start_number 1 -i "$out/tower-%06d.png" \
     -framerate 60 -start_number 1 -i "$out/shrine-%06d.png" \
     -framerate 60 -start_number 1 -i "$out/ring-%06d.png" \
@@ -138,7 +140,7 @@ ffmpeg -framerate 60 -start_number 1 -i "$out/tower-%06d.png" \
     -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart -an "$out/crew.mp4"
 tools/capture --seed 474 --look-at 48,9 --dig-stage 1,3 --walk \
     --circle 115,2.6 --look-up 4 --size 960x640 --screenshot-frame 460 \
-    --screenshot-count 120 --screenshot "$out/land.png"
+    --screenshot-count 210 --screenshot "$out/land.png"
 ffmpeg -framerate 60 -start_number 301 -i "$out/harbour-%06d.png" \
     -framerate 60 -start_number 1 -i "$out/land-%06d.png" \
     -filter_complex '[0:v]crop=440:300:260:180[a];[1:v]crop=440:300:180:230[b];[a][b]hstack,fps=30' \
