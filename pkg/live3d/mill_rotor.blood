@@ -111,9 +111,9 @@ priv fn sailcloth_point(u: f32, v: f32, radial: math.Vec3, across: math.Vec3) ->
 /// The corners are the middles of the painted frame's four blocks. Keep to the cloth inside
 /// them: past it lie painted timbers and the meadow showing between the lashings.
 priv fn sailcloth_uv(u: f32, v: f32) -> math.Vec2 {
-    let u: f32 = 0.09 + 0.76 * u
-    let v: f32 = 0.24 + 0.52 * v
-    math.Vec2.new(81.0, 137.0).lerp(math.Vec2.new(11.0, 39.0), u).lerp(math.Vec2.new(119.0, 113.0).lerp(math.Vec2.new(48.0, 13.0), u), v)
+    let along: f32 = 0.09 + 0.76 * u
+    let over: f32 = 0.24 + 0.52 * v
+    math.Vec2.new(81.0, 137.0).lerp(math.Vec2.new(11.0, 39.0), along).lerp(math.Vec2.new(119.0, 113.0).lerp(math.Vec2.new(48.0, 13.0), along), over)
 }
 
 priv fn rotor_rim(i: u64) -> math.Vec3 {
