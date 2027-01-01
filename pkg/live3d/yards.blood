@@ -207,10 +207,10 @@ pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
         Cluster.GraniteWedges => (Wear.StoneDust, 2.75, 0.78)
         Cluster.CastingLadle => (Wear.Soot, 3.8, 0.82)
         Cluster.ShieldRack => (Wear.Earth, 3.5, 0.72)
-        Cluster.AssayBalance => (Wear.StoneDust, 3.4, 0.72)
+        Cluster.AssayBalance => (Wear.Earth, 3.05, 0.86)
         Cluster.DraftingBoard => (Wear.Earth, 3.6, 0.72)
         Cluster.FreightCart => (Wear.Earth, 3.9, 0.72)
-        Cluster.GateBell => (Wear.StoneDust, 3.5, 0.72)
+        Cluster.GateBell => (Wear.Earth, 3.15, 0.84)
     }
 }
 

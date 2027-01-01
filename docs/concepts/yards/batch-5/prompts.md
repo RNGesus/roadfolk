@@ -51,4 +51,16 @@ Paint directly over this locked contact sheet of FIVE equal horizontal strips, r
 
 ## Independent review
 
-Opus art sign-off is pending. Give the reviewer just the pictures and the [rubric](../../../art-review.md#5-the-independent-check). Use the paintover as the separate target. Randomize the game versions as A/B consistently across gameplay, close and second angles. Judge the new props and the ground beneath them, not the existing buildings or villagers.
+Two independent Claude Opus 5.6 reviewers at high effort compared randomized A/B sheets with the separate paintover using the [art rubric](../../../art-review.md#5-the-independent-check). The first comparison with bare ground was easy to identify. None of the first models passed: the spear ends looked unsupported, the brasswork and shields lacked detail, the drawing looked like slate, the cart wheels sank into the ground, and the Mint and Headquarters had pale grey patches.
+
+The second reviewer compared the revised models (A) with the first models (B, `0c7cc69d`). All five revisions passed. The gameplay and two detail views in the final sheets match the reviewed A crops pixel for pixel. The committed detail sheets show the original bare ground on the left, not the first models.
+
+| Trade | Silhouette | Placement | Form | Material | Ground and effects | Readability | Readiness |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Armory | 4 | 4 | 4 | 3 | 4 | 4 | 4 |
+| Mint | 4 | 4 | 4 | 3 | 4 | 4 | 4 |
+| Works Office | 4 | 4 | 4 | 4 | 3 | 4 | 4 |
+| Storehouse | 4 | 4 | 4 | 4 | 3 | 4 | 4 |
+| Headquarters | 4 | 4 | 4 | 3 | 4 | 5 | 4 |
+
+The reviewer suggested lighter shield seams, warmer brass, a softer sack crown, a little more ground detail and broader spearheads as optional polish. The review covers three views per trade in one village and sampled frames of the two-second gate clip, not other slopes, lighting or rear views.
