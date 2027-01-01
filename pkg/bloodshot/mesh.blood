@@ -42,9 +42,13 @@ pub fn Mesh3D.triangle(mut m: Mesh3D, a: u64, b: u64, c: u64) {
     m.indices.push(c.to_u32())
 }
 
+@inline
 priv fn mops_unit_or(v: V3, fallback: V3) -> V3 {
-    let d = v.length()
-    if d > 1.0e-12f32 && std.f32.is_finite(d) { v.mul(1.0f32 / d) } else { fallback }
+    let d = std.f32.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+    if d > 1.0e-12f32 && (d.to_bits() & 0x7F80_0000u32) != 0x7F80_0000u32 {
+        let inv = 1.0f32 / d
+        V3 { x: v.x * inv, y: v.y * inv, z: v.z * inv }
+    } else { fallback }
 }
 
 priv fn mops_clone(m: Mesh3D) -> Mesh3D {
@@ -60,4 +64,13 @@ priv fn mops_edge_key(a: u32, b: u32) -> u64 {
     let lo = if a < b { a.to_u64() } else { b.to_u64() }
     let hi = if a < b { b.to_u64() } else { a.to_u64() }
     (lo << 32u64) | hi
+}
+
+priv const EDGE_CHAIN_CAP: u32 = 8u32
+
+priv fn edge_bucket_cap(expected: u64) -> u64 {
+    let want = if expected > (1u64 << 28u64) { 1u64 << 28u64 } else { expected }
+    let cap: u64 = 16
+    while cap < want { cap = cap << 1u64 }
+    cap
 }

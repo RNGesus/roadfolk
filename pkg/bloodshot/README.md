@@ -56,11 +56,11 @@ and reuse it wherever possible.
 ## Check the result
 
 Run from the repository root. The GPU test saves the panel to
-`/tmp/bake-bloodshot.png`. Disable verdict caching to regenerate it.
+`/tmp/bake-bloodshot.png`.
 
 ```sh
-BLOOD_NO_VERDICT_CACHE=1 blood test -k Bloodshot
-blood test --release -k Bloodshot
+tools/blood test -k Bloodshot
+tools/blood test --release -k Bloodshot
 ```
 
 The tests cover topology, triangle limits, winding, materials, ink groups,
@@ -69,17 +69,19 @@ check its [turntable, parts and gameplay views](../../docs/art-review.md).
 
 ## Source and updates
 
-Vendored from [Anomaly Bloodshot at e883e63](https://github.com/anomalyco/bloodshot/tree/e883e63dcbfd97fd748c684e29caae4e3e78e107/src/geometry)
+Vendored from [Anomaly Bloodshot at d38ad2d](https://github.com/anomalyco/bloodshot/tree/d38ad2d78d4d852b6efe1e6a5ff682a4772ab0db/src/geometry)
 under the included [MIT license](LICENSE). Keep the copyright and license with
-copies of the code. The upstream studio pins Blood 0.0.23. This package has no
-studio runtime, GPU host or film dependencies.
+copies of the code. This `dev` revision uses Blood 0.0.29 like Roadfolk and
+retains the selected geometry from [v0.1.2](https://github.com/anomalyco/bloodshot/releases/tag/v0.1.2).
+This package has no studio runtime, GPU host or film dependencies.
 
 | Local file | Upstream source under `src/geometry/` | Local changes |
 | --- | --- | --- |
 | [quad_mesh.blood](quad_mesh.blood) | `mesh/quad_mesh.blood` | Unchanged |
-| [mesh.blood](mesh.blood) | `mesh/transform3d.blood`, `mesh/mesh3d.blood`, `mesh/mesh3d_ops.blood` | Selected vector, mesh and edge helpers plus a local dot product |
+| [mesh.blood](mesh.blood) | `mesh/transform3d.blood`, `mesh/mesh3d.blood`, `mesh/mesh3d_ops.blood`, `mesh/displace3d.blood` | Selected vector, mesh and edge helpers (including `EDGE_CHAIN_CAP` and `edge_bucket_cap`) plus a local dot product |
 | [normals.blood](normals.blood) | `mesh/mesh3d_hardsurface.blood` | Position clustering and crease normals only |
 | [sdf3d.blood](sdf3d.blood) | `sdf/sdf3d.blood` | Local error type and constructor in place of studio diagnostics |
+| [sdf3d_mesh.blood](sdf3d_mesh.blood) | `sdf/sdf3d_mesh.blood`, `sdf/sdf3d_mc.blood` | Same local diagnostics; only `SDF_NO_VERT` from the marching cubes file |
 
 When updating, compare these files against the pinned revision, reapply the local
 changes, update the source link and rerun the geometry and full game suites.
