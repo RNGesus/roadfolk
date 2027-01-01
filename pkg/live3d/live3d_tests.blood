@@ -617,6 +617,20 @@ test "soybean beds fit the medium plot and leave the delivery path open" {
     assert clears(g, math.Vec3.new(0.0, -0.91, 0.0), math.Vec3.new(half * 2.0, 0.91, DOOR_H))
 }
 
+test "a mass of gold is closed all round, its foot included" {
+    let g = Geo.new()
+    lode(mut g, math.Vec3.new(1.0, -2.0, 5.0), math.Vec3.new(0.5, 0.2, 0.9), math.Vec3.new(1.8, 1.3, 1.1))
+    // Each edge runs once each way, so every face meets a neighbour facing out as it does.
+    let edges: Vec<(math.Vec3, math.Vec3)> = []
+    for t in 0..g.indices.len() / 3 {
+        for k in 0..3 {
+            edges.push((position(g.vertices[g.indices[t * 3 + k]]), position(g.vertices[g.indices[t * 3 + (k + 1) % 3]])))
+        }
+    }
+    assert edges.len() > 60
+    for (a, b) in edges { assert edges.count({ e => e.0 == b && e.1 == a }) == 1 }
+}
+
 test "all baked buildings match the reference meshes in bake order including poses and emissions" {
     let all = models(.Castle)
     assert all.len() == sim.KIND_COUNT - 1
@@ -741,7 +755,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[17].0 == .GoldMine
     rust_building(
         all[17].1,
-        (37167, 48765, (-7.9319777, -7.7862554, 0.0), (8.23, 8.281815, 16.4)),
+        (37242, 48840, (-7.9319777, -7.7862554, 0.0), (8.23, 8.187279, 16.4)),
         [(.Glow, math.Vec3.new(3.3999999, -0.100000024, 5.1000004))],
         .Some((math.Vec3.new(4.0, 0.5, 5.1000004), 1.3)),
     )
