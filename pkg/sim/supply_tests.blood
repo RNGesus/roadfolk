@@ -1,0 +1,252 @@
+namespace sim
+
+/// A working, staffed building of `kind` beside a flag on the road, without the wait for its
+/// materials and worker.
+priv fn open_shop(mut w: World, kind: BuildingKind) -> u32 fails { NotFound } {
+    let .Some(b) = sim.scenario.auto_place(mut w, kind) else { fail NotFound {} }
+    w.buildings[b].state = .Active
+    w.buildings[b].staffed = true
+    b
+}
+
+priv fn first_of(w: World, kind: BuildingKind) -> u32 {
+    for i in 0..w.buildings.len() { if w.buildings[i].kind == kind { return i.to_u32() } }
+    assert false
+    0
+}
+
+priv fn run(mut w: World, mut m: TransportMetrics, ticks: u32) {
+    for _ in 0..ticks {
+        w.tick()
+        m.observe(w)
+    }
+}
+
+/// Completed deliveries of `ware` between two parties, or `None` if they aren't linked at all.
+priv fn delivered(m: TransportMetrics, w: World, ware: Ware, from: Party, to: Party) -> Option<u32> {
+    for l in m.supply_links(w) {
+        if l.route.ware == ware && l.route.from == from && l.route.to == to { return .Some(l.delivered) }
+    }
+    .None
+}
+
+/// Checks the observer's history against the buildings' own books. Every link must add up at both
+/// ends, whatever was redirected on the way.
+priv fn check_books(w: World, m: TransportMetrics) {
+    let links = m.supply_links(w)
+    for i in 0..w.buildings.len() {
+        let b: view Building = w.buildings[i]
+        if !b.is_active() || b.kind.is_warehouse() { continue }
+        let me: Party = .Building(i.to_u32())
+        let slots = b.kind.inputs()
+        let started = b.cycles + (if b.work_timer > 0 { 1 } else { 0 })
+        for slot in slots.items() {
+            let got = links.fold(0u32) { n, l => if l.route.to == me && !l.route.construction && slot.wares.has(l.route.ware) { n + l.delivered } else { n } }
+            assert got == stock_sum(b.stock, slot.wares) + started
+        }
+        let sent = links.fold(0u32) { n, l => if l.route.from == me { n + l.delivered + l.in_transit } else { n } }
+        for g in 0..w.goods.len() {
+            if w.goods.vals[g].dest.is_none() && m.goods.vals[m.goods.pos(w.goods.ids[g])].origin == me { sent += 1 }
+        }
+        let .Some(work) = m.work_report(w, i.to_u32()) else { continue }
+        assert sent + b.output.len().to_u32() == work.made
+        if !(b.kind.job() is .Field { .. }) { assert work.made == b.cycles }
+        assert work.working_ticks + work.paused_ticks <= work.observed_ticks
+    }
+}
+
+test "supply: every link adds up with the buildings' own books, across redirects and demolition" {
+    let w = World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let m = TransportMetrics.new(w)
+    for _ in 0..8u32 {
+        run(mut w, mut m, 1000)
+        check_books(w, m)
+    }
+    // The mill goes while its flour is still on the road.
+    let mill = first_of(w, .Mill)
+    let node = w.buildings[mill].node
+    let target = w.demolition_at(node)?
+    w.apply(.Demolish(node))?
+    m.after_demolition(w, target)
+    check_books(w, m)
+    assert m.supply_links(w).any({ l => l.route.ware == .Flour && l.route.from == .Removed(.Mill) })
+    run(mut w, mut m, 1000)
+    check_books(w, m)
+}
+
+// The buildings of `bread_town`.
+priv const WELL: u32 = 1
+priv const FARM: u32 = 2
+priv const MILL: u32 = 3
+priv const OTHER_MILL: u32 = 4
+priv const BAKERY: u32 = 5
+priv const COAL: u32 = 6
+priv const IRON: u32 = 7
+
+/// A well, a farm, two mills, a bakery and two mines around empty storage.
+priv fn bread_town() -> World fails { NotFound } {
+    let w = World.new(7)
+    w.buildings[w.hq].stock = NO_STOCK
+    let kinds: [BuildingKind; 7] = [.Well, .Farm, .Mill, .Mill, .Bakery, .CoalMine, .IronMine]
+    for i in 0..7u32 { assert open_shop(mut w, kinds[i])? == i + 1 }
+    w
+}
+
+/// Runs with a farm that always has grain to send.
+priv fn feed(mut w: World, mut m: TransportMetrics, farm: u32, ticks: u32) {
+    for _ in 0..ticks {
+        if w.buildings[farm].output.is_empty() { w.buildings[farm].output.push(.Grain) }
+        run(mut w, mut m, 1)
+    }
+}
+
+test "supply: a bakery's two mills, their shared farm and two mines that eat the bread" {
+    let w = bread_town()?
+    let (well, farm, a, b, bakery, coal, iron) = (WELL, FARM, MILL, OTHER_MILL, BAKERY, COAL, IRON)
+    let m = TransportMetrics.new(w)
+    let untouched = w.clone()
+    feed(mut w, mut m, farm, 9000)
+    for mill in [a, b] {
+        assert delivered(m, w, .Flour, .Building(mill), .Building(bakery)) is .Some(n) && n > 0
+        assert delivered(m, w, .Grain, .Building(farm), .Building(mill)) is .Some(n) && n > 0
+    }
+    assert delivered(m, w, .Water, .Building(well), .Building(bakery)) is .Some(n) && n > 0
+    for mine in [coal, iron] { assert delivered(m, w, .Bread, .Building(bakery), .Building(mine)) is .Some(n) && n > 0 }
+    // The farm never dealt with the bakery itself.
+    assert !m.supply_links(w).any({ l => l.route.from == .Building(farm) && l.route.to == .Building(bakery) })
+    assert m.observed_ticks(w) == 9000
+    // Asking has no effect on the town.
+    let asked = w.clone()
+    for i in 0..w.buildings.len().to_u32() { let _ = m.work_report(w, i) }
+    assert asked.to_bytes() == w.to_bytes() && untouched.checksum() != w.checksum()
+    // A loaded game starts a new history. Goods already on the road have no known origin.
+    let later = World.from_bytes(w.to_bytes())?
+    let fresh = TransportMetrics.new(later)
+    assert fresh.supply_links(later).all({ l => l.delivered == 0 && l.in_transit > 0 && l.route.from == .Unknown })
+}
+
+test "supply: pooled flour comes from storage, and a mill that sent none is no supplier" {
+    let w = bread_town()?
+    let (farm, a, b, bakery) = (FARM, MILL, OTHER_MILL, BAKERY)
+    w.buildings[bakery].staffed = false
+    w.buildings[bakery].incoming = Stock.of([(.Flour, 4)])
+    // The second mill has no grain and the first one fills the headquarters.
+    w.buildings[b].incoming = Stock.of([(.Grain, 4)])
+    let m = TransportMetrics.new(w)
+    feed(mut w, mut m, farm, 4000)
+    assert delivered(m, w, .Flour, .Building(a), .Building(w.hq)) is .Some(n) && n > 3
+    w.buildings[a].staffed = false
+    while w.goods.vals.any({ g => g.ware == .Flour }) { run(mut w, mut m, 1) }
+    w.buildings[bakery].incoming = NO_STOCK
+    run(mut w, mut m, 1500)
+    assert delivered(m, w, .Flour, .Building(w.hq), .Building(bakery)) is .Some(n) && n >= 3
+    for mill in [a, b] { assert delivered(m, w, .Flour, .Building(mill), .Building(bakery)).is_none() }
+    assert !m.supply_links(w).any({ l => l.route.from == .Building(b) })
+}
+
+test "supply: flour bound for storage counts for the bakery that claims it on the way" {
+    let w = World.new(7)
+    w.buildings[w.hq].stock = NO_STOCK
+    let bakery = open_shop(mut w, .Bakery)?
+    // Two roads beyond the bakery, whose loads for storage have to pass its flag. At these lengths
+    // some arrive on a dispatch tick, when the bakery can claim them before anyone sees them there.
+    let spur = w.buildings[bakery].flag
+    for steps in [3u32, 2] {
+        let from = w.flags[spur].node
+        for n in 0..w.map.len() {
+            if w.map.dist(n, from) != steps || !w.try_apply(.PlaceFlag(n)) { continue }
+            if w.try_apply(.BuildRoad { from, to: n }) { break }
+            w.apply(.Demolish(n))?
+        }
+        spur = w.flags.len().to_u32() - 1
+        assert w.flags[spur].roads.len() == 1
+    }
+    let busy = Stock.of([(.Flour, 4)])
+    w.buildings[bakery].incoming = busy
+    let claimed: u32 = 0
+    // The bakery asks at a different moment of the journey each time: while the load waits, while
+    // it is carried, as it arrives, and once it has gone by.
+    for wait in 0..120u32 {
+        spawn_good(mut w, .Flour, spur, .None)
+        let m = TransportMetrics.new(w)
+        run(mut w, mut m, wait)
+        w.buildings[bakery].incoming = NO_STOCK
+        run(mut w, mut m, 600)
+        let direct = delivered(m, w, .Flour, .Unknown, .Building(bakery)) ?? 0
+        let stored = delivered(m, w, .Flour, .Unknown, .Building(w.hq)) ?? 0
+        assert direct + stored == 1
+        // Flour that got as far as storage was sent out again from there.
+        assert delivered(m, w, .Flour, .Building(w.hq), .Building(bakery)) == if stored > 0 { .Some(1) } else { .None }
+        assert w.buildings[bakery].stock.at(.Flour) == 1
+        claimed += direct
+        w.buildings[bakery].stock = NO_STOCK
+        w.buildings[bakery].incoming = busy
+    }
+    assert claimed > 0 && claimed < 120
+}
+
+test "supply: planks for a transport boat supply no building" {
+    let w = shipping_world()?
+    let m = TransportMetrics.new(w)
+    while !(w.roads[1].boat is .Some(b) && b.planks == BOAT_PLANKS) { run(mut w, mut m, 1) }
+    assert m.supply_links(w).is_empty()
+}
+
+test "work: a shortage, a full flag and a met target are different reasons to stand still" {
+    let w = bread_town()?
+    let (well, farm, a, bakery) = (WELL, FARM, MILL, BAKERY)
+    let m = TransportMetrics.new(w)
+    let state: fn(TransportMetrics, World, u32) -> WorkState = { m, w, b => if m.work_report(w, b) is .Some(r) { r.state } else { .NoWorker } }
+    run(mut w, mut m, 40)
+    assert state(m, w, a) == .MissingInputs && m.diagnose_building(w, a.to_u64())[0].issue is .StockUnavailable
+    assert state(m, w, well) == .Working
+    // Flour held at the mill's flag, with nobody to fetch it.
+    w.buildings[a].output.push(.Flour)
+    run(mut w, mut m, 4)
+    let flag = w.buildings[a].flag
+    let good = w.goods.vals[0]
+    assert good.ware == .Flour && good.dest == .Some(bakery)
+    w.goods.vals[0].reserved = true
+    for c in mut w.carriers { c.job = .Idle; c.walker = Walker.new(c.walker.pos) }
+    for _ in 0..FLAG_DWELL_BUSY_TICKS {
+        // Keep the carriers from picking it up.
+        w.tick += 1
+        m.observe(w)
+    }
+    let held = m.supply_links(w)
+    assert held.any({ l => l.route.from == .Building(a) && l.route.to == .Building(bakery) && l.delivered == 0 && l.in_transit == 1
+        && l.delay is .Some(.DelayedOnRoad { flag: at, .. }) && at == flag })
+    // The target is met. Time spent waiting for it to fall again is no inefficiency.
+    w.stock_target.put(.Water, 0)
+    w.stock_target.put(.Bread, 0)
+    run(mut w, mut m, 200)
+    assert state(m, w, bakery) == .TargetMet && state(m, w, well) == .TargetMet
+    let .Some(before) = m.work_report(w, well) else { fail NotFound {} }
+    run(mut w, mut m, 500)
+    let .Some(after) = m.work_report(w, well) else { fail NotFound {} }
+    assert after.paused_ticks == before.paused_ticks + 500 && after.efficiency() == before.efficiency()
+    w.stock_target.put(.Water, KEEP_ALL)
+    w.buildings[well].output = [.Water, .Water, .Water]
+    while w.flags[w.buildings[well].flag].goods.len() < FLAG_CAPACITY { spawn_good(mut w, .Coin, w.buildings[well].flag, .None) }
+    assert state(m, w, well) == .OutputBlocked
+    w.buildings[farm].staffed = false
+    assert state(m, w, farm) == .NoWorker && m.work_report(w, w.hq).is_none()
+}
+
+test "work: a tireless well and a woodcutter without trees" {
+    let w = bread_town()?
+    let cutter = open_shop(mut w, .Woodcutter)?
+    staff(mut w, cutter.to_u64())
+    w.stock_target.put(.Water, KEEP_ALL)
+    let m = TransportMetrics.new(w)
+    run(mut w, mut m, 2000)
+    let .Some(well) = m.work_report(w, WELL) else { fail NotFound {} }
+    assert well.efficiency() == .Some(1.0) && well.paused_ticks == 0 && well.per_minute() > 15.0
+    let .Some(busy) = m.work_report(w, cutter) else { fail NotFound {} }
+    assert busy.state == .Working && busy.efficiency() == .Some(1.0) && busy.made > 0
+    for n in 0..w.map.len() { if w.map.at(n) is .Tree(_) { w.map.object.set(n, .None) } }
+    run(mut w, mut m, 2000)
+    let .Some(idle) = m.work_report(w, cutter) else { fail NotFound {} }
+    assert idle.state == .NothingInReach && idle.efficiency() is .Some(x) && x < 0.75
+}

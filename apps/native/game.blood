@@ -47,6 +47,12 @@ pub enum Action {
     Priority(sim.Priority)
     /// Post the next dig at a dig site, a building id.
     PostDig(u32)
+    /// Inspect another building of the supply chain, and return to the last one.
+    Trace(u32)
+    TraceBack
+    /// List a building's own suppliers or customers, or hide them.
+    Branch { upstream: bool, building: u32 }
+    ChainScroll { forward: bool }
 }
 
 /// A mouse button held down on the map.
@@ -135,6 +141,7 @@ pub struct Game {
     pub office_open: bool = false
     /// The building whose panel is open, a building id.
     pub site_open: Option<u32> = .None
+    pub chain: Chain = Chain {}
     /// The player asked for the menu.
     pub wants_menu: bool = false
     pub show_regions: bool = false
@@ -300,6 +307,7 @@ pub fn Game.settle(mut g: Game) {
     g.frames += 1
     g.view.ui = fit_ui_scale(g)
     update_hover(mut g)
+    refresh_chain(mut g)
     let key = WordKey {
         node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
         confirming_removal: g.removal.is_some()
@@ -308,6 +316,7 @@ pub fn Game.settle(mut g: Game) {
     if g.words.key == .Some(key) { return }
     let words = Words { key: .Some(key), help: help_text(g), status: status_texts(g), counts: counts_text(g) }
     if g.hover is .Some(n) { words.inspector = if g.tool == .Demolish { removal_text(g, n) } else { describe(g, n) } }
+    if g.tool != .Demolish && g.hover is .Some(n) && g.building_at(n) is .Some(b) && g.has_office() { push_chain_summary(g, b, mut words.inspector) }
     if g.site_open is .Some(site) {
         words.site = describe(g, g.world.buildings[site].node)
         if postable_dig(g, site) is .Some(tier) && g.world.buildings[site].dig is .Some(dig) && g.world.ruins.at(dig.ruin) is .Some(r) {
@@ -450,7 +459,7 @@ pub fn Game.close_panels(mut g: Game) {
 }
 
 /// Whether there is a finished Works Office to ask.
-priv fn Game.has_office(g: Game) -> bool { g.world.buildings.any({ b => b.kind == .WorksOffice && b.is_active() }) }
+pub fn Game.has_office(g: Game) -> bool { g.world.buildings.any({ b => b.kind == .WorksOffice && b.is_active() }) }
 
 pub fn Game.run(mut g: Game, action: Action) {
     g.removal = .None
@@ -535,6 +544,10 @@ pub fn Game.run(mut g: Game, action: Action) {
             let _ = g.order(.SetPriority { building, priority })
         }
         .CloseSite => { g.site_open = .None }
+        .Trace(building) => g.trace(building)
+        .TraceBack => g.trace_back()
+        .Branch { upstream, building } => g.toggle_branch(upstream, building)
+        .ChainScroll { forward } => g.scroll_chain(forward)
         .PostDig(site) => { let _ = g.order(.PostDig(site)) }
     }
 }
@@ -597,7 +610,7 @@ pub fn Game.click(mut g: Game, n: u32) {
             if g.world.connected_to_hq(flag) {
                 if kind == .DigSite {
                     g.tool = .Inspect
-                    g.site_open = .Some(site.to_u32())
+                    g.open_site(site.to_u32())
                 }
                 return
             }
@@ -618,9 +631,8 @@ priv fn Game.inspect(mut g: Game, n: u32) {
     if is_active && kind.is_warehouse() {
         g.close_panels()
         g.stock_open = true
-    } else if kind == .DigSite || g.world.buildings[b].accepts_priority() {
-        g.close_panels()
-        g.site_open = .Some(b)
+    } else if kind == .DigSite || g.world.buildings[b].accepts_priority() || (kind.worker_walks_in() && g.has_office()) {
+        g.open_site(b)
     } else if kind == .WorksOffice && !g.office_open {
         g.run(.Office)
     }

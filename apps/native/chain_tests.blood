@@ -1,0 +1,163 @@
+namespace native
+
+priv fn first_kind(g: Game, kind: sim.BuildingKind) -> u32 {
+    for i in 0..g.world.buildings.len() { if g.world.buildings[i].kind == kind { return i.to_u32() } }
+    assert false
+    0
+}
+
+/// Adds a finished Works Office.
+priv fn open_office(mut g: Game) {
+    let id = sim.scenario.auto_place(mut g.world, .WorksOffice)
+    assert id.is_some()
+    g.world.buildings[id ?? 0].state = .Active
+    g.edits += 1
+    g.settle()
+}
+
+/// Clicks a building from the left of the panels.
+priv fn open_by_click(mut g: Game, id: u32) {
+    g.look_at(g.world.buildings[id].node)
+    g.view.cam_x += 300.0 / g.view.z()
+    g.settle()
+    click_node(mut g, g.world.buildings[id].node)
+}
+
+/// Building `id` on one side of the chain, scrolled into sight.
+priv fn row_of(mut g: Game, upstream: bool, id: u32) -> (u64, Rect) fails { NotFound } {
+    for i in 0..g.chain.rows.len() {
+        if g.chain.rows[i].upstream != upstream || g.chain.rows[i].building != .Some(id) { continue }
+        g.chain.first = i
+        let .Some(p) = chain_layout(g) else { fail NotFound {} }
+        return (i, chain_row(g, p, i))
+    }
+    fail NotFound {}
+}
+
+test "supply chain: from a bakery to its mill and farm, on to two mines, and back without touching the town" {
+    let g = game_of("--demo --seed 7 --warmup 9000 --size 1280x900")
+    open_office(mut g)
+    let untouched = g.world.clone()
+    let bakery = first_kind(g, .Bakery)
+    let mill = first_kind(g, .Mill)
+    let farm = first_kind(g, .Farm)
+    open_by_click(mut g, bakery)
+    assert g.site_open == .Some(bakery) && g.chain.period == "Deliveries over the last 07:30"
+    assert g.words.inspector.any({ l => l.starts_with("Efficiency ") }) && g.words.inspector.any({ l => l.starts_with("Flour from Mill ") })
+    for mine in [sim.BuildingKind.CoalMine, .IronMine] { let _ = row_of(mut g, false, first_kind(g, mine))? }
+    // The mill's own farms open in place, without leaving the bakery.
+    let s = g.view.ui
+    let (_, at) = row_of(mut g, true, mill)?
+    click_at(mut g, branch_button(at, s).center(), .Left)
+    assert g.site_open == .Some(bakery)
+    let (i, below) = row_of(mut g, true, farm)?
+    assert g.chain.rows[i].depth == 1 && g.chain.rows[i].title.starts_with("Grain: Farm ") && below.x > at.x
+    let (_, again) = row_of(mut g, true, mill)?
+    click_at(mut g, branch_button(again, s).center(), .Left)
+    assert !g.chain.rows.any({ r => r.depth > 0 })
+    press(mut g, .B)
+    assert chain_layout(g).is_none()
+    press(mut g, .B)
+    assert chain_layout(g).is_some()
+    // The mill's causes are told apart where it is listed.
+    let flag = g.world.buildings[mill].flag
+    let place: Option<u32> = .None
+    g.world.buildings[mill].work_timer = 0
+    g.world.buildings[mill].stock.put(.Grain, 0)
+    g.world.buildings[mill].output = [.Flour, .Flour, .Flour]
+    assert status_of(g, mill, mut place) == ("Waiting to send goods out", true) && place == .Some(g.world.flags[flag].node)
+    g.world.buildings[mill].output = []
+    assert status_of(g, mill, mut place).0.contains("Grain")
+    g.world.stock_target.put(.Flour, 0)
+    assert status_of(g, mill, mut place) == ("Paused: enough in store", false)
+    g.world = untouched.clone()
+    // Or the panel moves along, and looks downstream again from there.
+    for next in [mill, farm] {
+        let (_, r) = row_of(mut g, true, next)?
+        click_at(mut g, r.center(), .Left)
+        assert g.site_open == .Some(next) && g.words.site[0] == g.world.buildings[next].kind.name()
+    }
+    let _ = row_of(mut g, false, mill)?
+    for back in [mill, bakery] {
+        let .Some(p) = chain_layout(g) else { fail NotFound {} }
+        click_at(mut g, (p.back ?? NOWHERE).center(), .Left)
+        assert g.site_open == .Some(back)
+    }
+    assert chain_layout(g) is .Some(p) && p.back.is_none()
+    press(mut g, .Escape)
+    assert g.site_open.is_none() && chain_layout(g).is_none() && g.chain.rows.is_empty() && !g.wants_menu
+    for _ in 0..200 {
+        g.step()
+        untouched.tick()
+    }
+    assert g.world.to_bytes() == untouched.to_bytes()
+}
+
+test "supply chain: a delay leads to its flag, a storehouse ends the trail, and a loop closes" {
+    let g = game_of("--demo bottleneck --seed 7 --warmup 12000 --size 1280x900")
+    // The bread for storage is stuck at a full flag on the way.
+    let bakery = first_kind(g, .Bakery)
+    open_by_click(mut g, bakery)
+    let hq = g.world.hq
+    let (i, r) = row_of(mut g, false, hq)?
+    assert g.chain.rows[i].note.starts_with("Delayed: Bread waiting ") && g.chain.rows[i].urgent && g.chain.rows[i].opened.is_none()
+    let place = g.chain.rows[i].place
+    assert place is .Some(n) && g.world.flag_at(n) is .Some(f) && f != g.world.hq_flag()
+    click_at(mut g, find_button(r, g.view.ui).center(), .Left)
+    assert g.pinned == place && g.site_open == .Some(bakery)
+    // Storage can still be inspected itself, and this one doesn't fit on one page.
+    let (_, r) = row_of(mut g, false, hq)?
+    click_at(mut g, r.center(), .Left)
+    let .Some(top) = chain_layout(g) else { fail NotFound {} }
+    assert g.site_open == .Some(hq) && top.first == 0 && top.end < g.chain.rows.len()
+    for _ in 0..30 { click_at(mut g, (top.down ?? NOWHERE).center(), .Left) }
+    let .Some(bottom) = chain_layout(g) else { fail NotFound {} }
+    assert bottom.end == g.chain.rows.len() && bottom.rect.bottom() <= g.view.screen_h - scene.BOTTOM_BAR * g.view.ui
+    act(mut g, [.MouseMove { x: bottom.rect.center().x, y: bottom.rect.center().y }, .Wheel { x: 0.0, y: 1.0 }])
+    assert chain_layout(g) is .Some(p) && p.first < bottom.first
+
+    // No trade feeds its own supplier yet, so this loop is made up.
+    let loop_of: fn(u32, u32) -> sim.SupplyLink = { from, to => sim.SupplyLink {
+        route: sim.SupplyRoute { ware: .Water, construction: false, from: .Building(from), to: .Building(to) }, delivered: 1, in_transit: 0, delay: .None
+    } }
+    let mill = first_kind(g, .Mill)
+    let links = [loop_of(mill, bakery), loop_of(bakery, mill)]
+    g.chain.branches = [Branch { upstream: true, building: mill }, Branch { upstream: true, building: bakery }]
+    let rows: Vec<ChainRow> = []
+    add_side(g, links, bakery, true, mut rows)
+    assert rows.any({ r => r.building == .Some(bakery) && r.depth == 1 && r.opened.is_none() && r.note.starts_with("The chain closes here") })
+}
+
+test "supply chain: needs a finished office, and a cancelled or outdated trail never comes back" {
+    let g = game_of("--demo --seed 7 --warmup 6000 --size 1280x900")
+    let bakery = first_kind(g, .Bakery)
+    let mill = first_kind(g, .Mill)
+    let well = first_kind(g, .Well)
+    open_by_click(mut g, well)
+    assert g.site_open.is_none() && !g.words.inspector.any({ l => l.starts_with("Efficiency ") })
+    open_by_click(mut g, bakery)
+    assert g.site_open == .Some(bakery) && chain_layout(g).is_none()
+    press(mut g, .Escape)
+    open_office(mut g)
+    open_by_click(mut g, well)
+    assert g.site_open == .Some(well) && chain_layout(g).is_some()
+    // Follow, lose the focus and cancel, all before the next frame.
+    open_by_click(mut g, bakery)
+    let (_, r) = row_of(mut g, true, mill)?
+    let at = r.center()
+    act(mut g, [
+        .MouseMove { x: at.x, y: at.y }, .MouseDown { button: .Left, x: at.x, y: at.y }, .Focus(false), .Focus(true),
+        .KeyDown { key: .Escape, repeat: false }, .KeyUp(.Escape), .MouseUp { button: .Left, x: at.x, y: at.y },
+    ])
+    assert g.site_open.is_none() && chain_layout(g).is_none()
+    open_by_click(mut g, bakery)
+    assert g.site_open == .Some(bakery) && chain_layout(g) is .Some(p) && p.back.is_none()
+    // Removing the mill renumbers the bakery's neighbours. Its history stays, under its name alone.
+    let (_, r) = row_of(mut g, true, mill)?
+    click_at(mut g, r.center(), .Left)
+    assert g.order(.Demolish(g.world.buildings[mill].node))
+    g.settle()
+    assert g.site_open.is_none() && g.chain.back.is_empty()
+    open_by_click(mut g, first_kind(g, .Bakery))
+    assert g.chain.rows.any({ r => r.title.starts_with("Mill (removed) ") && r.building.is_none() && r.place.is_none() })
+}

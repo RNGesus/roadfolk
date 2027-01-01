@@ -22,6 +22,7 @@ pub fn Frame.add_hud(mut f: Frame, g: Game, art: Art) {
     if pin_layout(g) is .Some(p) { f.add_pin(g, p) }
     if g.office_open { f.add_office(g) } else { f.add_inspector(g) }
     if site_layout(g) is .Some(p) { f.add_site_panel(g, p) }
+    if chain_layout(g) is .Some(p) { f.add_chain(g, p) }
     if g.on_foot { f.add_travel(g) }
 }
 
@@ -148,6 +149,7 @@ priv fn Frame.add_regions(mut f: Frame, g: Game) {
     if g.stock_open { f.labels.push(stock_rect(g)) }
     if g.office_open { f.labels.push(office_layout(g).rect) }
     if site_layout(g) is .Some(p) { f.labels.push(p.rect) }
+    if chain_layout(g) is .Some(p) { f.labels.push(p.rect) }
     if pin_layout(g) is .Some(p) { f.labels.push(p.rect) }
     let gap = 7.0 * s
     for place in g.regions.all() {

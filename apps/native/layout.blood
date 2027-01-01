@@ -330,6 +330,7 @@ pub fn is_over_hud(g: Game, m: math.Vec2) -> bool {
         || (g.stock_open && stock_rect(g).has(m))
         || (g.office_open && office_layout(g).rect.has(m))
         || (site_layout(g) is .Some(p) && p.rect.has(m))
+        || (chain_layout(g) is .Some(p) && p.rect.has(m))
         || (pin_layout(g) is .Some(p) && p.rect.has(m))
 }
 
@@ -369,6 +370,7 @@ pub fn hud_hit(g: Game, m: math.Vec2, big: bool) -> Option<Action> {
         if p.post is .Some(b) && g.site_open is .Some(site) && b.has(m) { return .Some(.PostDig(site)) }
         return .None
     }
+    if chain_layout(g) is .Some(p) && p.rect.has(m) { return chain_hit(g, p, m) }
     if pin_layout(g) is .Some(p) && p.clear.has(m) { return .Some(.ClearPin) }
     .None
 }
