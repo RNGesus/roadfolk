@@ -1473,4 +1473,8 @@ test "a film's camera looks level at its aim, and its field of view decides what
     assert Camera.facing(eye, eye, SCREEN, 1.0).is_none()
     let .Some(down) = Camera.facing(eye, eye.sub(math.Vec3.Z), SCREEN, 1.0) else { return assert false }
     assert down.right == math.Vec3.X && down.project(eye.sub(math.Vec3.Z.scale(5.0))).is_some()
+    // All sky straight up and all haze straight down, at every field of view.
+    for fov in [10.0f32, 40.0, 100.0] {
+        assert horizon((1.0f32).asin(), fov * DEG) > 1.6 && horizon((-1.0f32).asin(), fov * DEG) < 0.0
+    }
 }
