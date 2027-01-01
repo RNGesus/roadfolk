@@ -88,6 +88,8 @@ priv fn hill(mut g: Geo, deposit: Deposit) {
         let rock = match deposit {
             Deposit.Coal => Mat.CoalRock
             Deposit.Iron if face is .Pocket(_) => Mat.RustRock
+            // Warmer than the granite mine's stone, so the two differ from afar.
+            Deposit.Gold => Mat.Megalith
             _ => Mat.Rock
         }
         let (vein, moss): (Option<(math.Vec3, Mat)>, Option<math.Vec3>) = match face {
@@ -110,6 +112,62 @@ priv fn hill(mut g: Geo, deposit: Deposit) {
         }
     }
     moss(mut g, mut rng, math.Vec3.new(7.3, -4.35, 0.0), math.Vec3.ZERO, 0.85)
+    if deposit == Deposit.Gold {
+        // A few big masses, as painted, each half in the rock: small ones read as flecks, and
+        // clusters of them as flowers.
+        for (x, y, z, out, size) in [
+            (1.7f32, 6.8f32, 5.0f32, math.Vec3.new(0.5, 0.6, 0.55), math.Vec3.new(1.6, 1.3, 1.1)),
+            (0.6, 6.75, 1.5, math.Vec3.new(0.1, 1.0, 0.55), math.Vec3.new(1.8, 1.4, 0.95)),
+            (4.4, -5.6, 3.95, math.Vec3.new(0.5, 0.1, 0.9), math.Vec3.new(1.8, 1.35, 1.3)),
+            (-2.2, 4.9, 9.5, math.Vec3.new(0.3, 0.5, 0.8), math.Vec3.new(1.4, 1.1, 1.0)),
+            (-3.0, -5.6, 7.4, math.Vec3.new(0.5, -0.1, 0.9), math.Vec3.new(1.5, 1.1, 0.9)),
+        ] {
+            lode(mut g, math.Vec3.new(x, y, z), out, size)
+        }
+    }
+}
+
+/// A broken mass of gold coming out of the rock at `at` towards `out`, `size` across, along and out.
+/// Three uneven rings under an off-centre crown, all flat facets. Its foot sits in the stone, and is
+/// closed for the walk, which can look up at one that overhangs.
+priv fn lode(mut g: Geo, at: math.Vec3, out: math.Vec3, size: math.Vec3) {
+    let rng = own_stream(at)
+    let n = unit3(out)
+    let a = unit3(math.Vec3.Z.cross(n))
+    let b = n.cross(a)
+    let turn = rng.range(0.0, std.f32.TAU)
+    let sides: u64 = 7
+    let rings: Vec<Vec<math.Vec3>> = []
+    for (reach, lift) in [(0.9f32, -0.5f32), (1.0, 0.2), (0.6, 0.72)] {
+        rings.push(generate_range(0, sides, { i =>
+            let t = turn + (i.to_f32() + rng.range(-0.22, 0.22)) * std.f32.TAU / sides.to_f32()
+            let r = reach * rng.range(0.76, 1.18)
+            at.add(a.scale(t.cos() * r * size.x)).add(b.scale(t.sin() * r * size.y)).add(n.scale((lift + rng.range(-0.1, 0.1)) * size.z))
+        }))
+    }
+    let crown = at.add(a.scale(rng.range(-0.25, 0.25) * size.x)).add(b.scale(rng.range(-0.25, 0.25) * size.y)).add(n.scale(size.z * 1.05))
+    g.one_part({ g =>
+        for i in 0..sides {
+            let k = (i + 1) % sides
+            for r in 0..2 {
+                let (p, q, s, t) = (rings[r][i], rings[r][k], rings[r + 1][k], rings[r + 1][i])
+                lode_face(mut g, mut rng, [p, q, s], at)
+                lode_face(mut g, mut rng, [p, s, t], at)
+            }
+            lode_face(mut g, mut rng, [rings[2][i], rings[2][k], crown], at)
+        }
+        for i in 1..sides - 1 { lode_face(mut g, mut rng, [rings[0][0], rings[0][i], rings[0][i + 1]], at) }
+    })
+}
+
+priv fn lode_face(mut g: Geo, mut rng: Rng, t: [math.Vec3; 3], inside: math.Vec3) {
+    let n = unit3(t[1].sub(t[0]).cross(t[2].sub(t[0])))
+    let p = if n.dot(t[0].sub(inside)) < 0.0 { [t[0], t[2], t[1]] } else { t }
+    if n.dot(t[0].sub(inside)) < 0.0 { n = n.neg() }
+    // Amber to bright: with one tone the facets melt into a blob, and gold only darkened turns olive.
+    let tones: [(Mat, f32); 5] = [(.Wheat, 0.74), (.Wheat, 0.9), (.Gold, 0.92), (.Gold, 1.02), (.Gold, 1.18)]
+    let (mat, shade) = tones[rng.range(0.0, 4.99).to_u64()]
+    g.face(mat, shade, n, p, map3(p, { q => math.Vec2.new(q.x + q.z, q.y) }))
 }
 
 /// Post bounds before moving the adit and its cart over to the cut.
