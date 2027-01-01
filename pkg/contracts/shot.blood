@@ -53,30 +53,40 @@ pub fn Key.text(k: Key) -> str { "${k.eye[0]},${k.eye[1]},${k.eye[2]} ${k.aim[0]
 /// Options that choose a path. `Key` lines replace them all in a saved shot.
 priv const PATH_FLAGS: [str; 5] = ["--camera", "--key", "--distance", "--height", "--angle"]
 
+/// What a shot file may set: the scene, the camera and the format. Where anything is written is for
+/// the command line to say.
+priv const SHOT_LINES: [str; 23] = [
+    "allow-software", "angle", "camera", "continue", "debug-parts", "demo", "dig-stage", "distance", "ease", "fov", "fps", "height",
+    "hud", "key", "map-size", "palette", "seconds", "seed", "size", "stock", "subject", "ui-scale", "warmup"
+]
+
+/// A line that has no place in a shot file.
+pub struct BadLine { pub name: str }
+
 /// The arguments a shot file stands for: a line "subject 36,55" is `--subject 36,55`. Empty lines
 /// and those that start with # don't count.
-pub fn shot_args(text: str) -> Vec<str> {
+pub fn shot_args(text: str) -> Vec<str> fails { BadLine } {
     let args: Vec<str> = []
     for raw in text.lines() {
         let line = raw.trim()
         if line.is_empty() || line.starts_with("#") { continue }
-        let .Ok(at) = try line.find(" ") else {
-            args.push("--$line")
-            continue
-        }
-        args.push("--${line[..at]}")
-        args.push(line[at..].trim())
+        let end = line.find(" ") ?? line.len()
+        let name = line[..end].clone()
+        if !SHOT_LINES[..].any({ known => known == name }) { fail BadLine { name } }
+        args.push("--$name")
+        let value = line[end..].trim()
+        if !value.is_empty() { args.push(value) }
     }
     args
 }
 
 /// Puts a file's arguments where `--shot FILE` stands, so that whatever follows overrides them.
-pub fn expand_shot(argv: [str], read: str -> str fails E) -> Vec<str> fails E {
+pub fn expand_shot(argv: [str], load: str -> Vec<str> fails E) -> Vec<str> fails E {
     let out: Vec<str> = []
     let i: u64 = 0
     while i < argv.len() {
         if argv[i] == "--shot" && i + 1 < argv.len() && !is_flag(argv[i + 1]) {
-            out.append_move(shot_args(read(argv[i + 1])?))
+            out.append_move(load(argv[i + 1])?)
             i += 1
         } else { out.push(argv[i].clone()) }
         i += 1
@@ -96,7 +106,8 @@ pub fn shot_text(argv: [str], keys: [Key]) -> str {
             value = argv[i].trim()
             i += 1
         }
-        if flag == "--film" || flag == "--save-shot" || PATH_FLAGS[..].any({ f => f == flag }) { continue }
+        let name = flag[std.num.min(2, flag.len())..].clone()
+        if PATH_FLAGS[..].any({ f => f == flag }) || !SHOT_LINES[..].any({ known => known == name }) { continue }
         lines.retain { l => l.0 != flag }
         lines.push((flag, value))
     }

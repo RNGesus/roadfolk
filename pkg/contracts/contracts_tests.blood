@@ -344,7 +344,7 @@ test "films: options, their limits and what they can't be mixed with" {
         "--fov 9", "--fov 101", "--distance 0", "--size 641x400", "--key 1,2,3", "--screenshot x.png", "--headless", "--bench-frames 2", "--lineup",
         "--walk-test", "--menu main", "--look-at 3,4", "--circle 90", "--look-up 5",
     ] { assert parse("--film out $bad").errors.len() == 1 }
-    for alone in ["--subject well", "--hud", "--save-shot x", "--fps 30"] { assert parse(alone).errors.len() == 1 }
+    for alone in ["--subject well", "--hud", "--save-shot x.shot", "--fps 30"] { assert parse(alone).errors.len() == 1 }
 }
 
 test "films: the last of camera and key counts, and presets take their own measures" {
@@ -365,12 +365,16 @@ test "films: the last of camera and key counts, and presets take their own measu
 
 test "shots: a saved file films the same again, and later options override it" {
     let keys = [Key { eye: [0.1, -0.333333343, 7.0], aim: [1.0, 2.0, 3.0] }, Key { eye: [-4.0, 5.5, 60.25], aim: [0.0, 0.0, 1.0] }]
-    let text = shot_text(["--seed", "7", "--film", "old", "--demo", "--camera", "orbit", "--distance", "9", "--save-shot", "x", "--seed", "two words", "--hud", "--ease", "in"], keys)
+    let text = shot_text(["--seed", "7", "--film", "old", "--demo", "--camera", "orbit", "--distance", "9", "--save-shot", "x.shot", "--tune", "t.txt", "--seed", "two words", "--hud", "--ease", "in"], keys)
     let r = parse_args(expand_shot(["--film", "new", "--seed", "1", "--shot", "a.shot", "--ease", "out"], { path =>
         assert path == "a.shot"
-        text.clone()
+        shot_args(text) ?? []
     }))
     assert r.errors.is_empty() && r.args.film == .Some("new") && r.args.save_shot.is_none() && r.args.seed == .Some("two words")
     assert r.args.demo == .Some(.Economy) && r.args.shot.hud && r.args.shot.ease == .Out && r.args.shot.keys == keys
-    assert shot_args("\n# note\n  subject   stone ring \nhud\n") == ["--subject", "stone ring", "--hud"]
+    for line in ["film out", "save-shot x.shot", "screenshot x.png", "shot b.shot", "walk-lineup d", "tune a.txt", "typo 1"] {
+        assert (try shot_args("seed 7\n$line\n")).is_err()
+    }
+    for path in ["saves/slot3.sav", "options", "x.shot.txt"] { assert parse("--film out --save-shot $path").errors.len() == 1 }
+    assert (shot_args("\n# note\n  subject   stone ring \nhud\n") ?? []) == ["--subject", "stone ring", "--hud"]
 }

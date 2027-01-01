@@ -82,6 +82,8 @@ pub struct WalkFrame {
     pub horizon: f32
     pub revision: u64
     pub contact_strength: f32 = 0.0
+    /// Seen through `FrameInput.camera`, which may look any way.
+    pub free: bool = false
     pub draws: Vec<InstanceParams> = []
     pub meshes: Vec<Mesh> = []
 }
@@ -94,8 +96,8 @@ priv fn within_view(f: WalkFrame, p: math.Vec3, margin: f32) -> bool {
     let d = p.sub(f.camera.eye).truncate()
     let right = f.camera.right.truncate()
     let level = d.dot(perp(right))
-    // A film's camera can look steeply down, and then sees further to either side.
-    let z = level.max(p.sub(f.camera.eye).dot(f.camera.forward))
+    // A free camera can look steeply down, and then sees further to either side.
+    let z = if f.free { level.max(p.sub(f.camera.eye).dot(f.camera.forward)) } else { level }
     let half = (f.camera.fov * 0.5).tan() * f.camera.size.x / f.camera.size.y
     d.dot(d) < 205.0 * 205.0 && z > -margin && d.dot(right).abs() < (z.max(0.0) + margin) * half + margin
 }

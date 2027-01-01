@@ -26,15 +26,15 @@ written last, with the frame rate, the simulation tick of each frame and the cam
 ## Choose a subject and a move
 
 ```sh
-tools/film --demo --seed 7 --subject headquarters --camera orbit --ease linear --out target/film/castle.mp4
-tools/film --demo --seed 7 --subject bakery --camera close-up --seconds 4 --out target/film/bakery.mp4
+tools/film --demo --seed 7 --warmup 8400 --subject headquarters --camera orbit --ease linear --out target/film/castle.mp4
+tools/film --demo --seed 7 --warmup 8400 --subject bakery --camera close-up --seconds 4 --out target/film/bakery.mp4
 tools/film --seed 7 --subject 26,11 --camera reveal --size 1920x1080 --fps 60 --out target/film/harbour.mp4
 ```
 
 | `--camera` | Move |
 | --- | --- |
 | `orbit` (default) | Once round the subject. With `--ease linear` the clip loops. |
-| `flyover` | Towards the subject and over it, looking ahead and down. |
+| `flyover` | Towards the subject and across the top of it, looking ahead and down. |
 | `tracking` | Beside a moving subject, swinging 40° round it. |
 | `reveal` | Low and close, up the front, then back until all of it shows. |
 | `close-up` | A slow push in with a slight turn. |
@@ -47,6 +47,9 @@ is 18), `--angle` (degrees round the subject; 0 looks from the south), `--fov` a
 `--seconds`, `--fps` and `--size` set the format. The frame rate must divide 60, as the game's effects run on a 60 Hz
 clock and each frame shows one of its steps. The camera's place follows from that step, so a 30 fps and a 60 fps
 film of the same shot pass the same points at the same time.
+
+The game's haze hides everything beyond about 200 units, so a shot that leaves its subject out there is refused. Narrow
+`--fov` values need a shorter `--distance`.
 
 The camera stays above land and water but goes through walls and trees. If something stands in the way, try another
 `--angle`, `--distance` or `--height`. The HUD is left out unless you add `--hud`.
@@ -82,6 +85,9 @@ seconds 8
 key 24,-23,7 16,-8,6
 key 0,-79,19 0,1,24
 ```
+
+The name must end in `.shot`. Shot files set the scene, camera and format only. Output paths and `--tune` stay on the
+command line.
 
 Edit the `key` lines or add more. They are spaced evenly in time and joined by a smooth curve, and a path that ends on
 its first key loops. Options after `--shot` override the file, so

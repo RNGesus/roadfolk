@@ -132,9 +132,9 @@ pub fn preset_keys(shot: contracts.Shot, s: FilmSubject, aspect: f32) -> Vec<con
             for i in 0..16 { keys.push(contracts.Key { eye: around(shot, d, i.to_f32() * 22.5, 1.0, h), aim: [0.0, 0.0, s.height * 0.45] }) }
             keys.push(keys[0])
         }
-        // Ends above the subject, looking on ahead, so that the picture never flips round.
+        // Passes over the subject with its aim ahead of it, so that the picture never flips round.
         .Flyover => {
-            for (out, aim, up) in [(1.0f32, 0.0f32, 0.4f32), (0.7, 0.0, 0.35), (0.42, -0.15, 0.25), (0.25, -0.35, 0.1)] {
+            for (out, aim, up) in [(1.0f32, 0.0f32, 0.4f32), (0.62, 0.0, 0.35), (0.23, -0.18, 0.2), (-0.15, -0.45, 0.0)] {
                 keys.push(contracts.Key { eye: around(shot, d, 0.0, out, h), aim: around(shot, d, 0.0, aim, s.height * up) })
             }
         }
@@ -213,6 +213,29 @@ pub struct Reel {
 
 priv fn numbers(v: math.Vec3) -> Vec<f64> { [v.x.to_f64(), v.y.to_f64(), v.z.to_f64()] }
 
+/// The game's haze hides everything 205 units away. This far is still a picture.
+priv const IN_SIGHT: f32 = 180.0
+
+/// Refuses a path that leaves both the subject and what the camera looks at in the haze.
+pub fn check_sight(shot: contracts.Shot, keys: [contracts.Key], s: FilmSubject) fails { BadScene } {
+    let middle = math.Vec3.Z.scale(s.height * 0.45)
+    for i in 0..shot.frames() {
+        let (eye, aim) = pose_at(keys, shot.ease.at(i.to_f32() / shot.frames().to_f32()))
+        let away = eye.distance(middle).min(eye.distance(aim))
+        if away > IN_SIGHT {
+            fail BadScene { why: "--film: the camera is ${away.round().to_u32()} units from its subject, and haze hides it beyond ${IN_SIGHT.to_u32()}; try a wider --fov or a shorter --distance" }
+        }
+    }
+}
+
+/// The arguments in the file that `--shot` names.
+pub fn read_shot(path: str) -> Vec<str> needs { std.sys.Fs } fails { BadScene } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail BadScene { why: "--shot: can't read $path" } }
+    contracts.shot_args(text) catch {
+        contracts.BadLine { name } => fail BadScene { why: "--shot: $path: \"$name\" can't be set in a shot file" }
+    }
+}
+
 /// The camera and the point it looks at, `step` ticks of the 60 Hz clock into the shot.
 priv fn film_camera(g: Game, shot: contracts.Shot, keys: [contracts.Key], s: FilmSubject, step: u32) -> (walk.Camera, math.Vec3) fails { BadScene } {
     let part = step.to_f64() / (shot.seconds * contracts.FILM_CLOCK.to_f64())
@@ -245,10 +268,11 @@ pub fn film(args: contracts.Args, argv: [str], dir: str) -> Reel needs { platfor
     let size = app.game.screen_size()
     let subject = find_subject(app.game, shot)?
     let keys = if shot.keys.is_empty() { preset_keys(shot, subject, size.x / size.y) } else { shot.keys.clone() }
+    check_sight(shot, keys, subject)?
     if args.save_shot is .Some(path) {
         let folder = std.path.parent(path) ?? ""
         if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
-        std.sys.write_text(path, contracts.shot_text(argv, keys))?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(contracts.shot_text(argv, keys)))?
     }
 
     st.prepare(app)?

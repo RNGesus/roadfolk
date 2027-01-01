@@ -343,7 +343,7 @@ priv fn review_args(argv: Vec<str>) -> contracts.ParseResult {
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, platform.Gpu, Clock.Live } {
         let started = Clock.now_ns()
-        let argv = contracts.expand_shot(std.os.args(), { path => std.sys.Fs.read_text(path) catch { _ => fail BadScene { why: "--shot: can't read $path" } } }) catch {
+        let argv = contracts.expand_shot(std.os.args(), { path => read_shot(path)? }) catch {
             BadScene { why } => {
                 std.sys.Stdio.eprintln(why)
                 return 2

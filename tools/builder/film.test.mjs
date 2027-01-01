@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -50,10 +50,10 @@ if (process.env.ENCODER_FAILS) process.exit(1);
 
 test('one game run becomes a film of exactly its frames, and the PNGs go', t => {
   const {base, run, scratch} = fixture(t);
-  const result = run(['--out', 'clips/a b.mp4', '--shot', 'my.shot', '--seed', '9', '--angle', '-20']);
+  const result = run(['--out', 'clips/a b.mp4', '--shot', 'my.shot', '--seed', '9', '--angle', '-20', '--tune', 'look.txt']);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.games.length, 1);
-  assert.deepEqual(result.games[0].slice(2), ['--shot', join(base, 'my.shot'), '--seed', '9', '--angle', '-20']);
+  assert.deepEqual(result.games[0].slice(2), ['--shot', join(base, 'my.shot'), '--seed', '9', '--angle', '-20', '--tune', join(base, 'look.txt')]);
   assert.deepEqual(readdirSync(join(base, 'clips')), ['a b.mp4']);
   const argv = JSON.parse(readFileSync(join(base, 'clips/a b.mp4'), 'utf8'));
   assert.equal(argv[argv.indexOf('-framerate') + 1], '20');
@@ -85,12 +85,29 @@ test('failures leave an older film alone, and recorded frames within reach', t =
   assert.equal(encoder.status, 2);
   assert.match(encoder.stderr, /recorded frames are still in .*target\/film\//);
   assert.equal(scratch().length, 1);
-  assert.equal(existsSync(`${out}.part`), false);
+  assert.deepEqual(readdirSync(base).filter(name => name.includes('film-')), []);
   assert.equal(readFileSync(out, 'utf8'), 'older');
   const both = run(['--out', 'a.mp4', '--frames', 'kept']);
   assert.equal(both.status, 0, both.stderr);
   assert.equal(readdirSync(join(base, 'kept')).length, 4);
   assert.notEqual(readFileSync(out, 'utf8'), 'older');
+});
+
+test('encoding touches nothing but the film, whatever is there already', t => {
+  const {base, run} = fixture(t);
+  const save = join(base, 'slot3.sav');
+  writeFileSync(save, 'a game');
+  for (const name of ['a.mp4', 'a.mp4.part', 'film.mp4']) symlinkSync(save, join(base, name));
+  const before = readdirSync(base).sort();
+  const result = run(['--out', 'a.mp4']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(save, 'utf8'), 'a game');
+  assert.match(readFileSync(join(base, 'a.mp4'), 'utf8'), /frame-%06d/);
+  assert.deepEqual(readdirSync(base).sort(), [...new Set([...before, 'log'])].sort());
+  mkdirSync(join(base, 'b.mp4'));
+  const blocked = run(['--out', 'b.mp4', '--frames', 'kept']);
+  assert.equal(blocked.status, 2);
+  assert.deepEqual(readdirSync(base).sort(), [...new Set([...before, 'log', 'b.mp4', 'kept'])].sort());
 });
 
 test('options that make no sense are refused before anything runs', t => {

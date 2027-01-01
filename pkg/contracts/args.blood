@@ -55,7 +55,7 @@ pub const HELP: str = """
     Film (tools/film also encodes an MP4, see docs/films.md):
       --film DIR             Write a camera move as PNGs and film.json to an empty directory
       --shot FILE            Take options from a shot file; later options override it
-      --save-shot FILE       Keep the shot, with its camera positions, to edit or film again
+      --save-shot FILE.shot  Keep the shot, with its camera positions, to edit or film again
       --subject NAME         Film X,Y, headquarters, a building kind, a ruin or carrier
                              (default: headquarters)
       --camera NAME          Move by orbit, flyover, tracking, reveal or close-up (default: orbit)
@@ -343,7 +343,12 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
             args.film = .Some(need_value(mut it, flag)?)
             args.walk = true
         }
-        "--save-shot" => { args.save_shot = .Some(need_value(mut it, flag)?) }
+        "--save-shot" => {
+            let path = need_value(mut it, flag)?
+            // A name of its own keeps it off saves and options.
+            if !path.ends_with(".shot") { fail wants(flag, "a file name that ends in .shot") }
+            args.save_shot = .Some(path)
+        }
         "--subject" | "--camera" | "--key" | "--distance" | "--height" | "--angle" | "--fov" | "--ease" | "--seconds" | "--fps" => {
             args.shot.set(flag, need_value(mut it, flag)?)?
             args.has_shot = true

@@ -280,7 +280,7 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     let pitch = if input.camera is .Some(c) { c.forward.z.asin() } else { pose.pitch }
     let light = sunlight.Light.at(world.tick)
     let viewpoint = View { projection: camera.matrix(), sun: light.world_sun(MODEL_YAW), eye: camera.eye, light }
-    let f = WalkFrame { camera, viewpoint, horizon: horizon(pitch, camera.fov), revision: s.revision }
+    let f = WalkFrame { camera, viewpoint, horizon: horizon(pitch, camera.fov), revision: s.revision, free: input.camera.is_some() }
     f.draws.push(InstanceParams { pass: .Sky, mesh_id: 0, surface: .Sky, depth_test: false, depth_write: false })
     for id in 1..=2 {
         if !s.models.meshes[id].indices.is_empty() { f.draws.push(InstanceParams { pass: .Terrain, mesh_id: id }) }

@@ -33,7 +33,8 @@ fn film_options(cwd: str, args: Vec<str>) -> FilmOptions fails { std.sys.IoError
         i += 1
         if key == "--film" { fail invalid("Use --frames DIR to keep the PNGs, not --film") }
         // The game runs from the checkout's root, so paths are made absolute here.
-        if !(key is "--out" | "--frames" | "--shot" | "--save-shot") { opts.game.push(key.clone()); continue }
+        let tune = key == "--tune" && i < args.len() && !args[i].starts_with("--")
+        if !tune && !(key is "--out" | "--frames" | "--shot" | "--save-shot") { opts.game.push(key.clone()); continue }
         let value = args.get_cloned(i) ?? ""
         i += 1
         if value.is_empty() || value.starts_with("--") { fail invalid("Missing value for $key") }
@@ -61,17 +62,16 @@ fn encode(ffmpeg: str, dir: str, out: str) needs { std.sys.Fs, std.sys.Process }
     let reel = std.json.decode<FilmReel>(read("$dir/film.json")?) catch { _ => fail invalid("$dir/film.json is damaged") }
     let parent = std.path.parent(out) ?? "."
     std.sys.Fs.make_dir_all(parent)?
-    // Only a finished film takes the place of an older one.
-    let part = "$out.part"
+    // Only a finished film takes the place of an older one. A folder of its own keeps anything else safe.
+    let stage = std.r#test.TempDir.new_in(parent, "film-")?
+    defer stage.close_quiet()
+    let part = stage.join("film.mp4")?
     let cmd = std.sys.command(ffmpeg)
     cmd.args = ["-loglevel", "error", "-nostdin", "-y", "-framerate", "${reel.fps}", "-start_number", "1", "-i", "$dir/frame-%06d.png",
                 "-frames:v", "${reel.frames.len()}", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
                 "-c:v", "libx264", "-crf", "16", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                "-movflags", "+faststart", "-an", "-f", "mp4", part.clone()]
-    if inherit(mut cmd)? != 0 {
-        std.sys.Fs.remove(part) ?? ()
-        fail invalid("FFmpeg failed")
-    }
+                "-movflags", "+faststart", "-an", part.clone()]
+    if inherit(mut cmd)? != 0 { fail invalid("FFmpeg failed") }
     std.sys.Fs.rename(part, out)?
 }
 
