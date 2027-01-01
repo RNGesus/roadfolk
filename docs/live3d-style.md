@@ -404,13 +404,28 @@ crops appear on the map as their sprites become available.
   stopped, the cut face pale and fresh, the rock below the cut exactly as it stood, and more chips gather at the foot. The
   game draws every size at the same scale.
 - **Fields**: one ploughed `soil` bed (ridges and furrows), drawn flat under roads, and one
-  plant model for each of the five `live3d.FIELD_STAGES`. Rows of shoots grow
-  into blades, then green stalks with upright ears. Those stages show the soil. Ripe grain is
-  packed as full as `wheat.png`: 10×10 golden stalks with fat, nearly upright chevron ears over
-  a sheaf-high mass of straw, and the rows along the sides in view carry a second, lower ear.
-  So the ripe field is gold from top to foot, with no soil showing. Each ear is an antiprism of
-  flat faces, so it never reads as a rounded block. These models set `Model.fine`, which inks them lightly, or the outline
-  swallows thin stalks.
+  plant model for each of the five `live3d.FIELD_STAGES`. Rows of shoots grow into blades, then
+  green stalks at uneven heights under slim green-gold ears. Those stages show the soil. These
+  models set `Model.fine`, which inks them lightly, or the outline swallows thin stalks.
+- **Wheat** ([grain.blood](../pkg/live3d/grain.blood)): the tall field, the ripe field and the
+  farm's own plot share one `ear`: four whorls of plump kernels splayed from a dark heart, and a
+  last kernel for the tip. Each whorl stands on the model's axes, so the map looks into a groove
+  and sees the chevron of `wheat.png`.
+  - **Ripe** (`ripe_stand`): 64 ears at rolling, uneven heights, lower round the rim, over a mass
+    of straw that runs out to the edge of the bed, so the field is gold from top to foot with no
+    soil showing. The straw is stems side by side, each with a lit flank and a dark gap. Dry
+    leaves and a few hanging ears cross the sides at every height. Keep them scattered: a row
+    at one height reads as a band. Nothing reaches past `FIELD_HALF`.
+  - **Colour** (`GrainPaint`): `Mat.Wheat` is the mean of the sunlit ears in `wheat.png`. Each
+    vertex carries its own step: a cream glint on the crest of a kernel, honey flanks, amber where
+    kernels meet, and straw a step darker than the ears. Evening light takes green and blue away,
+    so a more orange base glows like embers, and without those steps ears and straw merge at night.
+  - **Cost**: parts share smooth vertices. A kernel is two flanks of five, whose normals turn
+    apart at the crest. With one set of normals the walk shows a dark rim on every kernel seen
+    from the side. Four neighbouring ears share an ink ID, or the map cages each ear in lines.
+  - **The farm's plot** is the same stand in a bed banked up with earth on all four sides.
+    `model` adds it after the grass (`plant_greenery`), so changing the crop never moves the rest
+    of the farm.
 
 Shadows: on the map, live nature casts its shadow from its sprite's silhouette (`Frame.shade`,
 drawn by `scene.Mesh.push_shadow`), not from the projected mesh. So a tree's shadow has the size

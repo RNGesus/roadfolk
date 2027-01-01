@@ -1,0 +1,53 @@
+namespace live3d
+
+/// The highest point over each cell of a 6 by 6 grid on the bed.
+priv fn crop_tops(g: Geo) -> Vec<f32> {
+    let tops: Vec<f32> = Vec.filled(36, 0.0)
+    for v in g.vertices {
+        let i = std.f32.clamp((v.x + FIELD_HALF) / (2.0 * FIELD_HALF) * 6.0, 0.0, 5.0).to_u64()
+        let j = std.f32.clamp((v.y + FIELD_HALF) / (2.0 * FIELD_HALF) * 6.0, 0.0, 5.0).to_u64()
+        tops[i * 6 + j] = std.f32.max(tops[i * 6 + j], v.z)
+    }
+    tops
+}
+
+test "grain: the tall and ripe crops stay on their bed, light enough to draw by the dozen" {
+    for stage in 3..FIELD_STAGES {
+        let g = field_plants(stage).geo
+        check_mesh(g)
+        let (lo, hi) = g.bounds()
+        let reach: f32 = if stage == 4 { FIELD_HALF } else { FIELD_HALF + 0.1 }
+        assert lo.x >= -reach && lo.y >= -reach && lo.z >= 0.0
+        assert hi.x <= reach && hi.y <= reach && hi.z < 5.6
+        assert g.vertices.len() < 18256
+    }
+}
+
+test "grain: a ripe crop has an uneven top and covers its bed" {
+    let tops = crop_tops(field_plants(4).geo)
+    let (low, high) = (100.0f32, 0.0f32)
+    for z in tops {
+        low = low.min(z)
+        high = high.max(z)
+    }
+    assert low > 2.5 && high - low > 0.9
+}
+
+test "grain: ears, straw and the gaps between them keep their steps of light" {
+    for p in [ripe_paint(), turning_paint()] {
+        assert p.crest.y > p.body.y + 12.0 && p.body.y > p.crevice.y + 50.0
+    }
+    let ripe = ripe_paint()
+    assert ripe.body.y > ripe.straw.y + 15.0 && ripe.straw.y > ripe.crevice.y + 15.0
+}
+
+test "grain: the farm's plot keeps inside its fence and footprint" {
+    let g = Geo.new()
+    wheat_plot(mut g)
+    check_mesh(g)
+    let (lo, hi) = g.bounds()
+    // The fence posts end 0.18 past their middles at x = 2.8 and y = -2.7.
+    assert lo.x > 2.98 && hi.y < -2.88 && lo.z >= 0.0
+    let edge = footprint_half(.Large) + 0.25
+    assert hi.x <= edge && lo.y >= -edge
+}

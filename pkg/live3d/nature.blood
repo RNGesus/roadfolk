@@ -724,10 +724,6 @@ priv const ROW_GAP: f32 = 0.68
 /// Height of the ridges the plants grow on.
 priv const RIDGE: f32 = 0.26
 
-/// Ripe grain: rows and spacing, packed tighter than the growing stages.
-priv const RIPE_ROWS: u64 = 10
-priv const RIPE_GAP: f32 = 0.68
-
 /// The ploughed bed under a field: dark earth with a ridge along every row, the furrows between
 /// them in shade. Drawn flat on the ground under roads.
 pub fn soil() -> Model {
@@ -746,24 +742,21 @@ priv fn row_y(k: u64) -> f32 {
     (k.to_f32() - (ROWS - 1).to_f32() * 0.5) * ROW_GAP
 }
 
-/// The plants of a field at growth `stage`, standing in rows on the soil's ridges.
+/// The plants of a field at growth `stage`: rows on the soil's ridges, or when ripe a full stand
+/// that hides the soil (grain.blood has the ears and the stand).
 pub fn field_plants(stage: u64) -> Model {
     let rng = Rng.new(503 + stage)
     let g = Geo.new()
     let golden: f32 = std.f32.PI * (3.0 - 5f32.sqrt())
-    // Ripe grain stands packed as tight as wheat.png's, over a floor of straw, so no soil shows.
-    let (rows, gap) = if stage == FIELD_STAGES - 1 { (RIPE_ROWS, RIPE_GAP) } else { (ROWS, ROW_GAP) }
-    let hidden: Vec<(math.Vec3, math.Vec3, f32)> = Vec.new()
     if stage == FIELD_STAGES - 1 {
-        let h = FIELD_HALF
-        // A sheaf-high mass of straw inside the outer rows, so no soil or shade shows
-        // between the stalks.
-        block(mut g, Mat.Wheat, 0.68, math.Vec3.new(-h + 0.3, -h + 0.3, 0.0), math.Vec3.new(h - 0.3, h - 0.3, 1.5), 0.1)
+        ripe_stand(mut g, mut rng, math.Vec3.ZERO, math.Vec2.splat(FIELD_HALF))
+        return Model { geo: g, fine: true }
     }
-    for k in 0..rows {
-        for j in 0..rows {
-            let x: f32 = field_plants_place(j, rows, gap) + rng.range(-0.06, 0.06) + if k % 2 == 1 { gap * 0.18 } else { -gap * 0.18 }
-            let at = math.Vec3.new(x, field_plants_place(k, rows, gap) + rng.range(-0.06, 0.06), RIDGE - 0.04)
+    let ears = turning_paint()
+    for k in 0..ROWS {
+        for j in 0..ROWS {
+            let x: f32 = row_y(j) + rng.range(-0.06, 0.06) + if k % 2 == 1 { ROW_GAP * 0.18 } else { -ROW_GAP * 0.18 }
+            let at = math.Vec3.new(x, row_y(k) + rng.range(-0.06, 0.06), RIDGE - 0.04)
             let turn = rng.range(0.0, std.f32.TAU)
             match stage {
                 // Sown: the first pair of green tips.
@@ -786,45 +779,26 @@ pub fn field_plants(stage: u64) -> Model {
                         field_plants_blade(mut g, mut rng, Mat.Shoot, i, at.add(math.Vec3.Z.scale((0.2 + 0.3 * i.to_f32()))), 1.35, 0.28, 1.4, golden, turn)
                     }
                 }
-                // Tall: green stalks with slim upright ears turning straw-yellow.
-                3 => {
-                    let top = at.add(math.Vec3.new(rng.range(-0.1, 0.1), rng.range(-0.1, 0.1), rng.range(2.8, 3.2)))
-                    stalk(mut g, Mat.Shoot, 1.0, at, top, 0.075)
-                    for i in 0..2 {
-                        field_plants_blade(mut g, mut rng, Mat.Shoot, i, at.add(math.Vec3.Z.scale((0.6 + 0.7 * i.to_f32()))), 1.5, 0.24, 0.7, golden, turn)
-                    }
-                    let shade: f32 = jitter(mut rng, 0.06) * 0.9
-                    ear(mut g, Mat.Hay, shade, top, math.Vec3.Z, 1.25, 0.22)
-                }
-                // Ripe: golden straw, each stalk crowned by a fat ear standing nearly upright,
-                // as wheat.png's.
+                // Tall: green stalks at uneven heights, with slim upright ears turning from green
+                // to straw-yellow.
                 _ => {
-                    let h = rng.range(2.5, 2.9)
-                    let a: f32 = -0.95 + rng.range(-0.6, 0.6)
-                    let lean = math.Vec3.new(a.cos(), a.sin(), 0.0).scale(rng.range(0.04, 0.14))
-                    let top = at.add(lean.scale(1.5)).add(math.Vec3.Z.scale(h))
-                    stalk(mut g, Mat.Wheat, 0.9, at, top, 0.2)
-                    let shade = jitter(mut rng, 0.06)
-                    ear(mut g, Mat.Wheat, shade, top.sub(math.Vec3.Z.scale(0.15)), lean.add(math.Vec3.Z), 2.0, 0.4)
-                    // The rows along the sides in view droop a second ear outwards, so those
-                    // sides are ears from top to bottom, as the painting's are.
-                    let out = math.Vec3.new(if j + 1 == rows { 1.0 } else { 0.0 }, if k + 1 == rows { 1.0 } else { 0.0 }, 0.0)
-                    if out != math.Vec3.ZERO {
-                        let low = at.sub(out.scale(0.2)).add(math.Vec3.Z.scale(rng.range(0.45, 0.75)))
-                        ear(mut g, Mat.Wheat, shade * 0.95, low, out.scale(0.2).add(math.Vec3.Z), 1.7, 0.38)
+                    let roll: f32 = 0.2 * (at.x * 1.1).sin() + 0.16 * (at.y * 1.3 + 1.0).cos()
+                    let top = at.add(math.Vec3.new(rng.range(-0.16, 0.16), rng.range(-0.16, 0.16), rng.range(2.25, 2.95) + roll))
+                    straw(mut g, ears.straw, at, top, 0.075)
+                    // Long leaves rise beside the stalk and bend over below the ear, back over the
+                    // bed at its edge.
+                    for i in 0..2 {
+                        let along = round(turn + golden * i.to_f32())
+                        let past = back_inside(at.add(along.scale(1.5)), math.Vec2.splat(FIELD_HALF), 0.0)
+                        if past.x != 0.0 { along.x = -along.x }
+                        if past.y != 0.0 { along.y = -along.y }
+                        dry_leaf(mut g, ears.leaf.scale(jitter(mut rng, 0.1)), at.add(math.Vec3.Z.scale(0.3 + 0.6 * i.to_f32())), along, math.Vec3.Z.cross(along), 1.6, 0.24, rng.range(0.3, 0.9))
                     }
-                    // And the two sides out of view, for the walk.
-                    let away = math.Vec3.new(if j == 0 { 1.0 } else { 0.0 }, if k == 0 { 1.0 } else { 0.0 }, 0.0).neg()
-                    if away != math.Vec3.ZERO { hidden.push((at, away, shade)) }
+                    let lean = math.Vec3.new(top.x - at.x, top.y - at.y, 0.0).scale(0.5)
+                    ear(mut g, ears, jitter(mut rng, 0.07), top.sub(math.Vec3.Z.scale(0.1)), lean.add(math.Vec3.Z), rng.range(1.3, 1.55), 0.25, rng.range(-0.3, 0.3))
                 }
             }
         }
-    }
-    // Laid after the rest from their own random stream, so the sides in view stay as they were.
-    let back = Rng.new(907 + stage)
-    for (at, out, shade) in hidden {
-        let low = at.sub(out.scale(0.2)).add(math.Vec3.Z.scale(back.range(0.45, 0.75)))
-        ear(mut g, Mat.Wheat, shade * 0.95, low, out.scale(0.2).add(math.Vec3.Z), 1.7, 0.38)
     }
     Model { geo: g, fine: true }
 }
@@ -833,36 +807,6 @@ pub fn field_plants(stage: u64) -> Model {
 priv fn stalk(mut g: Geo, mat: Mat, shade: f32, a: math.Vec3, b: math.Vec3, r: f32) {
     let len = b.sub(a).length()
     lathe(mut g, mat, shade, a, b.sub(a), [(r, 0.0), (r * 0.75, len)], 4)
-}
-
-/// An ear of grain from `base` along `dir`, `len` long and `r` thick: rings of four kernels,
-/// each ring turned half a kernel from the one below, so their faces make the chevrons of a
-/// painted ear; fattest a little below the middle and pointed at the tip. One part.
-priv fn ear(mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32, r: f32) {
-    let d = unit3(dir)
-    let (e1, e2) = basis(d)
-    let rings: u64 = 5
-    let tip = base.add(d.scale(len))
-    g.one_part({ g =>
-        let first: [math.Vec3; 4] = ear_ring(1, base, len, r, d, e1, e2, rings)
-        for i in 0..4 {
-            ear_tri([base, first[i], first[(i + 1) % 4]], 0.9, mut g, mat, shade, base, d, e1)
-        }
-        for k in 1..rings {
-            let (lo, hi) = (ear_ring(k, base, len, r, d, e1, e2, rings), ear_ring(k + 1, base, len, r, d, e1, e2, rings))
-            // `hi` is turned an eighth further than `lo` (or back), so each kernel of one ring
-            // sits between two of the other.
-            let (lo, hi) = if k % 2 == 1 { (hi, lo) } else { (lo, hi) }
-            for i in 0..4 {
-                ear_tri([lo[i], lo[(i + 1) % 4], hi[i]], 1.0, mut g, mat, shade, base, d, e1)
-                ear_tri([hi[i], lo[(i + 1) % 4], hi[(i + 1) % 4]], 1.08, mut g, mat, shade, base, d, e1)
-            }
-        }
-        let last: [math.Vec3; 4] = ear_ring(rings, base, len, r, d, e1, e2, rings)
-        for i in 0..4 {
-            ear_tri([last[i], last[(i + 1) % 4], tip], 1.0, mut g, mat, shade, base, d, e1)
-        }
-    })
 }
 
 priv fn conifer_colour(z: f32, out: f32, h: f32) -> math.Vec3 {
@@ -912,8 +856,6 @@ priv fn crag_tri(p: [math.Vec3; 3], tone: f32, mut g: Geo, mat: Mat, mut facet: 
     g.face(mat, shade, n, p, uv)
 }
 
-priv fn field_plants_place(k: u64, rows: u64, gap: f32) -> f32 { (k.to_f32() - (rows - 1).to_f32() * 0.5) * gap }
-
 priv fn field_plants_blade(mut g: Geo, mut rng: Rng, mat: Mat, i: u64, from: math.Vec3, len: f32, w: f32, rise: f32, golden: f32, turn: f32) {
     let a: f32 = turn + i.to_f32() * golden
     let dir = math.Vec3.new(a.cos(), a.sin(), rise)
@@ -922,29 +864,4 @@ priv fn field_plants_blade(mut g: Geo, mut rng: Rng, mat: Mat, i: u64, from: mat
     if tip.x.abs() > FIELD_HALF + 0.3 { dir.x = -dir.x }
     if tip.y.abs() > FIELD_HALF + 0.3 { dir.y = -dir.y }
     leaf_in(mut g, mat, jitter(mut rng, 0.08), from, dir, len, w)
-}
-
-priv fn ear_ring(k: u64, base: math.Vec3, len: f32, r: f32, d: math.Vec3, e1: math.Vec3, e2: math.Vec3, rings: u64) -> [math.Vec3; 4] {
-    let t: f32 = k.to_f32() / (rings + 1).to_f32()
-    let w: f32 = r * std.f32.clamp((t * (1.0 - t) * 4.0), 0.0, 1.0).sqrt() * (1.0 - 0.25 * t)
-    let off: f32 = if k % 2 == 1 { std.f32.PI * 0.25 } else { 0.0 }
-    make4({ i =>
-        let a: f32 = off + i.to_f32() * std.f32.PI * 0.5
-        base.add(d.scale((len * t))).add(e1.scale(a.cos()).add(e2.scale(a.sin())).scale(w))
-    })
-}
-
-priv fn ear_axis_at(p: math.Vec3, base: math.Vec3, d: math.Vec3) -> math.Vec3 { base.add(d.scale(p.sub(base).dot(d))) }
-
-priv fn ear_tri(p: [math.Vec3; 3], k: f32, mut g: Geo, mat: Mat, shade: f32, base: math.Vec3, d: math.Vec3, e1: math.Vec3) {
-    let c = p[0].add(p[1]).add(p[2]).div(math.Vec3.splat(3.0))
-    let n = unit3(p[1].sub(p[0]).cross(p[2].sub(p[0])))
-    let face: [math.Vec3; 3] = if n.dot(c.sub(ear_axis_at(c, base, d))) < 0.0 {
-        n = n.neg()
-        [p[0], p[2], p[1]]
-    } else {
-        p
-    }
-    let uv: Vec<math.Vec2> = mapped(face, { q => math.Vec2.new(q.dot(e1), q.dot(d)) })
-    g.face(mat, shade * k, n, face, uv)
 }

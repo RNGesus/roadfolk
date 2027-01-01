@@ -50,6 +50,7 @@ pub fn building_model(kind: sim.BuildingKind, hq_size: sim.Size) -> Option<Model
         // The farm keeps even the grass fringe inside its irrigated plot.
         plant_greenery(mut m.geo, spots, seed, if kind == .SoybeanFarm { half - 0.25 } else { half })
         for pose in mut m.poses { plant_greenery(mut pose, spots, seed, half) }
+        if kind == .Farm { wheat_plot(mut m.geo) }
     }
     .Some(m)
 }

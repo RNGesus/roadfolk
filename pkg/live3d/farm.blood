@@ -19,14 +19,21 @@ priv const FARM_H0: math.Vec2 = math.Vec2.new(-9.0, -0.6)
 priv const FARM_H1: math.Vec2 = math.Vec2.new(-3.4, 8.6)
 priv const FARM_HOUSE_EAVE: f32 = 7.0
 
+// The wheat plot in the left corner: its middle, and half the side of its square of crop.
+priv const FARM_PLOT: math.Vec3 = math.Vec3.new(6.75, -6.65, 0.0)
+priv const FARM_PLOT_HALF: f32 = 3.2
+
 pub fn farm() -> Model {
     let g = Geo.new()
     let rng = Rng.new(0xFA2C)
     let lamp = barn(mut g, mut rng)
     house(mut g, mut rng)
     // Ripe wheat in the left corner, fenced from the yard.
+    // The crop itself goes on last ([`wheat_plot`]). What follows here keeps the ink IDs and
+    // random draws it had when the plot was 64 clumps of 13 draws each.
     block(mut g, Mat.Soil, 1.0, math.Vec3.new(3.3, -10.2, 0.0), math.Vec3.new(10.2, -3.1, 0.12), 0.05)
-    wheat(mut g, mut rng, math.Vec2.new(3.6, -9.9), math.Vec2.new(9.9, -3.4))
+    g.part += 64
+    for _ in 0..64 * 13 { rng.f() }
     // The yard run supplies the taller post at the shared corner.
     let corner = math.Vec3.new(2.8, -2.7, 0.0)
     fence(mut g, mut rng, corner, math.Vec3.new(10.4, -2.7, 0.0), 1.5)
@@ -272,36 +279,40 @@ priv fn bale_stack(mut g: Geo, mut rng: Rng, at: math.Vec3) {
     }
 }
 
-/// A plot of ripe wheat from `lo` to `hi`: clumps of stalks with heavy ears nodding outwards,
-/// taller in the middle, the edges a little ragged.
-priv fn wheat(mut g: Geo, mut rng: Rng, lo: math.Vec2, hi: math.Vec2) {
-    let step: f32 = 0.78
-    let (nx, ny) = (((hi.x - lo.x) / step).to_u64(), ((hi.y - lo.y) / step).to_u64())
-    for i in 0..nx {
-        for j in 0..ny {
-            let c = lo.add(math.Vec2.new((i.to_f32() + 0.5) * step, (j.to_f32() + 0.5) * step)).add(math.Vec2.new(rng.range(-0.25, 0.25), rng.range(-0.25, 0.25)))
-            let edge = std.f32.clamp((std.f32.min(std.f32.min(std.f32.min((c.x - lo.x), hi.x - c.x), c.y - lo.y), hi.y - c.y) / 2.0), 0.0, 1.0)
-            let h: f32 = 3.6 + 0.9 * edge + rng.range(-0.3, 0.3)
-            clump(mut g, mut rng, c.extend(0.1), h)
-        }
+/// The plot: the same ripe crop as the fields', its bed banked up with dug earth all round, the
+/// bank running down into the grass with tufts along its two open sides. `model` adds it after
+/// the grass round the farm, which grows by what stands in the yard.
+priv fn wheat_plot(mut g: Geo) {
+    let rng = own_stream(FARM_PLOT)
+    let bed = Plot { centre: FARM_PLOT, half: math.Vec2.splat(FARM_PLOT_HALF), corner: 0.5 }
+    g.one_part({ g => earth_bank(mut g, mut rng, bed) })
+    for s in [13.3f32, 14.8, 17.2, 18.4, 20.6, 22.2] {
+        let (at, out) = plot_edge(bed, s + rng.range(-0.4, 0.4))
+        let tall = rng.range(0.55, 0.9)
+        tuft(mut g, mut rng, at.add(out.scale(0.3)).add(math.Vec3.Z.scale(0.05)), tall, FARM_PLOT.x + FARM_PLOT_HALF + 0.75)
     }
+    ripe_stand(mut g, mut rng, FARM_PLOT, math.Vec2.splat(FARM_PLOT_HALF))
 }
 
-/// One clump of wheat: three stalks from `at`, `h` tall, each with an ear.
-priv fn clump(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32) {
-    g.one_part({ g =>
-        let a0 = rng.range(0.0, std.f32.TAU)
+/// A bank of earth round `bed`: up from the grass outside it, over an uneven crest and down to
+/// the crop's feet.
+priv fn earth_bank(mut g: Geo, mut rng: Rng, bed: Plot) {
+    let n: u64 = 44
+    let rows: [(f32, f32, f32); 4] = [(0.42, 0.0, 0.86), (0.2, 0.26, 1.16), (-0.12, 0.3, 1.1), (-0.5, 0.1, 0.8)]
+    let ring: Vec<[math.Vec3; 4]> = []
+    for i in 0..n {
+        let (at, out) = plot_edge(bed, i.to_f32() * plot_round(bed) / n.to_f32())
+        let (swell, rise) = (rng.range(-0.1, 0.02), rng.range(0.75, 1.2))
+        ring.push(make4({ k => at.add(out.scale(rows[k].0 + swell)).add(math.Vec3.Z.scale(rows[k].1 * rise)) }))
+    }
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n])
         for k in 0..3 {
-            let a: f32 = a0 + k.to_f32() * std.f32.TAU / 3.0
-            let lean = math.Vec3.new(a.cos(), a.sin(), 0.0).scale(rng.range(0.15, 0.35))
-            let top = at.add(lean.scale(h).scale(0.5)).add(math.Vec3.Z.scale(h).scale(rng.range(0.9, 1.0)))
-            rod(mut g, Mat.Hay, Mat.Hay, 0.78, at, top.sub(math.Vec3.Z.scale(0.2)), 0.08, 4)
-            // The ear: a plump spindle nodding over.
-            let dir = unit3(lean.scale(2.2).add(math.Vec3.Z))
-            let shade = jitter(mut rng, 0.07)
-            lathe(mut g, Mat.Hay, shade, top.sub(math.Vec3.Z.scale(0.25)), dir, [(0.12, 0.0), (0.3, 0.35), (0.3, 0.9), (0.12, 1.35), (0.0, 1.55)], 6)
+            let p: [math.Vec3; 4] = [a[k], b[k], b[k + 1], a[k + 1]]
+            let normal = unit3(p[2].sub(p[0]).cross(p[3].sub(p[1])))
+            g.face(Mat.Mud, rows[k].2 * jitter(mut rng, 0.06), normal, p, mapped(p, { q => math.Vec2.new(q.x + q.z, q.y - q.z) }))
         }
-    })
+    }
 }
 
 /// A stook: a great sheaf of wheat stood up to dry, bound round the waist, ears up.
