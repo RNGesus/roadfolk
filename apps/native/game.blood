@@ -82,6 +82,8 @@ priv struct WordKey {
     paused: bool
     /// On foot the way to a pinned node changes with every step and turn.
     walked: u64
+    /// The window and the display's scale decide how much the inspector says.
+    lines: u64
 }
 
 /// Sentences on screen, kept until what they are about changes: making them takes memory, showing them
@@ -312,6 +314,7 @@ pub fn Game.settle(mut g: Game) {
         node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
         confirming_removal: g.removal.is_some()
         is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused, walked: if g.on_foot && g.pinned.is_some() { g.frames } else { 0 }
+        lines: inspector_lines(g)
     }
     if g.words.key == .Some(key) { return }
     let words = Words { key: .Some(key), help: help_text(g), status: status_texts(g), counts: counts_text(g) }

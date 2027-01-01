@@ -249,3 +249,25 @@ test "supply chain: a pin stays clearable beside the panel, and hovering stays c
         assert height < 600 || lines.len() > status.len() + 2
     }
 }
+
+test "supply chain: a hover kept through a change of scale or window is fitted again" {
+    let g = game_of("--demo bottleneck --seed 7 --warmup 11000 --size 1280x240")
+    press(mut g, .Space)
+    g.view.scale = 0.5
+    let node = g.world.buildings[first_kind(g, .Bakery)].node
+    g.look_at(node)
+    let at = g.screen_of(node)
+    act(mut g, [.MouseMove { x: at.x, y: at.y }])
+    let roomy = g.words.inspector.len()
+    assert g.hover == .Some(node) && roomy > describe(g, node).len() + 2
+    act(mut g, [.KeyDown { key: .LeftControl, repeat: false }])
+    for _ in 0..2 { press(mut g, .Equal) }
+    g.settle()
+    let fits: fn(Game) -> bool = { g => (g.words.inspector.len().to_f32() * LINE + LINES_MARGIN + scene.BOTTOM_BAR + 10.0 + scene.TOP_BAR) * g.view.ui <= g.view.screen_h }
+    assert g.paused && g.hover == .Some(node) && g.words.inspector.len() < roomy && fits(g)
+    let low = g.words.inspector.len()
+    g.view.screen_h = 800.0
+    g.look_at(node)
+    for _ in 0..2 { act(mut g, [.MouseMove { x: g.screen_of(node).x, y: g.screen_of(node).y }]) }
+    assert g.hover == .Some(node) && g.words.inspector.len() > low && fits(g)
+}
