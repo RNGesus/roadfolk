@@ -472,6 +472,18 @@ test "a sapling keeps to its own planter and leaves the model's random numbers i
     for v in g.vertices { assert v.z > -0.01 && v.x.abs() < 1.35 && v.y.abs() < 1.35 }
 }
 
+test "what the tofu workshop's arch shows stays inside it" {
+    let g = Geo.new()
+    let (u, z, w) = (2.2f32, 0.8f32, 4.2f32)
+    let lamp = tofu_boiler(mut g, Frame.new(math.Vec3.ZERO, math.Vec3.Y, math.Vec3.X), u, z, w)
+    check_mesh(g)
+    let (lo, hi) = g.bounds()
+    // Between the jambs, over the floor, behind the wall's face and before the dark back.
+    assert lo.y >= u - 0.001 && hi.y <= u + w + 0.001 && lo.z >= z - 0.001
+    assert hi.x < -0.2 && lo.x >= -2.6
+    assert lamp.x < -WALL && lamp.x > lo.x
+}
+
 test "arched recess floor stops at the inner wall face" {
     let g = Geo.new()
     let rng = Rng.new(9041)
@@ -652,9 +664,9 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[12].0 == .TofuPress
     rust_building(
         all[12].1,
-        (90906, 133188, (-8.042604, -8.576937, -0.026186792), (8.042604, 8.042604, 11.611223)),
+        (93346, 136608, (-8.042604, -8.576937, -0.026186792), (8.042604, 8.042604, 11.611223)),
         [(.Smoke, math.Vec3.new(-4.2000003, -0.6, 11.617224))],
-        .None,
+        .Some((math.Vec3.new(2.65, -3.0, 4.4), 0.95)),
     )
     assert all[12].1.poses.len() == 0
     assert all[13].0 == .Brewery

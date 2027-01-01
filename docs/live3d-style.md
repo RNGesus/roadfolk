@@ -221,6 +221,9 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   and lights up after dusk with the `Interior` rooms. Pale bevels of sky keep it from reading as a
   board by day. The mint's leaded window has only two quarries across, in one ink part with
   its cames: finer panes broke up into specks at zoom 2.8.
+- **Show one big thing just inside an open arch.** The tofu press hides the right of its own arch
+  from the map, so the copper of soy milk stands on the left over its fire. The shelves of
+  tofu behind it are for the walk. A `Model.lamp` inside the arch lights both.
 - **The walk draws nature as the bake does, by other means.** Its trees and stone heaps are the
   same models (trees with one solid block per leaf block: `live3d.walk_tree`), and it has no
   depth maps or ink pass, so it fakes them (`pkg/walk/occlusion.blood`, `pkg/walk/scene.blood`). Sky occlusion
@@ -318,7 +321,7 @@ chopping block), sawmill (open shed with the turning blade, lean-to, plank stack
 (`metalworks.png`: slate roof, open bay with workbench and tools, anvil, grindstone), storehouse,
 quarry (block outcrop with a gantry crane), fisher, wild soybean gatherer (cabin with baskets),
 well (stone ring, windlass, tiled hood), farm, soybean farm (shed and planted beds),
-tofu press (arched workshop, vats and press), brewery (open arch with casks, a cask rack, hops), donkey breeder
+tofu press (arched workshop with a copper of soy milk, vats and press), brewery (open arch with casks, a cask rack, hops), donkey breeder
 (paddock with live donkeys), the four mines (`mine.blood`: one block hill, timber portal, cart on
 rails and headframe, coloured by deposit), iron smelter (arched furnace mouth with a flickering
 fire, coal shed, tall stack), armory, mint (a big fly press striking before the portico, a
