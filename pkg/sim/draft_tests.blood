@@ -102,8 +102,7 @@ test "draft: a road may end on another road, and its farm is supplied the same a
 
 test "draft: a restoration yard is connected like one placed by hand" {
     let w = World.new(2)
-    let why = "Choose a ruin you have found on foot"
-    assert (try w.apply(.BuildDraft { kind: .DigSite, node: 3212 })) == .Err(Refused { why: why.clone() })
+    assert (try w.apply(.BuildDraft { kind: .DigSite, node: 3212 })) == .Err(Refused { why: "Choose a ruin you have found on foot" })
     w.apply(.DiscoverRuin(3212))?
     let gate = w.building_gate(.DigSite, 3212) ?? 0
     let .Some(by_hand) = built_by_hand(w, .DigSite, 3212) else { fail NotFound {} }
