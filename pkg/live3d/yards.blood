@@ -204,7 +204,7 @@ pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32) {
         Cluster.CoalTub => (Wear.Soot, 3.3, 0.80)
         Cluster.OreWindlass => (Wear.Earth, 3.5, 0.72)
         Cluster.GoldSluice => (Wear.Earth, 3.6, 0.72)
-        Cluster.GraniteWedges => (Wear.StoneDust, 3.6, 0.82)
+        Cluster.GraniteWedges => (Wear.StoneDust, 2.75, 0.78)
         Cluster.CastingLadle => (Wear.Soot, 3.8, 0.82)
         Cluster.ShieldRack => (Wear.Earth, 3.5, 0.72)
         Cluster.AssayBalance => (Wear.StoneDust, 3.4, 0.72)

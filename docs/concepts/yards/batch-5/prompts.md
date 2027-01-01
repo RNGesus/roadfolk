@@ -4,7 +4,7 @@ Rows are in table order. The [lineup](yard-lineup.png) pairs the [paintover](tra
 
 ## Reproduce the village
 
-Use the same isolated save on the batch 4 base (`d181e8ba`) and this branch. Start with an empty `target/y5/save` directory. Put this temporary fixture in `apps/native/y5_tests.blood`, run `tools/blood test apps/native/y5_tests.blood`, then remove the fixture. The simulation starts with Headquarters and finishes the other four buildings.
+Use the same isolated save on the batch 4 base (`7f0e96d9`) and this branch. Start with an empty `target/y5/save` directory. Put this temporary fixture in `apps/native/y5_tests.blood`, run `tools/blood test apps/native/y5_tests.blood`, then remove the fixture. The simulation starts with Headquarters and finishes the other four buildings.
 
 ```blood
 namespace native
