@@ -526,7 +526,9 @@ priv fn heap_rock(shape: u64) -> Vec<Lump> {
             heap_rock_lump(-1.5, -0.6, 6.4, 1.3, 0.75, 4.6, -0.7, -0.4, 0.9),
             heap_rock_lump(-0.2, -2.3, 0.0, 1.3, 1.1, 6.6, 0.4, 0.1, 1.05),
             heap_rock_lump(1.7, -1.0, 0.0, 1.9, 1.7, 5.2, -0.3, 0.1, 1.15),
-            heap_rock_lump(-1.0, 1.8, 0.0, 1.8, 1.6, 4.1, 0.1, -0.3, 1.0),
+            // Leave this cut just proud of the main crag so their pale
+            // tops don't share a plane and break the ink along the joint.
+            heap_rock_lump(-1.0, 1.8, 0.0, 1.8, 1.6, 4.1, 0.1, -0.3, 1.001),
         ])
         1 => append(mut rock, [
             heap_rock_lump(-2.0, -0.3, 0.0, 1.7, 1.7, 9.2, 0.3, -0.3, 1.0),
