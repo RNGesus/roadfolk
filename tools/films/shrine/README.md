@@ -33,7 +33,7 @@ Bloodshot uses its own materials, ray-traced light, diffuse probes, contact shad
 
 ## Capture inputs
 
-The source under `export/` rebuilds the mesh from Roadfolk. Rerun `export/regenerate.sh` after model changes with the absolute path to the Roadfolk root. It uses a temporary copy of the game so it can expose the private shrine_approach mesh locally. This step uses only Blood 0.0.28 and the standard shell tools. The script outputs shrine.bin and mineral.rgba next to this README. No additional image assets or network calls are required for an already provisioned studio.
+The source under `export/` rebuilds the mesh from Roadfolk. Rerun `export/regenerate.sh` after model changes with the absolute path to the Roadfolk root. It uses a temporary copy of the game so it can expose the private shrine_approach mesh locally. This step uses only Blood 0.0.29 and the standard shell tools. The script outputs shrine.bin and mineral.rgba next to this README. No additional image assets or network calls are required for an already provisioned studio.
 
 The procedural pigment reads the original seed-4113 noise samples from
 `export/shrine/noise.f64le`, not a pre-rendered texture. These little-endian

@@ -98,18 +98,22 @@ test "light matches the Rust game through the day" {
     assert near3(sky, [0.17666823, 0.1794132, 0.280921])
 }
 
-test "the sampled sun directions have the Rust game's exact bits" {
-    let bits: [[u32; 3]; 17] = [
-        [0x3f0d_a1d4, 0xbf17_a1b7, 0x3f15_f27c], [0x3f10_28cb, 0xbf0a_31e6, 0x3f20_2cf9], [0x3f12_421a, 0xbef4_3f8e, 0x3f2a_f7ef],
-        [0x3f13_9db3, 0xbece_013e, 0x3f36_0873], [0x3f13_d2a0, 0xbea1_02b3, 0x3f40_e1b4], [0x3f12_653a, 0xbe5a_2709, 0x3f4a_ce27],
-        [0x3f0e_da5e, 0xbdcb_3e56, 0x3f52_e94c], [0x3f08_d942, 0x3cc1_d3f7, 0x3f58_448d], [0x3f00_523a, 0x3e19_fc47, 0x3f5a_2564],
-        [0x3eeb_2b02, 0x3e8c_8b9c, 0x3f58_448d], [0x3ed2_8e4f, 0x3ec7_b080, 0x3f52_e94c], [0x3eb8_65e7, 0x3efc_3b9f, 0x3f4a_ce27],
-        [0x3e9e_3192, 0x3f14_94c6, 0x3f40_e1b4], [0x3e85_14b7, 0x3f27_3fd6, 0x3f36_0873], [0x3e5b_8653, 0x3f36_7749, 0x3f2a_f7ef],
-        [0x3e31_2163, 0x3f42_ba3e, 0x3f20_2cf8], [0x3e0b_1af7, 0x3f4c_8de4, 0x3f15_f27c],
-    ]
+test "baked shadow samples track the moving sun throughout the day" {
     let path = directions()
-    for i in 0..SAMPLES {
-        assert [path[i].x.to_bits(), path[i].y.to_bits(), path[i].z.to_bits()] == bits[i]
+    for sun in path {
+        assert sun.z > 0.5
+        assert near(sun.length(), 1.0)
+    }
+    // A roof tip's projected shadow should travel between the same two
+    // positions that the map blends, including at the ends of the path.
+    let tip = math.Vec3.new(2.0, -3.0, 10.0)
+    for t in 0..DAY {
+        let light = Light.at(t)
+        let i = std.num.min(light.phase.x.to_u64(), SAMPLES - 2)
+        let a = project(tip, path[i])
+        let b = project(tip, path[i + 1])
+        let shadow = a.lerp(b, light.phase.x - i.to_f32())
+        assert shadow.distance(project(tip, light.sun)) < 0.00001
     }
     // Whole hours of `Light` land on them.
     assert Light.at(0).sun.distance(path[8]) < 0.00001

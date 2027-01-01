@@ -1,4 +1,4 @@
-// Run from any directory with Node 22.7+ and Blood 0.0.28.
+// Run from any directory with Node 22.7+ and Blood 0.0.29.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

@@ -1,6 +1,6 @@
 /// Summarise agent token usage for one project across T3 Code, Claude Code, Codex and Pi.
 ///
-/// Standalone Blood 0.0.28 implementation. Reads T3 Code's state database through the
+/// Standalone Blood 0.0.29 implementation. Reads T3 Code's state database through the
 /// `sqlite3` executable in read-only mode; Pi and Claude Code transcripts are read from
 /// their local JSONL files. The private local cache stores usage summaries including Pi
 /// thread titles (up to 55 characters) and message/tool IDs, never commands or image bytes.

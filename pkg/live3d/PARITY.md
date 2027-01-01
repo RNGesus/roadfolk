@@ -44,7 +44,11 @@ The Rust capture used the default `dig.depth` of 0.74 and all four stages of eac
 
 The scratch comparison checked the full streams in order. Vertex and index counts, all indices, RGBA bytes (including the ink part ID) and material codes matched exactly. The largest distance between corresponding bounding-box corners was 8.53e-06 model units. Maximum component differences were 1.15e-05 for positions, 6.74e-05 for normals and 8.23e-04 for finite UV values. Each Rust watchtower body has 392 NaNs in the unused second UV component of material 22. Blood gives those vertices a finite zero. The highland shader uses the first component for the rim.
 
-The committed tests check both bounds corners within 0.00002, counts, finite attributes, ordered index and RGBA fingerprints and the weighted part/material sum. The fingerprints start at `0xcbf29ce484222325`. For each u32 index or little-endian RGBA word, XOR the word then multiply by `0x100000001b3` with u64 wrapping. The tests also exercise seed 7 portal anchors before and after the first unlock, shrine access, glow, vapour, motion and sheet filtering.
+The landmark tests check both bounds corners within 0.00002, counts, finite attributes, ordered indices and the weighted part/material sum. Most also check ordered RGBA. The fingerprints start at `0xcbf29ce484222325`. For each u32 index or little-endian RGBA word, XOR the word then multiply by `0x100000001b3` with u64 wrapping. The tests also exercise seed 7 portal anchors before and after the first unlock, shrine access, glow, vapour, motion and sheet filtering.
+
+Blood 0.0.29 accumulates vector dot products in higher precision. With the new math and the hand-written cross product removed, 46 nearly flat quads in the stone ring changed diagonal. The harbour crystal emitted the same painted triangles in a different order. Four well roof vertices lost one level of red. These differences broke byte comparisons without changing the intended artwork.
+
+For those meshes the tests compare area-weighted mean colours of each material group to the pre-upgrade palette (one level per channel). They also check that poses and map transforms preserve the paint within a build. A twisted stone fixture checks that the sides fold outwards without prescribing a diagonal on a flat face.
 
 ## Buildings
 
