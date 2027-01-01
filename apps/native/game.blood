@@ -19,6 +19,14 @@ pub enum Tool {
     Road
     Demolish
     Build(sim.BuildingKind)
+    /// On foot: a building planned with its flag and road. Nothing stands until all of it does.
+    Draft {
+        kind: sim.BuildingKind
+        /// Where the player put it down. It follows the pointer before that.
+        site: Option<u32> = .None
+        /// Asked for, and built once every input of the frame is in (`Game.build_draft`).
+        confirmed: bool = false
+    }
 }
 
 /// What a button, key or panel row asks for.
@@ -280,8 +288,14 @@ pub fn Game.hold(mut g: Game) {
     g.real_step = 0.0
     g.game_step = 0.0
     g.hover = .None
-    g.removal = .None
+    g.disarm()
+}
+
+/// Forgets a click or confirmation that was still underway. A draft stays where it is.
+pub fn Game.disarm(mut g: Game) {
     g.drag = .None
+    g.removal = .None
+    if g.tool is .Draft { kind, site, .. } { g.tool = .Draft { kind, site } }
 }
 
 /// Whether the inspector describes a Works Office, which quotes the overview.
@@ -313,13 +327,18 @@ pub fn Game.settle(mut g: Game) {
     let key = WordKey {
         node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
         confirming_removal: g.removal.is_some()
-        is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused, walked: if g.on_foot && g.pinned.is_some() { g.frames } else { 0 }
+        is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused
+        walked: if g.on_foot && (g.pinned.is_some() || g.tool is .Draft { .. }) { g.frames } else { 0 }
         lines: inspector_lines(g)
     }
     if g.words.key == .Some(key) { return }
     let words = Words { key: .Some(key), help: help_text(g), status: status_texts(g), counts: counts_text(g) }
-    if g.hover is .Some(n) { words.inspector = if g.tool == .Demolish { removal_text(g, n) } else { describe(g, n) } }
-    if g.tool != .Demolish && g.hover is .Some(n) && g.building_at(n) is .Some(b) && g.has_office() { push_chain_summary(g, b, mut words.inspector) }
+    if g.tool is .Draft { kind, site, .. } {
+        if (if site.is_some() { site } else { g.hover }) is .Some(n) { words.inspector = draft_text(g, kind, n, site.is_some()) }
+    } else if g.hover is .Some(n) {
+        words.inspector = if g.tool == .Demolish { removal_text(g, n) } else { describe(g, n) }
+        if g.tool != .Demolish && g.building_at(n) is .Some(b) && g.has_office() { push_chain_summary(g, b, mut words.inspector) }
+    }
     if g.site_open is .Some(site) {
         words.site = describe(g, g.world.buildings[site].node)
         if postable_dig(g, site) is .Some(tier) && g.world.buildings[site].dig is .Some(dig) && g.world.ruins.at(dig.ruin) is .Some(r) {
@@ -361,7 +380,7 @@ pub fn Game.walk_hit(g: Game, mouse: math.Vec2) -> Option<u32> {
     if !g.on_foot { return .None }
     let trek = g.treks[0]
     let cam = trek.player.pose.camera(g.world.map, g.screen_size())
-    if g.tool == .Build(.DigSite) || g.tool == .Inspect || g.tool == .Demolish {
+    if walk_tool(g.tool).building() == .Some(.DigSite) || g.tool == .Inspect || g.tool == .Demolish {
         trek.scene.pick_stone(g.world.map, cam, mouse, g.time.to_f32())
     } else { cam.pick(g.world.map, trek.scene.obstacles, mouse) }
 }
@@ -469,6 +488,8 @@ pub fn Game.run(mut g: Game, action: Action) {
     match action {
         .Menu => { g.wants_menu = true }
         .Tool(tool) => {
+            // A press that began on a draft mustn't end as a click of another tool, or the reverse.
+            if g.tool is .Draft { .. } || tool is .Draft { .. } { g.drag = .None }
             g.tool = tool
             if tool == .Demolish {
                 g.toast = ""
@@ -563,13 +584,14 @@ pub fn Game.cancel(mut g: Game) {
     if g.removal.is_some() {
         g.drag = .None
         g.removal = .None
-    } else if g.road_start.is_some() { g.road_start = .None }
+    } else if g.tool is .Draft { .. } { g.run(.Tool(.Inspect)) }
+    else if g.road_start.is_some() { g.road_start = .None }
     else { g.tool = .Inspect }
 }
 
 /// Esc: closes what is open, one thing at a time, and then asks for the menu.
 pub fn Game.escape(mut g: Game) {
-    if g.removal.is_some() {
+    if g.removal.is_some() || g.tool is .Draft { .. } {
         g.cancel()
     } else if g.office_open {
         g.office_open = false
@@ -592,12 +614,47 @@ pub fn Game.draw_road(mut g: Game, from: u32, to: u32) {
     if g.order(.BuildRoad { from, to }) { g.road_start = if connects { .None } else { .Some(to) } }
 }
 
+/// Between ordinary building and a draft of the same building.
+pub fn Game.toggle_draft(mut g: Game) {
+    match g.tool {
+        .Build(kind) => if g.on_foot { g.run(.Tool(.Draft { kind })) } else { g.say("Plan a building with its road on foot: press F to walk.") }
+        .Draft { kind, .. } => g.run(.Tool(.Build(kind)))
+        _ => if g.on_foot { g.say("Choose a building first (B), then press P to plan it with its road.") }
+    }
+}
+
+/// Asks for the draft to be built. A cancel in the same frame, before or after this, still wins.
+pub fn Game.confirm_draft(mut g: Game) {
+    let .Draft { kind, site, .. } = g.tool else { return }
+    if site.is_none() {
+        g.say("Click a site for the plan first.")
+        return
+    }
+    g.tool = .Draft { kind, site, confirmed: true }
+}
+
+/// Builds a confirmed draft, or says why not and keeps it. Call it once the frame's input is in.
+pub fn Game.build_draft(mut g: Game) {
+    let .Draft { kind, site: .Some(n), confirmed: true } = g.tool else { return }
+    // A right press may still turn out to be the click that discards the draft.
+    if g.look.held { return }
+    g.tool = .Draft { kind, site: .Some(n) }
+    if !walk.build_clear(g.world, kind, n, g.treks[0].player.pose.pos) {
+        g.say("Step clear of the building footprint first.")
+        return
+    }
+    if !g.order(.BuildDraft { kind, node: n }) { return }
+    g.run(.Tool(.Inspect))
+    if kind == .DigSite { g.open_site(g.world.buildings.len().to_u32() - 1) } else { g.say("${kind.name()} placed and connected.") }
+}
+
 /// A click on the map with the current tool.
 pub fn Game.click(mut g: Game, n: u32) {
     match g.tool {
         .Inspect => g.inspect(n)
         .Flag => { let _ = g.order(.PlaceFlag(n)) }
         .Demolish => g.select_removal(n)
+        .Draft { kind, .. } => { g.tool = .Draft { kind, site: .Some(n) } }
         .Road => {
             let .Some(start) = g.road_start else {
                 if g.world.flag_at(n).is_some() { g.road_start = .Some(n) } else { g.say("Roads start at a flag: click one.") }

@@ -72,7 +72,7 @@ pub fn top_buttons(g: Game, s: f32) -> [Button; 12] {
         (.Tool(.Flag), g.tool == .Flag),
         (.Tool(.Road), g.tool == .Road),
         (.Tool(.Demolish), g.tool == .Demolish),
-        (.Palette, g.palette_open || g.tool is .Build(_)),
+        (.Palette, g.palette_open || g.tool is .Build(_) | .Draft { .. }),
         (.Stock, g.stock_open),
         (.Walk, false),
         (.Regions, g.show_regions),

@@ -211,15 +211,19 @@ test "supply chain: a load dropped where a new building splits its road is that 
             if w.can_place(.Well, m) && w.building_gate(.Well, m) is .Some(gate) && gate != start && w.map.road[gate].is_some() { spot = .Some(m) }
         }
         let .Some(other) = spot else { continue }
-        assert g.order(.PlaceBuilding { kind: .Well, node: n }) && g.order(.BuildRoad { from: start, to: g.world.flags[1].node })
-        while g.world.carriers[0].carrying.is_none() || g.world.tick % 4 != 3 { g.step() }
-        // The load loses its customer, and the new one claims it at once.
-        assert g.order(.Demolish(n)) && g.order(.PlaceBuilding { kind: .Well, node: other })
-        g.step()
-        assert g.world.buildings[1].state is .Construction { delivered, .. } && delivered.at(.Plank) == 1
-        let links = g.metrics.supply_links(g.world)
-        assert links.any({ l => l.route.ware == .Plank && l.route.to == .Building(1) && l.delivered == 1 })
-        assert !links.any({ l => l.route.to == .Building(g.world.hq) })
+        // A plan built with its road splits this one just as well.
+        for cmd in [sim.Command.PlaceBuilding { kind: .Well, node: other }, .BuildDraft { kind: .Well, node: other }] {
+            g = game_of("--seed 7")
+            assert g.order(.PlaceBuilding { kind: .Well, node: n }) && g.order(.BuildRoad { from: start, to: g.world.flags[1].node })
+            while g.world.carriers[0].carrying.is_none() || g.world.tick % 4 != 3 { g.step() }
+            // The load loses its customer, and the new one claims it at once.
+            assert g.order(.Demolish(n)) && g.order(cmd)
+            g.step()
+            assert g.world.buildings[1].state is .Construction { delivered, .. } && delivered.at(.Plank) == 1
+            let links = g.metrics.supply_links(g.world)
+            assert links.any({ l => l.route.ware == .Plank && l.route.to == .Building(1) && l.delivered == 1 })
+            assert !links.any({ l => l.route.to == .Building(g.world.hq) })
+        }
         return
     }
     assert false
@@ -270,4 +274,29 @@ test "supply chain: a hover kept through a change of scale or window is fitted a
     g.look_at(node)
     for _ in 0..2 { act(mut g, [.MouseMove { x: g.screen_of(node).x, y: g.screen_of(node).y }]) }
     assert g.hover == .Some(node) && g.words.inspector.len() > low && fits(g)
+}
+
+test "supply chain: a plan in hand speaks for itself, and its restoration yard starts a new trail" {
+    let g = game_of("--demo --seed 7 --warmup 6000 --size 1280x900")
+    open_office(mut g)
+    let bakery = first_kind(g, .Bakery)
+    open_by_click(mut g, bakery)
+    assert g.words.inspector.any({ l => l.starts_with("Efficiency ") })
+    g.run(.Tool(.Draft { kind: .Well }))
+    g.settle()
+    assert g.hover.is_some() && g.words.inspector[0] == "Well plan" && !g.words.inspector.any({ l => l.starts_with("Efficiency ") })
+    // Follow the chain and confirm a restoration, all before the next frame.
+    let ruins = [r.node for r in g.world.ruins.all()]
+    for n in ruins { assert g.order(.DiscoverRuin(n)) }
+    let ruin = for n in ruins { if (try g.world.check_draft(.DigSite, n)).is_ok() { break n } } else { fail NotFound {} }
+    g.run(.Walk)
+    g.run(.Tool(.Inspect))
+    g.open_site(bakery)
+    g.settle()
+    g.run(.Trace(first_kind(g, .Mill)))
+    assert !g.chain.back.is_empty()
+    g.run(.Tool(.Draft { kind: .DigSite, site: .Some(ruin) }))
+    g.confirm_draft()
+    g.build_draft()
+    assert g.site_open is .Some(id) && g.world.buildings[id].kind == .DigSite && g.chain.back.is_empty()
 }

@@ -207,7 +207,7 @@ priv fn Frame.add_palette(mut f: Frame, g: Game, art: Art) {
     for i in 0..p.count {
         let t = p.tiles[i]
         let r = t.rect
-        fill(mut f.hud, r, if g.tool == .Build(t.kind) { BUTTON_ON } else if r.has(g.mouse) { BUTTON_HOVER } else { BUTTON })
+        fill(mut f.hud, r, if walk_tool(g.tool).building() == .Some(t.kind) { BUTTON_ON } else if r.has(g.mouse) { BUTTON_HOVER } else { BUTTON })
         outline(mut f.hud, r, s, BUTTON_EDGE)
         // The building as large as fits, on the floor of its box.
         if art.portrait(t.kind, hq) is .Some(image) {
@@ -339,7 +339,7 @@ priv fn Frame.add_office(mut f: Frame, g: Game) {
 }
 
 priv fn is_warning(line: str) -> bool {
-    line.starts_with("Remove ") || line.starts_with("Click again") || line.starts_with("Not connected") || line.starts_with("Nothing left") || line.starts_with("Waiting for a worker")
+    line.starts_with("Remove ") || line.starts_with("Problem:") || line.starts_with("Click again") || line.starts_with("Not connected") || line.starts_with("Nothing left") || line.starts_with("Waiting for a worker")
         || line.starts_with("No free soybean patch") || line.starts_with("None in storehouse") || line.starts_with("Delayed:") || line.contains("(stalled)")
 }
 

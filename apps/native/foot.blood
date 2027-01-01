@@ -19,6 +19,8 @@ pub struct Look {
     pub held: bool = false
     /// The press already cancelled a pending removal.
     pub disarmed: bool = false
+    /// Where the press went down on the HUD, which never turns the head.
+    pub on_hud: Option<math.Vec2> = .None
 }
 
 pub fn walk_tool(t: Tool) -> walk.Tool {
@@ -28,6 +30,7 @@ pub fn walk_tool(t: Tool) -> walk.Tool {
         .Road => .Road
         .Demolish => .Demolish
         .Build(kind) => .Build(kind)
+        .Draft { kind, site, .. } => .Draft { kind, site }
     }
 }
 
@@ -111,6 +114,8 @@ pub fn Game.stop_walking(mut g: Game) {
     if !g.on_foot { return }
     let _ = g.treks[0].player.look(walk.Input {})
     g.look = Look {}
+    // A draft belongs to the site it is seen from.
+    if g.tool is .Draft { .. } { g.run(.Tool(.Inspect)) }
     g.words.key = .None
     g.on_foot = false
     g.look_at(g.treks[0].player.pose.node(g.world.map))

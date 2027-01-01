@@ -1,0 +1,63 @@
+/// A building planned together with its delivery flag and the road that joins it to the settlement.
+/// Looking at a draft changes nothing. `Command.BuildDraft` checks it again and places all of it.
+namespace sim
+
+/// How the delivery flag of a building that isn't there yet would join the headquarters' network.
+@derive(Eq, Show)
+pub enum Connection {
+    /// The flag is on the network already.
+    Joined
+    /// A new road, from the step after the flag to the flag or road it joins.
+    Road(Vec<u32>)
+    /// No road gets past the building. This is the way it would take without the building, if any.
+    Blocked(Vec<u32>)
+}
+
+/// Whether the flag at `n`, or one that split the road there, is on the headquarters' network.
+priv fn on_network(w: World, dist: [u32], n: u32) -> bool {
+    if w.flag_at(n) is .Some(f) { return dist[f] != UNREACHABLE }
+    if w.map.road[n] is .Some(r) { return dist[w.roads[r].ends[0]] != UNREACHABLE }
+    false
+}
+
+/// Whether a road from a flag at `gate` may end at `n` and reach the network there.
+priv fn joins(w: World, dist: [u32], gate: u32, n: u32) -> bool {
+    on_network(w, dist, n) && (w.flag_at(n).is_some() || (w.can_place_flag(n) && w.map.dist(gate, n) > 1))
+}
+
+/// Shortest land road from a flag at `gate` to the network, keeping off `taken`. It follows the rules
+/// of `World.find_road_path`.
+priv fn road_home(w: World, dist: [u32], gate: u32, taken: [u32]) -> Option<Vec<u32>> {
+    let search = bfs(w.map, [gate], ROAD_LIMIT, .None) { n => index_in(taken, n).is_none() && (w.road_open(n) || joins(w, dist, gate, n)) }
+    for n in search.order { if n != gate && joins(w, dist, gate, n) { return path_from(search.parent, gate, n) } }
+    .None
+}
+
+/// The connection of a `kind` at `node` (the landmark's centre for DigSite) with its footprint already
+/// occupied. `None` where it has no place for a flag.
+pub fn World.connection(w: World, kind: BuildingKind, node: u32) -> Option<Connection> {
+    let .Some(gate) = w.building_gate(kind, node) else { return .None }
+    let dist = w.flag_dijkstra(w.hq_flag()).dist
+    if on_network(w, dist, gate) { return .Some(.Joined) }
+    let site = if kind == .DigSite { w.dig_spot(node) ?? node } else { node }
+    let taken = w.footprint(kind.size(), site)
+    taken.push(site)
+    if road_home(w, dist, gate, taken) is .Some(path) { return .Some(.Road(path)) }
+    .Some(.Blocked(road_home(w, dist, gate, []) ?? []))
+}
+
+/// The road for a building that fits, empty if its flag is on the network already.
+priv fn draft_road(w: World, kind: BuildingKind, node: u32) -> Vec<u32> fails { Refused } {
+    match w.connection(kind, node) {
+        .Some(.Joined) => []
+        .Some(.Road(path)) => path.clone()
+        .Some(.Blocked(path)) if !path.is_empty() => fail Refused { why: "The building blocks the only way for its road" }
+        _ => fail Refused { why: "No road over land can connect this flag to your headquarters" }
+    }
+}
+
+/// The road a draft would build, empty if it needs none, or why the draft can't be built.
+pub fn World.check_draft(w: World, kind: BuildingKind, node: u32) -> Vec<u32> fails { Refused } {
+    let _ = check_building(w, kind, node)?
+    draft_road(w, kind, node)?
+}
