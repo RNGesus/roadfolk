@@ -300,3 +300,30 @@ test "supply chain: a plan in hand speaks for itself, and its restoration yard s
     g.build_draft()
     assert g.site_open is .Some(id) && g.world.buildings[id].kind == .DigSite && g.chain.back.is_empty()
 }
+
+test "supply chain: the smallest window still shows rows when a long line fills its width" {
+    let g = game_of("--demo bottleneck --seed 7 --warmup 11000 --size 320x240")
+    let bakery = first_kind(g, .Bakery)
+    g.open_site(bakery)
+    g.settle()
+    // The bakery's own delay, then a panel longer than any building has so far.
+    for extra in [0u32, 8] {
+        for _ in 0..extra { g.words.site.push("None in storehouse stock (Flour)") }
+        let .Some(site) = site_layout(g) else { fail NotFound {} }
+        let .Some(p) = chain_layout(g) else { fail NotFound {} }
+        assert !has_room_beside(site, g.view.ui) && p.rect.w > 250.0 && p.rect.x >= 0.0
+        assert p.rect.bottom() <= g.view.screen_h - scene.BOTTOM_BAR * g.view.ui && !p.rect.has(site.close.center())
+        let (i, r) = row_of(mut g, true, first_kind(g, .Mill))?
+        assert g.chain.rows[i].building.is_some() && is_over_hud(g, r.center()) && hud_hit(g, r.center(), false) == .Some(.Trace(first_kind(g, .Mill)))
+    }
+    // Find leaves the node in the middle, and the pin comes out once the panel closes.
+    let node = g.world.buildings[bakery].node
+    g.run(.Pin(node))
+    g.settle()
+    assert (g.screen_of(node).x - 160.0).abs() < 1.0
+    press(mut g, .Escape)
+    let .Some(pin) = pin_layout(g) else { fail NotFound {} }
+    assert g.site_open.is_none() && pin.rect.x >= 0.0
+    click_at(mut g, pin.clear.center(), .Left)
+    assert g.pinned.is_none()
+}

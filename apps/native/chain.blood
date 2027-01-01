@@ -287,7 +287,8 @@ priv const CHAIN_ROW: f32 = 46.0
 
 priv fn chain_row_h(r: ChainRow) -> f32 { if r.is_heading { CHAIN_HEADING } else { CHAIN_ROW } }
 
-/// Below the building's own panel, as high as the window allows, or beside it in a low window. The
+/// Below the building's own panel, as high as the window allows, or beside it in a low window. In one
+/// that is narrow as well it covers the end of that panel if it has to, to show a row at least. The
 /// build menu needs the room.
 pub fn chain_layout(g: Game) -> Option<ChainPanel> {
     if g.chain.key.is_none() || g.palette_open { return .None }
@@ -298,8 +299,10 @@ pub fn chain_layout(g: Game) -> Option<ChainPanel> {
     let y = site.rect.bottom() + 6.0 * s
     let below = 0.0 - scene.BOTTOM_BAR - 8.0 - CHAIN_HEAD - 6.0
     if (v.screen_h - y) / s + below < CHAIN_HEADING + 3.0 * CHAIN_ROW {
-        right = site.rect.x - 6.0 * s
-        y = if pin_layout(g) is .Some(pin) { pin.rect.bottom() + 6.0 * s } else { site.rect.y }
+        if has_room_beside(site, s) {
+            right = site.rect.x - 6.0 * s
+            y = if pin_layout(g) is .Some(pin) { pin.rect.bottom() + 6.0 * s } else { site.rect.y }
+        } else { y = std.f32.min(y, v.screen_h + (below - CHAIN_HEADING - CHAIN_ROW) * s) }
     }
     let w = std.f32.min(660.0 * s, right - 8.0 * s)
     let room = (v.screen_h - y) / s + below

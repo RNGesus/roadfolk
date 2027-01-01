@@ -561,8 +561,8 @@ pub fn Game.run(mut g: Game, action: Action) {
                 g.say("Pinned (${p.0},${p.1}) – follow the bearing banner above.")
             } else {
                 g.look_at(node)
-                // An open supply chain stays open, so centre the node in what it leaves of the map.
-                if chain_layout(g) is .Some(p) { g.view.cam_x += (g.view.screen_w - p.rect.x) / 2.0 / g.view.z() }
+                // An open supply chain stays open, so centre the node in what it leaves of the map, if any.
+                if chain_layout(g) is .Some(p) && p.rect.x > 80.0 * g.view.ui { g.view.cam_x += (g.view.screen_w - p.rect.x) / 2.0 / g.view.z() }
                 g.say("Pinned (${p.0},${p.1}) – centered on the map.")
             }
         }
