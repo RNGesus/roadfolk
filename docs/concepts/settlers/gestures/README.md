@@ -105,14 +105,15 @@ watchtower and woodland shrine; bottom: stone ring and harbour light). When a
 restoration stage completes on foot, a crew member in the quarry mason outfit
 brushes warm stone dust off the newly repaired stonework across three sweeps,
 steps back along the same line of sight to admire the work with hands on hips,
-and walks behind nearby masonry out of view.
+and walks away. The [Harbour Light exit](restoration-crew/harbour.mp4) shows
+the last two seconds from the waterfront and landward sides in sync.
 
 The [gameplay sheet](restoration-crew/gameplay.png) and
 [close-up sheet](restoration-crew/close.png) pair matched before, brushing and
 admiring views across the watchtower, woodland shrine, stone ring and harbour
 light (with a fifth close-up row showing the front-right facing through the
 woodland shrine doorway). The [lineup](restoration-crew/lineup.png) compares
-the standing quarry mason against the four brush sweeps, the hands-on-hips
+the standing quarry mason against the four brush poses, the hands-on-hips
 admire pose and the belt stow pose in all four facings and three body variants.
 
 ```sh
@@ -135,4 +136,11 @@ ffmpeg -framerate 60 -start_number 1 -i "$out/tower-%06d.png" \
     -framerate 60 -start_number 1 -i "$out/harbour-%06d.png" \
     -filter_complex '[0:v]crop=480:340:180:180[a];[1:v]crop=480:340:240:180[b];[2:v]crop=480:340:300:210[c];[3:v]crop=480:340:240:180[d];[a][b]hstack[top];[c][d]hstack[bot];[top][bot]vstack,fps=30' \
     -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart -an "$out/crew.mp4"
+tools/capture --seed 474 --look-at 48,9 --dig-stage 1,3 --walk \
+    --circle 115,2.6 --look-up 4 --size 960x640 --screenshot-frame 460 \
+    --screenshot-count 120 --screenshot "$out/land.png"
+ffmpeg -framerate 60 -start_number 301 -i "$out/harbour-%06d.png" \
+    -framerate 60 -start_number 1 -i "$out/land-%06d.png" \
+    -filter_complex '[0:v]crop=440:300:260:180[a];[1:v]crop=440:300:180:230[b];[a][b]hstack,fps=30' \
+    -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart -an "$out/harbour.mp4"
 ```
