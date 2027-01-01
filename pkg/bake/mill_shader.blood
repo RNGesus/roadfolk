@@ -43,7 +43,8 @@ void main() {
         return;
     }
 
-    // Trace from the wall toward the sun and into the rotating sail plane.
+    // Trace from the wall toward the sun and into the rotating sail plane. Each sail is a plain
+    // soft-edged rectangle here: the blur is as wide as the gaps between its lacings.
     float gap = Hub.x + 0.45 - pos.x;
     vec2 hit = pos.yz - Hub.yz + gap * Sun.yz / max(Sun.x, 0.05);
     vec2 arm = vec2(dot(hit, Turn), dot(hit, vec2(-Turn.y, Turn.x)));

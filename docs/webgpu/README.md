@@ -74,7 +74,9 @@ supply your own. A matching vendor alone cannot identify a physical device.
   device, disabled WebGPU, a simulated insecure context, cache upgrade,
   loading an older save and recovery clicks.
   It also interrupts crop, baking and picking on a controlled page.
-- `smoke` checks input, picking, walking, resizing, placement and saves.
+- `smoke` checks input, picking, walking, resizing, placement and saves. It starts with
+  `colours`, also a suite of its own: the walk shader must draw sailcloth, grain and flags in the
+  colours of [this table](../../tools/webgpu/walk_colours.txt), which the native GPU tests share.
   `verify` checks the offline catalogue and compares cold and warm atlas
   positions, pixels and mips. `sampling` forces three grain filing schedules.
   The optional [depth-tie diagnostic](overlap.md#webgpu-depth-ties) runs

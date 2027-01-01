@@ -1,0 +1,56 @@
+namespace native
+
+/// The colour the walk gives a thin surface of `rgb` that faces the sun, seen with the sun behind
+/// the eye or through it.
+priv fn thin_colour(ctx: platform.Context, pass: TrailPass, rgb: (u8, u8, u8), behind: bool, day: math.Vec4) -> [u8; 3] needs { platform.Gpu } fails { platform.Error } {
+    let sun = live3d.unit3(walk.SUN)
+    let corner = platform.LitVertex { x: -1.0, y: -1.0, z: 0.0, u: 0.5, v: 0.5, r: rgb.0, g: rgb.1, b: rgb.2, nx: sun.x, ny: sun.y, nz: sun.z, nw: live3d.WALK_THIN }
+    let square = ctx.create_lit_vertex_buffer([corner, platform.LitVertex { x: 1.0, ..corner }, platform.LitVertex { x: 1.0, y: 1.0, ..corner }, platform.LitVertex { y: 1.0, ..corner }], .Static)?
+    let indices = ctx.create_index_buffer([0, 1, 2, 0, 2, 3], .Static)?
+    let eye = sun.scale(if behind { 100.0 } else { -100.0 })
+    ctx.use_shader(pass.shader)
+    ctx.set_uniform_mat4(pass.projection, scene.IDENTITY)
+    ctx.set_uniform_f32(pass.cut, walk.OPEN_CUT)
+    ctx.set_uniform_vec3(pass.sun, sun.x, sun.y, sun.z)
+    ctx.set_uniform_vec3(pass.eye, eye.x, eye.y, eye.z)
+    ctx.set_uniform_f32(pass.aloft, 1.0)
+    ctx.set_uniform_vec4(pass.day, day.x, day.y, day.z, day.w)
+    ctx.draw_indexed(square, indices, 0, 6)?
+    let seen: Vec<u8> = []
+    let (w, h) = ctx.read_framebuffer_rgba(mut seen)?
+    ctx.destroy_vertex_buffer(square)
+    ctx.destroy_index_buffer(indices)
+    let at = ((h / 2 * w + w / 2) * 4).to_u64()
+    [seen[at], seen[at + 1], seen[at + 2]]
+}
+
+@tag("gpu")
+test "the walk keeps the colour of bright linen and grain, as the browser does" {
+    provide { platform.Gpu, std.sys.Host } {
+        let text = std.sys.Fs.read_text("${assets.find_assets_root() ?? "assets"}/../tools/webgpu/walk_colours.txt")?
+        let ctx = platform.Context.headless(16, 16)?
+        let pass = trail_pass(ctx, "walk")?
+        let white = ctx.create_texture(1, 1, [255; 4], CRISP)?
+        ctx.bind_texture(0, white)
+        let (rows, wrong) = (0u64, "")
+        for line in text.lines() {
+            if line.starts_with("#") { continue }
+            let f: Vec<str> = []
+            for word in std.text.split_whitespace(line) { f.push(word.clone()) }
+            let n: Vec<u8> = []
+            for i in [1u64, 2, 3, 5, 6, 7, 8, 9, 10] { n.push(std.num.parse_u64(f[i])?.to_u8()) }
+            let day = math.Vec4.new(0.0, n[3].to_f32(), n[4].to_f32(), n[5].to_f32())
+            let got = thin_colour(ctx, pass, (n[0], n[1], n[2]), f[4] == "behind", day)?
+            for i in 0..3 {
+                if (got[i].to_i32() - n[6 + i].to_i32()).abs() > 2 { wrong = "$wrong\n$line: drew ${got[0]} ${got[1]} ${got[2]}"; break }
+            }
+            rows += 1
+        }
+        assert wrong == ""
+        assert rows == 10
+        ctx.destroy_texture(white)
+        ctx.destroy_shader(pass.shader)
+        ctx.check()?
+        ctx.close()
+    }
+}
