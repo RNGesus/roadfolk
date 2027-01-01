@@ -372,6 +372,16 @@ async function run() {
     drop.onerror = drop.onblocked = () => fail(Error("Could not clear the disposable origin's bake cache"));
     return;
   }
+  if (mode === "colours") {
+    const adapter = await navigator.gpu.requestAdapter(), info = adapter.info;
+    report.driver = identity({ backend: "webgpu", bakeDriver: [info.vendor, info.architecture, info.device, info.description, info.isFallbackAdapter] });
+    const device = await adapter.requestDevice();
+    device.onuncapturederror = e => fail(e.error);
+    const { checkColours } = await import("./colours.js");
+    report.colours = await checkColours(device);
+    finish("completed", report);
+    return;
+  }
   if (mode === "unsupported") {
     Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => null } });
   }

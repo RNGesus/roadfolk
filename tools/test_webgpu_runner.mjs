@@ -43,13 +43,13 @@ test('plan validates options and counts trials without starting a browser, build
   assert.equal(await plan('first', '--expect-gl', 'old'), null);
   assert.deepEqual(await plan('all', '--quick', '--scenes', 'map', 'walk'), {catalogue:3, clear:6, play:12});
   assert.equal(await plan('play', '--quick', '--runs', '2'), null);
-  for (const suite of ['diagnostics','captures','staged','motion','smoke','verify','interrupt','sampling']) {
+  for (const suite of ['diagnostics','captures','staged','motion','smoke','colours','verify','interrupt','sampling']) {
     assert.equal(await plan(suite, '--quick'), null);
   }
 });
 
 test('pixel builds are lazy; wait retries require the original tab', () => {
-  for (const suite of ['all','diagnostics','first','play','catalogue','verify','smoke','interrupt']) {
+  for (const suite of ['all','diagnostics','first','play','catalogue','verify','smoke','colours','interrupt']) {
     assert.equal(pixelTool(suite, {build:assert.fail}), null);
   }
   for (const suite of ['captures','staged','sampling','motion']) {

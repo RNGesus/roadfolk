@@ -1,0 +1,15 @@
+# What the walk makes of thin materials (sailcloth, grain, flags) by the light on them. The native
+# shader (apps/native/trail_tests.blood) and the browser's (tools/webgpu/colours.js) both render
+# these rows, so neither changes alone. Bright linen stays peach and bright grain gold: where a
+# channel is cut off on its own they turn lemon and pure yellow.
+# material  red green blue  sun(behind the eye, or through)  day dusk night  -> red green blue
+linen 250 214 170 behind  1 0 0  255 223 172
+linen 250 214 170 through 1 0 0  255 226 173
+linen 250 214 170 through 1 1 0  255 195 127
+linen 250 214 170 behind  0 0 1  92 94 110
+grain 244 160 24  behind  1 0 0  255 195 88
+grain 244 160 24  through 1 0 0  255 200 100
+grain 244 160 24  through 1 1 0  255 176 84
+grain 244 160 24  behind  0 0 1  98 68 0
+flag  40 84 180   behind  1 0 0  38 100 236
+flag  40 84 180   through 1 1 0  27 69 149

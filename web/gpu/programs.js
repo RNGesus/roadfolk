@@ -10,7 +10,7 @@ function program(module, vertex, fragment, length, fields, samplers = [], y) {
   return { module, vertex, fragment, length, fields, samplers, y };
 }
 const cover = name => program("passes", "cover", name, 24, full, name === "composite" ? ["Texture", "Bloom"] : ["Texture"], 18);
-const view = { Projection: 0, Model: 16, Day: 32, Eye: 36, Cut: 39, Sun: 40, Occluded: 43,
+export const view = { Projection: 0, Model: 16, Day: 32, Eye: 36, Cut: 39, Sun: 40, Occluded: 43,
   Lamp: 44, Ghost: 48, Condition: 52, Ruin: 56, Aloft: 60, Haze: 61, Horizon: 62, Strength: 63,
   TreeRow: 62, Grove: 64 };
 const trail = (name, textures = []) => program("walk", name + "Vertex", name, 256, view, textures);

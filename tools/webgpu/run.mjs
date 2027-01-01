@@ -22,7 +22,7 @@ export const WEB = join(ROOT, "target/web");
 export const FLAGS = "--use-angle=gl-egl,--use-gl=angle,--ignore-gpu-blocklist,"
   + "--enable-unsafe-webgpu,--enable-features=Vulkan,--use-vulkan=native";
 export const SUITES = ["all", "first", "catalogue", "play", "diagnostics", "captures", "staged",
-  "motion", "smoke", "verify", "interrupt", "sampling"];
+  "motion", "smoke", "colours", "verify", "interrupt", "sampling"];
 export const LOCK_PATH = "/tmp/roadfolk-browser-perf.lock";
 const PIXEL_SUITES = new Set(["captures", "staged", "sampling", "motion"]);
 
@@ -96,7 +96,10 @@ export function trials(suite, runs, scenes, seams = false) {
     page("play", { scene: "map", cache: "warm", verify: "identical", gaps: 60 });
   } else if (suite === "interrupt") {
     for (const mode of ["interrupt", "loss-picking", "recover", "loss-photo", "loss-bake", "loss-quota"]) page(mode);
+  } else if (suite === "colours") {
+    page("colours");
   } else if (suite === "smoke") {
+    page("colours");
     page("unsupported");
     page("loss");
     page("clear");
