@@ -60,7 +60,7 @@ priv const SHOT_LINES: [str; 23] = [
     "hud", "key", "map-size", "palette", "seconds", "seed", "size", "stock", "subject", "ui-scale", "warmup"
 ]
 
-/// A line that has no place in a shot file.
+/// An option that has no place in a shot file.
 pub struct BadLine { pub name: str }
 
 /// The arguments a shot file stands for: a line "subject 36,55" is `--subject 36,55`. Empty lines
@@ -75,6 +75,8 @@ pub fn shot_args(text: str) -> Vec<str> fails { BadLine } {
         if !SHOT_LINES[..].any({ known => known == name }) { fail BadLine { name } }
         args.push("--$name")
         let value = line[end..].trim()
+        // An option in the place of a value would get round the list.
+        if is_flag(value) { fail BadLine { name: value } }
         if !value.is_empty() { args.push(value) }
     }
     args

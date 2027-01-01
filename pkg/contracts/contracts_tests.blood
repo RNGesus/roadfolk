@@ -372,9 +372,10 @@ test "shots: a saved file films the same again, and later options override it" {
     }))
     assert r.errors.is_empty() && r.args.film == .Some("new") && r.args.save_shot.is_none() && r.args.seed == .Some("two words")
     assert r.args.demo == .Some(.Economy) && r.args.shot.hud && r.args.shot.ease == .Out && r.args.shot.keys == keys
-    for line in ["film out", "save-shot x.shot", "screenshot x.png", "shot b.shot", "walk-lineup d", "tune a.txt", "typo 1"] {
+    for line in ["film out", "save-shot x.shot", "screenshot x.png", "shot b.shot", "walk-lineup d", "tune a.txt", "typo 1", "hud --help", "hud -h", "demo --tune"] {
         assert (try shot_args("seed 7\n$line\n")).is_err()
     }
     for path in ["saves/slot3.sav", "options", "x.shot.txt"] { assert parse("--film out --save-shot $path").errors.len() == 1 }
+    assert (shot_args("angle -20\nkey -6,-30,23 0,2,25") ?? []) == ["--angle", "-20", "--key", "-6,-30,23 0,2,25"]
     assert (shot_args("\n# note\n  subject   stone ring \nhud\n") ?? []) == ["--subject", "stone ring", "--hud"]
 }
