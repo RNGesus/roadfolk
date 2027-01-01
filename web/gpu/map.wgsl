@@ -78,6 +78,42 @@ fn fbm(point: vec2f) -> f32 {
     return s;
 }
 
+// Broken rock at a point. Small angular cells stand at one of a few heights, and neighbours at the
+// same height join into one ledge. Gives how far the cell's edge is, how far the ground drops
+// across it, how much that side faces the sun, and the cell's height.
+fn ledge(c: vec2f) -> f32 { return floor(4.0 * noise(c * 0.37 + 5.0) + 0.6 * hash(c + 7.3)); }
+fn crag(q: vec2f, sun: vec2f) -> vec4f {
+    let cell = floor(q);
+    var near = 9.0;
+    var next = 9.0;
+    var own = vec2f(0.0);
+    var other = vec2f(0.0);
+    var here = vec2f(0.0);
+    var there = vec2f(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = cell + vec2f(f32(x), f32(y));
+            let h = hash(c);
+            let at = c + 0.1 + 0.8 * vec2f(h, fract(h * 57.0));
+            let r = dot(q - at, q - at);
+            if r < near {
+                next = near;
+                other = own;
+                there = here;
+                near = r;
+                own = c;
+                here = at;
+            } else if r < next {
+                next = r;
+                other = c;
+                there = at;
+            }
+        }
+    }
+    let height = ledge(own);
+    return vec4f(sqrt(next) - sqrt(near), height - ledge(other), dot(normalize(there - here), sun), height);
+}
+
 @fragment fn terrain(v: Varyings) -> @location(0) vec4f {
     let wp = v.uv;
     let p = wp / 32.0;
@@ -100,13 +136,29 @@ fn fbm(point: vec2f) -> f32 {
     var grass = mix(vec3f(0.48, 0.54, 0.22), vec3f(0.72, 0.70, 0.32), patchiness);
     grass += fine * (smoothstep(0.56, 0.76, stroke) - 0.25) * vec3f(0.06, 0.055, 0.022);
     grass = mix(grass, vec3f(0.98, 0.87, 0.52), dotMask * step(0.974, fl) * fine);
-    let rock = mix(vec3f(0.49, 0.46, 0.39), vec3f(0.67, 0.62, 0.51), smoothstep(0.32, 0.72, meadow));
     let slope = 1.0 - n.z;
+    let stony = attr.y + smoothstep(0.30, 0.55, slope) * 0.5;
+    var rock = mix(vec3f(0.52, 0.48, 0.40), vec3f(0.69, 0.63, 0.52), smoothstep(0.32, 0.72, meadow));
+    var ragged = 0.0;
+    if stony > 0.02 {
+        let s = crag(wp * vec2f(0.058, 0.070) + 0.25 * vec2f(noise(wp * 0.13), 2.0 * edge), normalize(u.light.xy));
+        let drop = clamp(abs(s.y), 0.0, 1.0);
+        let crack = (1.0 - smoothstep(0.03, 0.10, s.x)) * fine;
+        let rim = (1.0 - smoothstep(0.08, 0.36, s.x)) * fine * drop;
+        ragged = (s.w - 1.8) * 0.10 * fine;
+        rock *= 0.84 + 0.10 * s.w;
+        rock *= 1.0 + fine * (0.07 * (detail - 0.5) + 0.07 * (smoothstep(0.52, 0.74, stroke) - 0.3));
+        rock *= 1.0 + rim * (0.30 * s.z * step(0.5, s.y) - 0.24 * max(s.z, 0.0) * step(s.y, -0.5));
+        let turf = 1.0 - smoothstep(0.62, 0.95, attr.y + edge * 0.5);
+        rock = mix(rock, mix(vec3f(0.31, 0.28, 0.24), grass * 0.85, turf), crack * (0.10 + 0.55 * drop));
+        rock = mix(rock, mix(vec3f(0.37, 0.34, 0.29), vec3f(0.80, 0.75, 0.64), step(0.955, fl)), dotMask * step(0.91, fl) * 0.65 * fine);
+    }
     let bank = nrm.z - 1.0 - edge * 1.6;
     let water = nrm.w + edge * 0.28 - max(bank, 0.0) * 0.6;
     let sandW = max(smoothstep(0.13, 0.30, water), smoothstep(0.55, 0.75, attr.x + edge * 0.25)) * (1.0 - smoothstep(0.4, 0.7, attr.y));
-    let rockW = smoothstep(0.40, 0.60, attr.y + edge * 0.5 + smoothstep(0.30, 0.55, slope) * 0.5);
-    let snowW = smoothstep(0.40, 0.60, attr.z + edge * 0.5 - slope * 0.3);
+    let soft = 0.10 - 0.06 * fine;
+    let rockW = smoothstep(0.50 - soft, 0.50 + soft, stony + edge * 0.5 + ragged);
+    let snowW = smoothstep(0.50 - soft, 0.50 + soft, attr.z + edge * 0.5 - slope * 0.3 + ragged * 0.4);
     var col = mix(mix(mix(grass, sand, sandW), rock, rockW), snow, snowW);
     let sun = vec3f(1.0, 0.95, 0.84);
     let sky = vec3f(0.62, 0.72, 0.92);
