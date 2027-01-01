@@ -177,18 +177,29 @@ priv fn granite_wedges() -> Geo {
     for x in [-1.53f32, 1.53] {
         rod(mut g, .Iron, .Steel, 0.8, math.Vec3.new(x, -1.30, 0.70), math.Vec3.new(x, -1.39, 0.70), 0.095, 8)
     }
-    // A single chipped slab; bury the tapered points in its uneven top.
-    let slab = Boulder {
-        at: math.Vec3.new(0.0, 0.24, 0.95), size: math.Vec3.new(4.76, 2.88, 1.22),
-        turn: -0.04, tip: math.Vec2.ZERO, open: false,
-    }
-    slab.build(mut g, mut rng, .Granite)
+    // One dressed block, with a deeper chip on the near corner. The split
+    // starts on the top face, without cutting the slab in two.
+    cuboid_where(mut g, .Granite, 1.16, math.Vec3.new(-2.39, -1.13, 0.96),
+        [math.Vec3.X.scale(4.78), math.Vec3.Y.scale(2.84), math.Vec3.Z.scale(1.34)],
+        [0.20, 0.10, 0.16, 0.12, 0.28, 0.09, 0.10, 0.22], { _ => true })
+    crack(mut g, [
+        math.Vec3.new(-1.94, 0.28, 2.30), math.Vec3.new(-1.24, 0.19, 2.30),
+        math.Vec3.new(-0.74, 0.25, 2.30), math.Vec3.new(0.0, 0.19, 2.30),
+        math.Vec3.new(0.71, 0.10, 2.30), math.Vec3.new(1.38, 0.19, 2.30),
+    ], math.Vec3.Z, 0.04)
+    crack(mut g, [
+        math.Vec3.new(-1.74, -1.13, 2.05), math.Vec3.new(-1.51, -1.13, 1.91),
+        math.Vec3.new(-1.49, -1.13, 1.83), math.Vec3.new(-1.25, -1.13, 1.65),
+    ], math.Vec3.Y.neg(), 0.024)
     for (x, z) in [(-1.28f32, 2.95f32), (0.0, 2.84), (1.28, 3.0)] {
         let p = math.Vec3.new(x, 0.19, z)
         prism(mut g, .Iron, 1.48, [
             math.Vec2.new(-0.08, -1.05), math.Vec2.new(0.08, -1.05), math.Vec2.new(0.25, 0.0), math.Vec2.new(-0.25, 0.0),
         ], math.Vec3.X, p.add(math.Vec3.Y.scale(0.20)), p.sub(math.Vec3.Y.scale(0.20)))
-        block(mut g, .Steel, 0.85, p.sub(math.Vec3.new(0.29, 0.25, 0.10)), p.add(math.Vec3.new(0.29, 0.25, 0.09)), 0.04)
+        lathe(mut g, .Iron, 1.34, p, math.Vec3.Z, [
+            (0.21, -0.17), (0.32, -0.10), (0.33, 0.01), (0.25, 0.09),
+        ], 8)
+        disc(mut g, .Steel, 0.91, p.add(math.Vec3.Z.scale(0.09)), math.Vec3.Z, 0.25, 8)
     }
     for (x, y, r) in [(-1.52f32, -1.73f32, 0.25f32), (-1.01, -1.88, 0.36), (-0.36, -2.05, 0.22)] {
         nugget(mut g, mut rng, .Granite, math.Vec3.new(x, y, 0.08), r)
@@ -200,9 +211,10 @@ priv fn granite_wedges() -> Geo {
         let end = head.add(math.Vec3.X.scale(s * 0.80))
         block(mut g, .Steel, 0.85, end.sub(math.Vec3.new(0.075, 0.30, 0.40)), end.add(math.Vec3.new(0.075, 0.30, 0.36)), 0.03)
     }
-    let haft = math.Vec3.new(0.0, 1.06, 2.48)
+    let haft = math.Vec3.new(0.0, 1.03, 2.48)
     cylinder(mut g, .Steel, 0.72, head, head.add(haft.scale(0.29)), 0.19, 8)
     rod(mut g, .Plank, .Endgrain, 1.2, head.add(haft.scale(0.28)), head.add(haft), 0.14, 8)
+    cylinder(mut g, .Iron, 1.32, head.add(haft.scale(0.95)), head.add(haft), 0.17, 8)
     g
 }
 
