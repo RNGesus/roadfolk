@@ -33,6 +33,25 @@ pub const DONKEYS_PENS: [Pen; 2] = [
     },
 ]
 
+/// Loose stalks on the paddock's straw, lying every way. Each keeps to its own square, so no two
+/// overlap at one height. They have their own random stream, so the parts after them stay as they were.
+priv fn strew(mut g: Geo) {
+    let rng = own_stream(math.Vec3.new(DONKEYS_EDGE, DONKEYS_SPLIT, 0.0))
+    let lo = math.Vec3.new(DONKEYS_PX0 + 0.5, -DONKEYS_EDGE + 0.7, LITTER_Z)
+    let cell: f32 = 1.3
+    g.one_part({ g =>
+        for i in 0u64..5 {
+            for j in 0u64..10 {
+                let middle = lo.add(math.Vec3.new((i.to_f32() + 0.5) * cell + rng.range(-0.06, 0.06), (j.to_f32() + 0.5) * cell + rng.range(-0.06, 0.06), 0.0))
+                let along = round(rng.range(0.0, std.f32.TAU)).scale(rng.range(0.7, 1.08))
+                let across = math.Vec3.Z.cross(unit3(along)).scale(0.14)
+                let shade = if (i + 2 * j) % 3 == 0 { 0.72 } else { rng.range(1.08, 1.2) }
+                cuboid(mut g, Mat.Hay, shade, middle.sub(along.add(across).scale(0.5)), along, across, math.Vec3.Z.scale(0.05), 0.0)
+            }
+        }
+    })
+}
+
 pub fn donkeys() -> Model {
     let g = Geo.new()
     let rng = Rng.new(0xD0E7)
@@ -92,9 +111,10 @@ pub fn donkeys() -> Model {
     }
     straw_heap(mut g, math.Vec3.new(-3.0, 4.4, 0.0), 1.6, 1.3, 1.1)
     sack(mut g, mut rng, math.Vec3.new(DONKEYS_X1 + 0.9, DONKEYS_Y0 + 0.9, 0.0), 0.9, 1.8)
-    // The paddock: packed earth inside a post-and-rail fence, a fence splitting off the back
+    // The paddock: trodden straw inside a post-and-rail fence, a fence splitting off the back
     // pen, a gap in the front fence towards the flag.
-    block(mut g, Mat.Soil, 1.08, math.Vec3.new(DONKEYS_PX0, -DONKEYS_EDGE + 0.2, 0.0), math.Vec3.new(DONKEYS_EDGE - 0.2, DONKEYS_EDGE - 0.2, 0.06), 0.0)
+    litter(mut g, Mat.Hay, 1.0, math.Vec2.new(DONKEYS_PX0, -DONKEYS_EDGE + 0.2), math.Vec2.new(DONKEYS_EDGE - 0.2, DONKEYS_EDGE - 0.2))
+    strew(mut g)
     let h: f32 = 2.0
     // Wide enough for a grown donkey (about 2.0 across) to pass between the posts.
     let gate = DONKEYS_GATE
