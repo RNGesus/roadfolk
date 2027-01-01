@@ -19,6 +19,8 @@ pub struct Look {
     pub held: bool = false
     /// The press already cancelled a pending removal.
     pub disarmed: bool = false
+    /// Where the press went down on the HUD, which never turns the head.
+    pub on_hud: Option<math.Vec2> = .None
 }
 
 pub fn walk_tool(t: Tool) -> walk.Tool {

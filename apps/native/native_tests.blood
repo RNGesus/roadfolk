@@ -709,6 +709,15 @@ test "draft: a farm is laid out and connected on foot at the first attempt" {
         let frame = app.game.walk_frame()
         assert frame.draws.any({ d => d.pass == .Placement && d.node == .Some(site) })
 
+        // A menu that opens and closes within the frame still forgets the confirmation.
+        let menu = top_buttons(app.game, app.game.view.ui)[0].rect.center()
+        live(mut app, [
+            .KeyDown { key: .Enter, repeat: false }, .KeyUp(.Enter),
+            .MouseDown { button: .Left, x: menu.x, y: menu.y }, .MouseUp { button: .Left, x: menu.x, y: menu.y },
+            .KeyDown { key: .Escape, repeat: false }, .KeyUp(.Escape),
+        ])
+        live(mut app, [])
+        assert app.menu.mode() == .Play && app.game.tool == .Draft { kind: .Farm, site: .Some(site) } && app.game.world.buildings.len() == 1
         live_key(mut app, .Enter)
         let w = app.game.world
         assert w.buildings.len() == 2 && w.buildings[1].kind == .Farm && w.buildings[1].node == site

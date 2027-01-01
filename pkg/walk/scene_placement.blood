@@ -153,6 +153,7 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
     if tool.building() == .Some(.DigSite) {
         if world.ruins.at(n) is .Some(r) {
             for tile in r.footprint { if tile != n { outline(mut m, map, tile, color) } }
+            if tool is .Draft { .. } && world.dig_spot(r.node) is .Some(yard) && !r.footprint.contains(yard) { outline(mut m, map, yard, color) }
             if tool is .Build(_) && world.building_gate(.DigSite, r.node) is .Some(gate) { outline(mut m, map, gate, green) }
         }
         f.append(.Placement, move m)

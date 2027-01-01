@@ -124,6 +124,23 @@ test "draft: a cancel beats a confirmation in the same frame, whichever came fir
     assert g.world.to_bytes() == before
     turn(mut g, [up(.Right)])
     assert g.tool == .Inspect && g.world.to_bytes() == before
+    // A right click on the HUD discards it as well, in either order and over two frames.
+    let bar = math.Vec2 { x: 400.0, y: 537.0 }
+    assert is_over_hud(g, bar)
+    let bar_down: platform.Event = .MouseDown { button: .Right, x: bar.x, y: bar.y }
+    let bar_up: platform.Event = .MouseUp { button: .Right, x: bar.x, y: bar.y }
+    let clicks: [(Vec<platform.Event>, Vec<platform.Event>)] = [
+        ([key(.Enter), bar_down, bar_up], []),
+        ([bar_down, bar_up, key(.Enter)], []),
+        ([key(.Enter), bar_down], [bar_up]),
+    ]
+    for (first, second) in clicks {
+        g.tool = draft
+        turn(mut g, first)
+        assert g.world.to_bytes() == before
+        turn(mut g, second)
+        assert g.tool == .Inspect && g.world.to_bytes() == before
+    }
     // An open panel doesn't come between Esc and the plan.
     g.tool = draft
     turn(mut g, [key(.B), key(.Enter), key(.Escape)])

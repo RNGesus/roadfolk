@@ -454,6 +454,25 @@ test "a delivery road cannot be planned through the future farm" {
     assert !connectable(w, dist, .Farm, site, { _ => true })
 }
 
+test "a restoration draft outlines its supply yard, inside or beside the landmark" {
+    for (seed, x, y, beside) in [(7u64, 56u32, 44u32, true), (206, 17, 14, false)] {
+        let w = sim.World.new(seed)
+        let ruin = w.map.node(x, y)
+        w.apply(.DiscoverRuin(ruin))?
+        let yard = w.dig_spot(ruin) ?? ruin
+        assert w.ruins.at(ruin) is .Some(r) && r.footprint.contains(yard) != beside
+        let pose = WalkPose { pos: point(w.map, ruin).truncate(), focus: math.Vec2.ZERO, yaw: 0.0 }
+        let camera = pose.camera(w.map, SCREEN)
+        let light = sunlight.Light.at(w.tick)
+        let viewpoint = View { projection: camera.matrix(), sun: light.world_sun(MODEL_YAW), eye: camera.eye, light }
+        let f = WalkFrame { camera, viewpoint, horizon: horizon(pose.pitch), revision: 1 }
+        let bank = Models {}
+        placement(mut f, w, Preview { tool: .Draft { kind: .DigSite, site: .Some(ruin) } }, mut bank, 0.0)
+        let at = point(w.map, yard).truncate()
+        assert f.meshes.any({ m => m.vertices.any({ v => (length(math.Vec2.new(v.x, v.y).sub(at)) - 5.6).abs() < 0.05 }) })
+    }
+}
+
 test "rock extents use the narrowest shape and tallest top, ignoring scree" {
     let a = live3d.Geo.new()
     let b = live3d.Geo.new()
