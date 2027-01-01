@@ -386,7 +386,7 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
             let mesh = Mesh {}
             let at = mesh.skirt(map, point(map, n), live3d.FIELD_HALF * NATURE_SCALE, false)
             let id = b.layout.store(move mesh)
-            b.layout.beds.insert(n, (at.add(math.Vec3.Z.scale(0.035)), id))
+            b.layout.beds.insert(n, (at, id))
         }
     }
     b.node = end

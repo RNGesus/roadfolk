@@ -1,0 +1,327 @@
+namespace live3d
+
+// Wheat, as `wheat.png` paints it, for the tall and the ripe field and the farm's own plot: one
+// ear (pairs of plump kernels stacked in a chevron under a pointed tip) on slender straw.
+//
+// Parts here are smooth and share their vertices, with the colour painted per vertex: dark
+// amber where kernels meet, bright gold on their crests. So an ear of four rows of kernels costs
+// less than one of flat facets.
+
+/// Kernels up each side of an ear, below the one at its tip.
+priv const WHORLS: u64 = 4
+
+/// A crop's colours at one ripeness: the glint on a kernel's crest, its flanks, the crevices
+/// between kernels, and the straw and leaves under the ears.
+@derive(Copy)
+priv struct GrainPaint {
+    crest: math.Vec3
+    body: math.Vec3
+    crevice: math.Vec3
+    straw: math.Vec3
+    leaf: math.Vec3
+}
+
+/// Ripe gold, in the painting's steps: cream glints (FCEF95), honey flanks, amber crevices
+/// (A55302), over straw a good step darker than the ears, so the two part at night too.
+priv fn ripe_paint() -> GrainPaint {
+    let (gold, amber) = (rgb_vector(.Wheat), rgb_vector(.Tile))
+    GrainPaint {
+        crest: gold.lerp(rgb_vector(.Hay).lerp(rgb_vector(.Plaster), 0.45), 0.72).scale(1.05),
+        body: gold,
+        crevice: gold.lerp(amber, 0.4).scale(0.74),
+        straw: gold.lerp(amber, 0.18).scale(0.9),
+        leaf: gold.lerp(rgb_vector(.Hay), 0.5).scale(0.94),
+    }
+}
+
+/// The same ear on its way there: straw-yellow with green still in it, on a green stalk.
+priv fn turning_paint() -> GrainPaint {
+    let (straw, green) = (rgb_vector(.Hay), rgb_vector(.Shoot))
+    GrainPaint {
+        crest: straw.lerp(rgb_vector(.Plaster), 0.25),
+        body: straw.lerp(green, 0.36).scale(0.92),
+        crevice: straw.lerp(green, 0.6).scale(0.58),
+        straw: green,
+        leaf: green,
+    }
+}
+
+/// Adds one vertex in `rgb` and returns its index.
+priv fn grain_point(mut g: Geo, rgb: math.Vec3, p: math.Vec3, n: math.Vec3) -> u32 {
+    let paint = vertex_paint(g, .Wheat, 1.0)
+    let i = g.vertices.len().to_u32()
+    lit_point(mut g, scene.SceneLitVertex {
+        r: std.f32.clamp(rgb.x, 0.0, 255.0).to_u8(),
+        g: std.f32.clamp(rgb.y, 0.0, 255.0).to_u8(),
+        b: std.f32.clamp(rgb.z, 0.0, 255.0).to_u8(),
+        ..paint
+    }, p, n, math.Vec2.ZERO)
+    i
+}
+
+priv fn grain_faces(mut g: Geo, base: u32, faces: [u32]) {
+    for i in faces { g.indices.push(base + i) }
+}
+
+/// An ear of wheat from `base` along `dir`, `len` long and about `r` from its middle to the
+/// kernels' crests. Each whorl is four kernels, splayed along the model's axes (`turn` swings them), so the
+/// map looks into a groove and sees the painting's chevron. One part.
+priv fn ear(mut g: Geo, paint: GrainPaint, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32, r: f32, turn: f32) {
+    let d = unit3(dir)
+    let e1 = math.Vec3.new(turn.cos(), turn.sin(), 0.0)
+    e1 = unit3(e1.sub(d.scale(e1.dot(d))))
+    let e2 = d.cross(e1)
+    g.one_part({ g =>
+        let arms: [math.Vec3; 4] = [e1, e2, e1.neg(), e2.neg()]
+        // The dark heart the kernels grow from.
+        let first = g.vertices.len().to_u32()
+        for (t, w) in [(0.0f32, 0.16f32), (0.16, 0.6), (0.74, 0.34)] {
+            for arm in arms { let _ = grain_point(mut g, paint.crevice.scale(shade * 0.9), base.add(d.scale(len * t)).add(arm.scale(r * w)), arm) }
+        }
+        for k in 0..8u32 {
+            let (a, b) = (k, k / 4 * 4 + (k + 1) % 4)
+            grain_faces(mut g, first, [a, b, b + 4, a, b + 4, a + 4])
+        }
+        // Widest a little below the middle, closing towards the tip.
+        let step: f32 = 0.68 / WHORLS.to_f32()
+        for k in 0..WHORLS {
+            let t: f32 = step * k.to_f32()
+            let foot = base.add(d.scale(len * (0.02 + t)))
+            let (tall, w) = (len * step * 1.76, r * (1.0 - 2.1 * (t - 0.18) * (t - 0.18)) * 0.98)
+            let up: f32 = shade * (0.94 + 0.17 * t)
+            for i in 0..4 {
+                kernel(mut g, paint, up, foot.add(arms[i].scale(w * 0.36)), d, arms[i], arms[(i + 1) % 4], tall, w * 0.52, w * 0.54)
+            }
+        }
+        // The last kernel stands on the tip, one half facing the map and one away.
+        let front = unit3(e1.add(e2))
+        for face in [front, front.neg()] {
+            kernel(mut g, paint, shade * 1.06, base.add(d.scale(len * 0.68)), d, face, d.cross(face), len * 0.32, 0.0, r * 0.42)
+        }
+    })
+}
+
+/// A plump kernel `tall` from `foot` up `d`, its tip splayed `splay` along `out`, `half` to
+/// either side: dark at the foot, tucked behind the kernel below, bright along the crest. Its two
+/// flanks turn from each other at the crest, so from the side no normal looks away from the eye.
+priv fn kernel(mut g: Geo, paint: GrainPaint, shade: f32, foot: math.Vec3, d: math.Vec3, out: math.Vec3, side: math.Vec3, tall: f32, splay: f32, half: f32) {
+    let tip = foot.add(d.scale(tall)).add(out.scale(splay))
+    let crest = foot.add(d.scale(tall * 0.58)).add(out.scale(splay * 0.58 + half * 0.85))
+    for s in [1.0f32, -1.0] {
+        let flank = side.scale(s)
+        let face = out.add(flank.scale(0.65)).add(math.Vec3.Z.scale(0.5))
+        let low = foot.add(d.scale(tall * 0.34)).add(out.scale(splay * 0.34)).add(flank.scale(half))
+        let high = foot.add(d.scale(tall * 0.72)).add(out.scale(splay * 0.72)).add(flank.scale(half * 0.76))
+        let first = grain_point(mut g, paint.crevice.scale(shade), foot, face)
+        let _ = grain_point(mut g, paint.crevice.lerp(paint.body, 0.4).scale(shade), low, face.add(flank.scale(0.6)))
+        let _ = grain_point(mut g, paint.body.scale(shade), high, face.add(flank.scale(0.6)))
+        let _ = grain_point(mut g, paint.body.lerp(paint.crest, 0.25).scale(shade), tip, face.add(math.Vec3.Z.scale(0.4)))
+        let _ = grain_point(mut g, paint.crest.scale(shade), crest, face)
+        grain_faces(mut g, first, if s > 0.0 { [0, 1, 4, 1, 2, 4, 2, 3, 4] } else { [1, 0, 4, 2, 1, 4, 3, 2, 4] })
+    }
+}
+
+/// A straw from `a` to `b`, darker at its foot.
+priv fn straw(mut g: Geo, rgb: math.Vec3, a: math.Vec3, b: math.Vec3, r: f32) {
+    g.next_part()
+    let (e1, e2) = basis(unit3(b.sub(a)))
+    let first = g.vertices.len().to_u32()
+    for (at, k, w) in [(a, 0.72f32, 1.0f32), (b, 0.95, 0.8)] {
+        for arm in [e1, e2, e1.neg(), e2.neg()] { let _ = grain_point(mut g, rgb.scale(k), at.add(arm.scale(r * w)), arm) }
+    }
+    for k in 0..4u32 {
+        let next = (k + 1) % 4
+        grain_faces(mut g, first, [k, next, next + 4, k, next + 4, k + 4])
+    }
+}
+
+/// One straw bent along the curve that leaves `path[0]` towards `path[1]` and ends at `path[2]`.
+priv fn bowed_straw(mut g: Geo, rgb: math.Vec3, path: [math.Vec3; 3], r: f32) {
+    g.next_part()
+    let first = g.vertices.len().to_u32()
+    let side = unit3(path[1].sub(path[0]).cross(path[2].sub(path[1])))
+    let bends: u32 = 5
+    for i in 0..=bends {
+        let t: f32 = i.to_f32() / bends.to_f32()
+        let (a, b) = (path[0].lerp(path[1], t), path[1].lerp(path[2], t))
+        let up = unit3(b.sub(a)).cross(side)
+        for arm in [side, up, side.neg(), up.neg()] { let _ = grain_point(mut g, rgb.scale(0.8 + 0.18 * t), a.lerp(b, t).add(arm.scale(r)), arm) }
+    }
+    for i in 0..bends {
+        for k in 0..4u32 {
+            let (a, b) = (i * 4 + k, i * 4 + (k + 1) % 4)
+            grain_faces(mut g, first, [a, b, b + 4, a, b + 4, a + 4])
+        }
+    }
+}
+
+/// A dry strap leaf from `from`: up beside the stems, then bent over along `along` by `bend`
+/// (0 stands nearly straight, 1 hangs), its flat side to `out`.
+priv fn dry_leaf(mut g: Geo, rgb: math.Vec3, from: math.Vec3, along: math.Vec3, out: math.Vec3, len: f32, w: f32, bend: f32) {
+    g.next_part()
+    let first = g.vertices.len().to_u32()
+    for (u, z, k) in [(0.0f32, 0.0f32, 0.4f32), (0.08 + 0.1 * bend, 0.42, 1.0), (0.2 + 0.32 * bend, 0.78 - 0.1 * bend, 0.62)] {
+        let p = from.add(along.scale(len * u)).add(math.Vec3.Z.scale(len * z)).add(out.scale(len * z * 0.05))
+        let wide = unit3(along.sub(math.Vec3.Z.scale(0.35 + u * 1.6)).add(out.scale(0.15))).scale(w * 0.5 * k)
+        let _ = grain_point(mut g, rgb.scale(0.84), p.add(wide), out.add(along.scale(0.5)))
+        let _ = grain_point(mut g, rgb.scale(1.04), p.sub(wide), out.add(math.Vec3.Z.scale(0.8)))
+    }
+    let _ = grain_point(mut g, rgb, from.add(along.scale(len * (0.3 + 0.6 * bend))).add(math.Vec3.Z.scale(len * (1.12 - 0.5 * bend))).add(out.scale(len * 0.06)), out.add(math.Vec3.Z))
+    // Seen from outside the crop, either way the leaf leans.
+    grain_faces(mut g, first, if along.cross(math.Vec3.Z).dot(out) < 0.0 { [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6] } else { [1, 0, 3, 3, 0, 2, 3, 2, 5, 5, 2, 4, 5, 4, 6] })
+}
+
+/// A plot with rounded corners, walked round its edge.
+@derive(Copy)
+priv struct Plot {
+    centre: math.Vec3
+    half: math.Vec2
+    corner: f32
+}
+
+priv fn plot_round(p: Plot) -> f32 {
+    4.0 * (p.half.x + p.half.y - 2.0 * p.corner) + std.f32.TAU * p.corner
+}
+
+/// The point `distance` along the edge from where the corner at +x, +y starts, and the way out there.
+priv fn plot_edge(p: Plot, distance: f32) -> (math.Vec3, math.Vec3) {
+    let arc: f32 = p.corner * std.f32.PI * 0.5
+    let s: f32 = distance.rem_euclid(plot_round(p))
+    let (sx, sy) = (p.half.x - p.corner, p.half.y - p.corner)
+    let corners: [(f32, f32); 4] = [(sx, sy), (-sx, sy), (-sx, -sy), (sx, -sy)]
+    for k in 0..4 {
+        let along: f32 = if k % 2 == 0 { 2.0 * sx } else { 2.0 * sy }
+        let c = p.centre.add(math.Vec3.new(corners[k].0, corners[k].1, 0.0))
+        if s < arc {
+            let out = round(std.f32.PI * 0.5 * (k.to_f32() + s / arc))
+            return (c.add(out.scale(p.corner)), out)
+        }
+        s -= arc
+        if s < along {
+            let out = round(std.f32.PI * 0.5 * (k.to_f32() + 1.0))
+            return (c.add(out.scale(p.corner)).add(math.Vec3.Z.cross(out).scale(s)), out)
+        }
+        s -= along
+    }
+    (p.centre.add(math.Vec3.X.scale(p.half.x)), math.Vec3.X)
+}
+
+/// How far `p` (from the middle of a plot) must move to lie `margin` inside `half`.
+priv fn back_inside(p: math.Vec3, half: math.Vec2, margin: f32) -> math.Vec3 {
+    let (bx, by) = (half.x - margin, half.y - margin)
+    math.Vec3.new(std.f32.clamp(p.x, -bx, bx) - p.x, std.f32.clamp(p.y, -by, by) - p.y, 0.0)
+}
+
+/// A stand of ripe wheat on the ground at `centre`, `half` to each side, as `wheat.png`'s: ears
+/// at uneven heights over a mass of straw, so no soil shows between them, its sides broken by
+/// dry leaves and a few ears hanging over. Nothing reaches past `half`.
+priv fn ripe_stand(mut g: Geo, mut rng: Rng, centre: math.Vec3, half: math.Vec2) {
+    let paint = ripe_paint()
+    let wave = rng.range(0.0, std.f32.TAU)
+    // The straw: stems packed side by side, pleats of light and shade, closed on top.
+    g.one_part({ g => straw_mass(mut g, mut rng, paint, Plot { centre, half: half.sub(math.Vec2.splat(0.16)), corner: 0.7 }) })
+    let (r, len) = (0.44f32, 2.1f32)
+    let (nx, ny) = (((2.0 * half.x - 0.9) / 0.69).round().to_u64(), ((2.0 * half.y - 0.9) / 0.69).round().to_u64())
+    // Four neighbours share an ink ID, so lines part clumps of ears and don't cage each one.
+    let clumps = g.part
+    for k in 0..ny {
+        for j in 0..nx {
+            g.part = clumps + (k / 2 * nx + j / 2).to_u32() * 2
+            let u: f32 = (j.to_f32() / (nx - 1).to_f32()) * 2.0 - 1.0
+            let v: f32 = (k.to_f32() / (ny - 1).to_f32()) * 2.0 - 1.0
+            let rim = j == 0 || k == 0 || j + 1 == nx || k + 1 == ny
+            let at = centre.add(math.Vec3.new(
+                u * (half.x - 0.5) + rng.range(-0.11, 0.11) + if k % 2 == 1 { 0.12f32 } else { -0.12 },
+                v * (half.y - 0.5) + rng.range(-0.11, 0.11),
+                0.1,
+            ))
+            // The crop rolls, and each ear stands a little above or below its neighbours.
+            let roll: f32 = 0.22 * (u * 2.6 + wave).sin() + 0.18 * (v * 3.1 + wave * 1.7).cos()
+            let h: f32 = if rim { 1.75 + roll + rng.range(-0.6, 0.55) } else { 2.3 + roll + rng.range(-0.38, 0.38) }
+            let a = rng.range(0.0, std.f32.TAU)
+            let lean = math.Vec3.new(a.cos(), a.sin(), 0.0).scale(rng.range(0.03, 0.17)).add(math.Vec3.new(u, v, 0.0).scale(0.04))
+            let size = rng.range(0.9, 1.08)
+            let dir = lean.add(math.Vec3.Z)
+            let top = at.add(math.Vec3.Z.scale(h))
+            // Keep the whole ear over the bed, its tip and its foot.
+            let reach = r * size * 1.13
+            let back = back_inside(top.add(unit3(dir).scale(len * size)).sub(centre), half, reach)
+            back = back.add(back_inside(top.add(back).sub(centre), half, reach))
+            top = top.add(back)
+            straw(mut g, paint.straw.scale(1.06 * jitter(mut rng, 0.07)), if rim { at.add(back.scale(0.5)) } else { top.sub(math.Vec3.Z.scale(0.9)) }, top.add(dir.scale(0.2)), 0.085)
+            ear(mut g, paint, jitter(mut rng, 0.07), top, dir, len * size, r * size, rng.range(-0.4, 0.4))
+        }
+    }
+    g.part = clumps + (ny * nx).to_u32() * 2
+    // Leaves and hanging ears round the sides, at no one height.
+    let edge = Plot { centre, half: half.sub(math.Vec2.splat(0.23)), corner: 0.6 }
+    let around = plot_round(edge)
+    let leaves: u64 = 36
+    for i in 0..leaves {
+        let (at, out) = plot_edge(edge, (i.to_f32() + rng.range(0.1, 0.9)) * around / leaves.to_f32())
+        let way: f32 = if rng.f() < 0.5 { 1.0 } else { -1.0 }
+        let z = rng.range(0.1, 1.2)
+        let size = rng.range(1.2, 2.0)
+        let bend = rng.range(0.1, 0.7)
+        let along = math.Vec3.Z.cross(out).scale(way)
+        let back = back_inside(at.add(along.scale(size * (0.3 + 0.6 * bend))).sub(centre), half, 0.22)
+        dry_leaf(mut g, paint.leaf.scale(rng.range(0.9, 1.06)), at.add(back).add(math.Vec3.Z.scale(z)), along, out, size, rng.range(0.22, 0.32), bend)
+    }
+    let drooping: u64 = 7
+    for i in 0..drooping {
+        let (at, out) = plot_edge(edge, (i.to_f32() + rng.range(0.15, 0.85)) * around / drooping.to_f32())
+        let way: f32 = if rng.f() < 0.5 { 1.0 } else { -1.0 }
+        let side = math.Vec3.Z.cross(out).scale(way)
+        let neck = at.add(math.Vec3.Z.scale(rng.range(1.6, 2.6)))
+        let hang = side.sub(math.Vec3.Z.scale(rng.range(0.8, 1.7)))
+        let bend = neck.add(side.scale(0.5))
+        let back = back_inside(bend.add(unit3(hang).scale(1.6)).sub(centre), half, 0.4)
+        // The stalk arches over and runs on into the ear.
+        bowed_straw(mut g, paint.straw, [neck.sub(math.Vec3.Z.scale(0.9)).add(back), bend.sub(hang.scale(0.5)).add(back), bend.add(unit3(hang).scale(0.15)).add(back)], 0.085)
+        ear(mut g, paint, jitter(mut rng, 0.06), bend.add(back), hang, 1.6, 0.36, 0.6)
+    }
+}
+
+/// The straw inside a ripe stand: stems side by side round the plot, lit on one flank and dark
+/// between, their cut-off tops closed over by a dark lid that the ears hide.
+priv fn straw_mass(mut g: Geo, mut rng: Rng, paint: GrainPaint, plot: Plot) {
+    let stems = (plot_round(plot) / 0.185).round().to_u64()
+    let pitch = plot_round(plot) / stems.to_f32()
+    let first = g.vertices.len().to_u32()
+    for i in 0..stems {
+        let (at, out) = plot_edge(plot, (i.to_f32() + rng.range(-0.16, 0.16)) * pitch)
+        let along = math.Vec3.Z.cross(out)
+        let (inset, lean, top) = (rng.range(0.0, 0.15), rng.range(-0.06, 0.06), rng.range(1.5, 2.3))
+        let lit = paint.straw.lerp(paint.body, rng.range(0.0, 0.6)).scale(jitter(mut rng, 0.1))
+        // Across a stem: its lit flank, its shaded flank, and the gap to the next.
+        for (a, back, rgb, turn) in [
+            (-0.3f32, 0.0f32, lit, -0.5f32),
+            (0.22, 0.02, lit.lerp(paint.crevice, 0.3), 0.6),
+            (0.48, 0.16, paint.crevice.scale(0.62), 0.0),
+        ] {
+            for (z, k) in [(0.0f32, 0.82f32), (1.0, 1.0), (top, 0.94)] {
+                let p = at.sub(out.scale(inset + back + 0.05 * z)).add(along.scale(a * pitch + lean * z)).add(math.Vec3.Z.scale(z))
+                let _ = grain_point(mut g, rgb.scale(k), p, out.add(along.scale(turn)))
+            }
+        }
+    }
+    let n = (stems * 3).to_u32()
+    for i in 0..n {
+        let j = (i + 1) % n
+        for row in 0..2u32 {
+            grain_faces(mut g, first, [3 * i + row, 3 * j + row, 3 * j + row + 1, 3 * i + row, 3 * j + row + 1, 3 * i + row + 1])
+        }
+    }
+    // The lid: in from the tops, down behind them, and up to a low middle.
+    let inner = g.vertices.len().to_u32()
+    for i in 0..n {
+        let p = position(g.vertices[(first + 3 * i + 2).to_u64()])
+        let back = plot.centre.sub(p).mul(math.Vec3.new(1.0, 1.0, 0.0)).scale(0.14)
+        let _ = grain_point(mut g, paint.crevice.scale(0.8), p.add(back).add(math.Vec3.Z.scale(1.45 - p.z)), math.Vec3.Z)
+    }
+    let middle = grain_point(mut g, paint.crevice, plot.centre.add(math.Vec3.Z.scale(2.1)), math.Vec3.Z)
+    for i in 0..n {
+        let j = (i + 1) % n
+        for k in [first + 3 * i + 2, first + 3 * j + 2, inner + j, first + 3 * i + 2, inner + j, inner + i, inner + i, inner + j, middle] { g.indices.push(k) }
+    }
+}
