@@ -457,7 +457,7 @@ test "wall workshop and yard kit in Rust draw order" {
     assert g.part == 472 && g.walls.len() == 8 && g.light_faces.len() == 670
     let low = math.Vec3.new(-4.55, -4.55, -2.6599998)
     let high = math.Vec3.new(6.21, 12.0, 7.0)
-    reference(g, low, high, 22420098268644, 2443031092042, 12580857)
+    reference(g, low, high, 22420098268644, 2443031092042, 12676857)
 }
 
 test "a sapling keeps to its own planter and leaves the model's random numbers in step" {
@@ -652,8 +652,8 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[3].0 == .Sawmill
     rust_building(
         all[3].1,
-        (59510, 86418, (-8.042604, -8.688406, -0.023619175), (7.8690486, 6.280279, 11.818122)),
-        [(.Smoke, math.Vec3.new(-5.0, -1.5, 11.824122)), (.Dust, math.Vec3.new(5.4, -3.1999998, 3.1599998))],
+        (59431, 86397, (-8.042604, -8.687589, -0.030745506), (7.928303, 8.042604, 12.080189)),
+        [(.Smoke, math.Vec3.new(-5.0, -0.70000005, 12.086189)), (.Dust, math.Vec3.new(5.0, -2.7199996, 3.4))],
         .None,
     )
     assert all[3].1.poses.len() == 0
@@ -719,8 +719,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     )
     assert all[13].1.poses.len() == 0
     assert all[14].0 == .DonkeyBreeder
-    // Four doubled corner posts in the Rust reference, each a bevelled cuboid.
-    rust_building(all[14].1, (47341 - 4 * 96, 68031 - 4 * 132, (-8.485581, -8.17, -0.029999971), (8.042604, 8.042604, 10.084472)), [], .None)
+    rust_building(all[14].1, (49429, 71211, (-8.485581, -8.17, -0.029999971), (8.042604, 8.042604, 10.084472)), [], .None)
     assert all[14].1.poses.len() == 0
     assert all[15].0 == .CoalMine
     rust_building(

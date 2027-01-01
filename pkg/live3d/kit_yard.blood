@@ -174,7 +174,7 @@ priv fn fence_ends(mut g: Geo, mut rng: Rng, a: math.Vec3, b: math.Vec3, h: f32,
         }
         cuboid(
             mut g,
-            .Oak,
+            .Plank,
             shade,
             p.sub((u.add(s)).scale(pw).scale(0.5)),
             u.scale(pw),
@@ -188,7 +188,7 @@ priv fn fence_ends(mut g: Geo, mut rng: Rng, a: math.Vec3, b: math.Vec3, h: f32,
         cuboid(
             mut g,
             .Plank,
-            jitter(mut rng, 0.06),
+            1.15 * jitter(mut rng, 0.06),
             a.add(s.scale((pw * 0.5))).add(math.Vec3.Z.scale((z + k))).sub(u.scale(0.15)),
             u.scale((len + 0.3)),
             s.scale(0.16),
@@ -349,6 +349,26 @@ priv fn sheaf_ray(j: u64, turn: f32, folds: u64) -> math.Vec3 {
 priv fn sheaf_p(d: math.Vec3, profile_point: (f32, f32), at: math.Vec3, h: f32) -> math.Vec3 {
     let (r, z) = profile_point
     at.add(d.scale(r)).add(math.Vec3.Z.scale((z * h)))
+}
+
+/// A thin spread of `mat`, such as straw or sawdust, over the ground from `lo` to `hi`. It lies in
+/// small patches because the walk only takes light at their corners: the corners of one big sheet
+/// sit under posts and walls and would darken all of it.
+pub fn litter(mut g: Geo, mat: Mat, shade: f32, lo: math.Vec2, hi: math.Vec2) {
+    let rng = own_stream(lo.extend(0.0))
+    let size = hi.sub(lo)
+    let (nx, ny) = (std.f32.max((size.x / 1.5).round(), 1.0).to_u64(), std.f32.max((size.y / 1.5).round(), 1.0).to_u64())
+    let step = math.Vec2.new(size.x / nx.to_f32(), size.y / ny.to_f32())
+    g.one_part({ g =>
+        for i in 0..nx {
+            for j in 0..ny {
+                let a = lo.add(math.Vec2.new(i.to_f32() * step.x, j.to_f32() * step.y))
+                let b = a.add(step)
+                let flat = [a, math.Vec2.new(b.x, a.y), b, math.Vec2.new(a.x, b.y)]
+                g.face(mat, shade * jitter(mut rng, 0.04), math.Vec3.Z, mapped(flat, { p => p.extend(0.06) }), flat)
+            }
+        }
+    })
 }
 
 /// A loose heap of straw at `at`, `r` across and `h` high: stiff wads shingled down a mound,

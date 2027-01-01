@@ -21,7 +21,7 @@ priv fn stride(frame: u64) -> f32 {
 /// it carries.
 pub const DONKEY_LOAD_Z: f32 = 5.4
 
-/// A pack donkey facing +x in walk frame `frame` (0..4): grey with a pale muzzle, dark mane and
+/// A pack donkey facing +x in walk frame `frame` (0..4): dun with a pale belly and muzzle, dark mane and
 /// long ears, a red blanket and a pack frame on its back for the load.
 pub fn pack_donkey(frame: u64) -> Scene {
     let s = donkey(frame, false)
@@ -44,7 +44,7 @@ priv fn scale_point(k: f32, p: [f32; 3]) -> [f32; 3] {
 /// A size of an animal scaled by `k`.
 priv fn scale_size(k: f32, r: [f32; 3]) -> [f32; 3] { [r[0] * k, r[1] * k, r[2] * k] }
 
-/// A grey donkey facing +x in walk frame `frame` (0..4), a pale muzzle, dark mane and long ears;
+/// A dun donkey facing +x in walk frame `frame` (0..4), a pale belly and muzzle, dark mane and long ears;
 /// a `young` one (a foal) smaller. Kept in the breeder's paddock.
 pub fn donkey(frame: u64, young: bool) -> Scene {
     let s = Scene.new(PEN, PEN, 9)
@@ -58,8 +58,8 @@ pub fn donkey(frame: u64, young: bool) -> Scene {
         s.tone(0)
     }
     s.ellipsoid(.Hide, scale_point(k, [3.7, y, 3.3]), scale_size(k, [2.35, 1.1, 1.05]))
-    s.ellipsoid(.Hide, scale_point(k, [3.7, y, 2.8]), scale_size(k, [1.9, 0.9, 0.6]))
-    s.tone(3)
+    s.ellipsoid(.Plaster, scale_point(k, [3.7, y, 2.7]), scale_size(k, [1.95, 0.98, 0.62]))
+    s.tone(1)
     // Neck with its dark mane, the head, a pale muzzle, ears.
     s.rod(.Hide, scale_point(k, [5.4, y, 3.7]), scale_point(k, [6.1, y, 4.9]), 0.6 * k)
     s.rod(.Dark, scale_point(k, [5.2, y, 4.3]), scale_point(k, [5.9, y, 5.5]), 0.24 * k)
