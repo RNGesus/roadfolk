@@ -988,6 +988,7 @@ test "trade clusters match the reference meshes in walk slot order" {
     let kinds: Vec<sim.BuildingKind> = [
         .Woodcutter, .Fisher, .Bakery, .Toolmaker, .Quarry, .Forester, .Sawmill, .Well, .Farm,
         .Mill, .Brewery, .DonkeyBreeder, .WildSoybeanGatherer, .SoybeanFarm, .TofuPress,
+        .CoalMine, .IronMine, .GoldMine, .GraniteMine, .IronSmelter,
     ]
     let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 27] = [
         (3368, 4248, (-3.5832164, -1.8562503, -0.32), (3.6455278, 1.9817398, 3.7500002)),

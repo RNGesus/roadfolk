@@ -558,8 +558,16 @@ test "soybean and tofu yards keep approaches open and skip crowded plots" {
     check_trade_yards([.TofuPress, .WildSoybeanGatherer, .SoybeanFarm], [.TofuClothRack, .GathererSortingBench, .SoybeanWateringCan])
 }
 
-priv fn check_trade_yards(kinds: [sim.BuildingKind; 3], expected: [live3d.Cluster; 3]) {
-    let w = sim.World.new(7)
+test "mine and smelter yards keep approaches open and skip crowded plots" {
+    check_trade_yards(
+        [.CoalMine, .IronMine, .GoldMine, .GraniteMine, .IronSmelter],
+        [.CoalTub, .OreWindlass, .GoldSluice, .GraniteWedges, .CastingLadle],
+        1,
+    )
+}
+
+priv fn check_trade_yards(kinds: [sim.BuildingKind], expected: [live3d.Cluster], seed: u64 = 7) {
+    let w = sim.World.new(seed)
     for k in kinds {
         assert sim.scenario.auto_place(mut w, k).is_some()
     }
@@ -567,7 +575,7 @@ priv fn check_trade_yards(kinds: [sim.BuildingKind; 3], expected: [live3d.Cluste
     while w.tick < 9600 { w.tick() }
     let o = Obstacles.new(w)
     let props = compute_placements(w, o)
-    assert props.len() == 3
+    assert props.len() == expected.len()
     for i in 0..props.len() { assert props[i].cluster == expected[i] }
     for p in props {
         let at = p.pos.truncate()

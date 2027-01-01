@@ -51,6 +51,12 @@ The [lineup](batch-3/yard-lineup.png) pairs the paintover on the left with the n
 
 [Issue 177](https://github.com/RNGesus/roadfolk/issues/177) covers the soybean farm and tofu press in place of the Pig Farm and Slaughterhouse, along with the wild soybean gatherer that replaced the Hunter.
 
+## Fourth batch
+
+[Issue 63](https://github.com/RNGesus/roadfolk/issues/63) adds one optional work area per trade: a coal tub and spade, an iron ore windlass, a gold sluice and pan, a granite slab with splitting wedges, and a casting ladle with stacked iron bars.
+
+The [lineup](batch-4/yard-lineup.png) compares the paintover and the game. The [capture notes](batch-4/prompts.md) give the seed, save setup and cameras for the [gameplay views](batch-4/yard-gameplay.png), [close-ups](batch-4/yard-close.png), [second angles](batch-4/approaches.png) and [smelter clip](batch-4/furnace.mp4).
+
 ## Placement adjustments
 
 The current captures show the Fisher oars leaning against the mooring post, the Toolmaker bench and timber turned apart, and the Quarry work areas spread out along the approach. The Woodcutter and Bakery layouts are unchanged.

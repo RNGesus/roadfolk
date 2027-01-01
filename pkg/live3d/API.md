@@ -347,7 +347,7 @@ pub fn field_plants(stage: u64) -> Model
 pub enum Wear
 pub fn Wear.rgb(this: Wear) -> math.Vec3
 pub enum Cluster
-pub const CLUSTERS: [Cluster; 33]
+pub const CLUSTERS: [Cluster; 38]
 pub fn Cluster.radius(this: Cluster) -> f32
 pub fn Cluster.wear(this: Cluster) -> (Wear, f32, f32)
 pub fn Cluster.build(this: Cluster) -> Geo
