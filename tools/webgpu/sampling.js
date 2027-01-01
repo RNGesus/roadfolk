@@ -12,7 +12,8 @@ export function fieldSchedule(env, schedule) {
   }
   reset();
   env.rf_now_ns = () => ++calls <= limit ? 1000000000n : 1020000000n;
-  // The tall and the ripe field, known by the size of their sprites: update these with the models.
+  // The half-grown and the tall field (not the ripe one), baked one after the other and known by
+  // the size of their sprites: update these with the models.
   env.rf_wgpu_pose = (lit, parts, w, h, ...rest) => {
     const id = pose(lit, parts, w, h, ...rest);
     // Each pose precedes a final assembly step. Grant enough time
