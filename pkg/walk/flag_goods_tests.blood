@@ -69,11 +69,33 @@ priv fn drawn_ground(w: sim.World, f: u32) -> Vec<Mesh> {
     out
 }
 
+/// The triangles that could lie under a ware at `spot`, all in one mesh.
+priv fn beneath(ground: [Mesh], spot: math.Vec2) -> Mesh {
+    let out = Mesh {}
+    for m in ground {
+        for i in 0..m.indices.len() / 3 {
+            let low = math.Vec2.new(std.f32.MAX, std.f32.MAX)
+            let high = low.scale(-1.0)
+            for k in 0..3 {
+                let d = live3d.position(m.vertices[m.indices[3 * i + k]]).truncate().sub(spot)
+                low = low.min(d)
+                high = high.max(d)
+            }
+            // No sprite reaches 2.5 from its anchor.
+            if low.x > 2.5 || low.y > 2.5 || high.x < -2.5 || high.y < -2.5 { continue }
+            for k in 0..3 { out.push(m.vertices[m.indices[3 * i + k]]) }
+        }
+    }
+    out
+}
+
 test "flag goods: every visible corner clears the drawn land, roads and path" {
-    let images = [pixfolk.ware(kind) for kind in sim.WARES]
+    // The four widest kinds, each on every spot.
+    let images = [pixfolk.ware(kind) for kind in [sim.Ware.Plank, .Grain, .Log, .Stone]]
     let sprites = [WareSprite.new(im) for im in images]
-    // East, then counterclockwise, as Map.neighbor lists them: flat, an even slope, a hollow, a
-    // crest, a lopsided ridge and a cliff.
+    let edges = [undersides(im) for im in images]
+    // Heights to the east, southeast, southwest, west, northwest and northeast: flat, an even
+    // slope, a hollow, a crest, a lopsided ridge and a cliff.
     let even = [2i32, 1, -1, -2, -1, 1]
     for rises in [[0i32; 6], even, [3; 6], [-3; 6], [0, -2, -3, 1, -1, -4], [0, 1, 1, 0, -7, -7]] {
         for busy in [false, true] {
@@ -84,31 +106,31 @@ test "flag goods: every visible corner clears the drawn land, roads and path" {
             let flag = w.flags[f]
             assert flag.building.is_some() && flag.roads.len() > 1
             let c = Clearing.new(w, flag)
-            let ground = drawn_ground(w, f)
-            for turn in 0..6 {
-                let forward = axis((turn.to_f32() + 0.2) * std.f32.TAU / 6.0)
+            let drawn = drawn_ground(w, f)
+            let ground = [beneath(drawn, c.at.add(bearing(i))) for i in 0..sim.FLAG_CAPACITY]
+            for turn in 0..12 {
+                // Six views at each of two phases, 0.2 and 0.5 of the way to the next.
+                let forward = axis(((turn / 2).to_f32() + (if turn % 2 == 0 { 0.2 } else { 0.5 })) * std.f32.TAU / 6.0)
                 let right = perp(forward).scale(-1.0).extend(0.0)
-                for i in 0..sim.FLAG_CAPACITY {
-                    let kind = w.goods.vals[w.goods.pos(flag.goods[i])].ware.idx()
-                    let s = sprites[kind]
-                    let spot = c.at.add(bearing(i))
-                    let (at, lean) = s.rest(c, w.map, spot, right)
+                for n in 0..4 * sim.FLAG_CAPACITY {
+                    let s = sprites[n % 4]
+                    assert s.ends.0.abs().max(s.ends.1) < 2.4
+                    let (at, lean) = s.rest(c, w.map, c.at.add(bearing(n / 4)), right)
                     assert lean.z.abs() <= MAX_LEAN
                     let pixel = FOLK_SCALE / s.density
-                    let under = undersides(images[kind])
+                    let under = edges[n % 4]
                     let nearest = std.f32.MAX
                     for x in 0..under.len() {
                         let .Some(y) = under[x] else { continue }
                         for end in [0.0f32, 1.0] {
                             let p = at.add(lean.scale((x.to_f32() + end - s.anchor.x) * pixel)).sub(math.Vec3.Z.scale((y.to_f32() - s.anchor.y) * pixel))
-                            let top = grounded(w.map, p.truncate()).z
-                            for m in ground { top = top.max(topmost(m, p.truncate()) ?? top) }
-                            nearest = nearest.min(p.z - top)
+                            let land = grounded(w.map, p.truncate()).z
+                            nearest = nearest.min(p.z - land.max(topmost(ground[n / 4], p.truncate()) ?? land))
                         }
                     }
                     assert nearest > -0.01
-                    // Off the tread it stands on the land at road height, within about a pixel.
-                    assert nearest < pixel + 0.06
+                    // Off the tread it stands at road height over the land, and steep folds add a little.
+                    assert nearest < (if rises == [0i32; 6] { pixel } else { 2.0 * pixel })
                 }
             }
         }

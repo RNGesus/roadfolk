@@ -185,40 +185,39 @@ pub fn WareSprite.draw(s: WareSprite, ware: sim.Ware, at: math.Vec3, right: math
 
 /// The ground round one flag. A finished road keeps to the land, but the path to a building spans
 /// a hollow from edge to edge, above the land under its middle.
-@derive(Copy)
 pub struct Clearing {
     pub at: math.Vec2
-    /// From the flag to its building: two steps for a castle.
-    pub path: Option<math.Vec2> = .None
+    /// The path as it is drawn, if there is one.
+    pub path: Vec<[math.Vec3; 4]> = []
 }
 
 pub fn Clearing.new(world: sim.World, flag: sim.Flag) -> Clearing {
-    let at = point(world.map, flag.node).truncate()
-    let path: Option<math.Vec2> = .None
+    let c = Clearing { at: point(world.map, flag.node).truncate() }
     if flag.building is .Some(b) && world.buildings[b].kind != .DigSite {
-        path = .Some(point(world.map, world.buildings[b].node).truncate().sub(at))
+        for q in strip_quads(world.map, world.buildings[b].node, flag.node, PATH_HALF, PATH_TOP) { c.path.push(q) }
     }
-    Clearing { at, path }
+    c
+}
+
+/// Height at `p` of a triangle seen from above, if it lies there.
+priv fn height_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec2) -> Option<f32> {
+    let (u, v, q) = (b.sub(a), c.sub(a), p.sub(a.truncate()))
+    let area = perp(u.truncate()).dot(v.truncate())
+    if area.abs() < 0.000001 { return .None }
+    let s = perp(q).dot(v.truncate()) / area
+    let t = perp(u.truncate()).dot(q) / area
+    if s < -0.0001 || t < -0.0001 || s + t > 1.0001 { return .None }
+    .Some(a.z + s * u.z + t * v.z)
 }
 
 pub fn Clearing.top(c: Clearing, map: sim.Map, p: math.Vec2) -> f32 {
     // By the shore the land goes on down to the bed.
     let land = grounded(map, p).z
     let top = land.max(water(map, p) ?? land) + ROAD_TOP
-    let .Some(path) = c.path else { return top }
-    // Mesh.strip lays it in four flat lengths.
-    let piece = path.scale(0.25)
-    let side = perp(live3d.unit2(path)).scale(PATH_HALF)
-    let t = p.sub(c.at).dot(piece) / piece.dot(piece)
-    let across = p.sub(c.at).dot(side) / (PATH_HALF * PATH_HALF)
-    if t < 0.0 || across.abs() >= 1.0 { return top }
-    let z = PATH_TOP
-    for (sign, share) in [(1.0f32, 0.5 + 0.5 * across), (-1.0, 0.5 - 0.5 * across)] {
-        let edge = c.at.add(side.scale(sign)).add(piece.scale(t.floor()))
-        let (near, far) = (grounded(map, edge).z, grounded(map, edge.add(piece)).z)
-        z += share * (near + (far - near) * (t - t.floor()))
+    for q in c.path {
+        top = top.max(height_in(q[0], q[1], q[2], p) ?? height_in(q[0], q[2], q[3], p) ?? top)
     }
-    top.max(z)
+    top
 }
 
 /// How steeply a ware's underside rises from left to right. Planks and logs are drawn end on, with

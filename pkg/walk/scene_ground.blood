@@ -31,15 +31,22 @@ priv fn strip_edges(p: math.Vec2, side: math.Vec2) -> (math.Vec2, math.Vec2) {
     (p.sub(side.scale(1.0 + wear)), p.add(side.scale(1.0 - wear)))
 }
 
-pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lift: f32, color: math.Vec3) {
+/// The four flat lengths of a strip between two nodes, each over the triangles 0 1 2 and 0 2 3.
+pub fn strip_quads(map: sim.Map, from: u32, to: u32, width: f32, lift: f32) -> [[math.Vec3; 4]; 4] {
     let a = point(map, from).truncate()
     let b = point(map, to).truncate()
     let side = perp(live3d.unit2(b.sub(a))).scale(width)
+    let out = [[math.Vec3.ZERO; 4]; 4]
     for i in 0..4 {
         let (xl, xr) = strip_edges(a.lerp(b, i.to_f32() / 4.0), side)
         let (yl, yr) = strip_edges(a.lerp(b, (i + 1).to_f32() / 4.0), side)
-        m.decal(map, [xl, xr, yr, yl], lift, color)
+        out[i] = [grounded(map, xl, lift), grounded(map, xr, lift), grounded(map, yr, lift), grounded(map, yl, lift)]
     }
+    out
+}
+
+pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lift: f32, color: math.Vec3) {
+    for q in strip_quads(map, from, to, width, lift) { m.face3(q, color) }
 }
 
 /// How far a field's bank leans in under its bed, in model units: less than the soil's bevel.
