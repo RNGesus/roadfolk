@@ -265,14 +265,15 @@ priv fn headframe(mut g: Geo, mut rng: Rng) {
     let hub = math.Vec3.new(-2.75, 0.0, 13.85)
     let axis = math.Vec3.Y
     for y in [-2.4f32, 2.4] {
-        block(mut g, .Oak, jitter(mut rng, 0.05), math.Vec3.new(-5.4, y - 0.4, 8.0), math.Vec3.new(-4.6, y + 0.4, 15.7), BEVEL)
-        beam(mut g, .Oak, math.Vec3.new(-1.0, y, 8.4), math.Vec3.new(hub.x, y, 13.0), 0.63)
-        block(mut g, .Oak, 1.04, math.Vec3.new(-5.1, y - 0.38, 12.75), math.Vec3.new(-1.97, y + 0.38, 13.38), 0.09)
+        // Keep both feet on the crown, inside the undercut below the moss.
+        block(mut g, .Oak, jitter(mut rng, 0.05), math.Vec3.new(-5.15, y - 0.4, 9.7), math.Vec3.new(-4.35, y + 0.4, 15.7), BEVEL)
+        beam(mut g, .Oak, math.Vec3.new(-1.5, y, 9.7), math.Vec3.new(hub.x, y, 13.0), 0.63)
+        block(mut g, .Oak, 1.04, math.Vec3.new(-4.85, y - 0.38, 12.75), math.Vec3.new(-1.97, y + 0.38, 13.38), 0.09)
         let seat = hub.add(axis.scale(y))
         block(mut g, .Iron, 1.16, seat.sub(math.Vec3.new(0.57, 0.32, 0.5)), seat.add(math.Vec3.new(0.57, 0.32, 0.41)), BEVEL)
         lathe(mut g, .Steel, 0.68, seat, axis.scale(y.signum()), [(0.36, 0.3), (0.32, 0.4), (0.2, 0.4)], 10)
     }
-    block(mut g, .Plank, 0.95, math.Vec3.new(-5.5, -3.4, 15.62), math.Vec3.new(-4.5, 3.4, 16.4), BEVEL)
+    block(mut g, .Plank, 0.95, math.Vec3.new(-5.25, -3.4, 15.62), math.Vec3.new(-4.25, 3.4, 16.4), BEVEL)
     rod(mut g, .Iron, .Steel, 1.05, hub.sub(axis.scale(2.94)), hub.add(axis.scale(2.94)), 0.21, 8)
     rod(mut g, .DarkWood, .Oak, 1.0, hub.sub(axis.scale(1.42)), hub.add(axis.scale(1.42)), 0.89, 12)
     let shade = jitter(mut rng, 0.05)
@@ -328,9 +329,10 @@ priv fn winding_rope(mut g: Geo, hub: math.Vec3) {
         })
     }
     g.bloodshot_tinted(.Sack, hub, cord.mesh(55.0), { _, _, uv => math.Vec3.splat(0.64 + 0.33 * uv.y) })
-    let guide = hub.add(math.Vec3.new(radius, -2.0 * pitch, -2.52))
-    block(mut g, .Oak, 1.04, guide.sub(math.Vec3.new(0.81, 1.0, 1.1)), guide.add(math.Vec3.new(0.81, 1.0, 0.0)), 0.11)
-    lathe(mut g, .Iron, 1.16, guide, math.Vec3.Z, [(0.46, -0.03), (0.4, 0.12), (0.24, 0.12), (0.22, 0.0)], 10)
+    // Seat the guide on the higher shelf, clear of the seam behind the roof.
+    let guide = hub.add(math.Vec3.new(radius, -2.0 * pitch, -2.35))
+    block(mut g, .Oak, 1.04, guide.sub(math.Vec3.new(0.56, 0.56, 1.0)), guide.add(math.Vec3.new(0.56, 0.56, 0.0)), 0.09)
+    lathe(mut g, .Iron, 1.16, guide, math.Vec3.Z, [(0.42, -0.03), (0.36, 0.1), (0.24, 0.1), (0.22, 0.0)], 10)
 }
 
 /// A square timber `w` thick from `a` to `b`, its faces square to the vertical plane through it.
