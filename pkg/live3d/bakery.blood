@@ -136,69 +136,134 @@ priv fn oven(mut g: Geo, mut rng: Rng) -> math.Vec3 {
     coping(mut g, mut rng, stone, c, across, (rim, HEARTH), 15)
     let floor = c.add(math.Vec3.Z.scale((HEARTH - 0.06)))
     disc(mut g, .Limestone, 0.95, floor, math.Vec3.Z, OVEN_R, 32)
-    // The dome, a little taller than round, with a lip at its foot, and the mouth cut out of
-    // its lower part (turned towards the front).
-    let r: f32 = OVEN_R - 0.2
-    let h: f32 = 3.8
-    let foot: f32 = HEARTH + 0.25
+    // Work in the plane of the mouth. Depth runs from the centre out towards the baker.
     let m = unit3(math.Vec3.new(1.0, 0.55, 0.0))
     let t = math.Vec3.new(-m.y, m.x, 0.0)
-    let arch_r: f32 = 1.5
-    let ring: f32 = 0.72
-    let s_cut = std.f32.pow(((arch_r + 0.05) / h), 1.0 / 1.1).asin()
-    let lower: Vec<(f32, f32)> = [(r + 0.1, HEARTH), (r + 0.1, foot - 0.03), (r, foot)]
-    append(mut lower, generate_range(1, 4 + 1, { i => oven_dome(s_cut * i.to_f32() / 4.0, r, foot, h) }))
-    let upper: Vec<(f32, f32)> = generate_range(0, 10 + 1, { i => oven_dome(s_cut + (std.f32.PI * 0.5 - s_cut) * i.to_f32() / 10.0, r, foot, h) })
-    let (facing, gap) = (m.y.atan2(m.x), ((arch_r + 0.05f32) / r).asin())
-    g.one_part({ g =>
-        lathe_arc(mut g, .Clay, 1.0, c, math.Vec3.Z, lower, 30, facing + gap, facing - gap + std.f32.TAU)
-        lathe(mut g, .Clay, 1.0, c, math.Vec3.Z, upper, 36)
-    })
-    // The chamber inside, dark, with the fire at the back and loaves on the hearth.
-    let inner: f32 = r - 0.35
-    // The hearth floor glows with the heat.
-    disc(mut g, .Ember, 0.62, c.add(math.Vec3.Z.scale(foot)), math.Vec3.Z, inner, 24)
-    // Open towards the mouth as well, or its front face would hide what is inside.
-    let inner_gap = std.f32.min(((arch_r + 0.05) / inner), 1.0).asin()
-    let chamber: [(f32, f32); 4] = [(inner, HEARTH + 0.01), (inner, foot + 1.0), (inner * 0.6, foot + 2.5), (0.0, foot + 2.9)]
-    lathe_arc(mut g, .Void, 1.0, c, math.Vec3.Z, chamber, 24, facing + inner_gap, facing - inner_gap + std.f32.TAU)
-    cuboid(
-        mut g,
-        .Ember,
-        1.0,
-        c.sub(m.scale(0.6)).sub(t.scale(1.1)).add(math.Vec3.Z.scale(foot)),
-        m.scale(1.0),
-        t.scale(2.2),
-        math.Vec3.Z.scale(0.3),
-        0.08,
-    )
-    for i in 0..[-0.75f32, 0.05, 0.8].len() {
-        let s = [-0.75f32, 0.05, 0.8][i]
-        let dir = unit3((t.scale((0.9 + 0.1 * i.to_f32())).add(m.scale(0.3))))
-        loaf(
-            mut g,
-            mut rng,
-            .HotBread,
-            c.add(m.scale((r - 0.95 - 0.3 * (i % 2).to_f32()))).add(t.scale(s)).add(math.Vec3.Z.scale(foot)),
-            dir,
-            0.9,
-            0.36,
-        )
+    let foot = HEARTH + 0.25
+    let f = Frame.new(c.add(math.Vec3.Z.scale(foot)), t, m)
+    oven_shell(mut g, f)
+    oven_chamber(mut g, f)
+    for (across, depth, tilt) in [(-1.0f32, 2.47f32, 0.28f32), (0.0, 1.93, -0.23), (0.97, 2.58, -0.02)] {
+        let centre = f.at(across, 0.0, depth)
+        let along = unit3(t.add(m.scale(tilt)))
+        baking_loaf(mut g, Frame.new(centre, along, along.cross(math.Vec3.Z)), jitter(mut rng, 0.06))
     }
-    // Mouth: a stone arch round the opening, standing proud of the dome.
-    let base = c.add(m.scale((r - 0.5))).add(math.Vec3.Z.scale(foot))
-    let mouth = Arch { opening: (-arch_r, 0.0, 2.0 * arch_r, arch_r), ring, mat: .Limestone, proud: 0.7, depth: 1.15, over: .None }
-    mouth.lay(mut g, mut rng, Frame.new(base, t, m))
-    // A stone ledge under the mouth to draw the loaves out onto.
-    let ledge = base.add(m.scale(0.55)).sub(t.scale(1.6)).sub(math.Vec3.Z.scale(0.4))
-    cuboid(mut g, .Limestone, 1.0, ledge, m.scale(0.75), t.scale(3.2), math.Vec3.Z.scale(0.4), BEVEL)
-    // Flue: a clay pot on the crown of the dome.
-    let top = c.add(math.Vec3.Z.scale((HEARTH + 0.25 + h - 0.15)))
-    lathe(mut g, .Clay, 0.95, top, math.Vec3.Z, [(0.7, 0.0), (0.62, 0.7), (0.72, 0.75), (0.72, 0.95), (0.45, 0.95), (0.45, 0.5)], 16)
-    disc(mut g, .Void, 1.0, top.add(math.Vec3.Z.scale(0.6)), math.Vec3.Z, 0.45, 12)
+    // Keep the outside span and nine stones. The slender inner edge takes the firelight.
+    let base = c.add(m.scale((OVEN_R - 0.2) - 0.5)).add(math.Vec3.Z.scale(foot))
+    let mouth = Arch { opening: (-1.71, 0.0, 3.42, 1.71), ring: 0.51, mat: .Limestone, proud: 0.7, depth: 1.55, over: .None }
+    g.tinted({ mut arch =>
+        mouth.lay(mut arch, mut rng, Frame.new(base, t, m))
+    }, { _, v =>
+        let p = position(v).sub(f.o)
+        let inside = ((3.14 - p.dot(m)) / 1.5).clamp(0.0, 1.0)
+        let edge = (2.18 - math.Vec2.new(p.dot(t), p.z).length()).clamp(0.0, 0.5)
+        math.Vec3.new(1.03 - 0.23 * inside, 1.03 - 0.52 * inside - 0.29 * edge, 1.0 - 0.58 * inside - 0.51 * edge)
+    })
+    // Both springers sit on the same stone bed, with a projecting lip for the peel.
+    g.one_part({ slab =>
+        f.boxed(mut slab, .Limestone, 0.84, (-2.19, 2.19), (-0.39, 0.0), (1.7, 3.14), BEVEL)
+        f.boxed(mut slab, .Limestone, 1.0, (-1.72, 1.72), (-0.42, -0.01), (3.02, 3.67), BEVEL)
+    })
+    oven_flue(mut g, f)
     base.add(m.scale(0.2)).add(math.Vec3.Z.scale(0.4))
 }
 
-priv fn oven_dome(s: f32, r: f32, foot: f32, h: f32) -> (f32, f32) {
-    (r * std.f32.pow(std.f32.max(s.cos(), 0.0), 0.9), foot + h * std.f32.pow(std.f32.max(s.sin(), 0.0), 1.1))
+// Draw the sheet around the back of the oven. Its two edges follow the opening
+// inside the stonework, meeting above the keystone and continuing up to the pot.
+priv fn oven_shell(mut g: Geo, f: Frame) {
+    let clay = Loft.sheet(33)
+    for (z, radius) in [
+        (-0.29f32, 3.04f32), (-0.08, 3.10), (0.06, 3.02), (0.45, 3.00),
+        (0.93, 2.97), (1.38, 2.87), (1.72, 2.76), (1.9, 2.68), (1.97, 2.64),
+        (2.37, 2.43), (2.82, 2.08), (3.17, 1.69), (3.44, 1.22), (3.59, 0.73), (3.61, 0.49),
+    ] {
+        let gap = ((square(1.97) - square(z)).max(0.0).sqrt() / radius).asin()
+        clay.row({ i =>
+            let a = if i == 32 && gap == 0.0 { 0.0f32 } else { gap + (std.f32.TAU - 2.0 * gap) * i.to_f32() / 32.0 }
+            let wave = (3.0 * a + z * 0.8).sin() + 0.6 * (5.0 * a - z).cos()
+            let r = radius * (1.0 + 0.021 * wave)
+            let p = f.at(r * a.sin(), z, r * a.cos())
+            (p, math.Vec2.new(a, z))
+        })
+    }
+    g.bloodshot_tinted(.Clay, math.Vec3.ZERO, clay.mesh(55.0), { _, n, uv =>
+        let (a, z) = (uv.x, uv.y)
+        let wash = 0.055 * (3.0 * a + z).sin() + 0.035 * (7.0 * a - 2.0 * z).cos()
+        let light = wash + 0.17 * n.z - 0.13 * (1.0 - z).clamp(0.0, 1.0)
+        math.Vec3.new(0.94, 0.82, 0.75).add(math.Vec3.splat(light))
+    })
+}
+
+// A deep, smoke-dark barrel vault. The glow pools low on the back wall and
+// falls away towards the lip, leaving a dark bed under the loaves.
+priv fn oven_chamber(mut g: Geo, f: Frame) {
+    let bed = Loft.sheet(3)
+    for (d, heat) in [(3.11f32, 0.78f32), (2.45, 0.32), (1.2, 0.57), (-0.1, 0.8)] {
+        bed.row({ i =>
+            let u = i.to_f32() - 1.0
+            (f.at(1.74 * u, 0.018, d), math.Vec2.new(heat, u))
+        })
+    }
+    g.bloodshot_tinted(.Ember, math.Vec3.ZERO, bed.mesh(90.0), { _, _, uv =>
+        math.Vec3.new(1.0, 0.88, 0.78).scale(uv.x * (1.0 - 0.45 * uv.y.abs()))
+    })
+    let vault = Loft.sheet(10)
+    for (d, r) in [(1.68f32, 1.73f32), (1.46, 1.71), (0.15, 1.7), (0.0, 0.25)] {
+        vault.row({ i =>
+            let a = std.f32.PI * i.to_f32() / 9.0
+            (f.at(r * a.cos(), r * a.sin(), d), math.Vec2.new(d, a))
+        })
+    }
+    g.bloodshot_tinted(.Ember, math.Vec3.ZERO, vault.mesh(50.0), { p, _, uv =>
+        let heat = (1.0 - (p.z - f.o.z) / 1.68).max(0.0) * (1.0 - uv.x / 2.5)
+        math.Vec3.new(0.11 + 0.57 * heat, 0.065 + 0.38 * heat, 0.20 + 0.26 * heat)
+    })
+    f.boxed(mut g, .Ember, 0.56, (-1.45, 1.45), (-0.12, 0.31), (-0.25, 0.49), 0.10)
+}
+
+// Pinch two diagonal scores into the crown. The soft crumb inside the cuts
+// stays pale while the crust darkens where it meets the hearth.
+priv fn baking_loaf(mut g: Geo, f: Frame, shade: f32) {
+    let dough = Loft.new(12)
+    for (u, r, cut) in [
+        (-0.50f32, 0.26f32, 0.0f32), (-0.405, 0.68, 0.0), (-0.24, 0.96, 0.0),
+        (-0.16, 0.99, 1.0), (-0.10, 1.0, 0.0), (0.09, 1.0, 0.0),
+        (0.16, 0.99, 1.0), (0.23, 0.96, 0.0), (0.405, 0.68, 0.0), (0.50, 0.26, 0.0),
+    ] {
+        dough.ring({ i =>
+            let a = std.f32.TAU * i.to_f32() / 12.0
+            let score = cut * a.cos().max(0.0)
+            let z = 0.27 + 0.39 * r * a.cos() - 0.036 * score
+            let p = f.at(u + 0.16 * r * a.sin(), z.max(-0.01), 0.43 * r * a.sin())
+            (p, math.Vec2.new(score, r))
+        })
+    }
+    dough.cap(.Start)
+    dough.cap(.End)
+    g.bloodshot_tinted(.HotBread, math.Vec3.ZERO, dough.mesh(70.0), { p, _, uv =>
+        let golden = ((p.z - f.o.z) * 1.85).clamp(0.0, 1.0) * uv.y
+        let crust = math.Vec3.new(0.46 + 0.52 * golden, 0.30 + 0.70 * golden, 0.21 + 0.49 * golden)
+        crust.add(math.Vec3.new(0.22, 0.53, 1.40).scale(uv.x)).scale(shade)
+    })
+}
+
+priv fn oven_flue(mut g: Geo, f: Frame) {
+    let pot = Loft.new(16)
+    // Flare at the shoulder, then roll the rim back into the blackened throat.
+    for (z, r, tone) in [
+        (3.36f32, 1.03f32, 0.54f32), (3.59, 0.83, 0.91), (3.72, 0.72, 0.83),
+        (4.11, 0.63, 0.76), (4.16, 0.77, 0.72), (4.26, 0.87, 0.98),
+        (4.45, 0.86, 1.04), (4.55, 0.76, 1.18), (4.54, 0.58, 1.05),
+        (4.46, 0.50, 0.45), (4.08, 0.48, 0.15),
+    ] {
+        pot.ring({ i =>
+            let a = std.f32.TAU * i.to_f32() / 16.0
+            let p = f.at(r * a.sin() + 0.085 * (z - 3.5), z + 0.029 * (a * 2.0).cos(), r * a.cos())
+            (p, math.Vec2.new(a * r, tone))
+        })
+    }
+    g.bloodshot_tinted(.Clay, math.Vec3.ZERO, pot.mesh(55.0), { _, _, uv =>
+        math.Vec3.new(1.0, 0.88, 0.79).scale(uv.y)
+    })
+    disc(mut g, .Void, 0.65, f.at(0.08, 4.12, 0.0), math.Vec3.Z, 0.53, 16)
 }
