@@ -1,5 +1,7 @@
 # Art review: how a model or effect gets built and approved
 
+See the [model catalogue](bloodshot-catalogue.md) for priorities, previous passes and review results.
+
 Concepts come from image generation ([imagegen.md](imagegen.md)) and are modelled in code
 ([painting-to-model.md](painting-to-model.md)). That step kept failing in the same ways:
 
