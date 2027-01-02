@@ -46,13 +46,13 @@ priv fn amid(map: sim.Map, n: u32, t: sim.Terrain) -> bool {
     map.terrain[n] == t && map.neighbors(n).items().all({ m => map.terrain[m] == t })
 }
 
-test "only open ground carries a material, and high mountains carry snow" {
+test "mountains, turf and shores carry their cover, and high ground carries snow" {
     let w = sim.World.new(7)
     let map = w.map
     let palette = looks(map, w.regions())
     let (peak, turf, shore) = (false, false, false)
     for n in 0..map.len() {
-        let s = soil(map, palette, n)
+        let s = palette[n]
         let around = map.neighbors(n)
         if amid(map, n, .Mountain) {
             assert s.stony > 0.999 && s.sand == 0.0
@@ -72,12 +72,77 @@ test "only open ground carries a material, and high mountains carry snow" {
         }
     }
     assert turf && shore
-    // The shader paints any ground with a texcoord, so what lies on the terrain must have none.
-    let road = road_mesh(map, palette, w.flags[0].node, map.neighbors(w.flags[0].node).items()[0], false)
-    for v in road.vertices { assert v.nw == -1.0 && v.u == 0.0 && v.v == 0.0 }
-    let yard = ground_vertex(map, palette, point(map, w.flags[0].node).truncate(), 0.05, math.Vec3.ONE, 1.0)
-    assert yard.u == 0.0 && yard.v == 0.0 && (yard.nz > 0.0)
     assert peak
+}
+
+/// Ground with no normal is bare. Any other carries the terrain's cover, scaled by the same fade.
+priv fn blends(mesh: Mesh, map: sim.Map, palette: [Look]) -> (u64, u64) {
+    let (bare, full) = (0u64, 0u64)
+    for v in mesh.vertices {
+        if v.nw != -1.0 { continue }
+        let lit = live3d.normal(v).length()
+        if lit == 0.0 {
+            assert v.u == 0.0 && v.v == 0.0
+            bare += 1
+            continue
+        }
+        let l = look_at(map, palette, math.Vec2.new(v.x, v.y)) ?? palette[0]
+        let fade = lit / l.normal.length()
+        assert fade < 1.001 && (v.u - fade * (1.0 + l.stony)).abs() < 0.002 && (v.v - fade * l.sand).abs() < 0.002
+        if fade > 0.999 {
+            let there = terrain_vertex(live3d.position(v), l)
+            assert v.r == there.r && v.g == there.g && v.b == there.b
+            full += 1
+        }
+    }
+    (bare, full)
+}
+
+test "roads, aprons and yards start bare and end as the terrain beside them" {
+    let w = sim.World.new(7)
+    let map = w.map
+    let palette = looks(map, w.regions())
+    // Roads over turf, a mountain and the shore.
+    for t in [sim.Terrain.Grass, .Mountain, .Water] {
+        let n = 0u32
+        for m in 0..map.len() {
+            let (x, y) = map.xy(m)
+            if x > 2 && y > 2 && x < map.w - 3 && y < map.h - 3 && map.terrain[m] == t { n = m }
+        }
+        assert n > 0
+        for end in [n, n + 1] {
+            for busy in [false, true] {
+                let (bare, full) = blends(road_mesh(map, palette, n, end, busy), map, palette)
+                assert bare > 0 && full > 0
+            }
+        }
+    }
+    let hq = w.buildings[w.hq]
+    // The castle's site, then the same building wherever the ground first needs a raised one.
+    let (flat, raised) = (false, false)
+    let site = w.clone()
+    for n in 0..map.len() {
+        let (x, y) = map.xy(n)
+        if x < 4 || y < 4 || x > map.w - 5 || y > map.h - 5 || (flat && raised) { continue }
+        site.buildings[w.hq].node = n
+        let platform = Mesh {}
+        let apron = foundation(site, palette, w.hq.to_u64(), base(map, site.buildings[w.hq]), mut platform)
+        let (_, full) = blends(apron, map, palette)
+        assert full > 0 || !platform.vertices.is_empty()
+        // A raised site keeps its own stone and cap, whatever its texcoord is for.
+        for v in platform.vertices { assert v.nw <= -2.0 }
+        if platform.vertices.is_empty() { flat = true } else { raised = true }
+    }
+    assert flat && raised
+    let rim = apron_point(map, palette, point(map, hq.node).truncate(), 4.0, 0.65, 0, 0, (1.5, 0.0))
+    let edge = Mesh {}
+    edge.push(rim)
+    assert blends(edge, map, palette) == (0, 1)
+    let yard = Placement { cluster: .WoodcutterSawhorse, pos: point(map, hq.node), yaw: 0.0, node: hq.node, seed: 1 }
+    let (_, full) = blends(yard.ground_mesh(map, palette), map, palette)
+    assert full == 20
+    let f = scene_fragment()
+    assert f.contains("kind > -1.5 && uv.x < -0.5") && f.contains("kind > -1.5 && uv.x > 0.0 && lit > 0.001")
 }
 
 test "walk shaders share the bake decoder and match scene, contact and shade uniforms" {

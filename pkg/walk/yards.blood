@@ -196,9 +196,8 @@ pub fn Placement.ground_mesh(p: Placement, map: sim.Map, palette: [Look]) -> Mes
         let a = j.to_f32() / 20.0 * std.f32.TAU
         let rag = 1.0 + 0.11 * (a * 3.0 + phase).sin() + 0.07 * (a * 7.0 - phase).cos()
         let at = p.pos.truncate().add(axis(a).scale(radius * 1.35 * f * rag))
-        let (grass, normal) = color_at(map, palette, at) ?? (earth, math.Vec3.ZERO)
         let k = w * strength * (0.92 + 0.16 * scene.hash01(p.seed.wrapping_mul(31).wrapping_add(j.to_u32() * 5 + (f * 10.0).to_u32())))
-        out.vertices.push(land_vertex(grounded(map, at, 0.08), grass.lerp(earth, k.min(1.0)), if w > 0.1 { math.Vec3.ZERO } else { normal }))
+        out.vertices.push(ground_vertex(map, palette, at, 0.08, earth, 1.0 - k.min(1.0)))
     }
     for i in 0u32..20 {
         let a = 1 + 2 * i

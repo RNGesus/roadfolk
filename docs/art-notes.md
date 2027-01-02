@@ -35,8 +35,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
     earth that frays into the grass (`foundation` and `apron_point` in `pkg/walk/scene_ground.blood`).
     Roads get a ragged shoulder that blends from earth into the local grass colour, and flag
     circles get a round patch with the same blend (`road_mesh`, `fray` and `ground_vertex` in
-    `pkg/walk`). Both take their grass from `walk.color_at` and fade the sun term out at their
-    edge so they don't leave a seam.
+    `pkg/walk`). Both fade into the terrain's own paint and light through `ground_vertex`,
+    so they don't leave a seam.
 - **Surfaces.** Moss and ochre roof tiles are mottled per tile (dark, sunny and patchy tiles,
   some bare), with a weaker tile-edge shine than clay. Stone and timber darken near the
   ground (`grime` in both the map and walk shaders). Mine and quarry crags are faceted rock
@@ -85,8 +85,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
   overhead map keeps its existing palette and sprites; press `R` there to toggle region names.
 - **Open ground in the walk.** Meadow, sand, rock, snow and lake each have their own paint, and snow
-  starts at the same height as on the map. Keep the meadow's washes close to the region's grass colour,
-  which road shoulders and yards fade into ([before and after](concepts/walk-terrain/README.md)).
+  starts at the same height as on the map. Road shoulders and yards fade into that paint through
+  `ground_vertex`, so their outer edges don't show ([before and after](concepts/walk-terrain/README.md)).
 - **Landmark ruins** ([ruins.md](ruins.md)). There is one per region outside the seat, modelled from approved
   paintings in `docs/concepts/ruins/`.
   - **Style:** the house kit, a little too tall and too precise next to the settlers' houses.

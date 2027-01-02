@@ -117,7 +117,7 @@ priv fn node_normal(map: sim.Map, n: u32) -> math.Vec3 {
     live3d.unit3(sum)
 }
 
-/// Smooth normal for objects following the slope. The terrain itself keeps Rust's flat faces.
+/// Smooth normal for objects following the slope.
 pub fn surface_at(map: sim.Map, x: f32, y: f32) -> Option<(u32, f32, math.Vec3)> {
     let .Some(tri) = face(map, math.Vec2.new(x, y)) else { return .None }
     let (nearest, z) = land_at(map, tri)
@@ -176,25 +176,24 @@ pub fn nearby_faces(map: sim.Map, node: u32, half: f32, draw: ([math.Vec3; 3]) -
     }
 }
 
-pub fn tint(map: sim.Map, palette: [Look], n: u32) -> math.Vec3 {
-    let grass = palette[n].grass
-    let shift = grass.sub(math.Vec3.new(138.0, 164.0, 88.0)).scale(0.35)
-    let rgb = match map.terrain[n] {
-        .Water => math.Vec3.new(146.0, 146.0, 104.0)
-        .Mountain => math.Vec3.new(151.0, 146.0, 129.0).add(shift)
-        .Grass => {
-            let neighbours = map.neighbors(n)
-            if neighbours.items().any({ m => map.terrain[m] == .Water }) { math.Vec3.new(177.0, 177.0, 117.0).add(shift) } else { grass }
-        }
-    }
-    rgb.scale(1.0 / 255.0).scale(0.94 + scene.hash01(n) * 0.11)
+/// The ground's grass colour and smooth normal at `p`, as the terrain interpolates them.
+pub fn color_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<(math.Vec3, math.Vec3)> {
+    let .Some(l) = look_at(map, palette, p) else { return .None }
+    .Some((l.grass, l.normal))
 }
 
-pub fn color_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<(math.Vec3, math.Vec3)> {
+priv fn look_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<Look> {
     let .Some(t) = face(map, p) else { return .None }
-    let rgb = math.Vec3.ZERO
-    for (n, w) in t { rgb = rgb.add(tint(map, palette, n).scale(w)) }
-    .Some((rgb, upward(ground(map, t[0].0), ground(map, t[1].0), ground(map, t[2].0))))
+    let out = Look { grass: math.Vec3.ZERO, fir_share: 0.0, stony: 0.0, sand: 0.0, normal: math.Vec3.ZERO }
+    for (n, w) in t {
+        let l = palette[n]
+        out.grass = out.grass.add(l.grass.scale(w))
+        out.fir_share += l.fir_share * w
+        out.stony += l.stony * w
+        out.sand += l.sand * w
+        out.normal = out.normal.add(l.normal.scale(w))
+    }
+    .Some(out)
 }
 
 priv fn land_vertex(p: math.Vec3, rgb: math.Vec3, normal: math.Vec3) -> scene.SceneLitVertex {
@@ -205,40 +204,6 @@ priv fn land_vertex(p: math.Vec3, rgb: math.Vec3, normal: math.Vec3) -> scene.Sc
     }
 }
 
-/// A node's own colour and how much of each material lies there. The shader paints the
-/// materials (`TERRAIN_PAINT`), so the colour is always the region's grass.
-@derive(Copy)
-priv struct Soil {
-    grass: math.Vec3
-    /// 0 turf, 1 bare rock, 2 deep snow. Going from turf to snow passes through rock.
-    stony: f32
-    sand: f32
-}
-
-/// The map's snow line (`scene.terrain_materials`): bare rock up to height 17, all snow from 22.
-priv fn cover(map: sim.Map, n: u32) -> (f32, f32) {
-    match map.terrain[n] {
-        .Water => (0.0, 1.0)
-        .Mountain => (1.0 + ((map.height[n].to_f32() - 17.0) / 5.0).clamp(0.0, 1.0), 0.0)
-        .Grass => (0.0, if map.neighbors(n).items().any({ m => map.terrain[m] == .Water }) { 0.85 } else { 0.0 })
-    }
-}
-
-/// Averaged with the neighbours once, so borders curve between nodes.
-priv fn soil(map: sim.Map, palette: [Look], n: u32) -> Soil {
-    let (stony, sand) = cover(map, n)
-    let around = map.neighbors(n)
-    let k = 0.5 / around.items().len().to_f32()
-    stony *= 0.5
-    sand *= 0.5
-    for m in around.items() {
-        let (h, s) = cover(map, m)
-        stony += h * k
-        sand += s * k
-    }
-    Soil { grass: palette[n].grass.scale((0.94 + scene.hash01(n) * 0.11) / 255.0), stony, sand }
-}
-
 pub struct Terrain {
     pub land: Mesh = Mesh {}
     pub water: Mesh = Mesh {}
@@ -246,23 +211,22 @@ pub struct Terrain {
 
 pub fn meshes(map: sim.Map, palette: [Look]) -> Terrain {
     let out = Terrain {}
-    let soils = [soil(map, palette, n) for n in 0..map.len()]
-    terrain_cells(mut out, map, soils, 0, (map.w - 1) * (map.h - 1))
+    terrain_cells(mut out, map, palette, 0, (map.w - 1) * (map.h - 1))
     out
 }
 
-/// Only these vertices carry a texcoord among those tagged as ground: u is 1 to 3 on land
-/// (one more than `Soil.stony`) and -1 on water. Roads, yards and footings stay at 0.
-priv fn terrain_cells(mut out: Terrain, map: sim.Map, soils: [Soil], first: u32, end: u32) {
+/// The terrain's look at `p`. Its texcoord holds the cover: u is 1 to 3 on land (one more than
+/// `Look.stony`), v the sand. A road, yard or footing of its own colour stays at 0.
+priv fn terrain_vertex(p: math.Vec3, l: Look) -> scene.SceneLitVertex {
+    scene.SceneLitVertex { u: 1.0 + l.stony, v: l.sand, ..land_vertex(p, l.grass, l.normal) }
+}
+
+priv fn terrain_cells(mut out: Terrain, map: sim.Map, palette: [Look], first: u32, end: u32) {
     for cell in first..end {
         let x = cell % (map.w - 1)
         let y = cell / (map.w - 1)
         for t in triangles(map, x, y) {
-            let normal = upward(ground(map, t[0]), ground(map, t[1]), ground(map, t[2]))
-            for n in t {
-                let s = soils[n]
-                out.land.push(scene.SceneLitVertex { u: 1.0 + s.stony, v: s.sand, ..land_vertex(ground(map, n), s.grass, normal) })
-            }
+            for n in t { out.land.push(terrain_vertex(ground(map, n), palette[n])) }
             if level(map, t) is .Some(z) {
                 for n in t {
                     let v = land_vertex(point(map, n).truncate().extend(z), LAKE, math.Vec3.ZERO)
@@ -273,8 +237,14 @@ priv fn terrain_cells(mut out: Terrain, map: sim.Map, soils: [Soil], first: u32,
     }
 }
 
-/// Shared road shoulder and yard edge. Fade from unlit tread to the face's grass and normal.
+/// Shared road shoulder and yard edge, from bare `color` at `fade` 0 to the terrain itself at 1.
+/// The normal and the cover grow with `fade`. The shader reads its blend from the normal's length,
+/// so the outer edge is painted just as the ground beside it and the tread not at all.
 pub fn ground_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, color: math.Vec3, fade: f32) -> scene.SceneLitVertex {
-    let (grass, normal) = color_at(map, palette, p) ?? (color, math.Vec3.ZERO)
-    land_vertex(grounded(map, p, lift), color.lerp(grass, fade), normal.scale(fade))
+    let at = grounded(map, p, lift)
+    let .Some(l) = look_at(map, palette, p) else { return land_vertex(at, color, math.Vec3.ZERO) }
+    let v = terrain_vertex(at, Look { grass: color.lerp(l.grass, fade), normal: l.normal.scale(fade), ..l })
+    v.u *= fade
+    v.v *= fade
+    v
 }

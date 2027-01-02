@@ -131,6 +131,8 @@ void main() {
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
+    // The ground is laid in place. Its normal's length is how much of the terrain shows.
+    if (normal.w < -0.5) nrm = normal;
     if (Occluded > 3.5 && Occluded < 4.5) {
         float code = floor(normal.w / 16.0);
         float sun = mix(treeLight(code, Condition.x), treeLight(code, Condition.y), Condition.z);
@@ -163,6 +165,7 @@ pub fn scene_vertex() -> str {
 }
 
 priv const SCENE_FRAGMENT_HEADER: str = r"#version 100
+#extension GL_OES_standard_derivatives : require
 precision highp float;
 uniform sampler2D Texture;
 uniform float Cut;
@@ -214,6 +217,7 @@ float treeCast(sampler2D sheet, float row, vec2 p, float bearing, float slope) {
 
 priv const SCENE_FRAGMENT_MAIN: str = r"
 uniform sampler2D TreeSheet;
+float mottled() { return 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0)); }
 float groveLight() {
     vec2 along = normalize(Sun.xy);
     float shade = 0.0;
@@ -233,6 +237,8 @@ float groveLight() {
     return 1.0 - shade * (1.0 - smoothstep(65.0, 155.0, distanceToEye));
 }
 void main() {
+    vec2 spread = fwidth(world.xy);
+    float pixel = max(spread.x, spread.y);
     vec3 haze = mix(mix(vec3(0.80,0.86,0.83), vec3(1.0,0.70,0.48), Day.z), vec3(0.20,0.26,0.41), Day.w);
     if (nrm.w > 10.5 && nrm.w < 11.5) {
         gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), haze, smoothstep(45.,160.,distanceToEye) * Haze), 1.0);
@@ -248,14 +254,24 @@ void main() {
     float emissive = 0.0;
     float kind = nrm.w;
     if (kind < -0.5) {
-        // Only the terrain's own faces carry a material (`terrain_cells`).
-        bool terrain = abs(uv.x) > 0.5;
-        if (uv.x > 0.5) c = land(c);
-        else if (terrain) c = lake(c);
         // The ground and what lies flat on it: lit in the vertex colour, mottled in the plane.
         // Sunlit by its normal, unlit where it has none (a road, a path): a vertex of each in
         // one face (a road's shoulder fading into the grass) blends between the two.
         float lit = clamp(length(nrm.xyz), 0.0, 1.0);
+        // The terrain and whatever fades into it carry its cover (`terrain_vertex`), scaled by
+        // that fade. Bare earth and the raised sites have none and keep the plain mottling.
+        float painted = 0.0;
+        if (kind > -1.5 && uv.x < -0.5) {
+            painted = 1.0;
+            c = lake(c, pixel);
+        } else if (kind > -1.5 && uv.x > 0.0 && lit > 0.001) {
+            // The fade runs into grass green, so cut it short on bare rock and snow.
+            float stony = uv.x / lit - 1.0;
+            painted = smoothstep(0.0, 0.9 - 0.5 * clamp(stony, 0.0, 1.0), lit);
+            vec3 cover = land(c, stony, uv.y / lit, pixel);
+            if (painted < 1.0) c *= mottled();
+            c = mix(c, cover, painted);
+        }
         if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
         if (Ruin.w > 0.0 && abs(kind + 2.0) > 0.5) {
             c *= 1.0 - 0.36 * Day.y * Ruin.w * (1.0 - ruinLight(vec3(0.,0.,1.)));
@@ -273,7 +289,7 @@ void main() {
             float joint = smoothstep(0.0, 0.06, min(cell.x, 1.0 - cell.x)) * smoothstep(0.0, 0.1, min(cell.y, 1.0 - cell.y));
             c *= (0.62 + 0.38 * joint) * (0.86 + 0.18 * hash(vec3(floor(along), row, 3.0)));
         }
-        if (!terrain) c *= 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0));
+        if (painted == 0.0) c *= mottled();
     } else if (length(nrm.xyz) > 0.1) {
         vec3 n = nrm.xyz;
         int k = int(kind + 0.5);
