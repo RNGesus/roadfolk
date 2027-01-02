@@ -167,18 +167,14 @@ priv fn shrine_terrace_root(mut g: Geo) {
         (math.Vec3.new(-10.5, 5.7, 8.2), 0.11),
     ])
     g.one_part({ g =>
-        let start = g.vertices.len()
-        g.bloodshot_mesh(.Driftwood, 0.83, math.Vec3.ZERO, root.mesh(10.0, 1))
-        g.bloodshot_mesh(.Driftwood, 0.83, math.Vec3.ZERO, fork.mesh(10.0, 1))
-        // Follow the grain down the twist. Keep a few warm, broken bands
-        // visible in the shadow of the leaves.
-        for vi in start..g.vertices.len() {
-            let v = g.vertices[vi]
+        g.tinted({ mut part =>
+            part.bloodshot_mesh(.Driftwood, 0.83, math.Vec3.ZERO, root.mesh(10.0, 1))
+            part.bloodshot_mesh(.Driftwood, 0.83, math.Vec3.ZERO, fork.mesh(10.0, 1))
+        }, { _, v =>
+            // Follow the grain down the twist. Keep a few warm, broken bands
+            // visible in the shadow of the leaves.
             let band = 0.96 + 0.08 * (v.v * 16.0 + v.u * 0.6).sin() + 0.10 * v.nz
-            v.r = channel(v.r, band * 1.05)
-            v.g = channel(v.g, band)
-            v.b = channel(v.b, band * 0.94)
-            g.vertices[vi] = v
-        }
+            math.Vec3.new(band * 1.05, band, band * 0.94)
+        })
     })
 }
