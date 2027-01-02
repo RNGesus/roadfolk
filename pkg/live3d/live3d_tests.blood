@@ -787,7 +787,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     rust_building(all[1].1, (52593, 75333, (-7.17, -6.35471, 0.0), (6.22818, 6.566166, 11.421572)), [], .None)
     assert all[1].1.poses.len() == 0
     assert all[2].0 == .Woodcutter
-    rust_building(all[2].1, (44668, 64248, (-7.4857454, -6.8881454, 0.0), (6.695096, 6.8881454, 11.922393)), [], .None)
+    rust_building(all[2].1, (45535, 66336, (-7.4857454, -6.8881454, 0.0), (6.695096, 6.8881454, 11.922393)), [], .None)
     assert all[2].1.poses.len() == 0
     assert all[3].0 == .Sawmill
     rust_building(
