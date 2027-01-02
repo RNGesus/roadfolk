@@ -1,4 +1,4 @@
-/// Terrain-conforming decals, road shoulders, level foundations and scaffold.
+/// Terrain-conforming decals, level foundations and scaffold.
 namespace walk
 
 priv fn rgb(r: u8, g: u8, b: u8) -> math.Vec3 { math.Vec3.new(r.to_f32(), g.to_f32(), b.to_f32()).scale(1.0 / 255.0) }
@@ -40,54 +40,6 @@ pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lif
         let (yl, yr) = strip_edges(a.lerp(b, (i + 1).to_f32() / 4.0), side)
         m.decal(map, [xl, xr, yr, yl], lift, color)
     }
-}
-
-priv fn fray(p: math.Vec2, reach: f32) -> f32 {
-    reach + 0.45 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
-}
-
-priv fn road_mesh(map: sim.Map, palette: [Look], from: u32, to: u32, busy: bool) -> Mesh {
-    let edge = if busy { rgb(140, 131, 112) } else { rgb(145, 118, 82) }
-    let dirt = if busy { rgb(176, 166, 142) } else { rgb(189, 159, 113) }
-    let scale: f32 = if busy { BUSY_SCALE } else { 1.0 }
-    let inner = 1.62 * scale
-    let outer = 2.7 * scale
-    let a = point(map, from).truncate()
-    let b = point(map, to).truncate()
-    let m = Mesh {}
-    if from == to {
-        for i in 0..12 {
-            let x = axis(i.to_f32() * std.f32.TAU / 12.0)
-            let y = axis((i + 1).to_f32() * std.f32.TAU / 12.0)
-            m.quad([
-                ground_vertex(map, palette, a.add(x.scale(inner)), 0.07, edge, 0.0),
-                ground_vertex(map, palette, a.add(y.scale(inner)), 0.07, edge, 0.0),
-                ground_vertex(map, palette, a.add(y.scale(outer)), 0.07, edge, 1.0),
-                ground_vertex(map, palette, a.add(x.scale(outer)), 0.07, edge, 1.0)
-            ])
-        }
-        m.patch(map, a, 1.65 * scale, 0.09, edge)
-        m.patch(map, a, ROAD_HALF * scale, ROAD_TOP, dirt)
-    } else {
-        let side = perp(live3d.unit2(b.sub(a)))
-        let n = (length(b.sub(a)) / 1.5).ceil().max(1.0).to_u64()
-        for i in 0..n {
-            let x = a.lerp(b, i.to_f32() / n.to_f32())
-            let y = a.lerp(b, (i + 1).to_f32() / n.to_f32())
-            for sign in [-1.0f32, 1.0] {
-                let d = side.scale(sign)
-                m.quad([
-                    ground_vertex(map, palette, x.add(d.scale(inner)), 0.07, edge, 0.0),
-                    ground_vertex(map, palette, y.add(d.scale(inner)), 0.07, edge, 0.0),
-                    ground_vertex(map, palette, y.add(d.scale(fray(y, outer))), 0.07, edge, 1.0),
-                    ground_vertex(map, palette, x.add(d.scale(fray(x, outer))), 0.07, edge, 1.0)
-                ])
-            }
-        }
-        m.strip(map, from, to, 1.65 * scale, 0.09, edge)
-        m.strip(map, from, to, ROAD_HALF * scale, ROAD_TOP, dirt)
-    }
-    m
 }
 
 /// How far a field's bank leans in under its bed, in model units: less than the soil's bevel.
