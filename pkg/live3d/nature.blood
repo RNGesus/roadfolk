@@ -408,7 +408,7 @@ priv const FIR_BLOCK: f32 = 1.2
 priv fn fir(variant: u64) -> Model {
     let rng = Rng.new(211 + variant * 23)
     let g = Geo.new()
-    conifer(mut g, mut rng, fir_plan(variant), 1.15, FIR_BLOCK)
+    conifer(mut g, mut rng, fir_plan(variant), true)
     Model { geo: g }
 }
 
@@ -416,16 +416,16 @@ priv fn fir(variant: u64) -> Model {
 priv fn young_fir() -> Model {
     let rng = Rng.new(241)
     let g = Geo.new()
-    conifer(mut g, mut rng, young_fir_plan(), 0.4, FIR_BLOCK * 0.62)
+    conifer(mut g, mut rng, young_fir_plan(), false)
     Model { geo: g }
 }
 
-priv fn conifer(mut g: Geo, mut rng: Rng, plan: FirPlan, girth: f32, b: f32) {
+priv fn conifer(mut g: Geo, mut rng: Rng, plan: FirPlan, grown: bool) {
     let h = plan.top.1
     // The trunk shows under the lowest tier, as pine.png's: thick, straight, a little flared.
     let z0 = plan.tiers[0].z
-    fir_wood(mut g, plan.tiers[0], girth, b)
-    paint(mut g, 0, math.Vec3.new(200.0, 122.0, 67.0))
+    let b = if grown { FIR_BLOCK } else { FIR_BLOCK * 0.62 }
+    fir_wood(mut g, plan.tiers[0], b, grown)
     // Up the tree the blocks go from the shaded blue-green to the sunlit yellow-green, and out
     // a lobe from its root to its lit end.
     // The viewer looks along -(1, 1): a lobe at turn 0 points at them.

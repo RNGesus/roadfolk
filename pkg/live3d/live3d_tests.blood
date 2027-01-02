@@ -989,6 +989,32 @@ test "quarrying preserves the granite below each cut" {
     }
 }
 
+test "oak and fir bark has varied ridges above darker clefts only on grown trees" {
+    for (species, count) in [(TreeSpecies.Oak, OAKS), (TreeSpecies.Pine, PINES)] {
+        for i in 0..=count {
+            let young = i == count
+            let m = walk_tree(species, i, young)
+            // The first ink part is the trunk. Compare its green channel
+            // after crown construction, where a flat repaint would show up.
+            let cleft: u8 = 0
+            let low: u8 = 255
+            let high: u8 = 0
+            for v in m.geo.vertices {
+                if v.a != m.geo.vertices[0].a { break }
+                assert v.nw == Grain.Wood.code() && v.r > v.g && v.g > v.b
+                if v.v == 0.0 { cleft = std.num.max(cleft, v.g) }
+                else {
+                    low = std.num.min(low, v.g)
+                    high = std.num.max(high, v.g)
+                }
+            }
+            assert cleft > 0
+            if young { assert cleft == low && low == high }
+            else { assert cleft < low && low < high }
+        }
+    }
+}
+
 test "walk trees and growth selection match the reference" {
     let expected: [(u64, u64, (f32, f32, f32), (f32, f32, f32)); 8] = [
         (4121, 7272, (-4.702378, -4.767722, 0.0), (4.7356205, 4.951981, 12.332801)),
