@@ -68,17 +68,19 @@ fn handoff_key(b: Build) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs
     digest(std.json.encode(parts))
 }
 
-fn checks(b: Build) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+fn checks(b: Build, quick: bool = false) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     let xvfb = std.sys.Env.var_non_empty("DISPLAY").is_none() && std.sys.which("xvfb-run", .AllowScripts).is_some()
     let env = b.env.clone()
     if std.sys.Env.var("BLOOD_TEST_TIMEOUT_MS").is_none() { env.push("BLOOD_TEST_TIMEOUT_MS=300000") }
     for step in ["check", "lint", "debug", "release"] {
+        if quick && step == "release" { return 0 }
         let suite = step == "debug" || step == "release"
         let argv: Vec<str> = []
         if suite && xvfb { argv.append_move(["xvfb-run", "-a"]) }
         argv.push("tools/blood")
         if suite {
             argv.append_move(["test", "--all-reaching"])
+            if quick { argv.append_move(["--skip-tag", "slow"]) }
             if step == "release" { argv.push("--release") }
         } else { argv.push(step.clone()) }
         std.sys.Stdio.write_out("+ ${std.text.join(argv, " ")}\n")?

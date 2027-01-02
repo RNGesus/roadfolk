@@ -307,6 +307,7 @@ test "player: a building from the palette, connected click by click" {
     assert g.world.buildings[1].is_active()
 }
 
+@tag("slow")
 test "carrier life: building the demo on foot registers the new crews before the next tick" {
     let g = game_of("--seed 7")
     g.start_walking()

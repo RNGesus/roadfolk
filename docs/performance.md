@@ -5,7 +5,11 @@ idle while timing. Don't compare the timing line as part of the simulation outpu
 
 ## Native handoff
 
-Run `tools/blood handoff` at the checkout root. It runs `tools/blood check`,
+For routine development use `tools/blood quick` at the checkout root. It runs check,
+lint and `tools/blood test --all-reaching --skip-tag slow` in debug. It keeps Blood's
+per-test cache and never reads or writes a full handoff receipt.
+
+For a release or an explicit full check, use `tools/blood handoff`. It runs `tools/blood check`,
 `tools/blood lint`, `tools/blood test --all-reaching` and
 `tools/blood test --all-reaching --release` in order. It then repeats the
 [figure compatibility test](experiments/igpu-figures.md#regression-checks)
@@ -54,9 +58,53 @@ to check that case independently.
 
 ## Test timings
 
-Use `blood test pkg/walk --skip-tag slow` for a shorter package run, or replace
-`pkg/walk` with `--all-reaching` to check the rest of the workspace too. The full
-handoff commands include slow tests by default. The `gpu` tag is independent.
+Use `tools/blood test pkg/walk --skip-tag slow` for a focused run. Aim for under
+10 seconds for a focused change, 30 seconds for a warm quick pass and two minutes
+for PR feedback. These are targets. Record cache state, CPU and wall time when
+comparing runs. Use `--slowest 5` to check for new bottlenecks.
+
+| When | Native Blood selection | Other coverage |
+|---|---|---|
+| Local quick | Debug, skip `slow` | Check and lint, hardware EGL for quick GPU cases |
+| Game PR | Debug and release, skip `gpu,slow` | Web ABI, scripted play and a smoke frame |
+| Nightly or manual | Debug and release, skip only `gpu` on hosted runners | Extra simulation seeds and full gameplay captures |
+| Nightly or manual on trusted hardware | Debug and release, select `gpu` on `main` | Full figure comparison in release and a separate Mesa ES 3.0 check |
+
+The [GPU job](../.github/workflows/ci.yml) needs the [self-hosted runner label](experiments/igpu-figures.md#regression-checks)
+in `ROADFOLK_GPU_RUNNER`. Without it, GPU coverage is skipped. Hosted captures use
+software rendering and cannot establish hardware pixel parity. Before release,
+run the full native handoff on a GPU host.
+
+Tag tests opening a hardware context with `gpu`. Independently, consider `slow` for
+a test taking at least three seconds in either profile. Confirm the timing and
+document the regression, why a quick check misses it and what changes put it at risk.
+Keep a fast example when expanding a sweep.
+
+| Changes | What the longer check catches that a small example can miss |
+|---|---|
+| Tick order or randomness | Replay across seeds and mid-job reloads can expose a divergent decision many ticks later. |
+| Saves or dispatch | Continuing old saves can expose lost reservations, deliveries or moved portals before checksums diverge. |
+| Shaders or figure baking | Hardware readback across the full bank catches pixel and mask differences outside a sample. |
+| Construction, routes or portals | Playing through a complete journey catches failures between individually valid steps. |
+| GPU resource ownership | Rebuilding caches and interrupting preparation expose stale handles and picking errors across frames. |
+
+Two uncached debug runs on 2 January 2027 at `7a8e84ff` found five more cases
+above the cutoff. The first run excluded GPU tests and the second included them.
+The following cases now run nightly on hosted CI.
+
+| Change at risk | Regression the extended fixture checks | Debug range |
+|---|---|---:|
+| Supply inspector and restoration | Switching from a bakery through a walk and a new dig site leaves a stale inspection trail. | 16.9–17.9 s |
+| Demo construction on foot | A new crew is missing on the first tick when a walking scene already exists. | 16.4–17.4 s |
+| Neighbour lighting | Moving the camera, growing and removing a tree leaves stale light on its neighbour. | 5.1–5.3 s |
+| Supply panel layout | At one of five viewport and building combinations the panel blocks the pin or the top bar hides a label. | 4.8–4.9 s |
+| Flag goods | A visible sprite corner clips through a particular combination of slope, path and traffic. | 4.1–4.2 s |
+
+On the same Ryzen 5 PRO 5650G with Blood 0.0.30 and hardware EGL, the debug
+test command with `--skip-tag slow` and verdict caching disabled took 40.96 s
+before and 27.54 s after tagging those cases (231.43 and 203.70 CPU-seconds).
+These are single observations. Two warm `tools/blood quick` passes including check
+and lint reused 544 verdicts each and took 23.00 s and 13.20 s. Host load varied.
 
 On 29 December 2026, we timed all 583 tests at `ed6cf3dc` with Blood 0.0.26,
 12 logical CPUs and hardware EGL. We tagged the 74 tests that took at least

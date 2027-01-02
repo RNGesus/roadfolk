@@ -16,7 +16,7 @@ on:
     paths: *build-inputs
   workflow_dispatch:
   schedule:
-    - cron: '27 6 * * *'
+    - cron: '27 2 * * *'
 
 permissions:
   contents: read
@@ -27,9 +27,8 @@ concurrency:
 
 # Hosted runners have no GPU, only Mesa's CPU renderer (llvmpipe). The game and its GPU tests refuse
 # that renderer on purpose, so CI splits the work:
-#   - Tests that open a headless context are tagged "gpu", and `tests` leaves them out with
-#     `--skip-tag gpu`. An untagged one fails here, so none is skipped by accident. Run them on a
-#     machine with a GPU before merging: a plain `blood test --all-reaching` includes them.
+#   - PRs run quick tests. Nightly and manual runs include slow tests in both profiles.
+#   - Hardware tests carry the independent gpu tag and run on a trusted GPU runner when configured.
 #   - test-walk.sh without --full plays its scenarios without opening a graphics context.
 #   - Captures pass --allow-software. They show that shaders compile and frames come out, not that
 #     pixels match a GPU's.
@@ -58,6 +57,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash .github/ci-scope.sh "$BASE" >> "$GITHUB_OUTPUT"
+      - name: Report missing hardware coverage
+        if: >-
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          (github.ref != 'refs/heads/main' || vars.ROADFOLK_GPU_RUNNER == '')
+        run: echo 'GPU tests skipped. Hardware coverage requires main and a configured ROADFOLK_GPU_RUNNER.' >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     if: github.event_name != 'schedule'
@@ -94,8 +98,10 @@ jobs:
 
   build:
     needs: scope
-    if: needs.scope.outputs.tools_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    if: needs.scope.outputs.tools_only != 'true' && github.event_name != 'push'
     name: ${{ matrix.check }}
+    env:
+      SKIP_TAGS: ${{ github.event_name == 'pull_request' && 'gpu,slow' || 'gpu' }}
     # Ubuntu 26.04 packages LLVM 22, the version the project is tested with. 24.04 doesn't.
     runs-on: ubuntu-26.04
     timeout-minutes: 25
@@ -132,9 +138,9 @@ jobs:
 
       # The window and clipboard tests accept a virtual display with a CPU renderer.
       - if: matrix.check == 'tests-debug'
-        run: xvfb-run -a blood test --all-reaching --skip-tag gpu
+        run: xvfb-run -a blood test --all-reaching --skip-tag "$SKIP_TAGS" --slowest 5
       - if: matrix.check == 'tests-release'
-        run: xvfb-run -a blood test --all-reaching --release --skip-tag gpu
+        run: xvfb-run -a blood test --all-reaching --release --skip-tag "$SKIP_TAGS" --slowest 5
 
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -195,10 +201,10 @@ jobs:
           retention-days: 7
       - if: needs.scope.outputs.settlers == 'true'
         run: |
-          blood test settlers
-          blood test settlers --release
-      - run: blood test pngdiff turntable
-      - run: blood test pngdiff turntable --release
+          blood test settlers --skip-tag slow
+          blood test settlers --release --skip-tag slow
+      - run: blood test pngdiff turntable --skip-tag slow
+      - run: blood test pngdiff turntable --release --skip-tag slow
       - &pngdiff
         name: Test native PNG comparisons and screenshot directories
         run: node --test apps/pngdiff/test_cli.mjs
@@ -263,18 +269,22 @@ jobs:
 
   # Opt in with the label of a Linux GPU runner provisioned with Mesa,
   # the pinned Blood toolchain and native build dependencies. Main only.
-  figure-gpu:
+  gpu:
     if: >-
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' && vars.ROADFOLK_GPU_RUNNER != ''
     runs-on: [self-hosted, linux, "${{ vars.ROADFOLK_GPU_RUNNER }}"]
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
-      - *checkout
+      # The GPU review tests need the front paintings omitted by the hosted checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - *fetch
-      - name: Compare every figure with the hardware baker
-        run: |
-          ROADFOLK_FULL_FIGURE_CACHE=1 tools/blood test native --release -k "figure compute:"
+      - name: Hardware tests in debug
+        run: tools/blood test --all-reaching --tag gpu --slowest 5
+      - name: Hardware tests in release including every figure
+        run: ROADFOLK_FULL_FIGURE_CACHE=1 tools/blood test --all-reaching --tag gpu --release --slowest 5
       - name: Check CPU compatibility on Mesa ES 3.0
         run: |
           MESA_GLES_VERSION_OVERRIDE=3.0 tools/blood test native --release -k "figure compute: older GLES"

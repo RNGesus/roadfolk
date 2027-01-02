@@ -229,6 +229,7 @@ test "supply chain: a load dropped where a new building splits its road is that 
     assert false
 }
 
+@tag("slow")
 test "supply chain: a pin stays clearable beside the panel, and hovering stays clear of the top bar" {
     for (width, height, kind) in [(1280u32, 800u32, sim.BuildingKind.Bakery), (1280, 300, .Bakery), (1280, 240, .Bakery), (800, 600, .Bakery), (1280, 800, .Well)] {
         let g = game_of("--demo bottleneck --seed 7 --warmup 11000 --size ${width}x$height")
@@ -276,6 +277,7 @@ test "supply chain: a hover kept through a change of scale or window is fitted a
     assert g.hover == .Some(node) && g.words.inspector.len() > low && fits(g)
 }
 
+@tag("slow")
 test "supply chain: a plan in hand speaks for itself, and its restoration yard starts a new trail" {
     let g = game_of("--demo --seed 7 --warmup 6000 --size 1280x900")
     open_office(mut g)
