@@ -20,6 +20,7 @@ priv const SMELTER_FY0: f32 = -0.9
 priv const SMELTER_FY1: f32 = 5.3
 priv const SMELTER_FH: f32 = 6.6
 priv const SMELTER_TURN: f32 = std.f32.PI / 12.0
+priv const HEARTH_LIP: f32 = 0.16
 
 /// The size of the roof tiles against the usual ones: about those of the headquarters' turrets,
 /// small enough for these short slopes to show their courses.
@@ -74,7 +75,7 @@ priv fn smelter_build(frame: u64) -> Model {
         (Frame.new(math.Vec3.new(SMELTER_FX0, SMELTER_FY0, 0.0), math.Vec3.X, math.Vec3.Y.neg()), SMELTER_FX1 - SMELTER_FX0),
     ]
     // The arch ends on a bed, so the course over it runs right across the front.
-    let (mu, mz, mw, mh) = (1.2f32, 1.2f32, 3.8f32, 3.9f32)
+    let (mu, mz, mw, mh) = (1.05f32, 1.2f32, 4.1f32, 3.9f32)
     let mouth = arched_hole(mu, mz, mw, mh)
     let walls: [(Frame, f32, Vec<Hole>); 3] = map3([0u64, 1, 2], { i => (faces[i].0, faces[i].1, []) })
     walls[0].2.push(mouth)
@@ -116,12 +117,15 @@ priv fn smelter_build(frame: u64) -> Model {
     g.tinted({ mut ring =>
         arch_ring(mut ring, mut rng, mouth_f, mu, mz, mw, mh, Mat.Limestone, SMELTER_FH)
     }, { _, v =>
-        let inside = smoothstep(0.0, 1.4, -v.ny * (v.y - c.y) - v.nz * std.f32.max(v.z - spring, 0.0))
-        math.Vec3.new(1.05, 0.98 - 0.35 * inside, 0.92 - 0.51 * inside)
+        // Carry the reflected fire up the inner arris and fade across each stone.
+        let radial = math.Vec2.new(v.y - c.y, std.f32.max(v.z - spring, 0.0))
+        let rim = 1.0 - smoothstep(0.0, 0.48, radial.length() - mw * 0.5)
+        let heat = rim * (1.0 - 0.54 * smoothstep(mz, mz + mh, v.z))
+        math.Vec3.new(1.03 + 0.38 * heat, 0.98 - 0.47 * heat, 0.94 - 0.80 * heat)
     })
     furnace_stones(mut g, arch, c, wall, foot, batter, 0.0)
     smelter_hearth(mut g, mouth_f, mu + mw * 0.5, mz, mw * 0.5, mh)
-    steps(mut g, mut rng, mouth_f, mu, mu + mw, 3, mz / 3.0, 0.7)
+    smelter_steps(mut g, mut rng, mouth_f, mu, mw, mz + HEARTH_LIP)
     let fire_at = mouth_f.at(mu + mw * 0.5, mz, -1.45)
     fire(mut g, mut rng, mouth_f, fire_at, frame)
     // Lean the tongs and a shorter poker against the spring of the arch.
@@ -307,18 +311,45 @@ priv fn furnace_stones(mut g: Geo, start: u64, c: math.Vec2, plan: math.Vec2, fo
     }
 }
 
+/// Three courses of granite, the top flush with the hearth. Like the kit
+/// steps, draw one split per course and three variations per block.
+priv fn smelter_steps(mut g: Geo, mut rng: Rng, f: Frame, u: f32, width: f32, sill: f32) {
+    let run = 0.84f32
+    let rise = sill / 3.0
+    // The raised opening has its own ground-level approach at the steps.
+    g.mark(Frame.new(f.at(0.0, 0.0, run), f.u, f.n), (u, u + width), (0.0, sill), true, "steps")
+    for i in 0..3 {
+        let inset = 0.12 + 0.06 * i.to_f32()
+        let split = u + width * rng.range(0.37, 0.63)
+        let base = rise * i.to_f32()
+        for (lo, hi) in [(u + inset, split), (split, u + width - inset)] {
+            let joint = rng.range(0.005, 0.015)
+            let front = run * (3 - i).to_f32() + rng.range(-0.025, 0.025)
+            let shade = 1.12 * jitter(mut rng, 0.055)
+            let edges = [f.u.scale(hi - lo - 2.0 * joint), math.Vec3.Z.scale(rise), f.n.scale(front)]
+            g.tinted({ mut step =>
+                hewn(mut step, .Granite, shade, f.at(lo + joint, base, 0.0), edges)
+            }, { _, v =>
+                let depth = position(v).sub(f.o).dot(f.n)
+                let heat = smoothstep(0.65, sill, v.z) * (1.0 - smoothstep(0.0, 1.5, depth))
+                let wear = 0.78 + 0.17 * smoothstep(0.0, rise, v.z) + 0.15 * mottle_hash(position(v), 0.0)
+                math.Vec3.new(1.0 + 0.68 * heat, 1.0 + 0.11 * heat, 1.05 - 0.48 * heat).scale(wear)
+            })
+        }
+    }
+}
+
 /// A firebrick vault, soot-dark at the crown, with a hot bevel inside the arch.
 priv fn smelter_hearth(mut g: Geo, f: Frame, mid: f32, z: f32, r: f32, h: f32) {
     g.tinted({ mut back =>
         f.boxed(mut back, .Ore, 1.0, (mid - r, mid + r), (z, z + h), (-2.15, -2.05), 0.0)
     }, { _, v =>
         let heat = 1.0 - (v.z - z) / h
-        math.Vec3.new(0.19 + 0.52 * heat, 0.22 + 0.38 * heat, 0.28 + 0.12 * heat)
+        math.Vec3.new(0.26 + 0.65 * heat, 0.22 + 0.45 * heat, 0.23 + 0.12 * heat)
     })
     for i in 0..4 {
         let u = mid - r + i.to_f32() * r * 0.5
-        let reach = if i == 0 || i == 3 { 0.42f32 } else { 0.54f32 }
-        f.boxed(mut g, .Limestone, 0.83, (u, u + r * 0.5), (z - 0.20, z + 0.16), (-2.10, reach), 0.07)
+        f.boxed(mut g, .Limestone, 0.83, (u, u + r * 0.5), (z - 0.20, z + HEARTH_LIP), (-2.10, 0.0), 0.05)
     }
     let vault = Loft.sheet(14)
     for (depth, radius) in [(-2.10f32, r), (-0.83, r - 0.14), (-0.41, r - 0.15), (-0.27, r + 0.20)] {
@@ -371,15 +402,19 @@ priv fn fire(mut g: Geo, mut rng: Rng, f: Frame, hearth: math.Vec3, frame: u64) 
         stone(mut g, mut rng, mat, p, math.Vec3.new(0.47, 0.43, 0.33), a)
     }
     g.one_part({ g =>
-        let pockets = [(-1.17f32, 0.63f32), (-0.61, 0.97), (-0.11, 1.42), (0.51, 1.03), (1.1, 0.72)]
+        let pockets = [
+            (-1.24f32, 0.76f32, 0.41f32, 0.25f32), (-0.71, 1.57, 0.53, 0.46),
+            (-0.08, 0.92, 0.48, -0.22), (0.43, 1.23, 0.60, 0.27), (1.16, 0.68, 0.43, -0.30),
+        ]
         for i in 0..pockets.len() {
-            let (u, rise) = pockets[i]
+            let (u, rise, spread, lean) = pockets[i]
             let pulse = [0.0f32, 1.0, 0.35, -0.7][(frame + i) % FIRE_FRAMES]
             let height = rise * (1.0 + 0.23 * pulse)
             let base = bed.add(f.u.scale(u)).add(math.Vec3.Z.scale(0.37 + 0.05 * pulse))
             let flame = Loft.new(8)
-            for (t, width) in [(0.0f32, 0.54f32), (0.36, 0.5), (0.72, 0.36), (0.92, 0.22), (1.0, 0.095)] {
-                let curl = t * (0.21 * pulse - 0.22 * u) + 0.63 * pulse * t * (1.0 - t)
+            for (t, scale) in [(0.0f32, 1.0f32), (0.28, 0.90), (0.57, 0.57), (0.81, 0.24), (1.0, 0.035)] {
+                let width = spread * scale
+                let curl = t * (lean + 0.18 * pulse) - 1.8 * lean * t * (1.0 - t)
                 flame.ring({ j =>
                     let a = j.to_f32() * std.f32.TAU / 8.0
                     let p = math.Vec3.new(a.cos() * width + 0.38 * t, a.sin() * width + curl, height * t)
