@@ -792,7 +792,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[3].0 == .Sawmill
     rust_building(
         all[3].1,
-        (60582, 88152, (-8.042604, -8.687589, -0.023619175), (7.6324906, 8.042604, 12.080189)),
+        (61464, 91620, (-8.042604, -8.687589, -0.023619175), (7.6324906, 8.042604, 12.080189)),
         [(.Smoke, math.Vec3.new(-5.0, -0.70000005, 12.086189)), (.Dust, math.Vec3.new(5.58, -2.7199996, 3.4))],
         .None,
     )
@@ -809,7 +809,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     rust_building(all[5].1, (78020, 117639, (-8.042604, -7.766466, 0.0), (7.5995913, 8.042604, 12.800875)), [], .None)
     assert all[5].1.poses.len() == 0
     assert all[6].0 == .Quarry
-    rust_building(all[6].1, (24129, 32313, (-6.8881454, -6.8881454, 0.0), (6.8881454, 6.8881454, 10.25)), [], .None)
+    rust_building(all[6].1, (24383, 33411, (-6.8881454, -6.8881454, 0.0), (6.8881454, 6.8881454, 10.25)), [], .None)
     assert all[6].1.poses.len() == 0
     assert all[7].0 == .Fisher
     rust_building(all[7].1, (44263, 63117, (-6.97, -7.482652, 0.0), (6.8881454, 6.059837, 11.539639)), [], .None)

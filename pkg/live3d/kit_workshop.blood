@@ -53,66 +53,54 @@ priv fn axe_quad(p: [math.Vec3; 4], mid: math.Vec3, handle: math.Vec3, down: mat
     g.face(.Steel, 1.0, n, ordered, uv)
 }
 
-/// A circular saw blade of radius `r` round `c`, turning about `axis`: a thin steel disc with
-/// `teeth` hooked teeth, a darker ring and an iron hub. Returns its vertices (to turn them).
+/// A circular saw with a ground edge and a stepped iron boss. Everything in the
+/// returned range repeats once per tooth, including the bevels and paint.
 pub fn saw_blade(mut g: Geo, c: math.Vec3, axis: math.Vec3, r: f32, teeth: u64) -> (u64, u64) {
     let first = g.vertices.len()
     let n = unit3(axis)
-    let e1 = if n.z.abs() > 0.9 { math.Vec3.X } else { unit3(math.Vec3.Z.cross(n)) }
+    let e1 = if n.z.abs() > 0.9 { unit3(math.Vec3.Y.cross(n)) } else { unit3(math.Vec3.Z.cross(n)) }
     let e2 = n.cross(e1)
-    let t: f32 = 0.1
-    let rim: Vec<(f32, f32)> = Vec.new()
-    for k in 0..teeth {
-        let a: f32 = k.to_f32() / teeth.to_f32() * std.f32.TAU
-        let da: f32 = std.f32.TAU / teeth.to_f32()
-        rim.push((a, r))
-        rim.push((a + da * 0.72, r + 0.34))
-        rim.push((a + da * 0.78, r))
+    // Sweep from the back of the boss out over the hooked tips and back in.
+    // The shallow dish catches the light. The wash follows radius alone.
+    let plate = Loft.new(teeth * 2)
+    // Fraction of the radius, half-thickness, steel value.
+    let profile = [
+        (0.20f32, 0.13f32, 0.99f32),
+        (0.38, 0.12, 0.88),
+        (0.74, 0.10, 1.02),
+        (0.79, 0.14, 1.13),
+        (0.82, 0.07, 0.65),
+        (0.92, 0.09, 0.78),
+        (1.00, 0.04, 1.20),
+    ]
+    for side in [-1.0f32, 1.0] {
+        for i in 0..profile.len() {
+            let (radius, depth, value) = profile[if side < 0.0 { i } else { profile.len() - 1 - i }]
+            plate.ring({ j =>
+                let tip = j % 2 == 1 && radius == 1.0
+                let pitch = j.to_f32() * 0.5 + if tip { 0.27f32 } else { 0.0 }
+                let a = pitch * std.f32.TAU / teeth.to_f32()
+                let reach = r * radius + if tip { 0.34f32 } else { 0.0 }
+                let radial = e1.scale(a.cos()).add(e2.scale(a.sin()))
+                (radial.scale(reach).add(n.scale(side * depth)), math.Vec2.new(value, 0.0))
+            })
+        }
     }
-    let m = rim.len()
-    g.one_part({ g =>
-        for side in [-1.0f32, 1.0] {
-            for i in 0..m {
-                let (a0, r0) = rim[i]
-                let (a1, r1) = rim[(i + 1) % m]
-                let pts: [math.Vec3; 3] = if side > 0.0 {
-                    [c.add(n.scale(t)), saw_blade_at(a0, r0, side, c, e1, e2, n, t), saw_blade_at(a1, r1, side, c, e1, e2, n, t)]
-                } else {
-                    [c.sub(n.scale(t)), saw_blade_at(a1, r1, side, c, e1, e2, n, t), saw_blade_at(a0, r0, side, c, e1, e2, n, t)]
-                }
-                g.face(.Steel, 1.0, n.scale(side), pts, [math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(0.0, 1.0)])
-            }
-        }
-        for i in 0..m {
-            let (a0, r0) = rim[i]
-            let (a1, r1) = rim[(i + 1) % m]
-            let p: [math.Vec3; 4] = [
-                saw_blade_at(a0, r0, -1.0, c, e1, e2, n, t),
-                saw_blade_at(a1, r1, -1.0, c, e1, e2, n, t),
-                saw_blade_at(a1, r1, 1.0, c, e1, e2, n, t),
-                saw_blade_at(a0, r0, 1.0, c, e1, e2, n, t),
-            ]
-            let out = unit3((p[1].sub(p[0])).cross(n))
-            g.face(.Steel, 0.85, out, p, [math.Vec2.new(0.0, 0.0); 4])
-        }
+    // Use the polished metal grain with the steel palette.
+    let steel = math.Vec3.new(166.0, 183.0, 203.0).div(rgb_vector(.Gold))
+    g.bloodshot_tinted(.Gold, c, plate.mesh(19.0), { _, normal, uv =>
+        let value = if normal.dot(n).abs() < 0.5 { 0.60f32 } else { uv.x }
+        steel.scale(value)
     })
-    // A darker ring halfway out (closed on both faces) and the round hub. Both repeat every tooth (their segments divide
-    // the tooth pitch), so a spin that loops after one tooth never shows a jump.
-    lathe(
-        mut g,
-        .Iron,
-        0.95,
-        c.sub(n.scale((t + 0.02))),
-        n,
-        [(r * 0.66, 0.0), (r * 0.66, 2.0 * t + 0.04), (r * 0.52, 2.0 * t + 0.04), (r * 0.52, 0.0), (r * 0.66, 0.0)],
-        teeth * 2,
-    )
-    lathe(mut g, .Iron, 1.0, c.sub(n.scale(0.35)), n, [(0.0, 0.0), (0.5, 0.0), (0.5, 0.7), (0.0, 0.7)], teeth)
+    lathe(mut g, .Steel, 0.54, c, n,
+        [(0.12 * r, -0.33), (0.21 * r, -0.30), (0.25 * r, -0.20),
+         (0.25 * r, 0.20), (0.21 * r, 0.30), (0.12 * r, 0.33)], teeth)
+    lathe(mut g, .Copper, 0.83, c, n,
+        [(0.09 * r, -0.47), (0.13 * r, -0.39), (0.13 * r, 0.39), (0.09 * r, 0.47)], teeth)
+    for side in [-1.0f32, 1.0] {
+        disc(mut g, .Copper, 1.02, c.add(n.scale(side * 0.47)), n.scale(side), 0.09 * r, teeth)
+    }
     (first, g.vertices.len())
-}
-
-priv fn saw_blade_at(a: f32, rr: f32, side: f32, c: math.Vec3, e1: math.Vec3, e2: math.Vec3, n: math.Vec3, t: f32) -> math.Vec3 {
-    c.add((e1.scale(a.cos()).add(e2.scale(a.sin()))).scale(rr)).add(n.scale((t * side)))
 }
 
 /// A trestle bench: a thick plank top `len` along `dir` and `w` across, `h` high on four splayed
