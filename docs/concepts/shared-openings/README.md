@@ -30,6 +30,12 @@ At zoom 2.8 the masses stay as they were. 1,035 of the view's 1,024,000 pixels c
 
 ![The Mill and its neighbours at zoom 2.8, enlarged twice](map.png)
 
+## Against the paintings
+
+Each row shows the painting, the model on the map and the model on foot.
+
+![The Bakery, Storehouse and Mill beside their paintings](painting-vs-model.png)
+
 ## Reproduce the views
 
 `f99fb49a` is before.
@@ -38,6 +44,8 @@ At zoom 2.8 the masses stay as they were. 1,035 of the view's 1,024,000 pixels c
 tools/capture --walk-lineup day --kinds Storehouse,Brewery --turntable 8 --size 760x620
 tools/capture --walk-lineup night --kinds Storehouse --warmup 4600 --turntable 8 --size 760x620
 tools/capture --demo --seed 7 --warmup 9600 --size 1280x800 --look-at 30,36 --zoom 2.8 --screenshot map.png
+tools/capture --lineup --kinds Bakery,Storehouse,Mill --zoom 4 --size 900x1500 --screenshot lineup.png
+tools/capture --walk-lineup walk --kinds Bakery,Mill,Storehouse --size 1600x1200
 tools/capture --demo --seed 7 --warmup WARMUP --size 1280x800 --walk \
   --look-at X,Y --circle DEGREES,STEPS --look-up PITCH --screenshot FILE.png
 ```
