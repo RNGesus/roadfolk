@@ -31,7 +31,7 @@ priv fn sign_board(mut g: Geo, side: f32) {
         for i in 0..8 {
             let j = (i + 1) % 8
             let cut = if i % 2 == 0 { shade } else { shade * 0.91 }
-            // Stain the recessed cuts and rub one corner of each mitre light.
+            // Stain both the outside edge and the recessed cuts, and rub one corner of each mitre light.
             g.tinted({ mut rail =>
                 quad(mut rail, timber, cut, [ring[i], ring[j], next[j], next[i]])
             }, { k, v =>
@@ -52,12 +52,6 @@ priv fn sign_stones(mut g: Geo, side: f32, mineral: sim.Deposit, grade: u8) {
         .Gold => [(.Copper, 0.89), (.Wheat, 0.85), (.Wheat, 1.05), (.Gold, 0.95), (.Gold, 1.43)]
         _ => [(.Granite, 0.7), (.Granite, 1.1), (.Ashlar, 0.9), (.Ashlar, 1.03), (.Ashlar, 1.06)]
     }
-    let ridge = match mineral {
-        .Coal => math.Vec3.new(1.72, 1.79, 1.82)
-        .Iron => math.Vec3.new(1.25, 1.45, 1.65)
-        .Gold => math.Vec3.new(1.22, 1.21, 2.38)
-        _ => math.Vec3.new(1.17, 1.18, 1.21)
-    }
     g.next_part()
     scene.sign_facets(mineral, grade, { pts, tone, edge =>
         let p = map3(pts, { q =>
@@ -66,6 +60,12 @@ priv fn sign_stones(mut g: Geo, side: f32, mineral: sim.Deposit, grade: u8) {
         })
         let n = p[1].sub(p[0]).cross(p[2].sub(p[0]))
         let (mat, shade) = finish[tone]
+        let ridge = match mineral {
+            .Coal => math.Vec3.new(1.72, 1.79, 1.82)
+            .Iron => math.Vec3.new(1.25, 1.45, 1.65)
+            .Gold => math.Vec3.new(1.22, 1.21, if mat == .Copper { 1.20 } else { 2.38 })
+            _ => math.Vec3.new(1.17, 1.18, 1.21)
+        }
         // Keep the brightest chips pale at the rim. The other facets shade
         // down from the shared ridge to the foot of the stone.
         let rim = if tone >= 3 { math.Vec3.new(1.0, 0.92, 0.90) } else { math.Vec3.new(0.87, 0.79, 0.76) }
