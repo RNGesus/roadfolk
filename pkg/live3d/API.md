@@ -41,6 +41,12 @@ g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
 - `Loft.new(sides)` needs at least three sides. Each `ring` callback returns
   a point and a UV for each corner, counterclockwise as seen from the tip.
   Keep the starting corner aligned between rings. For wood, run U along the grain.
+- `control_point(section, corner)` returns the original Z-up position from a
+  ring or sheet row. Both indices start at zero. For example, use
+  `sheet.control_point(i, 0)` and `sheet.control_point(i + 1, 0)` to fit a
+  cut end to an unsubdivided sheet without storing a second grid. Add the
+  same origin as the mesh. Subdivision can move the finished edge away
+  from these control points.
 - `rim(weight)` sharpens the latest perimeter. `ridge(corner, weight)` sharpens
   the edge from the previous ring to that corner. Each subdivision consumes
   one unit of weight. Cap convex, even-sided ends when visible.
