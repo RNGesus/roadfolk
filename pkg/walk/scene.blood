@@ -384,7 +384,7 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
         }
         if map.at(n) is .Field(_) {
             let mesh = Mesh {}
-            let at = mesh.skirt(map, point(map, n), live3d.FIELD_HALF * NATURE_SCALE, false)
+            let at = mesh.field_bank(map, point(map, n), live3d.FIELD_HALF * NATURE_SCALE)
             let id = b.layout.store(move mesh)
             b.layout.beds.insert(n, (at, id))
         }
