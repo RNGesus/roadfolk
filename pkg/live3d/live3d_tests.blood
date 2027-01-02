@@ -241,23 +241,23 @@ test "well keeps its shape and tiled roof as the bucket rises and falls" {
     let m = well()
     assert m.emitters.is_empty() && m.pens.is_empty() && m.lamp.is_none()
     assert m.geo.station.is_none() && m.geo.walls.is_empty()
-    assert m.geo.vertices.len() == 55794 && m.geo.indices.len() == 81534
-    assert m.geo.part == 415 && m.geo.light_courses.len() == 20 && m.geo.light_bevels.len() == 552
+    assert m.geo.vertices.len() == 55798 && m.geo.indices.len() == 85686
+    assert m.geo.part == 420 && m.geo.light_courses.len() == 20 && m.geo.light_bevels.len() == 552
     assert m.geo.light_faces.is_empty() && m.geo.light_blocks.is_empty()
     let lo = math.Vec3.new(-4.7464337, -6.279993, 0.0)
     let hi = math.Vec3.new(5.7245812, 6.342912, 11.558682)
-    reference_shape(m.geo, lo, hi, 122180638722174, 6123331123206)
+    reference_shape(m.geo, lo, hi, 136772446047757, 6192822346808)
     check_paint(m.geo, .Tile, (175.0, 92.0, 48.0))
     check_paint(m.geo, .Stone, (190.0, 177.0, 160.0))
     check_paint(m.geo, .Wood, (112.0, 68.0, 35.0))
-    check_paint(m.geo, .Plain, (94.0, 122.0, 46.0))
+    check_paint(m.geo, .Plain, (94.0, 122.0, 47.0))
     check_paint(m.geo, .Plaster, (255.0, 237.0, 189.0))
-    check_paint(m.geo, .Cloth, (207.0, 153.0, 90.0))
+    check_paint(m.geo, .Cloth, (211.0, 157.0, 89.0))
     check_paint(m.geo, .Rings, (226.0, 170.0, 104.0))
     assert m.poses.len() == 5
     for pose in m.poses {
-        assert pose.vertices.len() == 55794 && pose.indices.len() == 81534
-        reference_shape(pose, lo, hi, 122180638722174, 6123331123206)
+        assert pose.vertices.len() == 55798 && pose.indices.len() == 85686
+        reference_shape(pose, lo, hi, 136772446047757, 6192822346808)
         check_same_paint(m.geo, pose)
     }
     assert bucket_water(m.poses[0]) > WELL_WALL_H && bucket_water(m.poses[4]) < WELL_WALL_H
@@ -276,7 +276,7 @@ test "shared foot greenery is identical across poses" {
     assert all.len() == 2
     assert all[0].0 == .Bakery && all[1].0 == .Well
     assert all[0].1.geo.vertices.len() == 76447 && all[0].1.geo.indices.len() == 111561
-    assert all[1].1.geo.vertices.len() == 56572 && all[1].1.geo.indices.len() == 82728
+    assert all[1].1.geo.vertices.len() == 56576 && all[1].1.geo.indices.len() == 86880
     for (kind, m) in all {
         let n: u64 = if kind == .Bakery { 1001 } else { 778 }
         for pose in m.poses {
@@ -823,9 +823,9 @@ test "all baked buildings match the reference meshes in bake order including pos
     )
     assert all[8].1.poses.len() == 0
     assert all[9].0 == .Well
-    rust_building(all[9].1, (56572, 82728, (-4.7464337, -6.279993, 0.0), (6.577929, 6.8881454, 11.558682)), [], .None)
+    rust_building(all[9].1, (56576, 86880, (-4.7464337, -6.279993, 0.0), (6.577929, 6.8881454, 11.558682)), [], .None)
     assert all[9].1.poses.len() == 5
-    for pose in all[9].1.poses { rust_mesh(pose, (56572, 82728, (-4.7464337, -6.279993, 0.0), (6.577929, 6.8881454, 11.558682))) }
+    for pose in all[9].1.poses { rust_mesh(pose, (56576, 86880, (-4.7464337, -6.279993, 0.0), (6.577929, 6.8881454, 11.558682))) }
     assert all[10].0 == .Farm
     rust_building(
         all[10].1,

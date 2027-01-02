@@ -92,7 +92,7 @@ priv fn well_build(depth: f32) -> Model {
             BEVEL,
         )
         for s in [-1.0f32, 1.0] {
-            let foot = math.Vec3.new(WELL_C.x + s * 0.4, y, WELL_EAVE - 2.2)
+            let foot = math.Vec3.new(WELL_C.x + s * 0.34, y, WELL_EAVE - 1.77)
             strut(mut g, .Oak, foot, math.Vec3.new(WELL_C.x + s * 1.9, y, WELL_EAVE - 0.5), math.Vec3.Y.scale(y.signum()), 0.36)
         }
     }
@@ -123,19 +123,26 @@ priv fn well_build(depth: f32) -> Model {
     // The windlass: a log axle between the posts, the rope wound round its middle, a crank on
     // the right-hand post.
     let axle_z: f32 = 6.8
-    let (a0, a1) = (math.Vec3.new(WELL_C.x, -py + 0.5f32, axle_z), math.Vec3.new(WELL_C.x, py + 0.2f32, axle_z))
-    rod(mut g, .Plank, .Endgrain, 1.0, a0, a1, 0.5, 12)
-    let crank = math.Vec3.new(WELL_C.x, py + 0.65, axle_z)
-    rod(mut g, .Iron, .Iron, 1.0, a1, crank, 0.14, 6)
+    let axle = c.add(math.Vec3.Z.scale(axle_z))
     // Pay out one drum radius of rope per radian of the crank.
     let drop: f32 = depth * 1.98
     let turn: f32 = drop / 0.72
+    well_drum(mut g, axle, py, turn)
+    for side in [-1.0f32, 1.0] {
+        let out = math.Vec3.Y.scale(side)
+        lathe(mut g, .Iron, 1.48, axle.add(out.scale(py)), out, [
+            (0.23, -0.59), (0.34, -0.59), (0.39, -0.55), (0.39, -0.36),
+        ], 12)
+    }
+    let crank = axle.add(math.Vec3.Y.scale(py + 0.73))
+    rod(mut g, .Iron, .Iron, 1.35, axle.add(math.Vec3.Y.scale(py)), crank, 0.21, 10)
+    rod(mut g, .Iron, .Steel, 0.85, crank, crank.add(math.Vec3.Y.scale(0.20)), 0.155, 10)
     let grip = crank.add(math.Vec3.new(-turn.sin(), 0.0, -turn.cos()).scale(1.28))
-    rod(mut g, .Iron, .Iron, 1.0, crank, grip, 0.15, 6)
-    rod(mut g, .Plank, .Plank, 1.0, grip, grip.add(math.Vec3.Y.scale(0.88)), 0.20, 8)
+    rod(mut g, .Iron, .Iron, 1.29, crank, grip, 0.16, 8)
+    rod(mut g, .Plank, .Endgrain, 1.0, grip, grip.add(math.Vec3.Y.scale(0.88)), 0.20, 8)
     // The bucket hangs from the outer turn of rope and dips just below the water.
     let bucket = math.Vec3.new(WELL_C.x + 0.72, 0.0, WELL_WALL_H + 0.38 - drop)
-    well_rope(mut g, c.add(math.Vec3.Z.scale(axle_z)), bucket.add(math.Vec3.Z.scale(1.72)))
+    well_rope(mut g, axle, bucket.add(math.Vec3.Z.scale(1.76)), turn)
     well_bucket(mut g, mut rng, bucket)
     // Field stones, bushes and flowers round the foot, as painted.
     stone(mut g, mut rng, .Rock, math.Vec3.new(4.9, -3.8, 0.0), math.Vec3.new(1.4, 1.2, 0.85), 0.4)
@@ -163,24 +170,77 @@ priv fn well_hexagon(radius: f32) -> Vec<math.Vec2> {
     generate_range(0, 6, { i => from_angle(i.to_f32() * std.f32.TAU / 6.0).scale(radius) })
 }
 
-/// Five turns snug against the log, then cross back over them and drop to the bail.
-priv fn well_rope(mut g: Geo, axle: math.Vec3, end: math.Vec3) {
-    let path: Vec<(math.Vec3, f32)> = generate_range(0, 61, { i =>
-        let a = i.to_f32() * std.f32.TAU / 12.0
-        let p = math.Vec3.new(0.61 * a.sin(), (i.to_f32() - 30.0) * 0.022, 0.61 * a.cos())
-        (axle.add(p), 0.0f32)
+/// Turn down the shoulders to fit the bearings. Run the grain along the log
+/// and rotate it with the crank, keeping the highlight on each worn ridge.
+priv fn well_drum(mut g: Geo, axle: math.Vec3, py: f32, turn: f32) {
+    let shoulder = py - 0.68
+    let drum = Loft.new(12)
+    for (r, y) in [
+        (0.25f32, -py), (0.25, -shoulder - 0.10), (0.47, -shoulder), (0.50, -shoulder + 0.06),
+        (0.50, -0.80), (0.50, 0.80),
+        (0.50, shoulder - 0.06), (0.47, shoulder), (0.25, shoulder + 0.10), (0.25, py),
+    ] {
+        drum.ring({ j =>
+            let a = j.to_f32() * std.f32.TAU / 12.0
+            (math.Vec3.new(r * a.cos(), y, -r * a.sin()), math.Vec2.new(y, a.sin() * 0.5 + a.cos() * 0.23))
+        })
+    }
+    let log = Geo.new()
+    log.bloodshot_tinted(.Plank, axle, drum.mesh(45.0), { _, _, uv =>
+        let wear = 1.01 + 0.15 * (uv.y * 13.0).sin() + 0.20 * smoothstep(0.8, 1.2, uv.x.abs())
+        math.Vec3.new(wear, wear * 1.05, wear * 1.10)
     })
-    path.push((axle.add(math.Vec3.new(0.53, 0.45, 0.66)), 0.0))
-    path.push((axle.add(math.Vec3.new(0.87, 0.17, 0.17)), 0.0))
-    path.push((axle.add(math.Vec3.new(0.72, 0.0, -0.46)), 0.0))
-    path.push((end, 0.0))
-    g.tinted({ mut rope =>
-        twisted_sweep(mut rope, .Sack, 1.0, well_hexagon(0.14), math.Vec3.Y, path)
-    }, { _, v =>
-        let p = position(v).sub(axle)
-        let crest = std.f32.clamp((math.Vec2.new(p.x, p.z).length() - 0.58) * 6.0, 0.0, 1.0)
-        math.Vec3.new(0.68 + 0.64 * crest, 0.51 + 0.66 * crest, 0.38 + 0.62 * crest)
+    let spin = Spin { vertices: (0, log.vertices.len()), centre: axle, axis: math.Vec3.Y, cycle: std.f32.TAU }
+    g.merge(log.turned(spin, turn))
+}
+
+/// Start inside the log. As the crank turns, pay out the outer wrap from the same
+/// tangent above the bail, leaving the five inner turns locked to the drum.
+priv fn well_rope(mut g: Geo, axle: math.Vec3, end: math.Vec3, turn: f32) {
+    let path: Vec<math.Vec3> = []
+    let start = turn - 5.2
+    let coils = 5u64 * 16
+    for i in 0..=coils {
+        let a = start + (i.to_f32() - coils.to_f32()) * std.f32.TAU / 16.0
+        let r = 0.33 + 0.30 * smoothstep(0.0, 3.0, i.to_f32())
+        path.push(math.Vec3.new(r * a.cos(), (i.to_f32() - 0.5 * coils.to_f32()) * 0.017, -r * a.sin()))
+    }
+    // Climb clear of the last turn before crossing back to the middle.
+    for i in 1..=16 {
+        let t = i.to_f32() / 16.0
+        let a = start + (0.10 - start) * t
+        let r = 0.63 + 0.215 * smoothstep(0.0, 0.38, t)
+        path.push(math.Vec3.new(r * a.cos(), 0.68 * (1.0 - smoothstep(0.0, 0.94, t)), -r * a.sin()))
+    }
+    // A straight run with enough sections to carry the twist down to the bail.
+    let lip = path[path.len() - 1]
+    let fall = end.sub(axle).sub(lip)
+    for i in 1..=8 { path.push(lip.add(fall.scale(i.to_f32() / 8.0))) }
+    let (_, frames) = transport(path, math.Vec3.Y)
+    let rope = Loft.new(8)
+    for i in 0..path.len() {
+        let (along, across) = frames[i]
+        let up = along.cross(across)
+        let radial = unit3(math.Vec3.new(path[i].x, 0.0, path[i].z))
+        // Give the fibre a small lay so the same diagonal stays shortest in every pose.
+        rope.ring({ j =>
+            let p = from_angle(j.to_f32() * std.f32.TAU / 8.0 + i.to_f32() * 0.20)
+            let n = across.scale(p.x).add(up.scale(p.y))
+            let light = if i < coils { n.dot(radial) } else { p.y * 0.30 + 0.61 }
+            let strand = 0.18 * (3.0 * j.to_f32() + 1.5 * i.to_f32()).sin()
+            (path[i].add(n.scale(0.14)), math.Vec2.new(i.to_f32() * 0.25, light + strand))
+        })
+    }
+    g.bloodshot_tinted(.Sack, axle, rope.mesh(180.0), { _, _, uv =>
+        let crest = smoothstep(-0.15, 1.0, uv.y)
+        math.Vec3.new(0.70 + 0.72 * crest, 0.46 + 0.82 * crest, 0.29 + 0.80 * crest)
     })
+    // Two tight lashings around the crown of the bail.
+    for side in [-1.0f32, 1.0] {
+        lathe(mut g, .Sack, 1.04, end, math.Vec3.Y.scale(side), [
+            (0.075, -0.02), (0.155, 0.015), (0.165, 0.095), (0.070, 0.16),
+        ], 10)
+    }
 }
 
 priv fn well_bucket(mut g: Geo, mut rng: Rng, at: math.Vec3) {
