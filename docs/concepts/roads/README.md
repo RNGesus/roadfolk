@@ -19,3 +19,7 @@ The before views are from `201668de`. Both use `--demo --seed 7 --warmup 9600 --
 | Castle crossing | `--look-at 33,34 --circle 34,0.7 --look-up -19` |
 
 The donkey and full-flag views come from scratch saves of the same demo settlement.
+
+The tests in [`roads_tests.blood`](../../../pkg/walk/roads_tests.blood) check that roads hug steep
+terrain without gaps, keep one tread width, and stay level with the shadows of boots and hooves.
+The overhead map at `--look-at 35,37 --zoom 2.8` renders with 0 pixels changed.

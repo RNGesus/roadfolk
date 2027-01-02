@@ -143,7 +143,7 @@ test "contact lies on the tread of both road widths, in a hollow and over a ridg
             let joint = joint_mesh(j, w.map, palette)
             for (toward, radii) in [(math.Vec2.X, BOOTS), (direction, HOOVES.scale(ANIMAL_SCALE))] {
                 // By a joint the fan spans a fold of the terrain. The draw's depth bias covers that.
-                for (t, bound) in [(0.1f32, 0.025f32), (0.5, 0.001)] {
+                for (t, bound) in [(0.05f32, 0.04f32), (0.1, 0.025), (0.5, 0.001)] {
                     let at = point(w.map, a).lerp(point(w.map, b), t)
                     let vertices = fan(w.map, at, toward, radii, Floor.under(w, walker))
                     assert (vertices[0].z - (at.z + ROAD_TOP)).abs() < 0.001
