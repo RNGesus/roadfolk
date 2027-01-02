@@ -47,12 +47,25 @@ priv fn check_refill(cache: BakeCache, job: pixfolk.BakeJob, fresh: pixfolk.Bake
 
 @tag("slow")
 @timeout(ms: 180_000)
-test "figure cache: every job round-trips with identical pixels and float bits" {
+test "figure cache: jobs round-trip with identical pixels and float bits" {
+    let full = provide { std.sys.Env.Snapshot } { std.sys.Env.var("ROADFOLK_FULL_FIGURE_CACHE") == .Some("1") }
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
         let cache = BakeCache { folder: "/figures", build: 19 }
         std.sys.Fs.make_dir_all(cache.folder)?
         let store: Option<BakeCache> = .Some(cache.clone())
         let jobs = pixfolk.jobs()
+        assert jobs.len() == pixfolk.JOB_COUNT
+        if !full {
+            // Keep every ware and one frame per outfit (loaded and empty), pose and animal.
+            jobs = jobs.filter { job =>
+                match job {
+                    .Walker { facing, frame, .. } | .Worker { facing, frame, .. } |
+                    .Counter { facing, frame } | .Animal { facing, frame, .. } => facing == 0 && frame == 0
+                    .Ware(_) => true
+                }
+            }
+            assert jobs.len() == 2 * pixfolk.OUTFITS.len() + 1 + vox.POSES.len() + pixfolk.ANIMALS.len() + sim.WARE_COUNT
+        }
         let matched = std.tasks.par_map_dynamic(jobs, 1, { job =>
             let cold = bake_figure(store, job)
             load_figure(cache, job) is .Some(hit) && same_baked(cold, hit)
@@ -60,7 +73,7 @@ test "figure cache: every job round-trips with identical pixels and float bits" 
         for i in 0..jobs.len() {
             if !matched[i] { std.r#test.fail_msg("Cache miss or mismatch for ${jobs[i]}") }
         }
-        assert std.sys.Fs.list(cache.folder)?.len() == pixfolk.JOB_COUNT
+        assert std.sys.Fs.list(cache.folder)?.len() == jobs.len()
     }
 }
 

@@ -272,6 +272,10 @@ jobs:
       - *fetch
       - *build-key
       - *restore-objs
+      - name: Round-trip every figure cache job
+        env:
+          ROADFOLK_FULL_FIGURE_CACHE: '1'
+        run: blood test apps/native --release -k "jobs round-trip with identical pixels"
       - name: Explore 64 new simulation histories per property
         run: |
           START=$((GITHUB_RUN_NUMBER * 64))

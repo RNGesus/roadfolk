@@ -56,6 +56,11 @@ Use `blood test pkg/walk --skip-tag slow` for a shorter package run, or replace
 `pkg/walk` with `--all-reaching` to check the rest of the workspace too. The full
 handoff commands include slow tests by default. The `gpu` tag is independent.
 
+The figure cache round-trip test samples one facing and frame per animation
+and includes every ware. Scheduled and manual CI runs also check every job.
+To run that sweep locally, use
+`ROADFOLK_FULL_FIGURE_CACHE=1 tools/blood test apps/native --release -k "jobs round-trip with identical pixels"`.
+
 On 29 December 2026, we timed all 583 tests at `ed6cf3dc` with Blood 0.0.26,
 12 logical CPUs and hardware EGL. We tagged the 74 tests that took at least
 3 seconds in either full run, including five already tagged. These accounted

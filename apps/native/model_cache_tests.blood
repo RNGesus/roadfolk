@@ -246,7 +246,8 @@ test "model cache: the diagnostic map and lineups share part colours separately 
             let st = open_stage(platform.Context.headless(640, 480)?)?
             let setup = st.ctx.stats_draw_calls()
             let key = bake.ModelKey.Building(.Well)
-            st.prepare_parts(game_of("--seed 7"))?
+            let keys = models_of(st.studio.bank, sim.World.new(7)).filter { k => k == key }
+            prepare_part_sprites(mut st, keys)?
             let .Some(parts) = st.studio.parts.get_view(key) else { fail std.NotFound {} }
             assert load_building(st.studio.cache.models, key, false).is_none()
             st.ctx.check()?

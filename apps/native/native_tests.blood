@@ -2703,7 +2703,8 @@ test "restoration: a click on the high shaft starts and opens the project in eit
                 let crown = base.sub(math.Vec2.Y.scale(149.0 * app.game.view.z()))
                 let yard = app.game.world.buildings[site].node
                 assert app.game.pick(slab) == .Some(yard) && app.game.pick(crown) != .Some(yard)
-                digs.show_stage(mut app.game.world, 3, 3)
+                app.game.world.buildings[site].dig = .Some(sim.Dig { ruin: tower, tier: 3 })
+                app.game.world.buildings[site].state = .Active
                 st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
                 st.show(mut app)?
                 assert app.game.pick(slab) == .Some(yard)

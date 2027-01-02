@@ -47,8 +47,13 @@ priv fn Stage.review_sprite(mut st: Stage, mut baker: bake.Baker, key: bake.Mode
 pub fn Stage.prepare_parts(mut st: Stage, g: Game) needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
     if g.on_foot && !g.palette_open { return }
     if !st.studio.parts.is_empty() { return }
+    let keys = models_of(st.studio.bank, g.world)
+    prepare_part_sprites(mut st, keys)?
+}
+
+priv fn prepare_part_sprites(mut st: Stage, keys: [bake.ModelKey]) needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
     let baker = bake.Baker.new(mut st.ctx)?
-    for key in models_of(st.studio.bank, g.world) {
+    for key in keys {
         if key is .Ruin { .. } || st.studio.parts.contains(key) { continue }
         let sprite = st.review_sprite(mut baker, key, true)?
         st.studio.parts.insert(key, move sprite)
