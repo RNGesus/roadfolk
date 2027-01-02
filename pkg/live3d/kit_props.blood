@@ -7,7 +7,7 @@ pub fn barrel(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, top: Mat)
 
 /// A barrel `h` long from `at` (the middle of one end) along `axis`: upright as [`barrel`], or
 /// laid on its side in a rack with its end towards the camera. `top` fills the far end; the near
-/// end shows its boards.
+/// end is wooden. A `Plank` end is laid in boards, except under an upright barrel.
 pub fn cask(mut g: Geo, mut rng: Rng, at: math.Vec3, direction: math.Vec3, r: f32, h: f32, top: Mat) {
     let axis = unit3(direction)
     let profile: [(f32, f32); 5] = map5([0.0f32, 0.22, 0.5, 0.78, 1.0], { t => (cask_bulge(t, r), h * t) })
@@ -46,7 +46,13 @@ pub fn cask(mut g: Geo, mut rng: Rng, at: math.Vec3, direction: math.Vec3, r: f3
             [(0.78 * r, inset), (0.78 * r, 0.0), (0.89 * r, 0.0), (0.91 * r, inset * 0.65), (0.84 * r, inset)],
             32,
         )
-        disc(mut g, fill, 1.0, end.add(inward.scale(inset)), inward.neg(), r * 0.80, 32)
+        let lid = end.add(inward.scale(inset))
+        // Nobody sees the end an upright barrel stands on.
+        if fill == .Plank && inward.z < 0.9 {
+            barrel_head(mut g, lid, inward.neg(), r * 0.80)
+        } else {
+            disc(mut g, fill, 1.0, lid, inward.neg(), r * 0.80, 32)
+        }
     }
 }
 
@@ -54,43 +60,155 @@ priv fn cask_bulge(t: f32, r: f32) -> f32 {
     r * (0.85 + 0.15 * (t * std.f32.PI).sin())
 }
 
-/// A full flour sack sitting at `at`: a slumped, lumpy body, the neck gathered and tied with
-/// cord, the cloth above the tie flaring into a ruffle.
+/// Three broad boards across the end of a barrel.
+priv fn barrel_head(mut g: Geo, centre: math.Vec3, facing: math.Vec3, r: f32) {
+    let own = own_stream(centre)
+    let upright = facing.z.abs() > 0.9
+    let flat = if upright { math.Vec3.X } else { unit3(math.Vec3.Z.cross(facing)) }
+    // A racked cask lies nearly bung up, its boards on end. A standing barrel faces anywhere.
+    let turn = if upright { own.range(0.0, std.f32.PI) } else { std.f32.HALF_PI + own.range(-0.3, 0.3) }
+    let along = flat.scale(turn.cos()).add(facing.cross(flat).scale(turn.sin()))
+    let rim: Vec<math.Vec2> = generate_range(0, 24, {
+        i => let a: f32 = i.to_f32() / 24.0 * std.f32.TAU
+        math.Vec2.new(r * a.cos(), r * a.sin())
+    })
+    g.one_part({ g => planked(mut g, mut own, 1.0, centre, along, facing, rim, (-r, r), 3, 0.07 * r, [-0.55 * r, 0.55 * r]) })
+}
+
+/// How far boards stand off the dark face that shows in the joints between them.
+const PLANKED: f32 = 0.03
+
+/// Boards side by side over a dark face, their grain along `along`, cut to the convex `outline`
+/// (across the boards, then along them) with `count` of them showing over `span`. The open joints
+/// part them, so hold them in one [`Geo.one_part`]: ink as well would double the lines. `cuts`
+/// split each board's length, unseen: the walk lights corners, and boards set in a raised rim
+/// need some clear of its shade.
+priv fn planked(
+    mut g: Geo,
+    mut own: Rng,
+    tone: f32,
+    centre: math.Vec3,
+    along: math.Vec3,
+    facing: math.Vec3,
+    outline: [math.Vec2],
+    span: (f32, f32),
+    count: u64,
+    joint: f32,
+    cuts: [f32],
+) {
+    let across = along.cross(facing)
+    let back = mapped(outline, { q => centre.sub(facing.scale(PLANKED)).add(across.scale(q.x)).add(along.scale(q.y)) })
+    g.face(.DarkWood, 0.8, facing, back, mapped(outline, { q => math.Vec2.new(q.y, q.x) }))
+    let width = (span.1 - span.0) / count.to_f32()
+    let paler = own.range(0.0, 1.0).round().to_u64()
+    // The end boards run on to the outline, in behind whatever frames the `span`.
+    let from = std.f32.MIN
+    for i in 0..count {
+        let to = if i + 1 == count { std.f32.MAX } else { span.0 + width * ((i + 1).to_f32() + own.range(-0.1, 0.1)) - joint * 0.5 }
+        let shade = tone * ((if i % 2 == paler { 1.04 } else { 0.92 }) + own.range(-0.02, 0.02))
+        let grain = own.range(0.0, 8.0)
+        let rest = clip(clip(outline, { q => q.x - from }), { q => to - q.x })
+        for k in 0..=cuts.len() {
+            let piece = if k < cuts.len() { clip(rest, { q => cuts[k] - q.y }) } else { rest.clone() }
+            if k < cuts.len() { rest = clip(rest, { q => q.y - cuts[k] }) }
+            let points = mapped(piece, { q => centre.add(across.scale(q.x)).add(along.scale(q.y)) })
+            g.face(.Plank, shade, facing, points, mapped(piece, { q => math.Vec2.new(q.y + grain, q.x) }))
+        }
+        from = to + joint
+    }
+}
+
+/// Gathers round the neck of a [`sack`]: few and deep, so each keeps a lit and a shaded side.
+const SACK_FOLDS: u64 = 6
+/// Mesh columns to a fold: the crease, then the two edges of its round back.
+const FOLD_COLUMNS: u64 = 3
+
+/// A full flour sack sitting at `at`: a slumped, lumpy body, the neck gathered into deep folds
+/// under a cord, the cloth above it flaring into an open, uneven mouth.
 pub fn sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32) {
-    let profile: [(f32, f32); 12] = [
-        (0.0, 0.0),
-        (r * 0.95, 0.02),
-        (r * 1.06, h * 0.12),
-        (r * 1.0, h * 0.3),
-        (r * 0.84, h * 0.5),
-        (r * 0.58, h * 0.68),
-        (r * 0.3, h * 0.79),
-        (r * 0.28, h * 0.84),
-        (r * 0.52, h * 0.9),
-        (r * 0.68, h * 0.97),
-        (r * 0.5, h * 1.0),
-        (0.0, h * 0.94),
+    // Radius, height, fold depth and how far the edge wanders, up the outside from the base and
+    // down into the mouth. [`foot_greenery`] plants round the lower body: move that and the
+    // grass of every yard with a sack moves too.
+    let rows: [(f32, f32, f32, f32); 15] = [
+        (0.0, 0.0, 0.0, 0.0),
+        (r * 0.95, 0.02, 0.0, 0.0),
+        (r * 1.06, h * 0.12, 0.0, 0.0),
+        (r * 1.0, h * 0.3, 0.0, 0.0),
+        (r * 0.84, h * 0.5, 0.0, 0.0),
+        (r * 0.6, h * 0.67, 0.1, 0.0),
+        (r * 0.38, h * 0.76, 0.24, 0.0),
+        (r * 0.26, h * 0.815, 0.12, 0.0),
+        (r * 0.32, h * 0.86, 0.26, 0.0),
+        (r * 0.46, h * 0.92, 0.26, 0.4),
+        (r * 0.55, h * 0.985, 0.24, 1.0),
+        (r * 0.54, h * 1.005, 0.24, 1.0),
+        (r * 0.45, h * 0.99, 0.24, 1.0),
+        (r * 0.24, h * 0.94, 0.24, 0.3),
+        (0.0, h * 0.92, 0.0, 0.0),
     ]
-    let lean = math.Vec3.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), 1.0)
-    let first = g.vertices.len()
-    lathe(mut g, .Sack, jitter(mut rng, 0.04), at, lean, profile, 18)
+    let tie: u64 = 7
+    let axis = unit3(math.Vec3.new(rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), 1.0))
+    let shade = jitter(mut rng, 0.04)
     // Lumps: push the cloth in and out round the sack, more on the belly than at the neck.
     let (k, phase) = (rng.range(2.5f32, 3.5f32).round(), rng.range(0.0f32, std.f32.TAU))
-    for i_vertex in first..g.vertices.len() {
-        let v = g.vertices[i_vertex]
-        let d = position(v).sub(at)
-        let a: f32 = d.y.atan2(d.x)
-        let belly = std.f32.clamp((1.0 - ((d.z / h) - 0.35).abs() * 2.0), 0.0, 1.0)
-        let gather = std.f32.clamp((1.0 - ((d.z / h) - 0.93).abs() * 9.0), 0.0, 1.0)
-        let s: f32 = 1.0 + 0.1 * belly * (a * k + phase).sin() + 0.22 * gather * (a * 9.0 + phase).sin()
-        // Slumped: the top sags to one side.
-        let sag: f32 = square((d.z / h)) * 0.18 * r
-        // The leaning base settles flat on the ground.
-        set_position(mut v, at.add(math.Vec3.new(d.x * s + sag * phase.cos(), d.y * s + sag * phase.sin(), std.f32.max(d.z, 0.0))))
-        g.vertices[i_vertex] = v
+    let slump = math.Vec3.new(phase.cos(), phase.sin(), 0.0).scale(0.18 * r)
+    let own = own_stream(at)
+    let first = own.range(0.0, FOLD_COLUMNS.to_f32()).to_u64()
+    let columns = SACK_FOLDS * FOLD_COLUMNS
+    // For each column: 1 on a fold and 0 in the crease beside it, how far it strays round the
+    // neck, and how high the mouth stands there.
+    let folds: Vec<(f32, f32, f32)> = generate_range(0, columns, {
+        c => let crest: f32 = if (c + first) % FOLD_COLUMNS == 0 { 0.0 } else { own.range(0.7, 1.1) }
+        (crest, own.range(-0.12, 0.12), h * (own.range(-0.045, 0.03) - 0.035 * (1.0 - crest)))
+    })
+    let e1 = unit3(math.Vec3.X.sub(axis.scale(axis.x)))
+    let e2 = axis.cross(e1)
+    let pitch = std.f32.TAU / columns.to_f32()
+    let cloth: Vec<math.Vec3> = []
+    for (radius, height, depth, wander) in rows {
+        for c in 0..columns {
+            let (crest, stray, lip) = folds[c]
+            let a = pitch * c.to_f32() + if depth > 0.0 { stray } else { 0.0 }
+            let reach = radius * (1.0 + depth * (1.6 * crest - 1.0))
+            let d = axis.scale(height + wander * lip).add(e1.scale(a.cos() * reach)).add(e2.scale(a.sin() * reach))
+            let belly = std.f32.clamp((1.0 - ((d.z / h) - 0.35).abs() * 2.0), 0.0, 1.0)
+            let s: f32 = 1.0 + 0.1 * belly * (d.y.atan2(d.x) * k + phase).sin()
+            // Slumped: the top sags to one side. The leaning base settles flat on the ground.
+            cloth.push(at.add(math.Vec3.new(d.x * s, d.y * s, std.f32.max(d.z, 0.0))).add(slump.scale(square(d.z / h))))
+        }
     }
-    let neck = at.add(unit3(lean).scale(h).scale(0.79)).add(math.Vec3.new(phase.cos(), phase.sin(), 0.0).scale((square(0.79) * 0.18 * r)))
-    lathe(mut g, .Bark, 1.0, neck, lean, [(r * 0.34, 0.0), (r * 0.34, h * 0.06)], 12)
+    g.next_part()
+    let base = g.vertices.len().to_u32()
+    let wide = columns + 1
+    for row in 0..rows.len() {
+        let (radius, height, depth, _) = rows[row]
+        let (below, above) = (if row == 0 { 0 } else { row - 1 }, std.num.min(row + 1, rows.len() - 1))
+        let inside = row + 2 >= rows.len()
+        for c in 0..wide {
+            let here = c % columns
+            // Light the folds as they lie, from the cloth on every side.
+            let round = cloth[row * columns + (c + 1) % columns].sub(cloth[row * columns + (c + columns - 1) % columns])
+            let up = cloth[above * columns + here].sub(cloth[below * columns + here])
+            let n = if row == 0 { axis.neg() } else if row + 1 == rows.len() { axis } else { round.cross(up) }
+            // The creases and the throat hold some shadow.
+            let tone = if inside { 0.8 } else { 1.0 - 0.7 * depth * std.f32.max(1.0 - folds[here].0, 0.0) }
+            let uv = math.Vec2.new(pitch * c.to_f32() * std.f32.max(radius, 0.3), height)
+            lit_point(mut g, vertex_paint(g, .Sack, shade * tone), cloth[row * columns + here], n, uv)
+        }
+    }
+    for row in 0..rows.len() - 1 {
+        for c in 0..columns {
+            let a = base + (row * wide + c).to_u32()
+            let b = a + wide.to_u32()
+            if row > 0 { for i in [a, a + 1, b + 1] { g.indices.push(i) } }
+            if row + 2 < rows.len() { for i in [a, b + 1, b] { g.indices.push(i) } }
+        }
+    }
+    // The cord bites into the neck, just proud of the folds it gathers.
+    let neck = math.Vec3.ZERO
+    for c in 0..columns { neck = neck.add(cloth[tie * columns + c].scale(1.0 / columns.to_f32())) }
+    let cord: [(f32, f32); 4] = [(r * 0.25, h * -0.035), (r * 0.34, h * -0.02), (r * 0.34, h * 0.02), (r * 0.25, h * 0.035)]
+    lathe(mut g, .Bark, 1.0, neck, axis, cord, 12)
 }
 
 /// A loaf lying along `dir` (horizontal).

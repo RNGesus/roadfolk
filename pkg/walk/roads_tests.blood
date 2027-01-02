@@ -1,0 +1,160 @@
+/// Finished land roads against the terrain they lie on.
+namespace walk
+
+priv fn rough_roads() -> sim.World {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    // Steeper than any map: every link is a ridge, a hollow or a climb.
+    for n in 0..w.map.len() { w.map.height[n] = 4 + (scene.hash01(n.wrapping_mul(13)) * 5.0).to_i32() }
+    w
+}
+
+priv fn Mesh.corner(m: Mesh, i: u64) -> math.Vec3 { live3d.position(m.vertices[m.indices[i]]) }
+
+/// Height of the topmost triangle over `p`.
+priv fn topmost(m: Mesh, p: math.Vec2) -> Option<f32> {
+    let top: Option<f32> = .None
+    for i in 0..m.indices.len() / 3 {
+        let (a, b, c) = (m.corner(3 * i), m.corner(3 * i + 1), m.corner(3 * i + 2))
+        let (u, v, q) = (b.sub(a).truncate(), c.sub(a).truncate(), p.sub(a.truncate()))
+        let area = perp(u).dot(v)
+        if area.abs() < 0.000001 { continue }
+        let s = perp(q).dot(v) / area
+        let t = perp(u).dot(q) / area
+        if s < -0.0001 || t < -0.0001 || s + t > 1.0001 { continue }
+        let z = a.z + s * (b.z - a.z) + t * (c.z - a.z)
+        top = .Some(z.max(top ?? z))
+    }
+    top
+}
+
+priv fn hugs(map: sim.Map, m: Mesh, triangles: u64) {
+    for i in 0..triangles {
+        let corners = [m.corner(3 * i), m.corner(3 * i + 1), m.corner(3 * i + 2)]
+        let middle = corners[0].add(corners[1]).add(corners[2]).scale(1.0 / 3.0)
+        for p in [corners[0], corners[1], corners[2], middle, corners[0].lerp(corners[1], 0.5), corners[1].lerp(corners[2], 0.5), corners[2].lerp(corners[0], 0.5)] {
+            let lift = p.z - grounded(map, p.truncate()).z
+            assert lift > VERGE_LIFT - 0.003 && lift < ROAD_TOP + TUCK + 0.002
+        }
+    }
+}
+
+/// The tread is as wide in every row, though it wanders.
+priv fn even(m: Mesh, half: f32) {
+    let wander: f32 = 0.0
+    for row in 0..ROAD_ROWS {
+        let i = row * ROAD_COLUMNS
+        let edge = i + TREAD.len() - 1
+        let left = live3d.position(m.vertices[edge]).truncate()
+        let right = live3d.position(m.vertices[ROAD_ROWS * ROAD_COLUMNS + edge]).truncate()
+        assert (length(left.sub(right)) - 2.0 * half).abs() < 0.001
+        wander = wander.max(length(left.lerp(right, 0.5).sub(live3d.position(m.vertices[i]).truncate())))
+    }
+    assert wander > 0.01
+}
+
+test "finished roads hug every slope, and leave no gap from flag to flag" {
+    let w = rough_roads()
+    let regions = w.regions()
+    let palette = looks(w.map, regions)
+    let owners: Vec<u32> = []
+    for id in 0..w.roads.len().to_u32() {
+        if w.roads[id].boat.is_some() { continue }
+        if id % 2 == 1 { w.roads[id].donkey = .Some(0) }
+    }
+    for id in 0..w.roads.len().to_u32() {
+        let road = w.roads[id]
+        if road.boat.is_some() { continue }
+        let half = ROAD_HALF * (if road.donkey.is_some() { BUSY_SCALE } else { 1.0 })
+        for i in 0..road.path.len() {
+            if joint_at(w, id, i) is .Some(j) {
+                let m = joint_mesh(j, w.map, palette)
+                assert m.vertices.len() <= 324
+                hugs(w.map, m, m.indices.len() / 3)
+                if j.flag { owners.push(j.node) }
+            }
+            if i == 0 { continue }
+            let m = segment_mesh(w, palette, id, i)
+            assert m.vertices.len() <= 328
+            hugs(w.map, m, SEGMENT_INDICES / 3)
+            even(m, half)
+            let a = point(w.map, road.path[i - 1]).truncate()
+            let b = point(w.map, road.path[i]).truncate()
+            let side = perp(live3d.unit2(b.sub(a)))
+            for step in 3..=13 {
+                for x in [-1.05f32, -0.8, -0.3, 0.0, 0.4, 0.8, 1.05] {
+                    let p = a.lerp(b, step.to_f32() / 16.0).add(side.scale(x * half))
+                    let .Some(z) = topmost(m, p) else { fail std.NotFound {} }
+                    let lift = z - grounded(w.map, p).z
+                    assert lift > (if x.abs() < 0.81 { ROAD_TOP - TUCK } else { RIM_LIFT }) - 0.003
+                }
+            }
+        }
+    }
+    // Roads that meet share one patch of ground.
+    for f in w.flags {
+        if f.roads[..].any({ id => w.roads[id].boat.is_none() }) { assert owners[..].count({ n => n == f.node }) == 1 }
+    }
+}
+
+test "a joint alone covers the ground under every bend and flag" {
+    let w = rough_roads()
+    let palette = looks(w.map, w.regions())
+    let joints = 0u64
+    for id in 0..w.roads.len().to_u32() {
+        let road = w.roads[id]
+        if road.boat.is_some() { continue }
+        for i in 0..road.path.len() {
+            let .Some(j) = joint_at(w, id, i) else { continue }
+            joints += 1
+            let m = joint_mesh(j, w.map, palette)
+            let at = point(w.map, j.node).truncate()
+            for k in 0..24 {
+                for r in [0.4f32, 0.97] {
+                    let p = at.add(axis((k.to_f32() + 0.3) * std.f32.TAU / 24.0).scale(r * ROAD_HALF))
+                    let .Some(z) = topmost(m, p) else { fail std.NotFound {} }
+                    assert (z - grounded(w.map, p).z - ROAD_TOP).abs() < TUCK + 0.002
+                }
+            }
+        }
+    }
+    assert joints > w.flags.len()
+}
+
+/// Boots and hooves, halfway along a segment and where its joint begins.
+test "contact lies on the tread of both road widths, in a hollow and over a ridge" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let palette = looks(w.map, w.regions())
+    let a = w.roads[0].path[1]
+    let b = w.roads[0].path[2]
+    let walker = sim.Walker.new(a)
+    walker.next = .Some(b)
+    for along in [7i32, 9] {
+        for h in mut w.map.height { h = 8 }
+        w.map.height[a] = along
+        w.map.height[b] = along
+        let direction = live3d.unit2(point(w.map, b).sub(point(w.map, a)).truncate())
+        for busy in [false, true] {
+            w.roads[0].donkey = if busy { .Some(0) } else { .None }
+            let m = segment_mesh(w, palette, 0, 2)
+            m.indices.truncate(SEGMENT_INDICES)
+            let .Some(j) = joint_at(w, 0, 1) else { fail std.NotFound {} }
+            let joint = joint_mesh(j, w.map, palette)
+            for (toward, radii) in [(math.Vec2.X, BOOTS), (direction, HOOVES.scale(ANIMAL_SCALE))] {
+                // By a joint the fan spans a fold of the terrain. The draw's depth bias covers that.
+                for (t, bound) in [(0.05f32, 0.04f32), (0.1, 0.025), (0.5, 0.001)] {
+                    let at = point(w.map, a).lerp(point(w.map, b), t)
+                    let vertices = fan(w.map, at, toward, radii, Floor.under(w, walker))
+                    assert (vertices[0].z - (at.z + ROAD_TOP)).abs() < 0.001
+                    for v in vertices[1..] {
+                        let p = at.truncate().lerp(math.Vec2.new(v.x, v.y), 0.5)
+                        let here = topmost(m, p)
+                        let .Some(z) = if here.is_some() { here } else { topmost(joint, p) } else { fail std.NotFound {} }
+                        assert ((vertices[0].z + v.z) * 0.5 - z).abs() < bound
+                    }
+                }
+            }
+        }
+    }
+}

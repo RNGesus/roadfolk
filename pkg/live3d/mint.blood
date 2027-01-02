@@ -207,29 +207,20 @@ priv fn lattice_window(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: 
             g.face(.Oak, 1.05, n, [f.at(a.x, a.y, -0.34), f.at(b.x, b.y, -0.34), f.at(b.x, b.y, -0.45), f.at(a.x, a.y, -0.45)], [math.Vec2.ZERO; 4])
         }
     })
-    let first = g.vertices.len()
-    arch_ring(mut g, mut rng, f, u0, z0, w, h, Mat.Limestone, MINT_EAVE - 0.5)
-    // The sill's top stands clear of the course it caps, or the two swap ink and seam with
-    // the camera. It reaches in behind the glass, so its back edge never shows.
-    f.boxed(mut g, Mat.Limestone, 1.05, (u0 - 0.75, u0 + w + 0.75), (z0 - 0.45, z0 + MINT_SILL), (-0.7, 0.55), BEVEL)
-    amber(mut g, f, first)
+    // The amber glow fades from the back of the reveal to the wall face.
+    g.tinted({ mut part =>
+        arch_ring(mut part, mut rng, f, u0, z0, w, h, Mat.Limestone, MINT_EAVE - 0.5)
+        // The sill's top stands clear of the course it caps, or the two swap ink and seam with
+        // the camera. It reaches in behind the glass, so its back edge never shows.
+        f.boxed(mut part, Mat.Limestone, 1.05, (u0 - 0.75, u0 + w + 0.75), (z0 - 0.45, z0 + MINT_SILL), (-0.7, 0.55), BEVEL)
+    }, { _, v =>
+        let k = std.f32.clamp((0.25 - position(v).sub(f.o).dot(f.n)) / 0.65, 0.0, 1.0)
+        math.Vec3.new(1.0 + 0.07 * k, 1.0 - 0.1 * k, 1.0 - 0.34 * k)
+    })
 }
 
 /// How far the sill of the leaded window stands over its bed in the masonry.
 priv const MINT_SILL: f32 = 0.02
-
-/// Warms the stone laid since `first` towards the glass at the back of its reveal, fading out to
-/// the face of the wall: what the window throws on it.
-priv fn amber(mut g: Geo, f: Frame, first: u64) {
-    for i in first..g.vertices.len() {
-        let v = g.vertices[i]
-        let k = std.f32.clamp((0.25 - position(v).sub(f.o).dot(f.n)) / 0.65, 0.0, 1.0)
-        v.r = channel(v.r, 1.0 + 0.07 * k)
-        v.g = channel(v.g, 1.0 - 0.1 * k)
-        v.b = channel(v.b, 1.0 - 0.34 * k)
-        g.vertices[i] = v
-    }
-}
 
 /// The lit heart of a quarry, `shape` cut to the window, at depth `d`: `lit` times as bright in
 /// the middle as at its edge.
@@ -244,13 +235,11 @@ priv fn glowing(mut g: Geo, f: Frame, shape: [math.Vec2], lit: f32, d: f32) {
     for i in 0..shape.len() {
         let (a, b) = (shape[i], shape[(i + 1) % shape.len()])
         if a.distance(b) < 0.001 { continue }
-        let first = g.vertices.len()
-        g.face(.Glass, 0.6, f.n, [f.at(c.x, c.y, d), f.at(a.x, a.y, d), f.at(b.x, b.y, d)], [math.Vec2.ZERO; 3])
-        let v = g.vertices[first]
-        v.r = channel(v.r, std.f32.max(lit, 1.0) / 0.6)
-        v.g = channel(v.g, std.f32.max(lit, 1.0) / 0.6)
-        v.b = channel(v.b, std.f32.max(lit, 1.0) / 0.6)
-        g.vertices[first] = v
+        g.tinted({ mut part =>
+            part.face(.Glass, 0.6, f.n, [f.at(c.x, c.y, d), f.at(a.x, a.y, d), f.at(b.x, b.y, d)], [math.Vec2.ZERO; 3])
+        }, { corner, _ =>
+            if corner == 0 { math.Vec3.splat(std.f32.max(lit, 1.0) / 0.6) } else { math.Vec3.ONE }
+        })
     }
 }
 
