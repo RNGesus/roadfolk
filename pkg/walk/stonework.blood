@@ -2,8 +2,8 @@
 /// lighting. House, flag and terrain occlusion still use the ordinary walk ray.
 namespace walk
 
-pub fn WalkScene.pick_stone(s: WalkScene, map: sim.Map, cam: Camera, mouse: math.Vec2, seconds: f32) -> Option<u32> {
-    first_hit(s.obstacles, map, cam.eye, cam.ray(mouse), REACH, .Some(s.models), seconds)
+pub fn WalkScene.pick_stone(s: WalkScene, map: sim.Map, cam: Camera, mouse: math.Vec2, seconds: f32, signs: [sim.SurveySign] = []) -> Option<u32> {
+    first_hit(s.obstacles, map, cam.eye, cam.ray(mouse), REACH, .Some(s.models), seconds, signs)
 }
 
 /// No model yet means use the usual stone circles. A miss on a loaded

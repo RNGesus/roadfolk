@@ -623,6 +623,7 @@ priv fn has_demand(b: Building) -> bool {
         return false
     }
     if !b.staffed && b.kind.needs_tool() && b.stock.at(.Tools) == 0 { return true }
+    if b.exhausted { return false }
     let slots = b.kind.inputs()
     for slot in slots.items() {
         if stock_sum(b.stock, slot.wares) < slot.cap { return true }
@@ -681,6 +682,7 @@ priv fn diagnose_building_with(m: TransportMetrics, w: World, bi: u64, index: Op
         return out
     }
     if !b.staffed && b.kind.needs_tool() && b.stock.at(.Tools) == 0 && diagnose_tool(m, w, bi, reach, index) is .Some(d) { out.push(d) }
+    if b.exhausted { return out }
     let slots = b.kind.inputs()
     for slot in slots.items() {
         let here = stock_sum(b.stock, slot.wares)

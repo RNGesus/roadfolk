@@ -55,6 +55,8 @@ pub enum Action {
     Priority(sim.Priority)
     /// Post the next dig at a dig site, a building id.
     PostDig(u32)
+    /// A land survey from a flag, addressed by node.
+    Prospect(u32)
     /// Inspect another building of the supply chain, and return to the last one.
     Trace(u32)
     TraceBack
@@ -80,6 +82,7 @@ pub struct Drag {
 priv struct WordKey {
     node: Option<u32>
     site: Option<u32>
+    survey: Option<u32>
     pinned: Option<u32>
     tick: u64
     edits: u64
@@ -151,6 +154,10 @@ pub struct Game {
     pub office_open: bool = false
     /// The building whose panel is open, a building id.
     pub site_open: Option<u32> = .None
+    /// Selected flag or survey sign, by node in either view.
+    pub survey_open: Option<u32> = .None
+    priv prospect_press: Option<u32> = .None
+    priv prospect_due: Option<u32> = .None
     pub chain: Chain = Chain {}
     /// The player asked for the menu.
     pub wants_menu: bool = false
@@ -298,6 +305,8 @@ pub fn Game.hold(mut g: Game) {
 pub fn Game.disarm(mut g: Game) {
     g.drag = .None
     g.removal = .None
+    g.prospect_press = .None
+    g.prospect_due = .None
     if g.tool is .Draft { kind, site, .. } { g.tool = .Draft { kind, site } }
 }
 
@@ -327,8 +336,9 @@ pub fn Game.settle(mut g: Game) {
     g.view.ui = fit_ui_scale(g)
     update_hover(mut g)
     refresh_chain(mut g)
+    if g.survey_open is .Some(n) && g.world.flag_at(n).is_none() && g.world.survey_at(n).is_none() { g.close_survey() }
     let key = WordKey {
-        node: g.hover, site: g.site_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
+        node: g.hover, site: g.site_open, survey: g.survey_open, pinned: g.pinned, tick: g.world.tick, edits: g.edits, tool: g.tool
         confirming_removal: g.removal.is_some()
         is_road_begun: g.road_start.is_some(), speed: g.speed, paused: g.paused
         walked: if g.on_foot && (g.pinned.is_some() || g.tool is .Draft { .. }) { g.frames } else { 0 }
@@ -348,6 +358,7 @@ pub fn Game.settle(mut g: Game) {
             words.post = .Some(r.kind.restoration_step(tier))
         }
     }
+    if g.survey_open is .Some(n) { survey_panel(g, n, mut words) }
     if g.pinned is .Some(n) { words.pin = pin_text(g, n) }
     g.words = words
     // The figures in the bar may have grown.
@@ -383,7 +394,9 @@ pub fn Game.walk_hit(g: Game, mouse: math.Vec2) -> Option<u32> {
     if !g.on_foot { return .None }
     let trek = g.treks[0]
     let cam = trek.player.pose.camera(g.world.map, g.screen_size())
-    if walk_tool(g.tool).building() == .Some(.DigSite) || g.tool == .Inspect || g.tool == .Demolish {
+    if g.tool == .Inspect {
+        trek.scene.pick_stone(g.world.map, cam, mouse, g.time.to_f32(), g.world.signs)
+    } else if walk_tool(g.tool).building() == .Some(.DigSite) || g.tool == .Demolish {
         trek.scene.pick_stone(g.world.map, cam, mouse, g.time.to_f32())
     } else { cam.pick(g.world.map, trek.scene.obstacles, mouse) }
 }
@@ -394,6 +407,12 @@ pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
     if g.on_foot { return g.walk_hit(mouse).map({ move n => walk.dig_hover(g.world, tool, n) }) }
     let at = g.view.to_world(mouse)
     let ground = g.view.pick_node(at.x, at.y, g.world.map, g.node_pos)
+    if tool == .Inspect {
+        for s in g.world.signs {
+            let d = g.node_pos[s.node].sub(at)
+            if d.x.abs() <= scene.SIGN_HALF_WIDTH && d.y >= scene.SIGN_BASE && d.y <= scene.SIGN_TOP { return .Some(s.node) }
+        }
+    }
     if tool == .Build(.DigSite) || tool == .Inspect || tool == .Demolish {
         // The player can pan or zoom between the last draw and this click.
         let camera = g.stonework.camera ?? g.view
@@ -481,6 +500,29 @@ pub fn Game.close_panels(mut g: Game) {
     g.stock_open = false
     g.office_open = false
     g.site_open = .None
+    g.close_survey()
+}
+
+priv fn Game.close_survey(mut g: Game) {
+    g.survey_open = .None
+    g.prospect_press = .None
+    g.prospect_due = .None
+}
+
+pub fn Game.show_survey(mut g: Game) {
+    if g.world.prospectors.is_empty() {
+        g.say("No road to a mountain on this map.")
+        return
+    }
+    let n = g.world.prospectors[0].flag
+    g.look_at(n)
+    g.say_for("A prospector is on the way. Inspect the flag to follow the survey.", 7.0)
+}
+
+/// Wait for the rest of the frame's input before acting on a released button.
+pub fn Game.send_survey(mut g: Game) {
+    let .Some(n) = std.mem.take(mut g.prospect_due) else { return }
+    if g.survey_open == .Some(n) && g.order(.Prospect(n)) { g.say("Prospector sent.") }
 }
 
 /// Whether there is a finished Works Office to ask.
@@ -502,16 +544,18 @@ pub fn Game.run(mut g: Game, action: Action) {
             g.palette_open = false
             g.office_open = false
             g.site_open = .None
+            g.close_survey()
         }
         .Palette => {
             g.palette_open = !g.palette_open
-            if g.palette_open { g.office_open = false }
+            if g.palette_open { g.office_open = false; g.close_survey() }
         }
         .Stock => {
             g.stock_open = !g.stock_open
             if g.stock_open {
                 g.office_open = false
                 g.site_open = .None
+                g.close_survey()
             }
         }
         .Office => {
@@ -526,6 +570,7 @@ pub fn Game.run(mut g: Game, action: Action) {
             if open { g.refresh_overview() }
         }
         .Walk => {
+            g.close_survey()
             g.drag = .None
             g.hover = .None
             g.toast = ""
@@ -573,7 +618,8 @@ pub fn Game.run(mut g: Game, action: Action) {
         .Priority(priority) => if g.site_open is .Some(building) {
             let _ = g.order(.SetPriority { building, priority })
         }
-        .CloseSite => { g.site_open = .None }
+        .CloseSite => { g.site_open = .None; g.close_survey() }
+        .Prospect(n) => { g.prospect_due = .Some(n) }
         .Trace(building) => g.trace(building)
         .TraceBack => g.trace_back()
         .Branch { upstream, building } => g.toggle_branch(upstream, building)
@@ -584,7 +630,8 @@ pub fn Game.run(mut g: Game, action: Action) {
 
 /// Cancel a selection first, then put the tool away.
 pub fn Game.cancel(mut g: Game) {
-    if g.removal.is_some() {
+    if g.survey_open.is_some() { g.close_survey() }
+    else if g.removal.is_some() {
         g.drag = .None
         g.removal = .None
     } else if g.tool is .Draft { .. } { g.run(.Tool(.Inspect)) }
@@ -598,8 +645,8 @@ pub fn Game.escape(mut g: Game) {
         g.cancel()
     } else if g.office_open {
         g.office_open = false
-    } else if g.site_open.is_some() {
-        g.site_open = .None
+    } else if g.site_open.is_some() || g.survey_open.is_some() {
+        g.run(.CloseSite)
     } else if g.palette_open || g.stock_open {
         g.close_panels()
     } else if g.road_start.is_some() || g.tool != .Inspect {
@@ -688,6 +735,12 @@ pub fn Game.click(mut g: Game, n: u32) {
 }
 
 priv fn Game.inspect(mut g: Game, n: u32) {
+    g.close_survey()
+    if g.world.flag_at(n).is_some() || g.world.survey_at(n).is_some() {
+        g.close_panels()
+        g.survey_open = .Some(n)
+        return
+    }
     let .Some(b) = g.building_at(n) else {
         if g.world.ruins.at(n) is .Some(r) && !g.world.found.contains(r.node) && !g.on_foot { g.say("Walk there (F) to find out what it is.") }
         return

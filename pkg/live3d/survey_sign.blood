@@ -1,0 +1,29 @@
+/// Dimensions also define the pickable face in first person. Stakes
+/// clear automatically for construction and are never solid obstacles.
+namespace live3d
+
+pub const SIGN_HALF_WIDTH: f32 = 1.65
+pub const SIGN_BASE: f32 = 1.5
+pub const SIGN_TOP: f32 = 4.4
+
+pub fn survey_sign(mineral: sim.Deposit, grade: u8) -> Geo {
+    let g = Geo.new()
+    block(mut g, .Oak, 1.0, math.Vec3.new(-0.2, -0.18, -0.65), math.Vec3.new(0.2, 0.18, SIGN_BASE), 0.04)
+    block(mut g, .DarkWood, 1.0, math.Vec3.new(-SIGN_HALF_WIDTH, -0.2, SIGN_BASE), math.Vec3.new(SIGN_HALF_WIDTH, 0.2, SIGN_TOP), 0.08)
+    let stone: Mat = match mineral { .Iron => .Ore, .Gold => .Gold, .Coal => .Coal, _ => .Granite }
+    for side in [-1.0f32, 1.0] {
+        let y = side * 0.25
+        if grade == 0 {
+            for dx in [-0.9f32, 0.9] {
+                rod(mut g, .Bone, .Bone, 1.0, math.Vec3.new(dx, y, 2.0), math.Vec3.new(-dx, y, 3.9), 0.14, 6)
+            }
+            continue
+        }
+        block(mut g, stone, 1.3, math.Vec3.new(-1.0, y - 0.05, 2.9), math.Vec3.new(1.0, y + 0.05, 4.0), 0.02)
+        for i in 0..grade {
+            let x = 0.72 * (i.to_f32() - 0.5 * (grade - 1).to_f32())
+            block(mut g, .Bone, 1.2, math.Vec3.new(x - 0.15, y - 0.05, 1.84), math.Vec3.new(x + 0.15, y + 0.05, 2.6), 0.02)
+        }
+    }
+    g
+}

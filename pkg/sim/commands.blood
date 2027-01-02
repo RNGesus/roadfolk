@@ -5,6 +5,8 @@ namespace sim
 @derive(Copy, Eq)
 pub enum Command {
     PlaceFlag { node: u32 }
+    /// Survey nearby mountain ground from this flag.
+    Prospect { node: u32 }
     BuildRoad { from: u32, to: u32 }
     /// Use the landmark centre for DigSite. Its yard is chosen by the world.
     PlaceBuilding { kind: BuildingKind, node: u32 }
@@ -87,6 +89,7 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
             if target > MAX_STOCK_TARGET { fail Refused { why: "Stock target too high: use Keep all to lift the limit" } }
             w.stock_target.put(ware, target)
         }
+        .Prospect(n) => send_prospector(mut w, n)?
         .PlaceFlag(n) => {
             if !w.can_place_flag(n) { fail Refused { why: "Can't place a flag here (too close to another flag?)" } }
             let _ = flag_or_split(mut w, n)
@@ -131,13 +134,16 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
             let (yard, dig) = check_building(w, kind, node)?
             let road = draft_road(w, kind, node)?
             let site = place_building(mut w, kind, yard, dig)
-            if road.is_empty() { return }
+            if road.is_empty() { clear_covered_signs(mut w); return }
             let from = w.buildings[site].flag
             let to = flag_or_split(mut w, road[road.len() - 1])
             let path: Vec<u32> = [w.flags[from].node]
             for n in road { path.push(n) }
             add_road(mut w, path, from, to)
         }
+    }
+    if cmd is .BuildRoad { .. } | .PlaceFlag(_) | .PlaceBuilding { .. } | .BuildDraft { .. } {
+        clear_covered_signs(mut w)
     }
 }
 

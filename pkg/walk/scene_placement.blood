@@ -19,17 +19,6 @@ priv fn outline(mut m: Mesh, map: sim.Map, n: u32, color: math.Vec3) {
     }
 }
 
-priv fn deposit_color(d: sim.Deposit) -> math.Vec3 {
-    match d {
-        .Coal => rgb(30, 30, 34)
-        .Iron => rgb(190, 95, 60)
-        .Gold => rgb(250, 205, 60)
-        .Granite => rgb(225, 225, 230)
-        .Fish => rgb(200, 235, 255)
-        .None => math.Vec3.ZERO
-    }
-}
-
 priv fn can_preview(world: sim.World, tool: Tool, n: u32, eye: math.Vec3) -> bool {
     if tool.building() is .Some(k) { world.can_place(k, n) && build_clear(world, k, n, eye.truncate()) } else { world.can_place_flag(n) }
 }
@@ -70,20 +59,21 @@ priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank
     let eye = f.camera.eye
     let m = Mesh {}
     if tool.building().is_some() || tool == .Flag {
-        let wanted: sim.Deposit = if tool.building() is .Some(k) {
-            match k.spec().job {
-                .Mine { deposit, .. } => deposit
-                .Field { task: .Fish, .. } => .Fish
-                _ => .None
+        if tool.building() is .Some(k) && k.job() is .Mine { deposit, .. } {
+            for s in world.signs {
+                let delta = point(map, s.node).sub(eye)
+                if delta.dot(delta) <= REACH * REACH && map.resource[s.node].kind == deposit {
+                    outline(mut m, map, s.node, rgb(255, 230, 76))
+                }
             }
-        } else { .None }
+        }
         for n in 0..map.len() {
             let p = point(map, n)
             let delta = p.sub(eye)
             if delta.dot(delta) > REACH * REACH { continue }
             let r = map.resource[n]
-            if wanted != .None && r.kind != .None && map.at(n) == .None {
-                let c = deposit_color(r.kind).lerp(rgb(110, 132, 78), if r.kind == wanted { 0.0 } else { 0.65 })
+            if tool.building() == .Some(.Fisher) && r.kind == .Fish && map.at(n) == .None {
+                let c = rgb(200, 235, 255)
                 m.patch(map, p.truncate().add(math.Vec2.splat(1.4)), 0.6 + r.amount.to_f32() * 0.14, 0.2, c)
             }
             if can_preview(world, tool, n, eye) {

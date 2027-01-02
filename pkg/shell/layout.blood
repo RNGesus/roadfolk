@@ -132,21 +132,22 @@ priv fn main_layout(mut l: Layout, m: Menu, screen: Screen) {
     if screen.native { l.button(r, "Quit", .Quit) }
 }
 
-pub const DEMOS: [(sim.scenario.Scenario, str, str); 5] = [
+pub const DEMOS: [(sim.scenario.Scenario, str, str); 6] = [
     (.Bottleneck, "Bottleneck junction", "Single funnel flag hits 8/8 full & blocks carriers"),
     (.Disconnected, "Disconnected site", "Starter village + unlinked Bakery (lay 1 road)"),
     (.LongRoad, "Long unsplit road", "Distant cluster over one 10+ step spine road"),
     (.Shortage, "Stock shortage", "Connected sites run HQ out of stone (no Quarry)"),
     (.Economy, "Balanced economy", "Fish, bread, tofu and tools on split roads"),
+    (.Prospecting, "Mountain prospecting", "Follow a prospector and inspect the mineral signs"),
 ]
 
 priv fn demos_layout(mut l: Layout, screen: Screen) {
     let s = l.scale
     let bw = (420.0 * s).min(screen.width - 60.0 * s)
-    let p = panel(screen, bw + 48.0 * s, 488.0 * s)
+    let p = panel(screen, bw + 48.0 * s, 552.0 * s)
     l.panel = p
-    l.title = "Transport Demos"
-    l.subtitle = "Stress demos start on seed 7 (warmed up) with a Works office ready to visit"
+    l.title = "Settlement Demos"
+    l.subtitle = "Try a working settlement or follow a mountain survey on seed 7"
     let y = p.y + 104.0 * s
     for (sc, label, detail) in DEMOS {
         let r = rect(p.x + (p.w - bw) / 2.0, y, bw, 54.0 * s)

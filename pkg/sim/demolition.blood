@@ -86,6 +86,7 @@ priv fn after_removal(id: u32, removed: u32) -> u32 { if id > removed { id - 1 }
 priv fn remove_building(mut w: World, id: u32) {
     let b = w.buildings[id]
     let flag = b.flag
+    let warehouse = b.kind.is_warehouse()
     let depot = salvage_depot(w, [flag], .Some(id))
     // Only loose supplies come back. Materials spent on a finished building
     // and inputs already consumed by a production cycle stay spent.
@@ -103,6 +104,10 @@ priv fn remove_building(mut w: World, id: u32) {
         let _ = w.workers.try_remove(i.to_u64())
     }
     w.buildings[depot].stock.add(salvage)
+    if warehouse {
+        let home = w.flags[flag].node
+        w.prospectors.retain { p => p.home != home }
+    }
     w.flags[flag].building = .None
     let _ = w.buildings.try_remove(id.to_u64())
     w.hq = after_removal(w.hq, id)
@@ -212,6 +217,7 @@ priv fn remove_roads(mut w: World, remove: Vec<u32>, depot: u32, removed_node: O
         }
     }
     move_crew(mut w, kept, cut, depot)
+    reroute_prospectors(mut w, cut)
     reroute_deliveries(mut w)
 }
 

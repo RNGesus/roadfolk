@@ -11,6 +11,7 @@ pub fn World.tick(mut w: World) {
     for b in 0..w.buildings.len() { update_building(mut w, b) }
     for k in 0..w.workers.len() { update_worker(mut w, k) }
     update_recruits(mut w)
+    update_surveys(mut w)
     for c in 0..w.carriers.len() { update_carrier(mut w, c.to_u32()) }
     update_animals(mut w)
     if w.tick % 4 == 0 { dispatch(mut w) }
@@ -32,6 +33,9 @@ priv fn update_building(mut w: World, b: u64) {
         w.buildings[b].priority = .Normal
         w.buildings[b].missed = NO_STOCK
         w.buildings[b].completed_at = w.tick
+        if w.buildings[b].kind.job() is .Mine { deposit, .. } {
+            w.buildings[b].exhausted = w.deposit_left(w.buildings[b].node, deposit) == 0
+        }
         if !w.buildings[b].kind.worker_walks_in() { staff(mut w, b) }
         return
     }
@@ -142,7 +146,7 @@ priv fn produce(mut w: World, b: u64, outputs: Wares, ticks: u32, dig: Deposit) 
         }
         return
     }
-    if w.buildings[b].output.len() >= OUTPUT_CAP || !w.buildings[b].inputs_ready() || w.saturated(w.buildings[b].kind) { return }
+    if w.buildings[b].exhausted || w.buildings[b].output.len() >= OUTPUT_CAP || !w.buildings[b].inputs_ready() || w.saturated(w.buildings[b].kind) { return }
     if dig != .None {
         let spot: Option<u32> = .None
         for x in w.nodes_within(w.buildings[b].node, MINE_RADIUS) {
@@ -156,6 +160,16 @@ priv fn produce(mut w: World, b: u64, outputs: Wares, ticks: u32, dig: Deposit) 
             return
         }
         w.map.resource[x] = w.map.resource[x].less_one()
+        // The last load can also empty another mine's catchment. Finish
+        // work already paid for, but stop ordering meals at every dry mine.
+        if w.map.resource[x] == NO_RESOURCE {
+            for i in 0..w.buildings.len() {
+                let mine = w.buildings[i]
+                if mine.kind == w.buildings[b].kind && mine.is_active() && w.map.dist(x, mine.node) <= MINE_RADIUS {
+                    w.buildings[i].exhausted = w.deposit_left(mine.node, dig) == 0
+                }
+            }
+        }
     }
     consume_inputs(mut w.buildings[b])
     w.buildings[b].work_timer = ticks

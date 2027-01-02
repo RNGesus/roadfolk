@@ -26,6 +26,7 @@ pub enum Kind {
     Stones { shape: u64, size: u64 }
     Soil
     Grain(u64)
+    SurveySign { mineral: sim.Deposit, grade: u8 }
     Animal(pixfolk.AnimalKind, u64)
 }
 
@@ -160,6 +161,11 @@ pub fn Models.get(mut bank: Models, key: Kind) -> ModelIds {
             let m = clear(live3d.field_plants(stage).geo)
             for v in mut m.vertices { v.nw = live3d.WALK_THIN }
             m
+        }
+        .SurveySign { mineral, grade } => {
+            let geo = live3d.survey_sign(mineral, grade)
+            shade = .Some(bake_shadow(mut bank, geo))
+            clear(geo)
         }
         .Animal(a, frame) => clear(animal_mesh(a, frame))
     }

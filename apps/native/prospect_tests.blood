@@ -1,0 +1,134 @@
+namespace native
+
+priv fn survey_game() -> Game {
+    let g = game_of("--seed 7 --size 960x540 --look-at 40,40")
+    assert g.order(.BuildRoad { from: g.world.flags[g.world.hq_flag()].node, to: g.world.map.node(40, 40) })
+    g
+}
+
+priv fn survey_button(g: Game) -> math.Vec2 fails { NotFound } {
+    let .Some(p) = site_layout(g) else { fail NotFound {} }
+    let .Some(rect) = p.post else { fail NotFound {} }
+    rect.center()
+}
+
+test "prospector UI: inspect a flag, follow the trip, inspect a sign and select its mine" {
+    let g = survey_game()
+    let node = g.world.flags[1].node
+    let sample = g.world.map.node(41, 40)
+    assert describe(g, sample)[0] == "Unsurveyed mountain"
+    click_node(mut g, node)
+    assert g.survey_open == .Some(node) && g.site_open.is_none()
+    assert g.words.post == .Some("Send prospector")
+    let at = survey_button(g)?
+    assert hud_hit(g, at, false) == .Some(.Prospect(node))
+    click_at(mut g, at, .Left)
+    g.send_survey()
+    g.settle()
+    assert g.world.prospectors.len() == 1 && g.words.post.is_none()
+    assert g.words.site.contains("Prospector on the road")
+    for _ in 0..100 { g.step() }
+    g.settle()
+    assert g.words.site.any({ s => s.contains("Surveying mountains") }) && g.world.signs.is_empty()
+    let items: Vec<scene.DrawItem> = []
+    scene.collect_sprites(g.world, g.node_pos, g.view, g.alpha(), 1.0, mut items)
+    assert items.count({ i => i.kind == .Prospector }) == 1 && !items.any({ i => i.kind == .SurveySign })
+    for _ in 0..50 { g.step() }
+    g.settle()
+    assert g.world.signs.len() == 1 && g.world.signs[0].node == sample
+    assert describe(g, sample)[0] == "Small iron ore deposit"
+    assert g.words.site.contains("Nearby signs: 1")
+    let position = g.screen_of(sample).sub(math.Vec2.Y.scale(12.0 * g.view.z()))
+    click_at(mut g, position, .Left)
+    assert g.survey_open == .Some(sample)
+    let before = g.world.to_bytes()
+    click_at(mut g, survey_button(g)?, .Left)
+    assert g.tool == .Build(.IronMine) && g.survey_open.is_none() && g.world.to_bytes() == before
+}
+
+test "prospector UI: isolated flags explain the missing road and cancellation wins same-frame dispatch" {
+    let g = game_of("--seed 7 --size 960x540 --look-at 40,40")
+    let n = g.world.map.node(40, 40)
+    assert g.order(.PlaceFlag(n))
+    click_node(mut g, n)
+    assert g.words.post.is_none() && g.words.site.any({ line => line.contains("by land") })
+    assert g.order(.BuildRoad { from: g.world.flags[g.world.hq_flag()].node, to: n })
+    g.settle()
+    let at = survey_button(g)?
+    let a: platform.Event = .MouseDown { button: .Left, x: at.x, y: at.y }
+    let b: platform.Event = .MouseUp { button: .Left, x: at.x, y: at.y }
+    let before = g.world.to_bytes()
+    let cases: [Vec<platform.Event>] = [
+        [a, b, key(.Escape)]
+        [a, key(.Escape), b]
+        [a, .Focus(false), .Focus(true), b]
+        [a, b, .Focus(false), .Focus(true)]
+        [a, up(.Left)]
+        [a, down(.Right), up(.Right), b]
+    ]
+    for events in cases {
+        if g.survey_open.is_none() { click_node(mut g, n) }
+        act(mut g, events)
+        g.send_survey()
+        assert g.world.to_bytes() == before && g.drag.is_none()
+    }
+    if g.survey_open.is_none() { click_node(mut g, n) }
+    click_at(mut g, at, .Left)
+    g.send_survey()
+    assert g.world.prospectors.len() == 1
+}
+
+test "prospector UI: mine and fishing hints reveal no unmarked ore" {
+    let g = survey_game()
+    let n = g.world.map.node(41, 40)
+    let f = Frame.new()
+    f.view = g.view
+    for kind in [sim.BuildingKind.Fisher, .GoldMine, .CoalMine, .IronMine, .GraniteMine] {
+        g.run(.Tool(.Build(kind)))
+        g.world.map.resource[n] = sim.Resource { kind: .Gold, amount: 11 }
+        f.under.clear()
+        f.add_hints(g)
+        let count = f.under.vertices.len()
+        g.world.map.resource[n] = sim.NO_RESOURCE
+        f.under.clear()
+        f.add_hints(g)
+        assert f.under.vertices.len() == count && describe(g, n)[0] == "Unsurveyed mountain"
+    }
+}
+
+@tag("slow")
+test "prospector UI: switch views mid-press, order on foot and pick a sign from either side" {
+    let g = survey_game()
+    let flag = g.world.flags[1].node
+    click_node(mut g, flag)
+    let at = survey_button(g)?
+    act(mut g, [.MouseDown { button: .Left, x: at.x, y: at.y }, key(.F), .MouseUp { button: .Left, x: at.x, y: at.y }])
+    g.send_survey()
+    assert g.on_foot && g.survey_open.is_none() && g.world.prospectors.is_empty()
+    let p = walk.point(g.world.map, flag)
+    g.treks[0].player.pose.pos = p.truncate().add(math.Vec2.Y.scale(16.0))
+    g.treks[0].player.pose.look_at(g.world.map, p.add(math.Vec3.Z.scale(2.0)))
+    click_at(mut g, CENTER, .Left)
+    assert g.survey_open == .Some(flag)
+    click_at(mut g, survey_button(g)?, .Left)
+    g.send_survey()
+    assert g.world.prospectors.len() == 1
+    for _ in 0..160 { g.step() }
+    press(mut g, .Escape)
+    let node = g.world.signs[0].node
+    let face = walk.point(g.world.map, node).add(math.Vec3.Z.scale((live3d.SIGN_BASE + live3d.SIGN_TOP) * 0.5))
+    for side in [-1.0f32, 1.0] {
+        g.treks[0].player.pose.pos = face.truncate().add(walk.perp(walk.axis(walk.MODEL_YAW)).scale(16.0 * side))
+        g.treks[0].player.pose.look_at(g.world.map, face)
+        let frame = g.walk_frame()
+        assert frame.draws.any({ d => d.pass == .Scenery && d.node == .Some(node) && d.surface == .White })
+        assert g.pick(CENTER) == .Some(node)
+        click_at(mut g, CENTER, .Left)
+        assert g.survey_open == .Some(node) && g.words.site[0] == "Small iron ore deposit"
+        press(mut g, .Escape)
+    }
+    g.world.signs.clear()
+    let later = g.walk_frame()
+    assert !later.draws.any({ d => d.pass == .Scenery && d.node == .Some(node) })
+    assert g.pick(CENTER) != .Some(node) && describe(g, node)[0] == "Unsurveyed mountain"
+}

@@ -75,7 +75,7 @@ pub fn Game.handle(mut g: Game, event: platform.Event) {
         .MouseDown { button, .. } => g.button_down(button)
         .MouseUp { button, .. } => g.button_up(button)
         .Wheel { y, .. } => g.wheel(y)
-        .Focus(false) => if g.tool is .Demolish | .Draft { .. } { g.disarm() }
+        .Focus(false) => g.disarm()
         _ => {}
     }
 }
@@ -164,6 +164,7 @@ priv fn Game.pull(mut g: Game) {
 priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
     // A right click can interrupt a left press before its release.
     if button == .Right && g.removal.is_some() { g.drag = .None }
+    if button == .Right { g.prospect_press = .None; g.prospect_due = .None }
     if button == .Right && g.on_foot {
         let over_ui = is_over_hud(g, g.mouse)
         let _ = g.treks[0].player.look(walk.Input { pressed: true, mouse: g.mouse, over_ui })
@@ -175,7 +176,9 @@ priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
     let drag = Drag { button, from: g.mouse, camera: math.Vec2 { x: g.view.cam_x, y: g.view.cam_y } }
     if button == .Left {
         if is_over_hud(g, g.mouse) {
-            if hud_hit(g, g.mouse, g.held & SHIFT != 0) is .Some(action) { g.run(action) }
+            if hud_hit(g, g.mouse, g.held & SHIFT != 0) is .Some(action) {
+                if action is .Prospect(n) { g.prospect_press = .Some(n) } else { g.run(action) }
+            }
             return
         }
         // The road tool draws from the flag the button went down on.
@@ -188,6 +191,10 @@ priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
 }
 
 priv fn Game.button_up(mut g: Game, button: platform.MouseButton) {
+    if button == .Left && std.mem.take(mut g.prospect_press) is .Some(n) {
+        if hud_hit(g, g.mouse, false) == .Some(.Prospect(n)) { g.run(.Prospect(n)) }
+        return
+    }
     if button == .Right && g.on_foot {
         // A click can be followed by more clicks before the next frame.
         let click = g.treks[0].player.look(walk.Input { released: true, mouse: g.mouse })

@@ -63,7 +63,7 @@ pub fn help_text(g: Game) -> str {
         .Build(.DigSite) => "Select a ruin you found on foot (${bill_text(price(.DigSite))}).${if g.on_foot { " P: plan it with its road." } else { "" }} Esc to cancel"
         .Build(kind) => {
             let where_to = match kind.size() {
-                .Mine => if g.on_foot { "on a mountain" } else { "on a mountain; the dots show what lies underneath" }
+                .Mine => "near a matching sign on mountain ground"
                 .Large | .Castle => "where there is room for a large building"
                 .Medium => "where there is room for a medium building"
                 .Small if kind == .Harbour => "on low grass by water with a dry flag site"
@@ -247,11 +247,50 @@ pub fn describe(g: Game, n: u32) -> Vec<str> {
     let lies = m.resource[n]
     if m.road[n] is .Some(i) && g.world.roads[i].boat.is_some() { return ["Water route", boat_status(g.world, i)] }
     if m.terrain[n] == .Mountain {
-        return [if lies.kind == .None { "Mountain: nothing left to mine" } else { "Mountain: ${deposit_name(lies.kind)} (${lies.amount} loads)" }]
+        if g.world.survey_at(n) is .Some(r) { return sign_text(r) }
+        return ["Unsurveyed mountain", "Send a prospector from a nearby flag"]
     }
     if m.terrain[n] == .Water && lies.kind == .Fish { return ["Water: fish (${lies.amount})"] }
     if g.world.wild_soybeans(n) { return ["Wild soybeans", "A wild soybean gatherer can forage here"] }
     []
+}
+
+priv fn sign_text(r: sim.Resource) -> Vec<str> {
+    if r.grade() == 0 { return ["Survey sign", "No minerals left here"] }
+    let size = match r.grade() { 1 => "Small", 2 => "Medium", _ => "Large" }
+    ["${size} ${deposit_name(r.kind)} deposit", "A matching mine can dig within ${sim.MINE_RADIUS} steps"]
+}
+
+/// Selecting the matching tool never places a mine or spends materials.
+pub fn signed_mine(w: sim.World, n: u32) -> Option<sim.BuildingKind> {
+    let .Some(r) = w.survey_at(n) else { return .None }
+    for k in sim.KINDS {
+        if k.job() is .Mine { deposit, .. } && deposit == r.kind { return .Some(k) }
+    }
+    .None
+}
+
+priv fn survey_panel(g: Game, n: u32, mut words: Words) {
+    let w = g.world
+    words.site = describe(g, n)
+    if w.flag_at(n).is_none() {
+        if signed_mine(w, n) is .Some(k) { words.post = .Some("Choose ${k.name()}") }
+        return
+    }
+    let (x, y) = w.map.xy(n)
+    words.site[0] = "Flag ($x, $y)"
+    if w.prospector_at(n).is_none() {
+        try {
+            w.check_prospect(n)?
+            words.site.push("Survey within ${sim.SURVEY_RADIUS} steps for ${seconds(sim.SURVEY_TICKS.to_u64())}s")
+            words.post = .Some("Send prospector")
+        } catch { sim.Refused { why } => words.site.push(why.clone()) }
+    }
+    let nearby = w.signs.count({ s => w.map.dist(n, s.node) <= sim.SURVEY_RADIUS })
+    if nearby > 0 {
+        words.site.push("Nearby signs: $nearby")
+        words.site.push("I Small   II Medium   III Large   X Empty")
+    }
 }
 
 priv fn flag_label(g: Game, flag: u32) -> str {
@@ -265,6 +304,14 @@ priv fn describe_flag(g: Game, id: u32) -> Vec<str> {
     let snap = g.metrics.flag_snapshot(g.world, id)
     let full = if snap.occupancy >= sim.FLAG_CAPACITY { " (full)" } else { "" }
     let out: Vec<str> = ["Flag", "Goods waiting: ${snap.occupancy}/${sim.FLAG_CAPACITY}$full", "Roads: ${g.world.flags[id].roads.len()}"]
+    let n = g.world.flags[id].node
+    if g.world.prospector_at(n) is .Some(p) {
+        out.push(match p.phase {
+            .ToFlag => "Prospector on the road"
+            .Sample { .. } => "Surveying mountains (${seconds(p.remaining.to_u64())}s left)"
+            .BackToFlag | .Home => "Prospector heading home"
+        })
+    } else if g.survey_open != .Some(n) && g.tool == .Inspect { out.push("Click to inspect or send a prospector") }
     for r in g.world.flags[id].roads {
         if g.world.roads[r].boat.is_some() { out.push(boat_status(g.world, r)) }
     }

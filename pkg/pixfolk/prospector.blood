@@ -1,0 +1,13 @@
+/// The prospector has a dedicated tint and borrows the quarry outfit and
+/// pick until the trade art is ready. Both projections use the same poses.
+namespace pixfolk
+
+pub const PROSPECTOR: Trade = .Quarry
+pub const PROSPECTOR_SHIRT: [u8; 3] = [53, 134, 122]
+pub const SAMPLE_POSE: vox.Pose = .Pick
+
+pub fn sample_frame(p: sim.Prospector) -> u64 {
+    let .Sample { work, .. } = p.phase else { return 0 }
+    let frame = (sim.SAMPLE_TICKS - work) * 6 / sim.SAMPLE_TICKS
+    [0u64, 0, 1, 2, 2, 1][frame]
+}

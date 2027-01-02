@@ -235,6 +235,9 @@ pub struct World {
     pub workers: Vec<Worker>
     /// Workers walking in to finished buildings, in the order they set out.
     pub recruits: Vec<Recruit>
+    pub prospectors: Vec<Prospector> = []
+    /// Survey stakes in planting order. They do not occupy or reserve land.
+    pub signs: Vec<SurveySign> = []
     pub goods: IdMap<Good>
     pub animals: IdMap<Animal>
     /// Nodes a worker is heading to (tree to cut, spot to plant...).
@@ -346,7 +349,7 @@ pub fn Building.demand(b: Building, w: Ware) -> u32 {
     if b.state is .Construction { delivered, .. } {
         return b.cost().at(w).saturating_sub(delivered.at(w) + b.incoming.at(w))
     }
-    if b.kind.is_warehouse() { return 0 }
+    if b.kind.is_warehouse() || b.exhausted { return 0 }
     let slots = b.kind.inputs()
     for slot in slots.items() {
         if slot.wares.has(w) {
@@ -365,7 +368,7 @@ pub fn Building.wants_goods(b: Building) -> bool {
         }
         return false
     }
-    if b.kind.is_warehouse() { return false }
+    if b.kind.is_warehouse() || b.exhausted { return false }
     let slots = b.kind.inputs()
     for slot in slots.items() {
         if stock_sum(b.stock, slot.wares) + stock_sum(b.incoming, slot.wares) < slot.cap { return true }
@@ -1247,6 +1250,7 @@ pub fn World.checksum(w: World) -> u64 {
         }
     }
     if w.portal_cooldown > 0 { h.add(w.portal_cooldown.to_u64()) }
+    hash_surveys(mut h, w)
     h.hash
 }
 

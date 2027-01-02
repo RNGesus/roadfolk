@@ -369,7 +369,7 @@ priv fn Frame.add_lines(mut f: Frame, g: Game, lines: [str], x: f32, top: f32) {
 
 /// Read the sign just above its face, leaving the mouse and pick ray alone.
 priv fn Frame.add_board(mut f: Frame, g: Game) {
-    if g.tool != .Inspect || g.palette_open || g.stock_open || g.office_open || g.site_open.is_some() { return }
+    if g.tool != .Inspect || g.palette_open || g.stock_open || g.office_open || g.site_open.is_some() || g.survey_open.is_some() { return }
     let trek = g.treks[0]
     if trek.player.travel_menu() || trek.player.pose.sailing { return }
     let .Some(w) = f.walk else { return }

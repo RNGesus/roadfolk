@@ -1,0 +1,226 @@
+/// An expedition is addressed by flag *node*. Splitting a road or removing
+/// an unrelated flag can change every index, but never moves a surviving gate.
+namespace sim
+
+pub const SURVEY_RADIUS: u32 = 5
+pub const SURVEY_TICKS: u32 = 30 * TICKS_PER_SECOND
+pub const SAMPLE_TICKS: u32 = 3 * TICKS_PER_SECOND
+pub const SIGN_TICKS: u64 = 5 * 60 * TICKS_PER_SECOND.to_u64()
+
+@derive(Copy, Eq, Show)
+pub enum SurveyPhase {
+    ToFlag
+    /// Walk to a sample, then test it for `work` more ticks.
+    Sample { node: u32, work: u32 }
+    BackToFlag
+    Home
+}
+
+pub struct Prospector {
+    pub flag: u32
+    pub home: u32
+    pub walker: Walker
+    pub appearance: Appearance
+    pub phase: SurveyPhase = .ToFlag
+    /// Travel to and from the flag doesn't count against the survey.
+    pub remaining: u32 = SURVEY_TICKS
+}
+
+pub fn Prospector.testing(p: Prospector) -> bool { p.phase is .Sample { .. } && !p.walker.is_moving() }
+
+@derive(Copy, Eq, Show)
+pub struct SurveySign {
+    pub node: u32
+    pub planted: u64
+}
+
+/// A new seam holds 6..11 loads. Every fresh grade is equally likely and
+/// a partly worked seam can fall through all three grades to an empty sign.
+pub fn Resource.grade(r: Resource) -> u8 {
+    if r.amount == 0 { 0 } else if r.amount < 8 { 1 } else if r.amount < 10 { 2 } else { 3 }
+}
+
+/// A sign marks where to read, never a second copy of the remaining ore.
+pub fn World.survey_at(w: World, n: u32) -> Option<Resource> {
+    if w.signs.any({ s => s.node == n }) { .Some(w.map.resource[n]) } else { .None }
+}
+
+pub fn World.prospector_at(w: World, flag: u32) -> Option<view Prospector> {
+    for i in 0..w.prospectors.len() {
+        if w.prospectors[i].flag == flag { return w.prospectors.get_view(i) }
+    }
+    .None
+}
+
+priv fn open_sample(m: Map, n: u32) -> bool {
+    m.terrain[n] == .Mountain && m.at(n) == .None && m.road[n].is_none()
+}
+
+priv fn clear_covered_signs(mut w: World) {
+    let m: view Map = w.map
+    w.signs.retain { s => open_sample(m, s.node) }
+}
+
+/// Spread the readings over the hillside without consulting the ore. Prefer
+/// three steps between stakes, then the shortest walk, then neighbour order.
+/// An expedition in the same area also counts while heading for its sample.
+priv fn next_sample(w: World, flag: u32, from: u32, remaining: u32) -> Option<Trip> {
+    if remaining < SAMPLE_TICKS { return .None }
+    let m = w.map
+    let steps = (remaining - SAMPLE_TICKS) / STEP_TICKS
+    let search = bfs(m, [from], steps, .None) { n => m.dist(flag, n) <= SURVEY_RADIUS && walkable(w, n) }
+    let spacing: u32 = 0
+    let target: Option<u32> = .None
+    for n in search.order {
+        if !open_sample(m, n) || w.reserved[n] { continue }
+        let gap: u32 = 3
+        for s in w.signs { gap = std.num.min(gap, m.dist(s.node, n)) }
+        for p in w.prospectors {
+            if p.phase is .Sample { node, .. } { gap = std.num.min(gap, m.dist(node, n)) }
+        }
+        if gap <= spacing { continue }
+        spacing = gap
+        target = .Some(n)
+        if gap == 3 { break }
+    }
+    let .Some(n) = target else { return .None }
+    let .Some(path) = path_from(search.parent, from, n) else { return .None }
+    .Some(Trip { target: n, path })
+}
+
+/// This specialist brings their own pick. Unlike a permanent hire they
+/// neither consume tools nor use the transport boats' recruit seats.
+priv fn survey_route(w: World, n: u32) -> Trip fails { Refused } {
+    if n >= w.map.len() { fail Refused { why: "Choose a flag" } }
+    let .Some(flag) = w.flag_at(n) else { fail Refused { why: "Choose a flag" } }
+    if w.prospector_at(n).is_some() { fail Refused { why: "A prospector is already assigned here" } }
+    let source: Option<Trip> = .None
+    if w.flags[flag].roads.any({ r => w.roads[r].boat.is_none() }) {
+        for b in 0..w.buildings.len().to_u32() {
+            if !is_warehouse(w, b) { continue }
+            let home = w.flags[w.buildings[b].flag].node
+            let .Some(path) = w.road_route(home, flag, true) else { continue }
+            if source is .Some(best) && best.path.len() <= path.len() { continue }
+            source = .Some(Trip { target: home, path })
+        }
+    }
+    let .Some(trip) = source else { fail Refused { why: "Connect this flag to a warehouse by land" } }
+    if next_sample(w, n, n, SURVEY_TICKS).is_none() {
+        fail Refused { why: "No unmarked mountain ground in reach" }
+    }
+    trip
+}
+
+/// The flag panel offers the order under the same conditions as the command.
+pub fn World.check_prospect(w: World, n: u32) fails { Refused } {
+    let _ = survey_route(w, n)?
+}
+
+priv fn send_prospector(mut w: World, n: u32) fails { Refused } {
+    let trip = survey_route(w, n)?
+    let home = trip.target
+    let walker = Walker.new(w.map.neighbor(home, NW) ?? home)
+    let path: Vec<u32> = [home]
+    for node in trip.path { path.push(node) }
+    set_path(mut walker, path)
+    let appearance = draw_appearance(mut w)
+    w.prospectors.push(Prospector { flag: n, home, walker, appearance })
+}
+
+/// A cut can end an expedition, including one already in the field. Only
+/// re-plan road legs that actually crossed the cut. Finished signs stay.
+priv fn reroute_prospectors(mut w: World, cut: Set<u32>) {
+    let parties = std.mem.take(mut w.prospectors)
+    for p in move parties {
+        let .Some(flag) = w.flag_at(p.flag) else { continue }
+        let .Some(home) = w.flag_at(p.home) else { continue }
+        if w.road_route(p.home, flag, true).is_none() { continue }
+        if p.phase is .ToFlag | .Home && interrupted(mut p.walker, cut) {
+            let goal = if p.phase == .ToFlag { flag } else { home }
+            let .Some(path) = w.road_route(p.walker.stop_node(), goal, true) else { continue }
+            if p.phase == .Home { path.push(w.map.neighbor(p.home, NW) ?? p.home) }
+            reroute_walker(mut p.walker, path)
+        }
+        w.prospectors.push(move p)
+    }
+}
+
+priv fn update_surveys(mut w: World) {
+    let now = w.tick
+    if !w.signs.is_empty() && now - w.signs[0].planted >= SIGN_TICKS {
+        w.signs.retain { s => now - s.planted < SIGN_TICKS }
+    }
+    let i: u64 = 0
+    while i < w.prospectors.len() {
+        if advance_prospector(mut w, i) { i += 1 } else { let _ = w.prospectors.try_remove(i) }
+    }
+}
+
+/// Keep walking until the sample is reached. Only a completed test plants a
+/// sign. Construction can take the spot at any time, including mid-test.
+priv fn advance_prospector(mut w: World, i: u64) -> bool {
+    let phase = w.prospectors[i].phase
+    let flag = w.prospectors[i].flag
+    let home = w.prospectors[i].home
+    if phase is .Sample { .. } { w.prospectors[i].remaining -= 1 }
+    let moving = w.prospectors[i].walker.is_moving()
+    if !walker_tick(mut w.prospectors[i].walker) { return true }
+    let pos = w.prospectors[i].walker.pos
+    match phase {
+        .ToFlag => {}
+        .Sample { node, work } => {
+            if open_sample(w.map, node) {
+                if moving { return true }
+                if work > 1 {
+                    w.prospectors[i].phase = .Sample { node, work: work - 1 }
+                    return true
+                }
+                w.signs.push(SurveySign { node, planted: w.tick })
+            }
+        }
+        .BackToFlag => {
+            let .Some(dest) = w.flag_at(home) else { return false }
+            let .Some(path) = w.road_route(flag, dest, true) else { return false }
+            path.push(w.map.neighbor(home, NW) ?? home)
+            set_path(mut w.prospectors[i].walker, path)
+            w.prospectors[i].phase = .Home
+            return true
+        }
+        .Home => { return false }
+    }
+    if next_sample(w, flag, pos, w.prospectors[i].remaining) is .Some(t) {
+        set_path(mut w.prospectors[i].walker, t.path)
+        w.prospectors[i].phase = .Sample { node: t.target, work: SAMPLE_TICKS }
+    } else {
+        let back = bfs(w.map, [pos], 64, .Some(flag)) { n => walkable(w, n) }
+        let .Some(path) = path_from(back.parent, pos, flag) else { return false }
+        set_path(mut w.prospectors[i].walker, path)
+        w.prospectors[i].phase = .BackToFlag
+    }
+    true
+}
+
+/// Untouched games retain their previous checksum. The cosmetic roll is
+/// independent of simulation, just like a carrier's.
+priv fn hash_surveys(mut h: Fnv, w: World) {
+    if w.signs.is_empty() && w.prospectors.is_empty() { return }
+    h.add(w.prospectors.len())
+    for p in w.prospectors {
+        h.add(p.flag.to_u64())
+        h.add(p.home.to_u64())
+        h.add(p.walker.pos.to_u64())
+        h.add(word_or_max(p.walker.next))
+        h.add(p.walker.step.to_u64())
+        h.add(p.walker.ahead().len())
+        for n in p.walker.ahead() { h.add(n.to_u64()) }
+        h.add(p.remaining.to_u64())
+        match p.phase {
+            .ToFlag => h.add(0)
+            .Sample { node, work } => { h.add(1); h.add(node.to_u64()); h.add(work.to_u64()) }
+            .BackToFlag => h.add(2)
+            .Home => h.add(3)
+        }
+    }
+    h.add(w.signs.len())
+    for s in w.signs { h.add(s.node.to_u64()); h.add(s.planted) }
+}

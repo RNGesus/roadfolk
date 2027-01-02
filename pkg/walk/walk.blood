@@ -415,7 +415,7 @@ pub fn Obstacles.hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Ve
 }
 
 priv fn first_hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Vec3, reach: f32,
-                  drawn: Option<view Models>, seconds: f32) -> Option<u32> {
+                  drawn: Option<view Models>, seconds: f32, signs: [sim.SurveySign] = []) -> Option<u32> {
     let boxes: Vec<BuildingBox> = []
     for b in o.buildings {
         if length(b.origin.sub(origin).truncate()) < reach + 2.0 * b.half { boxes.push(b) }
@@ -423,6 +423,25 @@ priv fn first_hit(o: Obstacles, map: sim.Map, origin: math.Vec3, dir: math.Vec3,
     let ruins: Vec<u64> = []
     let nearest = reach
     let stone: Option<u32> = .None
+    // The survey board is two-sided. It can be inspected, but never
+    // intercepts a construction click or becomes a movement obstacle.
+    if !signs.is_empty() {
+        let across = axis(MODEL_YAW).extend(0.0)
+        let normal = math.Vec3.Z.cross(across)
+        let toward = dir.dot(normal)
+        if toward.abs() > 0.001 {
+            for s in signs {
+                let delta = point(map, s.node).sub(origin)
+                let t = delta.dot(normal) / toward
+                if t <= 0.0 || t > nearest { continue }
+                let hit = dir.scale(t).sub(delta)
+                if hit.dot(across).abs() <= live3d.SIGN_HALF_WIDTH && hit.z >= live3d.SIGN_BASE && hit.z <= live3d.SIGN_TOP {
+                    nearest = t
+                    stone = .Some(s.node)
+                }
+            }
+        }
+    }
     for i in 0..o.ruins.len() {
         let r = o.ruins[i]
         if length(r.center.sub(origin).truncate()) >= reach + r.reach { continue }
