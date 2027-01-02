@@ -13,6 +13,12 @@ times, plants the iron sign and moves on.
 
 ![The selected road flag and the eight signs in the seed 7 demo](gameplay.png)
 
+Select a sign to see the two-step mining radius. **Choose Gold mine**
+selects the building tool. You still decide where to place the mine.
+This WebGPU view shows the large deposit at (40, 42) in the same demo.
+
+![The selected gold sign, the dotted reach boundary and the Choose Gold mine button](inspection.png)
+
 ## From the study to the game
 
 The ochre hat, brass disc, teal sleeves and leather sample pack identify

@@ -1,6 +1,6 @@
 # Prospector and sign study
 
-I made [the reference sheet](prospector-front.png) with the built-in image generator.
+The built-in image generator produced the [reference sheet](prospector-front.png).
 The second pass replaced the preliminary tally marks with separate mineral clumps.
 
 ## Initial study
