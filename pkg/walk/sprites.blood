@@ -487,7 +487,7 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             if !visible(a.at) || length(a.at.sub(v.eye).truncate()) < NEAREST { continue }
             out.contacts.boots(map, a.at)
             let cells = pixfolk.work_cells(pixfolk.SAMPLE_POSE, variant, a.direction, pixfolk.sample_frame(p))
-            for quad in settler(cells, a.at, v.right(), pixfolk.PROSPECTOR_SHIRT) { out.draws.push(quad.clone()) }
+            for quad in settler(cells, a.at, v.right(), pixfolk.PROSPECTOR_SHIRT) { out.draws.push(quad.clone().standing(a.at)) }
         } else {
             out.figure(world, v, p.walker, p.flag, variant, pixfolk.PROSPECTOR, pixfolk.PROSPECTOR_SHIRT, .None, false, ware, visible)
         }

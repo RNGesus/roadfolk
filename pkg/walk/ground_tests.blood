@@ -42,6 +42,19 @@ test "walk heights, shading and picks follow the drawn facets on both row pariti
     }
 }
 
+test "prospector keeps both sprite layers on the slope while sampling" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_scenario(mut w, .Prospecting)
+    while w.tick < sim.SURVEY_TICKS && !w.prospectors[0].testing() { w.tick() }
+    let p = w.prospectors[0]
+    assert p.testing()
+    let at = grounded(w.map, node_xy(w.map, p.walker.pos))
+    let v = FolkView { eye: at.add(math.Vec3.Y.scale(20.0)), forward: math.Vec2.NEG_Y, alpha: 0.0, seconds: 0.0 }
+    let batch = folk(w, herds.Herds.new(), v, { k => WareSprite.new(pixfolk.ware(k)) }, { pos => pos == at })
+    assert batch.draws.len() == 2
+    for q in batch.draws { assert q.texture == .Settlers && q.feet == .Some(at) }
+}
+
 test "mine road rounds the grade under a loaded carrier without changing the saved trip" {
     let w = sim.World.new(7)
     let _ = sim.scenario.build_demo_economy(mut w)
