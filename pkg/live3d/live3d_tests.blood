@@ -452,12 +452,12 @@ test "wall workshop and yard kit in Rust draw order" {
     chips(mut g, mut rng, math.Vec2.ZERO, math.Vec2.X)
     shrub(mut g, mut rng, o, 1.6)
     moss(mut g, mut rng, o, y, 1.6)
-    assert g.vertices.len() == 31881
-    assert g.indices.len() == 46602
+    assert g.vertices.len() == 32017
+    assert g.indices.len() == 46818
     assert g.part == 453 && g.walls.len() == 8 && g.light_faces.len() == 670
     let low = math.Vec3.new(-4.55, -4.55, -2.6599998)
     let high = math.Vec3.new(6.21, 12.0, 7.0)
-    reference(g, low, high, 22441978139050, 2140215488284, 12291555)
+    reference(g, low, high, 22743786769346, 2157237183128, 12305995)
 }
 
 test "cargo props keep the caller's random numbers and ink parts in step" {
@@ -718,7 +718,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[10].0 == .Farm
     rust_building(
         all[10].1,
-        (89309, 170463, (-11.198459, -11.3475685, -0.029999971), (10.7, 10.504993, 11.028471)),
+        (90727, 172797, (-11.198459, -11.3475685, -0.029999971), (10.7, 10.504993, 11.028471)),
         [],
         .Some((math.Vec3.new(-3.5000002, -4.0, 3.0), 0.9)),
     )

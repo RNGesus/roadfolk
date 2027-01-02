@@ -279,7 +279,7 @@ priv fn strands(mut rng: Rng, len: f32, wide: f32) -> Vec<Strand> {
         let verge = k == count
         let to: f32 = if verge { len } else { -len + (k.to_f32() + rng.range(-0.18, 0.18)) * w }
         let (reach, lean, pale) = (rng.range(-0.12, 0.12), rng.range(-0.2, 0.2), rng.range(0.3, 0.7))
-        for t in [0.06f32, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94, 1.0] {
+        for t in [0.09f32, 0.22, 0.36, 0.5, 0.64, 0.78, 0.91, 1.0] {
             // Flat on top with a tight groove either side.
             let x = (t * 2.0 - 1.0).abs()
             let crown: f32 = 1.0 - x * x * x * x
@@ -314,12 +314,10 @@ priv fn straw_at(straw: [Strand], a: f32) -> Strand {
 }
 
 /// Honey gold over the ochre of `Mat.Thatch`, from amber to `pale` straw, `k` as bright.
-priv fn honey(mut v: scene.SceneLitVertex, pale: f32, k: f32) {
+priv fn honey(pale: f32, k: f32) -> math.Vec3 {
     let tint = math.Vec3.new(1.0, 0.98, 0.82).lerp(math.Vec3.new(1.25, 1.34, 1.34), pale)
-    v.r = channel(v.r, tint.x * k)
-    v.g = channel(v.g, tint.y * k)
     // Shade in straw keeps its colour.
-    v.b = channel(v.b, tint.z * k * std.f32.min(k, 1.0))
+    math.Vec3.new(tint.x * k, tint.y * k, tint.z * k * std.f32.min(k, 1.0))
 }
 
 /// Thatch on one roof slope (see [`slope`]): thick courses of straw on a dark straw bed. Each
@@ -354,6 +352,9 @@ priv fn thatch(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, half_len:
         let straw = strands(mut own, len + row.to_f32() * 0.03, if eave { 2.0 } else { 2.5 })
         let (thick, foot, groove) = if eave { (1.24f32, -0.14f32, 0.24f32) } else { (0.94f32, 0.1f32, 0.14f32) }
         let l: f32 = line + 0.45 - start
+        // A short course has a lip to match, or the lip would start above the foot of its slope
+        // and fold back over it.
+        let lip: f32 = std.f32.min(l, 1.0)
         // Down the course, over its lip and back under it: distance from its start, height, and
         // how deep the grooves cut.
         let section: [(f32, f32, f32); 9] = [
@@ -361,17 +362,17 @@ priv fn thatch(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, half_len:
             (l * 0.24, 0.48 + (thick - 0.48) * 0.3, 0.1),
             (l * 0.38, 0.48 + (thick - 0.48) * 0.5, 0.25),
             (l * 0.6, 0.48 + (thick - 0.48) * 0.8, 0.6),
-            (l - 0.3, thick, 1.0),
-            (l - 0.08, thick - 0.12, 1.0),
+            (l - 0.3 * lip, thick, 1.0),
+            (l - 0.08 * lip, thick - 0.12, 1.0),
             (l, thick - 0.36, 0.7),
-            (l - 0.07, foot, 0.0),
-            (l - 0.5, foot - 0.02, 0.0),
+            (l - 0.07 * lip, foot, 0.0),
+            (l - 0.5 * lip, foot - 0.02, 0.0),
         ]
         let sheet = Loft.sheet(straw.len())
         let lines: Vec<Vec<math.Vec3>> = []
         for (d, h, cut) in section {
             // Only the lower part follows the ragged edge.
-            let ragged = smoothstep(0.3, 1.0, d / l)
+            let ragged = lip * smoothstep(0.3, 1.0, d / l)
             let line: Vec<math.Vec3> = mapped(straw, { s =>
                 // Each wisp a little proud of the next, so the straw catches the light in streaks.
                 let high: f32 = h - groove * cut * (1.0 - s.crown) + 0.09 * (s.pale - 0.5)
@@ -382,32 +383,35 @@ priv fn thatch(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, half_len:
             sheet.row({ j => (line[j], math.Vec2.new(start + d, straw[j].a * 0.32)) })
             lines.push(line)
         }
-        let first = g.vertices.len()
-        g.bloodshot_mesh(.Thatch, 1.0, math.Vec3.ZERO, sheet.mesh(50.0))
-        for i in first..g.vertices.len() {
-            let v = g.vertices[i]
-            let p = position(v).sub(top)
+        g.bloodshot_tinted(.Thatch, math.Vec3.ZERO, sheet.mesh(50.0), { point, n, _ =>
+            let p = point.sub(top)
             let s = straw_at(straw, p.dot(e))
             let d: f32 = p.dot(down) - start
-            // Shaded under the lip above, sunniest over its own, dark round the cut ends.
+            // Shaded under the lip above, sunniest over its own, dark round the cut ends and under.
             let shade: f32 = 0.6 + 0.4 * smoothstep(0.42, 1.05, d) + 0.05 * smoothstep(0.9, 1.8, d)
-            let cut: f32 = 1.0 - 0.3 * smoothstep(0.2, 0.75, normal(v).dot(down))
+            let cut: f32 = 1.0 - 0.3 * smoothstep(0.2, 0.75, n.dot(down)) - 0.4 * smoothstep(0.2, 0.75, -n.dot(up))
             // The bundles part towards their lip. Above it they are pressed into one mass.
             let groove: f32 = 0.34 * smoothstep(0.35, 0.9, d / l) * (1.0 - smoothstep(0.0, 0.7, s.crown))
-            honey(mut v, s.pale, shade * cut * (1.0 - groove))
-            g.vertices[i] = v
-        }
+            honey(s.pale, shade * cut * (1.0 - groove))
+        })
         // The cut verges, flat ends of the same mass.
-        for j in [0u64, straw.len() - 1] {
-            let from = g.vertices.len()
-            for i in 0..6 {
-                let (p, q) = (lines[i][j], lines[i + 1][j])
-                let (b, c) = (p.add(up.scale(foot - p.sub(top).dot(up))), q.add(up.scale(foot - q.sub(top).dot(up))))
-                let quad: [math.Vec3; 4] = if j == 0 { [b, p, q, c] } else { [b, c, q, p] }
-                g.face(.Thatch, 1.0, if j == 0 { e.neg() } else { e }, quad, mapped(quad, { x => math.Vec2.new(x.dot(down), x.dot(up) * 0.32) }))
+        g.tinted({ mut ends =>
+            for j in [0u64, straw.len() - 1] {
+                for i in 0..6 {
+                    let (p, q) = (lines[i][j], lines[i + 1][j])
+                    // It starts level with the top of the bed, so its upper end is closed.
+                    let b = p.add(up.scale(if i == 0 { 0.1 } else { foot } - p.sub(top).dot(up)))
+                    // The last one runs down the lip to its foot, which lies a little back.
+                    let c = if i == 5 { lines[7][j] } else { q.add(up.scale(foot - q.sub(top).dot(up))) }
+                    let quad: [math.Vec3; 4] = if j == 0 { [b, p, q, c] } else { [b, c, q, p] }
+                    ends.face(.Thatch, 1.0, if j == 0 { e.neg() } else { e }, quad, mapped(quad, { x => math.Vec2.new(x.dot(down), x.dot(up) * 0.32) }))
+                    // And back under to the bed, or light would show in the gap from below.
+                    let back = e.scale(if j == 0 { 0.3 } else { -0.3 })
+                    let quad: [math.Vec3; 4] = if j == 0 { [b, c, c.add(back), b.add(back)] } else { [b, b.add(back), c.add(back), c] }
+                    ends.face(.Thatch, 0.6, up.neg(), quad, mapped(quad, { x => math.Vec2.new(x.dot(down), x.dot(e) * 0.32) }))
+                }
             }
-            for i in from..g.vertices.len() { honey(mut g.vertices[i], 0.8, 1.04) }
-        }
+        }, { _, _ => honey(0.8, 1.04) })
     }
 }
 
@@ -441,6 +445,52 @@ priv fn ridge_roll(side: math.Vec3, j: u64, s: Strand, proud: f32) -> math.Vec3 
     side.scale(if j * 2 <= last { d.x } else { -d.x }).add(math.Vec3.Z.scale(d.y))
 }
 
+/// The raked cut at one end of a ridge, from its outline `line` down to the courses it lies on. The
+/// cut shows the layers of straw that bend over the top, paler and deeper by turns.
+priv fn ridge_end(mut g: Geo, top: math.Vec3, side: math.Vec3, out: math.Vec3, line: [math.Vec3], len: f32) {
+    let n = unit3(out.sub(math.Vec3.Z.scale(0.09)))
+    let under: Vec<math.Vec3> = mapped(line, { p =>
+        let y = std.f32.clamp(p.dot(side), -1.38, 1.38)
+        // At the ridge line it fills the notch between the two slopes.
+        let z: f32 = if y.abs() < 0.1 { 0.0 } else { 0.36 - 0.52 * y.abs() }
+        side.scale(y).add(math.Vec3.Z.scale(z)).add(out.scale(len - (1.5 - z) * 0.09))
+    })
+    let bands: u64 = 4
+    g.tinted({ mut cut =>
+        for j in 0..line.len() - 1 {
+            for b in 0..bands {
+                let (from, to) = (b.to_f32() / bands.to_f32(), (b + 1).to_f32() / bands.to_f32())
+                let (p, q) = (line[j].lerp(under[j], from), line[j + 1].lerp(under[j + 1], from))
+                let (c, d) = (line[j + 1].lerp(under[j + 1], to), line[j].lerp(under[j], to))
+                // The outline's lips meet the courses in one point.
+                let face: Vec<math.Vec3> = if c.distance(d) < 0.001 { [p, q, c] } else { [p, q, c, d] }
+                // Grain runs along the layers, `v` counting them from the outline in.
+                let (u, w) = (j.to_f32() * 0.36, (j + 1).to_f32() * 0.36)
+                let (v, x) = (b.to_f32() * 0.2, (b + 1).to_f32() * 0.2)
+                let uv: Vec<math.Vec2> = [math.Vec2.new(u, v), math.Vec2.new(w, v), math.Vec2.new(w, x), math.Vec2.new(u, x)]
+                uv.truncate(face.len())
+                if q.sub(p).cross(c.sub(p)).dot(n) < 0.0 {
+                    reverse(mut face)
+                    reverse(mut uv)
+                }
+                cut.face(.Thatch, 1.0, n, mapped(face, { x => top.add(x) }), uv)
+            }
+            // And back under, over the courses' own ends.
+            let (p, q) = (under[j], under[j + 1])
+            if p.distance(q) < 0.001 { continue }
+            let back = out.scale(-0.4)
+            let (face, down): ([math.Vec3; 4], math.Vec3) = {
+                let down = unit3(q.sub(p).cross(back))
+                if down.z < 0.0 { ([p, q, q.add(back), p.add(back)], down) } else { ([p, p.add(back), q.add(back), q], down.neg()) }
+            }
+            cut.face(.Thatch, 0.6, down, mapped(face, { x => top.add(x) }), mapped(face, { x => math.Vec2.new(x.dot(side), x.dot(out) * 0.32) }))
+        }
+    }, { _, v =>
+        let layer: f32 = if (v.v * 5.0).round().to_u64() % 2 == 0 { 0.62 } else { 0.1 }
+        honey(layer + 0.3 * mottle_hash(position(v), 3.0), 0.9)
+    })
+}
+
 /// The ridge of a thatched roof: a saddle of straw rolled over the top, its ragged lips lying on
 /// both slopes, pinched where crossed pairs of hazel spars bend over it and pin down a long rod
 /// along either side.
@@ -466,35 +516,19 @@ priv fn thatch_ridge(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, hal
         sheet.row({ j => (top.add(line[j]), math.Vec2.new(j.to_f32() * 0.36, s.a * 0.32)) })
         if end { ends[if s.a < 0.0 { 0 } else { 1 }] = line }
     }
-    let first = g.vertices.len()
-    g.bloodshot_mesh(.Thatch, 1.0, math.Vec3.ZERO, sheet.mesh(50.0))
-    for (line, out) in [(ends[0].clone(), r.neg()), (ends[1].clone(), r)] {
-        // Down to the courses it lies on, in the plane of the cut.
-        let n = unit3(out.sub(math.Vec3.Z.scale(0.09)))
-        let under: Vec<math.Vec3> = mapped(line, { p =>
-            let y = std.f32.clamp(p.dot(side), -1.38, 1.38)
-            // At the ridge line it fills the notch between the two slopes.
-            let z: f32 = if y.abs() < 0.1 { 0.0 } else { 0.36 - 0.52 * y.abs() }
-            side.scale(y).add(math.Vec3.Z.scale(z)).add(out.scale(len - (1.5 - z) * 0.09))
-        })
-        for j in 0..around - 1 {
-            let quad: [math.Vec3; 4] = [top.add(line[j]), top.add(line[j + 1]), top.add(under[j + 1]), top.add(under[j])]
-            if quad[1].sub(quad[0]).cross(quad[3].sub(quad[0])).dot(n) < 0.0 { quad = [quad[3], quad[2], quad[1], quad[0]] }
-            g.face(.Thatch, 0.8, n, quad, mapped(quad, { x => math.Vec2.new(x.dot(r), x.z * 0.32) }))
-        }
-    }
-    for i in first..g.vertices.len() {
-        let v = g.vertices[i]
-        let p = position(v).sub(top)
+    g.bloodshot_tinted(.Thatch, math.Vec3.ZERO, sheet.mesh(50.0), { point, _, _ =>
+        let p = point.sub(top)
         let s = straw_at(straw, p.dot(r))
-        honey(mut v, std.f32.clamp(s.pale * 1.5 - 0.35, 0.0, 1.0), (0.84 + 0.16 * smoothstep(0.0, 0.7, s.crown)) * (0.86 + 0.1 * smoothstep(-0.1, 0.9, p.z)))
-        g.vertices[i] = v
+        honey(std.f32.clamp(s.pale * 1.5 - 0.35, 0.0, 1.0), (0.84 + 0.16 * smoothstep(0.0, 0.7, s.crown)) * (0.86 + 0.1 * smoothstep(-0.1, 0.9, p.z)))
+    })
+    for (line, out) in [(ends[0].clone(), r.neg()), (ends[1].clone(), r)] {
+        ridge_end(mut g, top, side, out, line, len)
     }
     let round: Vec<math.Vec2> = mapped([0u64, 1, 2, 3, 4, 5], { i => from_angle(i.to_f32() / 6.0 * std.f32.TAU).scale(0.13) })
     for j in [3u64, around - 4] {
         let at = top.add(ridge_roll(side, j, Strand { a: 0.0, crown: 0.8, reach: 0.0, pale: 0.5, drop: 0.0 }, 0.05))
         let rod = r.scale(len - 0.55)
-        twisted_sweep(mut g, .DarkWood, 1.3, round, side, [(at.sub(rod), 0.0), (at.add(rod), 0.0)])
+        twisted_sweep(mut g, .DarkWood, 1.5, round, side, [(at.sub(rod), 0.0), (at.add(rod), 0.0)])
     }
     for s in straw {
         // A binding in every groove.
@@ -506,7 +540,7 @@ priv fn thatch_ridge(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, hal
                 let p = ridge_roll(side, j, straw_at(straw, a), if lean > 0.0 { 0.18 } else { 0.06 })
                 path.push((top.add(p).add(r.scale(a)), 0.0))
             }
-            twisted_sweep(mut g, .DarkWood, 1.3, round, r, path)
+            twisted_sweep(mut g, .DarkWood, 1.5, round, r, path)
         }
     }
 }
