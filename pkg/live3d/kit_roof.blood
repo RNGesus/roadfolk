@@ -369,19 +369,18 @@ priv fn thatch(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, half_len:
             (l - 0.5 * lip, foot - 0.02, 0.0),
         ]
         let sheet = Loft.sheet(straw.len())
-        let lines: Vec<Vec<math.Vec3>> = []
         for (d, h, cut) in section {
             // Only the lower part follows the ragged edge.
             let ragged = lip * smoothstep(0.3, 1.0, d / l)
-            let line: Vec<math.Vec3> = mapped(straw, { s =>
+            sheet.row({ j =>
+                let s = straw[j]
                 // Each wisp a little proud of the next, so the straw catches the light in streaks.
                 let high: f32 = h - groove * cut * (1.0 - s.crown) + 0.09 * (s.pale - 0.5)
                 let high: f32 = if h > foot { high - s.drop * (high - foot) } else { h }
-                top.add(e.scale(s.a)).add(down.scale(start + d + s.reach * ragged)).add(up.scale(high))
+                let p = top.add(e.scale(s.a)).add(down.scale(start + d + s.reach * ragged)).add(up.scale(high))
+                // Grain runs down the slope, in broad streaks.
+                (p, math.Vec2.new(start + d, s.a * 0.32))
             })
-            // Grain runs down the slope, in broad streaks.
-            sheet.row({ j => (line[j], math.Vec2.new(start + d, straw[j].a * 0.32)) })
-            lines.push(line)
         }
         g.bloodshot_tinted(.Thatch, math.Vec3.ZERO, sheet.mesh(50.0), { point, n, _ =>
             let p = point.sub(top)
@@ -398,11 +397,11 @@ priv fn thatch(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, half_len:
         g.tinted({ mut ends =>
             for j in [0u64, straw.len() - 1] {
                 for i in 0..6 {
-                    let (p, q) = (lines[i][j], lines[i + 1][j])
+                    let (p, q) = (sheet.control_point(i, j), sheet.control_point(i + 1, j))
                     // It starts level with the top of the bed, so its upper end is closed.
                     let b = p.add(up.scale(if i == 0 { 0.1 } else { foot } - p.sub(top).dot(up)))
                     // The last one runs down the lip to its foot, which lies a little back.
-                    let c = if i == 5 { lines[7][j] } else { q.add(up.scale(foot - q.sub(top).dot(up))) }
+                    let c = if i == 5 { sheet.control_point(7, j) } else { q.add(up.scale(foot - q.sub(top).dot(up))) }
                     let quad: [math.Vec3; 4] = if j == 0 { [b, p, q, c] } else { [b, c, q, p] }
                     ends.face(.Thatch, 1.0, if j == 0 { e.neg() } else { e }, quad, mapped(quad, { x => math.Vec2.new(x.dot(down), x.dot(up) * 0.32) }))
                     // And back under to the bed, or light would show in the gap from below.
