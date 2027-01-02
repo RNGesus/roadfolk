@@ -1393,7 +1393,6 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
     ] {
         let from = g.vertices.len()
         clump_bush(mut g, mut bush_rng, math.Vec3.ZERO, size, tall, OLIVE, 1.05)
-        matte(mut g, from)
         let p = from_angle((bearing * 0.017453292)).scale(r)
         let root: f32 = if z < 1.0 { ground(p) + z } else { z }
         pose(mut g, from, math.Quat.from_rotation_z(turn).mul(math.Quat.from_rotation_x(turn * 0.36)), p.extend(root))
