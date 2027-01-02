@@ -452,12 +452,25 @@ test "wall workshop and yard kit in Rust draw order" {
     chips(mut g, mut rng, math.Vec2.ZERO, math.Vec2.X)
     shrub(mut g, mut rng, o, 1.6)
     moss(mut g, mut rng, o, y, 1.6)
-    assert g.vertices.len() == 32017
-    assert g.indices.len() == 46818
-    assert g.part == 453 && g.walls.len() == 8 && g.light_faces.len() == 670
+    assert g.vertices.len() == 33271
+    assert g.indices.len() == 48564
+    assert g.part == 472 && g.walls.len() == 8 && g.light_faces.len() == 670
     let low = math.Vec3.new(-4.55, -4.55, -2.6599998)
     let high = math.Vec3.new(6.21, 12.0, 7.0)
-    reference(g, low, high, 22743786769346, 2157237183128, 12305995)
+    reference(g, low, high, 25441046699528, 2453992722850, 12764647)
+}
+
+test "hanging tools never reach down to the bench below their rail" {
+    // The toolmaker's board: its bench top is at 2.3, its rail at 3.85.
+    for seed in 1u64..40 {
+        let g = Geo.new()
+        let rng = Rng.new(seed)
+        hanging_tools(mut g, mut rng, Frame.new(math.Vec3.ZERO, math.Vec3.Y, math.Vec3.X), (0.3, 3.8), 3.85, 1.58)
+        check_mesh(g)
+        let (lo, hi) = g.bounds()
+        assert lo.z > 2.3 + 0.25
+        assert lo.x > -0.001 && hi.x < 0.9
+    }
 }
 
 test "cargo props keep the caller's random numbers and ink parts in step" {
@@ -689,7 +702,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[4].0 == .Toolmaker
     rust_building(
         all[4].1,
-        (54398, 78648, (-7.510751, -8.076063, 0.0), (8.02446, 7.5798063, 12.61101)),
+        (57150, 82488, (-7.510751, -8.076063, 0.0), (8.02446, 7.5798063, 12.61101)),
         [(.Sparks, math.Vec3.new(5.6, -4.2, 3.4)), (.Glow, math.Vec3.new(2.35, -4.4249997, 4.0))],
         .Some((math.Vec3.new(2.35, -3.8249998, 4.0), 1.5)),
     )
@@ -800,7 +813,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     // Bloodshot plate harness replaces the original lathed suit. Same site and bounds.
     rust_building(
         all[20].1,
-        (81784, 123876, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
+        (80788, 125688, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
         [(.Smoke, math.Vec3.new(-5.1, -4.7, 12.770668))],
         .Some((math.Vec3.new(3.0, -2.0, 2.2), 1.3)),
     )
@@ -985,6 +998,32 @@ test "quarrying preserves the granite below each cut" {
                     if v.z < z - 0.00002 { assert points.contains(position(v)) }
                 }
             }
+        }
+    }
+}
+
+test "oak and fir bark has varied ridges above darker clefts only on grown trees" {
+    for (species, count) in [(TreeSpecies.Oak, OAKS), (TreeSpecies.Pine, PINES)] {
+        for i in 0..=count {
+            let young = i == count
+            let m = walk_tree(species, i, young)
+            // The first ink part is the trunk. Compare its green channel
+            // after crown construction, where a flat repaint would show up.
+            let cleft: u8 = 0
+            let low: u8 = 255
+            let high: u8 = 0
+            for v in m.geo.vertices {
+                if v.a != m.geo.vertices[0].a { break }
+                assert v.nw == Grain.Wood.code() && v.r > v.g && v.g > v.b
+                if v.v == 0.0 { cleft = std.num.max(cleft, v.g) }
+                else {
+                    low = std.num.min(low, v.g)
+                    high = std.num.max(high, v.g)
+                }
+            }
+            assert cleft > 0
+            if young { assert cleft == low && low == high }
+            else { assert cleft < low && low < high }
         }
     }
 }

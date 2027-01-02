@@ -58,6 +58,14 @@ priv fn Loft.section(mut l: Loft, sample: u64 -> (math.Vec3, math.Vec2)) {
     }
 }
 
+/// Return the original Z-up sample position for a zero-based section and corner.
+pub fn Loft.control_point(l: Loft, section: u64, corner: u64) -> math.Vec3 {
+    assert section < l.cage.positions.len() / l.sides
+    assert corner < l.sides
+    let index = section * l.sides + corner
+    model_space(l.cage.positions[index])
+}
+
 /// Sharpen one lengthwise edge between the last two rings or rows. A weight of
 /// one holds for one subdivision, fractional weights soften the ridge.
 pub fn Loft.ridge(mut l: Loft, corner: u64, weight: f32) {

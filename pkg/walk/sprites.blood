@@ -74,8 +74,42 @@ pub enum Texture { Settlers, Animals, Ware(sim.Ware) }
 
 pub struct Billboard {
     pub texture: Texture
-    /// Append to Mesh.quad in order, preserving the shirt overlay and load depth.
     pub vertices: [scene.SceneLitVertex; 4]
+    priv feet: Option<math.Vec3> = .None
+}
+
+priv fn Billboard.standing(move q: Billboard, at: math.Vec3) -> Billboard {
+    q.feet = .Some(at)
+    q
+}
+
+/// Fit only the legs to the cross slope. A single slanted quad shears
+/// the belt along its diagonal. Short strips leave the torso, load and
+/// centre of each stride in place and use identical UVs for both layers.
+priv fn grounded_sprite(mut m: Mesh, map: sim.Map, q: Billboard, at: math.Vec3) {
+    let v = q.vertices
+    let base = grounded(map, at.truncate()).z
+    let dv = (v[1].v - v[0].v) / (v[0].z - v[1].z)
+    let knee = at.z + 1.65
+    for i in [1u64, 2] {
+        v[i].v -= (knee - v[i].z) * dv
+        v[i].z = knee
+    }
+    m.quad(v)
+    let prev = [v[1]; 2]
+    for i in 0..=6 {
+        let t = i.to_f32() / 6.0
+        let a = v[1]
+        a.x += t * (v[2].x - a.x)
+        a.y += t * (v[2].y - a.y)
+        a.u += t * (v[2].u - a.u)
+        let b = a
+        let (_, z) = surface(map, math.Vec2.new(b.x, b.y)) ?? (0, base)
+        b.z = at.z + (z - base).clamp(-1.35, 1.35)
+        b.v += (knee - at.z) * dv
+        if i > 0 { m.quad([prev[0], prev[1], b, a]) }
+        prev = [a, b]
+    }
 }
 
 priv fn billboard(texture: Texture, at: math.Vec3, right: math.Vec3, size: math.Vec2, anchor: math.Vec2,
@@ -150,11 +184,13 @@ priv fn screen_dir(delta: math.Vec2, forward: math.Vec2) -> [f32; 2] {
 priv fn standing_dir(id: u32) -> math.Vec2 { axis(scene.hash01(id) * std.f32.TAU) }
 
 pub fn actor(map: sim.Map, w: sim.Walker, id: u32, forward: math.Vec2, alpha: f32) -> Actor {
-    let a = point(map, w.pos)
-    let b = point(map, w.stop_node())
+    let a = node_xy(map, w.pos)
+    let b = node_xy(map, w.stop_node())
     let t = ((w.step.to_f32() + alpha) / sim.STEP_TICKS.to_f32()).min(1.0)
-    let delta = if w.is_moving() { b.sub(a).truncate() } else { standing_dir(id) }
-    Actor { at: a.lerp(b, t), yaw: angle(delta), direction: screen_dir(delta, forward), phase: pixfolk.walk_phase(w.ahead().len(), t) }
+    let delta = if w.is_moving() { b.sub(a) } else { standing_dir(id) }
+    let at = grounded(map, a.lerp(b, t))
+    at.z = walker_floor(map, w).height(at.z)
+    Actor { at, yaw: angle(delta), direction: screen_dir(delta, forward), phase: pixfolk.walk_phase(w.ahead().len(), t) }
 }
 
 pub fn work_spot(world: sim.World, i: u64) -> Option<(vox.Pose, math.Vec3, math.Vec2)> {
@@ -224,14 +260,14 @@ priv fn Folk.figure(mut out: Folk, world: sim.World, v: FolkView, w: sim.Walker,
     out.contacts.walker(world, w, a.at, a.yaw, donkey)
     let facing = Facing.new(v.eye, a.at, a.yaw)
     if donkey {
-        out.draws.push(facing.draw(.PackDonkey, stride(w.is_moving(), a.phase), v.right(), ANIMAL_SCALE))
+        out.draws.push(facing.draw(.PackDonkey, stride(w.is_moving(), a.phase), v.right(), ANIMAL_SCALE).standing(a.at))
     } else {
         let motion: pixfolk.Motion = if w.is_moving() { .Walking(a.phase) } else { .Standing }
         let cells = if cue is .Some(q) {
             let dir = screen_dir(q.toward.sub(a.at.truncate()), v.forward)
             pixfolk.gesture_cells(variant, dir, q.gesture, cue_progress(q, v.seconds))
         } else { pixfolk.walk_cells(trade, variant, a.direction, motion, load.is_some()) }
-        for quad in settler(cells, a.at, v.right(), shirt) { out.draws.push(quad.clone()) }
+        for quad in settler(cells, a.at, v.right(), shirt) { out.draws.push(quad.clone().standing(a.at)) }
     }
     if load is .Some(kind) {
         let cargo = ware(kind)
@@ -317,7 +353,7 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             if !visible(at) || length(at.sub(v.eye).truncate()) < NEAREST { continue }
             out.contacts.boots(map, at)
             let cells = pixfolk.work_cells(pose, variant, screen_dir(toward, v.forward), work_frame(pose, id, v.seconds))
-            for quad in settler(cells, at, v.right(), shirt) { out.draws.push(quad.clone()) }
+            for quad in settler(cells, at, v.right(), shirt) { out.draws.push(quad.clone().standing(at)) }
         } else {
             out.figure(world, v, w.walker, id, variant, pixfolk.Trade.of(w.kind), shirt, w.carrying, false, ware, visible)
         }
@@ -348,7 +384,7 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
         let graze = !w.is_moving() && (world.tick / 60 + id.to_u64()) % 3 == 0
         let frame = if graze { vox.GRAZE } else { stride(w.is_moving(), a.phase) }
         let kind: pixfolk.AnimalKind = if id % 3 == 0 { .Stag } else { .Deer }
-        out.draws.push(Facing.new(v.eye, a.at, a.yaw).draw(kind, frame, v.right(), ANIMAL_SCALE))
+        out.draws.push(Facing.new(v.eye, a.at, a.yaw).draw(kind, frame, v.right(), ANIMAL_SCALE).standing(a.at))
     }
     for i in 0..world.buildings.len() {
         let b = world.buildings[i]

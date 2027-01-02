@@ -13,7 +13,8 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
     let mesh = meshes(map, palette)
     valid(mesh.land)
     valid(mesh.water)
-    assert mesh.land.vertices.len() == 63 * 63 * 6
+    assert mesh.land.vertices.len() == 190 * 190
+    assert mesh.land.indices.len() == 63 * 63 * 6 * 9
     assert !mesh.water.vertices.is_empty()
     for v in mesh.land.vertices {
         assert v.x >= 0.0 && v.x <= 63.5 * STEP && v.y <= 0.0 && v.y >= -63.0 * ROW
@@ -28,7 +29,8 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
             for i in 0..3 {
                 let p = ground(map, t[i]).scale(0.58).add(ground(map, t[(i + 1) % 3]).scale(0.3)).add(ground(map, t[(i + 2) % 3]).scale(0.12))
                 let (n, z) = surface(map, p.truncate()) ?? (0, 0.0)
-                assert n == t[i] && (z - p.z).abs() < 0.001
+                let .Some(drawn) = topmost(mesh.land, p.truncate()) else { fail NotFound {} }
+                assert n == t[i] && (z - drawn).abs() < 0.001
             }
         }
         let x = a.x + (if row == 10 { 0.75 } else { 0.25 }) * STEP
@@ -81,7 +83,7 @@ test "contact spokes follow terrain while only UV rotates, with culling and reba
     assert batch.mesh.vertices.len() == 21 && batch.mesh.indices.len() == 54
     assert batch.mesh.vertices[14].z == at.z + 1.0
     valid(batch.mesh)
-    let shadow = shade_mesh(light, 24.0, at, MODEL_YAW, 8.0, w.map, .Some(n))
+    let shadow = shade_mesh(light, 24.0, at, MODEL_YAW, 8.0, w.map, .Some(n), true)
     valid(shadow)
     assert shadow.vertices[0].nz < 0.0 && shadow.vertices[4].nz > 0.0
     assert shadow.vertices[4].nw == 0.0
@@ -512,7 +514,9 @@ test "all quarry cuts use measured crags and active trade yards occupy dry separ
         let p = props[i]
         let m = p.ground_mesh(w.map, palette)
         valid(m)
-        assert m.vertices.len() == 41 && m.indices.len() == 180
+        // The 20 painted sectors gain vertices only at terrain cuts.
+        assert m.vertices.len() >= 41 && m.vertices.len() <= 256
+        assert m.indices.len() >= 180 && m.indices.len() <= 6 * m.vertices.len()
         assert water(w.map, p.pos.truncate()).is_none()
         for j in 0..i {
             assert length(p.pos.sub(props[j].pos).truncate()) >= p.cluster.radius() + props[j].cluster.radius() + 0.45
