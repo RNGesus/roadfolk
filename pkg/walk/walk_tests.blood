@@ -13,7 +13,8 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
     let mesh = meshes(map, palette)
     valid(mesh.land)
     valid(mesh.water)
-    assert mesh.land.vertices.len() == 63 * 63 * 6
+    assert mesh.land.vertices.len() == 190 * 190
+    assert mesh.land.indices.len() == 63 * 63 * 6 * 9
     assert !mesh.water.vertices.is_empty()
     for v in mesh.land.vertices {
         assert v.x >= 0.0 && v.x <= 63.5 * STEP && v.y <= 0.0 && v.y >= -63.0 * ROW
@@ -28,7 +29,8 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
             for i in 0..3 {
                 let p = ground(map, t[i]).scale(0.58).add(ground(map, t[(i + 1) % 3]).scale(0.3)).add(ground(map, t[(i + 2) % 3]).scale(0.12))
                 let (n, z) = surface(map, p.truncate()) ?? (0, 0.0)
-                assert n == t[i] && (z - p.z).abs() < 0.001
+                let .Some(drawn) = topmost(mesh.land, p.truncate()) else { fail NotFound {} }
+                assert n == t[i] && (z - drawn).abs() < 0.001
             }
         }
         let x = a.x + (if row == 10 { 0.75 } else { 0.25 }) * STEP

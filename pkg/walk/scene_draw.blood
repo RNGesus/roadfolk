@@ -262,7 +262,13 @@ priv fn actors(mut f: WalkFrame, mut s: WalkScene, world: sim.World, input: Fram
         f.draws.push(d.clone())
         if ids.ink is .Some(ink) { f.draws.push(InstanceParams { mesh_id: ink, ink_hull: true, cull_face: .Front, ..d }) }
     }
-    for q in people.draws { f.sprite(.Actors, q) }
+    for q in people.draws {
+        if q.feet is .Some(at) {
+            let m = Mesh {}
+            grounded_sprite(mut m, world.map, q, at)
+            f.append(.Actors, move m, .Sprite(q.texture))
+        } else { f.sprite(.Actors, q) }
+    }
 }
 
 pub fn WalkScene.frame(mut s: WalkScene, world: sim.World, pose: WalkPose, input: FrameInput) -> WalkFrame {
