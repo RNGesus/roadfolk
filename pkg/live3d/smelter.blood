@@ -136,7 +136,14 @@ priv fn smelter_build(frame: u64) -> Model {
     let toe = mouth_f.at(mu + mw + 0.77, 0.05, 1.1)
     rod(mut g, .Iron, .Steel, 1.35, toe, mouth_f.at(mu + mw + 0.22, 3.04, 0.28), 0.08, 5)
     rod(mut g, .Iron, .Steel, 1.35, toe, toe.add(math.Vec3.new(0.0, 0.30, 0.37)), 0.07, 4)
-    // Turn the oven and its fittings together about the foot of the stack.
+    // The lower shaft flares into the stone shoulders.
+    let shaft = g.vertices.len()
+    chimney(mut g, mut rng, c, SMELTER_FH + 2.2, 11.4, 2.9, Mat.Limestone)
+    furnace_stones(mut g, shaft, c, math.Vec2.splat(1.45), math.Vec2.splat(1.62), math.Vec2.splat(0.12), SMELTER_FH + 2.2)
+    let neck = g.vertices.len()
+    let stack = chimney(mut g, mut rng, c, 11.8, 15.4, 2.3, Mat.Limestone)
+    furnace_stones(mut g, neck, c, math.Vec2.splat(1.15), math.Vec2.splat(1.26), math.Vec2.splat(0.04), 11.8)
+    // Turn the oven, fittings and chimney together about the stack's centre.
     let turn = math.Quat.from_rotation_z(SMELTER_TURN)
     let offset = c.extend(0.0).sub(turn.mul_vec3(c.extend(0.0)))
     pose(mut g, body, turn, offset)
@@ -152,13 +159,6 @@ priv fn smelter_build(frame: u64) -> Model {
     }
     let glow = turn.mul_vec3(fire_at).add(offset)
     let lamp = turn.mul_vec3(mouth_f.at(mu + mw * 0.5, mz + 1.4, -1.3)).add(offset)
-    // The lower shaft flares into the stone shoulders.
-    let shaft = g.vertices.len()
-    chimney(mut g, mut rng, c, SMELTER_FH + 2.2, 11.4, 2.9, Mat.Limestone)
-    furnace_stones(mut g, shaft, c, math.Vec2.splat(1.45), math.Vec2.splat(1.62), math.Vec2.splat(0.12), SMELTER_FH + 2.2)
-    let neck = g.vertices.len()
-    let stack = chimney(mut g, mut rng, c, 11.8, 15.4, 2.3, Mat.Limestone)
-    furnace_stones(mut g, neck, c, math.Vec2.splat(1.15), math.Vec2.splat(1.26), math.Vec2.splat(0.04), 11.8)
     // The coal shed, built against the hall's long wall beside the furnace: two plank side
     // walls under a tiled lean-to hung from the wall, its front on posts, coal heaped inside.
     let (sx0, sx1, sy0, sy1) = (SMELTER_X1, 5.0f32, SMELTER_Y0, -1.2f32)
@@ -294,19 +294,8 @@ priv fn furnace_stones(mut g: Geo, start: u64, c: math.Vec2, plan: math.Vec2, fo
         let change = rounded.sub(plan).scale(rate).sub(slope.mul(corner).scale(blend))
         let dz = change.mul(q).extend(1.0)
         let n = dy.cross(dz).scale(v.nx).add(dz.cross(dx).scale(v.ny)).add(dx.cross(dy).scale(v.nz))
-        let p = q.mul(size)
-        // Ease the turn out across the shoulders. The vertical tangent
-        // acquires a sideways component as the courses twist back.
-        if z == SMELTER_FH {
-            let h = std.f32.clamp((v.z - z) / 2.2, 0.0, 1.0)
-            let unturn = math.Quat.from_rotation_z(-SMELTER_TURN * h * h * (3.0 - 2.0 * h))
-            let twist = -SMELTER_TURN * 6.0 * h * (1.0 - h) / 2.2
-            n.z -= twist * (p.x * n.y - p.y * n.x)
-            n = unturn.mul_vec3(n)
-            p = unturn.mul_vec3(p.extend(0.0)).truncate()
-        }
         set_normal(mut v, unit3(n))
-        set_position(mut v, c.add(p).extend(v.z))
+        set_position(mut v, c.add(q.mul(size)).extend(v.z))
         g.vertices[i] = v
     }
 }
