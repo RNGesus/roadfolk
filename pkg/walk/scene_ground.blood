@@ -8,6 +8,7 @@ pub fn Mesh.face3(mut m: Mesh, points: [math.Vec3; 4], color: math.Vec3, normal:
     for i in 0..4 {
         v[i] = land_vertex(points[i], color, normal)
         v[i].nw = grain
+        if grain >= 0.0 { v[i].a = 255 }
     }
     m.quad(v)
 }

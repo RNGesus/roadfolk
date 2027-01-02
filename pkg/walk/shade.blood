@@ -93,6 +93,7 @@ uniform highp vec4 Day;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
 varying lowp float seen;
+varying highp float paintFade;
 varying highp vec3 world;
 varying highp vec3 pos;
 varying highp vec4 nrm;
@@ -126,12 +127,13 @@ void main() {
     gl_Position = Projection * p;
     distanceToEye = gl_Position.w;
     albedo = color0.rgb / 255.0;
+    paintFade = color0.a / 255.0;
     seen = Occluded > 0.5 ? color0.a / 255.0 : 1.0;
     // The normal turned into the ground frame (models are turned and evenly scaled), and the
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
-    // The ground is laid in place. Its normal's length is how much of the terrain shows.
+    // Ground normals are already in world space and fade the sunlight at worn edges.
     if (normal.w < -0.5) nrm = normal;
     if (Occluded > 3.5 && Occluded < 4.5) {
         float code = floor(normal.w / 16.0);
@@ -186,6 +188,7 @@ uniform vec4 Ghost;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
 varying lowp float seen;
+varying highp float paintFade;
 varying highp vec3 world;
 varying highp vec3 pos;
 varying highp vec4 nrm;
@@ -264,17 +267,16 @@ void main() {
         // Sunlit by its normal, unlit where it has none (a road, a path): a vertex of each in
         // one face (a road's shoulder fading into the grass) blends between the two.
         float lit = clamp(length(nrm.xyz), 0.0, 1.0);
-        // The terrain and whatever fades into it carry its cover (`terrain_vertex`), scaled by
-        // that fade. Bare earth and the raised sites have none and keep the plain mottling.
+        // Cover is premultiplied by ground alpha. Blending different normals shortens them even on fully painted land.
         float painted = 0.0;
         if (kind > -1.5 && uv.x < -0.5) {
             painted = 1.0;
             c = lake(c, pixel);
-        } else if (kind > -1.5 && uv.x > 0.0 && lit > 0.001) {
+        } else if (kind > -1.5 && uv.x > 0.0 && paintFade > 0.001) {
             // The fade runs into grass green, so cut it short on bare rock and snow.
-            float stony = uv.x / lit - 1.0;
-            painted = smoothstep(0.0, 0.9 - 0.5 * clamp(stony, 0.0, 1.0), lit);
-            vec3 cover = land(c, stony, uv.y / lit, pixel);
+            float stony = uv.x / paintFade - 1.0;
+            painted = smoothstep(0.0, 0.9 - 0.5 * clamp(stony, 0.0, 1.0), paintFade);
+            vec3 cover = land(c, stony, uv.y / paintFade, pixel);
             if (painted < 1.0) c *= mottled();
             c = mix(c, cover, painted);
         }

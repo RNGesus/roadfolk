@@ -18,7 +18,7 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
     assert !mesh.water.vertices.is_empty()
     for v in mesh.land.vertices {
         assert v.x >= 0.0 && v.x <= 63.5 * STEP && v.y <= 0.0 && v.y >= -63.0 * ROW
-        assert v.nz > 0.0 && v.nw == -1.0
+        assert v.nz > 0.0 && v.nw == -1.0 && v.a == 255
         assert v.u > 0.999 && v.u < 3.001 && v.v >= 0.0 && v.v < 1.001
     }
     for v in mesh.water.vertices { assert v.nz == 0.0 && v.nw == -1.0 && v.u == -1.0 }
@@ -77,21 +77,58 @@ test "mountains, turf and shores carry their cover, and high ground carries snow
     assert peak
 }
 
-/// Ground with no normal is bare. Any other carries the terrain's cover, scaled by the same fade.
+test "interpolated terrain cover and verge fade ignore bends in the smooth normal" {
+    let w = sim.World.new(7)
+    let palette = looks(w.map, w.regions())
+    let nodes = triangles(w.map, 12, 10)[0]
+    let normals = [math.Vec3.new(0.8, 0.0, 0.6), math.Vec3.new(-0.8, 0.0, 0.6), math.Vec3.Z]
+    let rock = [0.2f32, 0.6, 1.0]
+    let sand = [0.8f32, 0.4, 0.0]
+    for i in 0..3 {
+        let n = nodes[i]
+        palette[n] = Look { normal: normals[i], stony: rock[i], sand: sand[i], ..palette[n] }
+    }
+    // A land face, a bare road corner and a partly worn apron ring.
+    for fades in [[1.0f32, 1.0, 1.0], [1.0, 1.0, 0.0], [1.0 / 3.0, 2.0 / 3.0, 1.0]] {
+        for weights in [[1.0f32 / 3.0; 3], [0.25, 0.5, 0.25], [0.5, 0.125, 0.375]] {
+            let (fade, stony, beach) = (0.0f32, 0.0f32, 0.0f32)
+            let (uv, up) = (math.Vec2.ZERO, math.Vec3.ZERO)
+            let expected = 0.0f32
+            for i in 0..3 {
+                let p = node_xy(w.map, nodes[i])
+                let v = ground_vertex(w.map, palette, p, 0.0, math.Vec3.ZERO, fades[i])
+                let k = weights[i] * fades[i]
+                expected += k
+                stony += k * rock[i]
+                beach += k * sand[i]
+                uv = uv.add(math.Vec2.new(v.u, v.v).scale(weights[i]))
+                up = up.add(live3d.normal(v).scale(weights[i]))
+                fade += weights[i] * v.a.to_f32() / 255.0
+            }
+            assert up.length() < expected - 0.01
+            assert (fade - expected).abs() < 0.00001
+            assert (uv.x / fade - 1.0 - stony / expected).abs() < 0.00001
+            assert (uv.y / fade - beach / expected).abs() < 0.00001
+        }
+    }
+}
+
+/// Ground alpha weights both cover coordinates, including at the cuts in a yard.
 priv fn blends(mesh: Mesh, map: sim.Map, palette: [Look]) -> (u64, u64) {
     let (bare, full) = (0u64, 0u64)
     for v in mesh.vertices {
         if v.nw != -1.0 { continue }
-        let lit = live3d.normal(v).length()
-        if lit == 0.0 {
+        let fade = v.a.to_f32() / 255.0
+        if fade == 0.0 {
+            assert live3d.normal(v) == math.Vec3.ZERO
             assert v.u == 0.0 && v.v == 0.0
             bare += 1
             continue
         }
         let l = look_at(map, palette, math.Vec2.new(v.x, v.y)) ?? palette[0]
-        let fade = lit / l.normal.length()
-        assert fade < 1.001 && (v.u - fade * (1.0 + l.stony)).abs() < 0.002 && (v.v - fade * l.sand).abs() < 0.002
-        if fade > 0.999 {
+        assert live3d.normal(v).sub(l.normal.scale(fade)).length() < 0.00001
+        assert (v.u - fade * (1.0 + l.stony)).abs() < 0.002 && (v.v - fade * l.sand).abs() < 0.002
+        if v.a == 255 {
             let there = terrain_vertex(live3d.position(v), l)
             assert v.r == there.r && v.g == there.g && v.b == there.b
             full += 1
@@ -179,7 +216,7 @@ test "roads, aprons and yards start bare and end as the terrain beside them" {
     let (inner, outer) = blends(mat, map, palette)
     assert inner >= 21 && outer >= 20
     let f = scene_fragment()
-    assert f.contains("kind > -1.5 && uv.x < -0.5") && f.contains("kind > -1.5 && uv.x > 0.0 && lit > 0.001")
+    assert f.contains("kind > -1.5 && uv.x < -0.5") && f.contains("kind > -1.5 && uv.x > 0.0 && paintFade > 0.001")
 }
 
 test "walk shaders share the bake decoder and match scene, contact and shade uniforms" {
@@ -187,6 +224,7 @@ test "walk shaders share the bake decoder and match scene, contact and shade uni
     let f = scene_fragment()
     assert v.contains(bake.OPEN_SUN) && v.contains(bake.LEAF_FRAME)
     assert f.contains(bake.PAINT_NOISE) && f.contains(bake.RING_LIGHT)
+    assert v.contains("paintFade = color0.a / 255.0") && f.contains("uv.x / paintFade") && f.contains("uv.y / paintFade")
     assert f.contains("float lit = clamp(length(nrm.xyz)") && f.contains("if (tex.a < 0.45) discard;")
     assert CONTACT_VERTEX.contains("gl_Position.z -= 0.003;") && CONTACT_FRAGMENT.contains("Strength * fade")
     assert SHADE_VERTEX.contains("projectionUV = normal.xyz") && shade_fragment().contains(sunlight.SAMPLE)

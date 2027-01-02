@@ -295,14 +295,14 @@ priv fn look_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<Look> {
 /// The terrain's look at `p`. Its texcoord holds the cover: u is 1 to 3 on land (one more than
 /// `Look.stony`), v the sand. A road, yard or footing of its own colour stays at 0.
 priv fn terrain_vertex(p: math.Vec3, l: Look) -> scene.SceneLitVertex {
-    scene.SceneLitVertex { u: 1.0 + l.stony, v: l.sand, ..land_vertex(p, l.grass, l.normal) }
+    scene.SceneLitVertex { a: 255, u: 1.0 + l.stony, v: l.sand, ..land_vertex(p, l.grass, l.normal) }
 }
 
 priv fn land_vertex(p: math.Vec3, rgb: math.Vec3, normal: math.Vec3) -> scene.SceneLitVertex {
     let c = rgb.scale(255.0)
     scene.SceneLitVertex {
         x: p.x, y: p.y, z: p.z, r: c.x.to_u8(), g: c.y.to_u8(), b: c.z.to_u8()
-        nx: normal.x, ny: normal.y, nz: normal.z, nw: -1.0
+        a: 0, nx: normal.x, ny: normal.y, nz: normal.z, nw: -1.0
     }
 }
 
@@ -313,6 +313,7 @@ pub struct Terrain {
 
 /// The corner and its six outgoing thirds are shared by adjoining faces.
 /// Only the centre of each patch needs a vertex of its own.
+@derive(Copy)
 priv struct LandNode {
     knot: Knot
     indices: [u32; 7] = [std.u32.MAX; 7]
@@ -362,14 +363,17 @@ priv fn terrain_cells(mut out: Terrain, map: sim.Map, palette: [Look], mut nodes
 }
 
 /// Shared road shoulder and yard edge, from bare `color` at `fade` 0 to the terrain itself at 1.
-/// The normal and the cover grow with `fade`. The shader reads its blend from the normal's length,
-/// so the outer edge is painted just as the ground beside it and the tread not at all.
+/// Ground alpha carries the fade independently of the lighting normal. Premultiply the cover
+/// by that same byte fraction so interpolation gives no weight to bare corners.
 pub fn ground_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, color: math.Vec3, fade: f32) -> scene.SceneLitVertex {
     let at = grounded(map, p, lift)
     let .Some(l) = look_at(map, palette, p) else { return land_vertex(at, color, math.Vec3.ZERO) }
-    let v = terrain_vertex(at, Look { grass: color.lerp(l.grass, fade), normal: l.normal.scale(fade), ..l })
-    v.u *= fade
-    v.v *= fade
+    let alpha = (255.0 * fade).round().to_u8()
+    let weight = alpha.to_f32() / 255.0
+    let v = terrain_vertex(at, Look { grass: color.lerp(l.grass, weight), normal: l.normal.scale(weight), ..l })
+    v.a = alpha
+    v.u *= weight
+    v.v *= weight
     v
 }
 

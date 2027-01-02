@@ -43,6 +43,7 @@ struct Scene {
     @location(6) tu: vec3f,
     @location(7) tv: vec3f,
     @location(8) distanceToEye: f32,
+    @location(9) paintFade: f32,
 }
 
 fn clip(p: vec4f) -> vec4f {
@@ -94,6 +95,7 @@ struct Position { @builtin(position) @invariant screen: vec4f }
     out.world = world.xyz;
     out.pos = v.pos;
     out.albedo = vec3f(v.colour.rgb) / 255.0;
+    out.paintFade = f32(v.colour.a) / 255.0;
     out.seen = select(1.0, f32(v.colour.a) / 255.0, u.occluded > 0.5);
     out.uv = v.uv;
     let local = v.normal.xyz;
@@ -110,7 +112,7 @@ struct Position { @builtin(position) @invariant screen: vec4f }
         kind = kind % 32.0 - 0.45 * select(0.82, 1.0, u.occluded > 2.5) * (1.0 - sun);
     }
     out.nrm = vec4f(n, kind);
-    // The ground is laid in place. Its normal's length is how much of the terrain shows.
+    // Ground normals are already in world space and fade the sunlight at worn edges.
     if v.normal.w < -0.5 { out.nrm = v.normal; }
     if (kind > 8.5 && kind < 9.5) || (kind > 22.5 && kind < 23.5) {
         let b = floor(v.uv.x * 0.5);
@@ -422,17 +424,16 @@ fn ground(v: Scene, colour: vec3f, pixel: f32) -> vec3f {
     }
     let n = v.nrm.xyz;
     let lit = saturate(length(n));
-    // The terrain and whatever fades into it carry its cover (`terrain_vertex`), scaled by
-    // that fade. Bare earth and the raised sites have none and keep the plain mottling.
+    // Cover is premultiplied by ground alpha. Blending different normals shortens them even on fully painted land.
     var painted = 0.0;
     if v.nrm.w > -1.5 && v.uv.x < -0.5 {
         painted = 1.0;
         c = lake(v, c, pixel);
-    } else if v.nrm.w > -1.5 && v.uv.x > 0.0 && lit > 0.001 {
+    } else if v.nrm.w > -1.5 && v.uv.x > 0.0 && v.paintFade > 0.001 {
         // The fade runs into grass green, so cut it short on bare rock and snow.
-        let stony = v.uv.x / lit - 1.0;
-        painted = smoothstep(0.0, 0.9 - 0.5 * saturate(stony), lit);
-        let cover = land(v, c, stony, v.uv.y / lit, pixel);
+        let stony = v.uv.x / v.paintFade - 1.0;
+        painted = smoothstep(0.0, 0.9 - 0.5 * saturate(stony), v.paintFade);
+        let cover = land(v, c, stony, v.uv.y / v.paintFade, pixel);
         if painted < 1.0 { c *= mottled(v); }
         c = mix(c, cover, painted);
     }
