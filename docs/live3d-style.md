@@ -56,6 +56,12 @@ the painting it was sampled from noted beside it.
 
 ## 3. One kit (`pkg/live3d/kit*.blood`): shared proportions
 
+For a silhouette that changes along its length, try the [Bloodshot loft kit](../pkg/live3d/API.md#sculpted-forms).
+Shape a few sections in Z-up model space. Check the outline before subdividing.
+Use [open rows and vertex tints](../pkg/live3d/API.md#open-sheets-and-painted-folds)
+for draped cloth or for colour that follows a sculpted surface. Keep existing
+terrain and road builders for surfaces that need to follow the playable ground.
+
 | Constant | Value | Meaning |
 |---|---|---|
 | `DOOR_H` × `DOOR_W` | 5.2 × 2.6 | a door fits a carrier (about 7 units tall in chibi scale, as in the paintings) |
