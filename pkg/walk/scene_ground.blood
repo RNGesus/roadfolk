@@ -131,7 +131,7 @@ priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3, mut
     let b = world.buildings[i]
     let m = Mesh {}
     if b.kind == .DigSite { return m }
-    m.strip(map, b.node, world.flags[b.flag].node, 0.83, 0.10, rgb(179, 151, 107))
+    m.strip(map, b.node, world.flags[b.flag].node, PATH_HALF, 0.10, rgb(179, 151, 107))
     let half = live3d.footprint_half(b.size_on(map))
     let p = point(map, b.node)
     let ring = rim(map, p.truncate(), half, MODEL_YAW)

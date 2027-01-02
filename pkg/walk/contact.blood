@@ -3,6 +3,7 @@ namespace walk
 
 pub const BOOTS: math.Vec2 = math.Vec2 { x: 2.0, y: 2.0 }
 pub const HOOVES: math.Vec2 = math.Vec2 { x: 3.4, y: 2.1 }
+pub const WARE_SHADOW: math.Vec2 = math.Vec2 { x: 1.9, y: 1.1 }
 pub const ANIMAL_SCALE: f32 = 0.34 * pixfolk.MODEL_H / pixfolk.PX_PER_WORLD
 
 @derive(Copy)
