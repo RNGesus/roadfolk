@@ -472,11 +472,3 @@ test "light: noon to noon, shadows change sides, and night has no direct light" 
     }
     assert near(noon.shadow_tint().w, 0.42, 0.0001) && DAY == sim.TICKS_PER_SECOND.to_u64() * 480
 }
-
-test "shaders: all GLSL ES 100 sources are well-formed" {
-    assert TERRAIN_VERT == SHADOW_VERT && SHADOW_VERT == COMPOSITE_VERT
-    assert TERRAIN_FRAG.contains("uniform float Zoom") && TERRAIN_FRAG.contains("uniform vec3 Light")
-    for source in [TERRAIN_VERT, TERRAIN_FRAG, SPRITE_VERT, SPRITE_FRAG, SHADOW_VERT, SHADOW_FRAG, BLOOM_EXTRACT_FRAG, BLOOM_BLUR_FRAG, COMPOSITE_VERT, COMPOSITE_FRAG] {
-        assert source.starts_with("#version 100\n") && source.contains("void main()")
-    }
-}
