@@ -5,7 +5,7 @@ namespace live3d
 // replaces.
 //
 // What it shows follows what it does (cuts stone out of the rock): the worked face, cut blocks
-// stacked in the shed and waiting at its foot, one swinging on the crane's chain, and a pick
+// stacked in the shed and waiting at its foot, one hanging in the crane's sling, and a pick
 // left leaning on a block.
 /// The crag's face, where the shed stands against it.
 priv const QUARRY_FACE: f32 = -1.4
@@ -67,57 +67,18 @@ pub fn quarry() -> Model {
     ] {
         cut_block(mut g, mut rng, math.Vec3.new(x, y, z), s)
     }
-    // The crane: a timber gantry on the right, two stout posts and a beam running back to the
-    // crag, braced at both heads, a winding drum on the front post and a cut block hanging from
-    // the pulley on its chain.
+    // The crane's timber gantry runs back to the crag, braced and bound at both heads.
     let (cy, top) = (QUARRY_CRANE_BACK.y, QUARRY_CRANE_HEIGHT)
     let (front, back) = (4.58f32, QUARRY_CRANE_BACK.x)
     for x in [front, back] {
         post(mut g, mut rng, math.Vec3.new(x, cy, 0.0), top, 1.0)
     }
-    block(mut g, Mat.Oak, 0.95, math.Vec3.new(back - 0.8, cy - 0.5, top), math.Vec3.new(front + 0.9, cy + 0.5, top + 0.85), BEVEL)
+    block(mut g, .Plank, 0.91, math.Vec3.new(back - 0.8, cy - 0.5, top), math.Vec3.new(front + 0.9, cy + 0.5, top + 0.79), BEVEL)
     for (x, s) in [(front, -1.0f32), (back, 1.0)] {
-        strut(mut g, Mat.Oak, math.Vec3.new(x + s * 0.4, cy + 0.3, top - 2.6), math.Vec3.new(x + s * 2.4, cy + 0.3, top + 0.1), math.Vec3.Y, 0.5)
+        strut(mut g, .Oak, math.Vec3.new(x + s * 0.4, cy + 0.3, top - 2.6), math.Vec3.new(x + s * 2.4, cy + 0.3, top + 0.1), math.Vec3.Y, 0.58)
+        block(mut g, .DarkWood, 1.28, math.Vec3.new(x - 0.15, cy - 0.56, top - 0.08), math.Vec3.new(x + 0.15, cy + 0.56, top + 0.85), 0.08)
     }
-    // The winch's shaft passes through the front post. The guide rope comes off
-    // the drum between the post and the hand wheel.
-    let winch = math.Vec3.new(front, cy, 3.4)
-    rod(mut g, Mat.Iron, Mat.Steel, 0.81, winch.sub(math.Vec3.Y.scale(0.62)), winch.add(math.Vec3.Y.scale(1.53)), 0.17, 8)
-    rod(mut g, Mat.DarkWood, Mat.Oak, 1.0, winch.add(math.Vec3.Y.scale(0.52)), winch.add(math.Vec3.Y.scale(0.91)), 0.48, 10)
-    wheel(mut g, mut rng, winch.add(math.Vec3.Y.scale(1.1)), math.Vec3.Y, 1.28, 0.4, 6)
-    let pulley = math.Vec3.new(1.13, cy, top - 0.78)
-    for side in [-1.0f32, 1.0f32] {
-        let o = pulley.add(math.Vec3.Y.scale((side * 0.33)))
-        block(mut g, Mat.Iron, 1.1, o.sub(math.Vec3.new(0.16, 0.08, 0.13)), o.add(math.Vec3.new(0.16, 0.08, 0.88)), 0.03)
-    }
-    wheel(mut g, mut rng, pulley, math.Vec3.Y, 0.66, 0.3, 5)
-    rod(mut g, Mat.Iron, Mat.Steel, 0.9, pulley.sub(math.Vec3.Y.scale(0.49)), pulley.add(math.Vec3.Y.scale(0.49)), 0.12, 8)
-    rope(mut g, Mat.Iron, pulley.add(math.Vec3.new(0.67, 0.0, 0.26)), winch.add(math.Vec3.new(-0.45, 0.7, -0.15)), 0.075)
-    // Linked rings down the free side of the pulley. A continuous iron sling
-    // cradles the block, cut square where the straps bear on it.
-    let start = pulley.sub(math.Vec3.X.scale(0.7))
-    let hook = start.sub(math.Vec3.Z.scale(3.72))
-    for k in 0..10 {
-        lathe(
-            mut g,
-            Mat.Iron,
-            1.22,
-            start.lerp(hook, k.to_f32() / 9.0),
-            if k % 2 == 0 { math.Vec3.X } else { math.Vec3.Y },
-            [(0.145, -0.06), (0.28, 0.0), (0.145, 0.06), (0.145, -0.06)],
-            8,
-        )
-    }
-    let bottom = hook.sub(math.Vec3.Z.scale(2.64))
-    let half = math.Vec3.new(0.96, 0.87, 0.0)
-    block(mut g, Mat.Rock, 1.12, bottom.sub(half), bottom.add(half).add(math.Vec3.Z.scale(1.65)), 0.14)
-    for side in [-1.0f32, 1.0f32] {
-        let foot = bottom.add(math.Vec3.X.scale((side * 0.99))).sub(math.Vec3.Z.scale(0.04))
-        let shoulder = foot.add(math.Vec3.Z.scale(1.63))
-        rope(mut g, Mat.Iron, hook, shoulder, 0.1)
-        rope(mut g, Mat.Iron, shoulder, foot, 0.1)
-    }
-    rope(mut g, Mat.Iron, bottom.sub(math.Vec3.new(1.0, 0.0, 0.04)), bottom.add(math.Vec3.new(1.0, 0.0, -0.04)), 0.1)
+    quarry_hoist(mut g, mut rng, math.Vec3.new(front, cy, 3.4), math.Vec3.new(1.13, cy, top - 1.2))
     // Blocks waiting at the crag's foot, the pick leaning on one.
     cut_block(mut g, mut rng, math.Vec3.new(3.43, -1.5, 0.0), 1.55)
     cut_block(mut g, mut rng, math.Vec3.new(5.2, -1.6, 0.0), 1.6)
@@ -126,6 +87,105 @@ pub fn quarry() -> Model {
     moss(mut g, mut rng, math.Vec3.new(5.89, 4.12, 0.0), math.Vec3.ZERO, 0.86)
     moss(mut g, mut rng, math.Vec3.new(5.51, -5.27, 0.0), math.Vec3.ZERO, 1.14)
     Model { geo: g, emitters: [], spin: .None, lamp: .None }
+}
+
+/// The winding shaft passes through the front post. Leave room between the post and
+/// the hand wheel for three turns of hemp and the flared ends of the drum.
+priv fn quarry_hoist(mut g: Geo, mut rng: Rng, winch: math.Vec3, pulley: math.Vec3) {
+    let axle = math.Vec3.Y
+    rod(mut g, .Iron, .Steel, 1.02, winch.sub(axle.scale(0.62)), winch.add(axle.scale(1.77)), 0.18, 8)
+    lathe(mut g, .DarkWood, 1.16, winch, axle, [
+        (0.17, 0.49), (0.78, 0.51), (0.82, 0.59), (0.53, 0.65),
+        (0.53, 1.07), (0.82, 1.13), (0.78, 1.21), (0.17, 1.23),
+    ], 12)
+    for y in [0.68f32, 0.86, 1.04] {
+        lathe(mut g, .Sack, 1.12, winch.add(axle.scale(y)), axle, [(0.52, -0.1), (0.73, -0.05), (0.73, 0.05), (0.52, 0.1)], 12)
+    }
+    wheel(mut g, mut rng, winch.add(axle.scale(1.39)), axle, 1.19, 0.34, 5)
+
+    // The turned cheeks stand proud of a recessed wooden hub. The two iron
+    // hangers straddle the groove and carry the pin up into the beam.
+    let shade = jitter(mut rng, 0.05)
+    let sheave = Loft.new(16)
+    for (r, y) in [
+        (0.55f32, -0.28f32), (0.63, -0.39), (0.83, -0.39),
+        (0.91, -0.31), (0.91, -0.18), (0.64, -0.10), (0.64, 0.10),
+        (0.91, 0.18), (0.91, 0.31), (0.83, 0.39), (0.63, 0.39), (0.55, 0.28),
+    ] {
+        sheave.ring({ j =>
+            let a = j.to_f32() * std.f32.TAU / 16.0
+            let p = math.Vec3.new(-r * a.cos(), y, r * a.sin())
+            (p, math.Vec2.new(p.x, p.z))
+        })
+    }
+    sheave.cap(.Start)
+    sheave.cap(.End)
+    g.bloodshot_tinted(.Plank, pulley, sheave.mesh(32.0), { p, _, uv =>
+        let rim = if uv.length() < 0.6 { 0.62f32 } else if (p.y - pulley.y).abs() > 0.35 { 1.24f32 } else { 0.91f32 }
+        math.Vec3.splat(rim * shade)
+    })
+    for side in [-1.0f32, 1.0] {
+        let n = axle.scale(side)
+        let o = pulley.add(n.scale(0.49))
+        block(mut g, .Iron, 1.42, o.sub(math.Vec3.new(0.19, 0.08, 0.21)), o.add(math.Vec3.new(0.19, 0.08, 1.67)), 0.06)
+        let pin = o.add(math.Vec3.Z.scale(1.47))
+        rod(mut g, .Iron, .Steel, 0.84, pin, pin.add(n.scale(0.12)), 0.1, 6)
+    }
+    rod(mut g, .Iron, .Steel, 1.1, pulley.sub(axle.scale(0.65)), pulley.add(axle.scale(0.65)), 0.15, 8)
+
+    // Wrap the crown from the vertical fall to the tangent leading to the drum.
+    let angle: f32 = 0.386
+    let radial = math.Vec3.new(angle.cos(), 0.0, angle.sin())
+    lathe_arc(mut g, .Sack, 0.96, pulley, axle, [(0.63, -0.1), (0.87, -0.06), (0.87, 0.06), (0.63, 0.1)], 9, 0.0, std.f32.PI - angle)
+    rope(mut g, .Sack, pulley.add(radial.scale(0.75)), winch.add(axle.scale(0.68)).sub(radial.scale(0.63)), 0.12)
+    let fall = pulley.sub(math.Vec3.X.scale(0.75))
+    let eye = fall.sub(math.Vec3.Z.scale(2.7))
+    rope(mut g, .Sack, fall, eye.add(math.Vec3.Z.scale(0.36)), 0.13)
+    lathe(mut g, .Ochre, 1.0, eye, math.Vec3.Z, [(0.1, 0.26), (0.24, 0.39), (0.17, 0.57), (0.2, 0.66), (0.11, 0.72)], 8)
+    lathe(mut g, .Steel, 0.86, eye, axle, [(0.23, 0.0), (0.33, -0.12), (0.45, -0.06), (0.45, 0.06), (0.33, 0.12), (0.23, 0.0)], 12)
+    quarry_load(mut g, eye.sub(math.Vec3.Z.scale(3.0)))
+}
+
+/// Keep the bearing faces flat under the sling. Cut the corners back by
+/// different amounts and let the fresh, pale arris catch the light.
+priv fn quarry_load(mut g: Geo, bottom: math.Vec3) {
+    let stone = Loft.new(8)
+    for (height, inset, cut, slope) in [
+        (0.0f32, 0.13f32, 0.16f32, 0.0f32), (0.16, 0.0, 0.24, 0.5), (1.75, 0.0, 0.17, -1.0), (1.86, 0.14, 0.12, 0.0),
+    ] {
+        let rim = bevel(math.Vec2.new(1.12 - inset, 0.98 - inset), cut)
+        stone.ring({ j =>
+            let p = rim[j]
+            let chip = [0.26f32, 0.02, 0.19, 0.04, 0.0, 0.14, 0.08, 0.21][j]
+            let q = if j % 4 == 0 || j % 4 == 3 {
+                math.Vec2.new(p.x, p.y * (1.0 - chip))
+            } else {
+                math.Vec2.new(p.x * (1.0 - chip), p.y)
+            }
+            let z = height + slope * chip
+            (q.extend(z), math.Vec2.new(q.x + q.y, z))
+        })
+    }
+    stone.cap(.Start)
+    stone.cap(.End)
+    g.bloodshot_tinted(.Rock, bottom, stone.mesh(18.0), { _, n, uv =>
+        let h = uv.y / 1.86
+        let light = if n.z > 0.25 && n.z < 0.95 { 0.08f32 } else { 0.0f32 }
+        math.Vec3.new(1.04 + h * 0.19, 1.06 + h * 0.15, 1.05 + h * 0.12).add(math.Vec3.splat(light))
+    })
+
+    // Two flat irons cradle the underside, bending around both bevels before
+    // they gather at the lower edge of the lifting eye.
+    for side in [-1.0f32, 1.0] {
+        let path: Vec<(math.Vec3, f32)> = []
+        for (x, y, z) in [
+            (0.18f32, -0.08f32, 2.73f32), (0.54, -0.88, 1.91), (0.54, -1.02, 1.68), (0.54, -1.02, 0.15), (0.54, -0.87, -0.04),
+            (0.54, 0.87, -0.04), (0.54, 1.02, 0.15), (0.54, 1.02, 1.68), (0.54, 0.88, 1.91), (0.18, 0.08, 2.73),
+        ] {
+            path.push((bottom.add(math.Vec3.new(x * side, y, z)), 0.0))
+        }
+        twisted_sweep(mut g, .Iron, 1.54, bevel(math.Vec2.new(0.10, 0.06), 0.03), math.Vec3.X, path)
+    }
 }
 
 /// A squared block of dressed stone, `s` on a side, standing at `at` (bottom centre).
