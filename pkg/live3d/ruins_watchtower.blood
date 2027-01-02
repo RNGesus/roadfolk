@@ -1380,19 +1380,21 @@ priv fn watchtower(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
         tower_grass(mut g, mut bush_rng, math.Vec2.new(x, y).extend(watchtower_crown_at(math.Vec2.new(x, y), top, crown)).add(o3), 1.1)
     }
     // Two shrubs behind the shoulders show above the flanks, as in both paintings. The
-    // lower ones spread along the toes, leaving a clear way to the door.
-    for (bearing, r, z, size, tall, turn) in [
-        (-20.0f32, 20.8f32, 0.1f32, 4.3f32, 0.72f32, 0.26f32),
-        (-76.0, 15.4, 12.8, 4.5, 0.78, -0.5),
-        (-110.0, 22.0, 0.0, 3.8, 0.60, 0.69),
-        (-161.0, 18.4, 3.9, 4.1, 0.77, 0.35),
-        (104.0, 20.0, 0.15, 4.1, 0.69, -0.38),
-        (149.0, 14.2, 14.1, 4.4, 0.75, 0.78),
-        (86.0, 21.3, 0.35, 3.4, 0.60, 0.47),
-        (144.0, 23.8, 0.2, 3.3, 0.56, -0.64),
-    ] {
+    // lower ones spread along the toes, leaving a clear way to the door. The last
+    // point closes a hollow between the upper lobes, in the shrub's local frame.
+    let shrubs: [(f32, f32, f32, f32, f32, f32, Option<math.Vec3>); 8] = [
+        (-20.0, 20.8, 0.1, 4.3, 0.72, 0.26, .None),
+        (-76.0, 15.4, 12.8, 4.5, 0.78, -0.5, .Some(math.Vec3.new(0.62, -2.16, 5.08))),
+        (-110.0, 22.0, 0.0, 3.8, 0.60, 0.69, .None),
+        (-161.0, 18.4, 3.9, 4.1, 0.77, 0.35, .None),
+        (104.0, 20.0, 0.15, 4.1, 0.69, -0.38, .None),
+        (149.0, 14.2, 14.1, 4.4, 0.75, 0.78, .Some(math.Vec3.new(0.21, 2.52, 4.14))),
+        (86.0, 21.3, 0.35, 3.4, 0.60, 0.47, .None),
+        (144.0, 23.8, 0.2, 3.3, 0.56, -0.64, .None),
+    ]
+    for (bearing, r, z, size, tall, turn, gap) in shrubs {
         let from = g.vertices.len()
-        clump_bush(mut g, mut bush_rng, math.Vec3.ZERO, size, tall, OLIVE, 1.05)
+        clump_bush(mut g, mut bush_rng, math.Vec3.ZERO, size, tall, OLIVE, 1.05, gap)
         let p = from_angle((bearing * 0.017453292)).scale(r)
         let root: f32 = if z < 1.0 { ground(p) + z } else { z }
         pose(mut g, from, math.Quat.from_rotation_z(turn).mul(math.Quat.from_rotation_x(turn * 0.36)), p.extend(root))

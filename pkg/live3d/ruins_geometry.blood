@@ -250,7 +250,8 @@ priv fn crack(mut g: Geo, points: [math.Vec3], n: math.Vec3, w: f32) {
 
 /// Keep the oak's clumps and random draws so later shrubs and grass stay put.
 /// As at the harbour, each ink part is one lobe with its own turn and size.
-priv fn clump_bush(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, tall: f32, leaf: (math.Vec3, math.Vec3), cube: f32) {
+priv fn clump_bush(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, tall: f32, leaf: (math.Vec3, math.Vec3), cube: f32,
+                   gap: Option<math.Vec3> = .None) {
     let rz: f32 = r * tall
     let centre = at.add(math.Vec3.Z.scale(rz * 0.85))
     let first = g.vertices.len()
@@ -266,6 +267,7 @@ priv fn clump_bush(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, tall: f32, l
         g.vertices[first] = v
         first += 1
     }
+    let boxes = first
     let heap = own_stream(centre)
     let lean = from_angle(heap.range(0.0, std.f32.TAU))
     while first < g.vertices.len() {
@@ -293,6 +295,35 @@ priv fn clump_bush(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, tall: f32, l
         bush_lobe(mut g.vertices[first..end], mid, pivot, turn, scale, sun)
         first = end
     }
+    if gap is .Some(p) { cover_bush_gap(mut g.vertices[boxes..g.vertices.len()], p, cube) }
+}
+
+// Six quads per leaf box, including the darker cube at the heart of each lobe.
+priv const LEAF_BOX_VERTICES: u64 = 6 * 4
+
+/// Spread the nearest tip within one cube of the hollow, leaving the
+/// first box in each part (its dark heart) in place.
+priv fn cover_bush_gap(mut vertices: [scene.SceneLitVertex], gap: math.Vec3, cube: f32) {
+    let nearest: Option<(u64, math.Vec3)> = .None
+    let reach = cube
+    for i in 1..vertices.len() / LEAF_BOX_VERTICES {
+        let start = i * LEAF_BOX_VERTICES
+        if vertices[start].a != vertices[start - 1].a { continue }
+        let mid = math.Vec3.ZERO
+        for j in start..start + LEAF_BOX_VERTICES { mid = mid.add(position(vertices[j])) }
+        mid = mid.scale(1.0 / LEAF_BOX_VERTICES.to_f32())
+        let distance = mid.distance(gap)
+        if distance < reach {
+            nearest = .Some((start, mid))
+            reach = distance
+        }
+    }
+    let .Some((first, centre)) = nearest else { return }
+    let scale = 1.4 * cube / position(vertices[first]).distance(position(vertices[first + 1]))
+    for i in first..first + LEAF_BOX_VERTICES {
+        let p = position(vertices[i])
+        set_position(mut vertices[i], gap.add(p.sub(centre).scale(scale)))
+    }
 }
 
 priv fn bush_turn(mut rng: Rng, spin: f32, tilt: f32) -> math.Quat {
@@ -305,7 +336,7 @@ priv fn bush_lobe(mut vertices: [scene.SceneLitVertex], mid: math.Vec3, pivot: m
     let tips = own_stream(mid)
     // Each leaf box has six quads. Keep the first (dark) cube full
     // behind the others. Fan the tips to break the exposed squares of four.
-    let box: u64 = 6 * 4
+    let box = LEAF_BOX_VERTICES
     assert vertices.len() % box == 0
     for i in 0..vertices.len() / box {
         let q = if i == 0 { turn } else { turn.mul(bush_turn(mut tips, 0.31, 0.22)) }
