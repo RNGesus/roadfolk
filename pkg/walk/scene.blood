@@ -152,9 +152,18 @@ priv fn Layout.store(mut l: Layout, move m: Mesh) -> u64 {
     id
 }
 
-priv fn Layout.road(mut l: Layout, map: sim.Map, palette: [Look], a: u32, b: u32, busy: bool) {
-    let id = l.store(road_mesh(map, palette, a, b, busy))
-    l.roads.push((a, b, id))
+/// Steps below the length of the path are its segments, the rest its joints.
+/// Returns the work done.
+priv fn Layout.road(mut l: Layout, world: sim.World, palette: [Look], road: u32, step: u64) -> u64 {
+    let path = world.roads[road].path
+    let n = path.len()
+    let (a, b, mesh) = if step < n { (path[step - 1], path[step], segment_mesh(world, palette, road, step)) } else {
+        let .Some(joint) = joint_at(world, road, step - n) else { return 1 }
+        (joint.node, joint.node, joint_mesh(joint, world.map, palette))
+    }
+    let work = mesh.vertices.len() + 1
+    l.roads.push((a, b, l.store(move mesh)))
+    work
 }
 
 pub struct WalkScene {
@@ -331,11 +340,7 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
         if r.boat.is_some() { b.road += 1; continue }
         let n = r.path.len()
         while b.segment < 2 * n {
-            let i = b.segment
-            let a = if i < n { r.path[i - 1] } else { r.path[i - n] }
-            let end = if i < n { r.path[i] } else { a }
-            b.layout.road(map, palette, a, end, r.donkey.is_some())
-            used += b.layout.meshes[b.layout.meshes.len() - 1].vertices.len() + 1
+            used += b.layout.road(world, palette, b.road.to_u32(), b.segment)
             b.segment += 1
             if used >= budget { return false }
         }
@@ -384,7 +389,7 @@ priv fn LayoutBuild.step(mut b: LayoutBuild, world: sim.World, palette: [Look], 
         }
         if map.at(n) is .Field(_) {
             let mesh = Mesh {}
-            let at = mesh.skirt(map, point(map, n), live3d.FIELD_HALF * NATURE_SCALE, false)
+            let at = mesh.field_bank(map, point(map, n), live3d.FIELD_HALF * NATURE_SCALE)
             let id = b.layout.store(move mesh)
             b.layout.beds.insert(n, (at, id))
         }

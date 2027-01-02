@@ -204,17 +204,8 @@ pub fn crate_box(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, w: f32
     let a = unit3(math.Vec3.new(dir.x, dir.y, 0.0))
     let b = math.Vec3.Z.cross(a)
     let o = at.sub((a.add(b)).scale((w * 0.5)))
-    cuboid(
-        mut g,
-        .Plank,
-        jitter(mut rng, 0.07),
-        o.add((a.add(b)).scale(0.08)),
-        a.scale((w - 0.16)),
-        b.scale((w - 0.16)),
-        math.Vec3.Z.scale((w - 0.04)),
-        0.04,
-    )
     let t: f32 = 0.3
+    crate_boards(mut g, jitter(mut rng, 0.07), at, a, b, w, t)
     let shade = jitter(mut rng, 0.05) * 0.92
     // Corner posts and rims top and bottom.
     for (p, q) in [(0.0f32, 0.0f32), (1.0f32, 0.0f32), (0.0f32, 1.0f32), (1.0f32, 1.0f32)] {
@@ -241,6 +232,32 @@ pub fn crate_box(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, w: f32
         let p1 = start.add(along.scale((w - t))).add(math.Vec3.Z.scale((w - t))).add(out.scale(0.04))
         strut(mut g, .Oak, p0, p1, out, 0.26)
     }
+}
+
+/// The boards inside a crate's frame: two or three to a face, upright on the sides and one way
+/// across the lid.
+priv fn crate_boards(mut g: Geo, tone: f32, at: math.Vec3, a: math.Vec3, b: math.Vec3, w: f32, t: f32) {
+    let own = own_stream(at)
+    let z = math.Vec3.Z
+    let half = w * 0.5
+    let opening = half - t
+    let wide = half - 0.12
+    let count: u64 = if opening > 0.62 { 3 } else { 2 }
+    let middle = at.add(z.scale(half))
+    // [`foot_greenery`] finds the crate's foot by the dark faces behind the boards. Keep those
+    // full height, and cut the boards low down so that they don't count.
+    let (foot, head) = (0.04 - half, half - 0.08)
+    let side = [math.Vec2.new(-wide, foot), math.Vec2.new(wide, foot), math.Vec2.new(wide, head), math.Vec2.new(-wide, head)]
+    let lid = [math.Vec2.new(-wide, -wide), math.Vec2.new(wide, -wide), math.Vec2.new(wide, wide), math.Vec2.new(-wide, wide)]
+    let sides = half - 0.08 + PLANKED
+    g.one_part({ g =>
+        for out in [a, a.neg(), b, b.neg()] {
+            planked(mut g, mut own, tone, middle.add(out.scale(sides)), z, out, side, (-opening, opening), count, 0.06, [0.4 - half])
+        }
+        planked(mut g, mut own, tone, middle.add(z.scale(half - 0.04)), a, z, lid, (-opening, opening), count, 0.06, [-0.55 * opening, 0.55 * opening])
+        let under = [lid[0], lid[3], lid[2], lid[1]]
+        g.face(.Plank, tone, z.neg(), map4(under, { q => at.add(z.scale(0.04)).add(a.scale(q.x)).add(b.scale(q.y)) }), under)
+    })
 }
 
 /// A bale of hay or straw `size` (along `dir`, across, up) at `at` (bottom centre), tied with

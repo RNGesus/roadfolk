@@ -5,6 +5,8 @@ a solid. It runs on the CPU in Blood 0.0.30, including Wasm. It needs no separat
 installation. The [live3d adapter](../live3d/bloodshot.blood) feeds the same indexed
 mesh into the map baker and the walk. For armour, branches and other tapered
 forms, start with [Roadfolk's Z-up loft kit](../live3d/API.md#sculpted-forms).
+For cloth, split UV seams and colour along ridges, see the
+[sheet and tint example](../live3d/API.md#open-sheets-and-painted-folds).
 
 ## Start with a cage
 
@@ -56,7 +58,8 @@ and reuse it wherever possible.
 ## Check the result
 
 Run from the repository root. The GPU test saves the panel to
-`/tmp/bake-bloodshot.png`.
+`/tmp/bake-bloodshot.png`. During modelling, run just the adapter tests with
+`tools/blood test live3d -k Bloodshot`. For the full geometry and integration checks run
 
 ```sh
 tools/blood test -k Bloodshot

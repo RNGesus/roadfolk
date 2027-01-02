@@ -1,6 +1,6 @@
 # Live models in Blood
 
-All files use `namespace live3d`. The package has no host or GPU capabilities. Run `blood map --sig pkg/live3d` from the repository root for the current signatures. [Mesh parity](PARITY.md) records the Rust reference counts and comparison results. Follow the file links for fields, variant definitions and units.
+All files use `namespace live3d`. The package has no host or GPU capabilities. Run `tools/blood map --sig pkg/live3d` from the repository root for the current signatures. [Mesh parity](PARITY.md) records the Rust reference counts and comparison results. Follow the file links for fields, variant definitions and units.
 
 ## Building and bake entry points
 
@@ -56,6 +56,67 @@ g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
   Keep game-specific modelling helpers in `live3d` so updates to the vendored
   algorithms stay independent of the art.
 
+### Painting a sheet and its end faces together
+
+Use `g.tinted` when one stroke crosses a Bloodshot mesh and other geometry.
+Draw the parts in the first callback. The second receives a zero-based index
+within that group and the finished vertex. Its RGB multipliers apply to the
+already shaded colour, so a darker end face keeps its contrast.
+
+```blood
+g.tinted({ mut group =>
+    group.bloodshot_mesh(.Thatch, 1.0, math.Vec3.ZERO, sheet.mesh(50.0))
+    group.face(.Thatch, 0.8, end_normal, end_points, end_uv)
+}, { _, v =>
+    let crest = v.nz.max(0.0)
+    math.Vec3.new(1.0 + 0.1 * crest, 1.0, 0.9)
+})
+```
+
+For a single flat triangle, return `corner_tints[i]` in face winding order.
+A shared mesh vertex gets one tint even if several triangles use it.
+Use position, normal or UV for a loft since subdivision and normal splits
+can change vertex order. The group adds no ink ID. Use `one_part` when
+the whole assembly should share one outline.
+
+### Open sheets and painted folds
+
+Use `Loft.sheet(columns)` for a surface with two free edges. Give each
+`row` the same number of samples (at least two). The front normal follows
+the direction along a row crossed with the direction to the next row.
+Each pair of rows costs `2 × (columns - 1)` triangles before subdivision.
+`ridge` and `rim` work on sheets. Only rings take caps.
+
+This sleeve has twelve panels and a separate UV at each side of the seam.
+The position wraps to the first point while U keeps increasing.
+
+```blood
+let cloth = Loft.sheet(13)
+for z in [0.0f32, 1.0, 2.0] {
+    cloth.row({ i =>
+        let a = (i % 12).to_f32() * std.f32.TAU / 12.0
+        let r = if i % 3 == 0 { 0.8f32 } else { 1.0f32 }
+        let p = math.Vec3.new(r * a.cos(), r * a.sin(), z)
+        (p, math.Vec2.new(i.to_f32() * std.f32.TAU / 12.0, z))
+    })
+}
+g.bloodshot_tinted(.Sack, math.Vec3.ZERO, cloth.mesh(180.0), { p, _, _ =>
+    math.Vec3.splat(if p.truncate().length() < 0.9 { 0.82 } else { 1.0 })
+})
+```
+
+For a split UV seam, use zero subdivision passes. Bloodshot can smooth
+normals across coincident ends, but subdivision treats them as boundaries
+and can pinch the seam. Put the join in a fold since procedural grain may
+differ across it. Use ordinary rings for a continuous subdivided shell.
+
+`bloodshot_tinted` calls the painter once per finished vertex with Z-up
+position including the origin, unit normal and grain UV. Return RGB
+multipliers for the material. The ink ID, grain, normals and indices stay
+intact. For example, the [tree trunk](tree_wood.blood) sets V to the trunk
+radius at ridges and zero in hollows. Check for later colour overrides
+such as the fir base coat in [conifer](nature.blood).
+
 ## Nature, animals and yards
 
 - `nature_models()` returns 38 map models with silhouette shadows. `nature_model(index)` builds one or returns `.None` outside that range. `tree(species, variant, young)` selects three mature variants and one sapling per species. Use `.Oak` or `.Pine`. `tree_model` takes a projected-height lookup and returns the index and growth compensation when both heights are available. `walk_tree` builds an all-round crown.
@@ -86,6 +147,8 @@ g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
 pub enum Emit
 pub struct Geo
 pub fn Geo.bloodshot_mesh(mut g: Geo, mat: Mat, shade: f32, origin: math.Vec3, mesh: bloodshot.Mesh3D)
+pub fn Geo.bloodshot_tinted(mut g: Geo, mat: Mat, origin: math.Vec3, mesh: bloodshot.Mesh3D, tint: (math.Vec3, math.Vec3, math.Vec2) -> math.Vec3)
+pub fn Geo.tinted(mut g: Geo, draw: (mut Geo) -> (), tint: (u64, scene.SceneLitVertex) -> math.Vec3)
 pub fn Geo.bounds(g: Geo) -> (math.Vec3, math.Vec3)
 pub fn Geo.face(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, points: [math.Vec3], uv: [math.Vec2])
 pub fn Geo.finer<T>(mut g: Geo, pivot: math.Vec3, scale: f32, draw: (mut Geo) -> T) -> T

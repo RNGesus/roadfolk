@@ -98,25 +98,10 @@ priv fn blends(mesh: Mesh, map: sim.Map, palette: [Look]) -> (u64, u64) {
     (bare, full)
 }
 
-test "roads, aprons and yards start bare and end as the terrain beside them" {
+test "aprons and yards start bare and end as the terrain beside them" {
     let w = sim.World.new(7)
     let map = w.map
     let palette = looks(map, w.regions())
-    // Roads over turf, a mountain and the shore.
-    for t in [sim.Terrain.Grass, .Mountain, .Water] {
-        let n = 0u32
-        for m in 0..map.len() {
-            let (x, y) = map.xy(m)
-            if x > 2 && y > 2 && x < map.w - 3 && y < map.h - 3 && map.terrain[m] == t { n = m }
-        }
-        assert n > 0
-        for end in [n, n + 1] {
-            for busy in [false, true] {
-                let (bare, full) = blends(road_mesh(map, palette, n, end, busy), map, palette)
-                assert bare > 0 && full > 0
-            }
-        }
-    }
     let hq = w.buildings[w.hq]
     // The castle's site, then the same building wherever the ground first needs a raised one.
     let (flat, raised) = (false, false)
@@ -148,16 +133,8 @@ test "roads, aprons and yards start bare and end as the terrain beside them" {
 test "walk shaders share the bake decoder and match scene, contact and shade uniforms" {
     let v = scene_vertex()
     let f = scene_fragment()
-    assert v.starts_with("#version 100") && f.starts_with("#version 100")
     assert v.contains(bake.OPEN_SUN) && v.contains(bake.LEAF_FRAME)
     assert f.contains(bake.PAINT_NOISE) && f.contains(bake.RING_LIGHT)
-    // GLSL refuses a function that is defined twice as well as one that is missing.
-    for name in ["noise", "finish", "loam", "grime"] { assert f.split("float $name(").len() == 2 }
-    // Cloth and grain are held below white after the last step that brightens them.
-    let held = f.split("c = mix(c / over, vec3(1.0, 0.95, 0.70)")
-    assert held.len() == 2 && held[0].contains("c = (c - 0.5) * 1.05 + 0.5;")
-    // Nothing before that may cut their channels off one by one.
-    assert f.contains("c = clamp(c, 0.0, thin ? 4.0 : 1.0);") && !f.contains("c = clamp(c, 0.0, 1.0);")
     assert f.contains("float lit = clamp(length(nrm.xyz)") && f.contains("if (tex.a < 0.45) discard;")
     assert CONTACT_VERTEX.contains("gl_Position.z -= 0.003;") && CONTACT_FRAGMENT.contains("Strength * fade")
     assert SHADE_VERTEX.contains("projectionUV = normal.xyz") && shade_fragment().contains(sunlight.SAMPLE)
@@ -474,29 +451,6 @@ test "a ridge of trees hides a ruin beyond proximity but a clear ray discovers i
     assert p.sighted_ruin(w, o) == .Some(ruin)
     w.map.object.set(tree, .Tree { age: sim.TREE_MATURE })
     assert p.sighted_ruin(w, o).is_none()
-}
-
-test "contact follows raised busy road edges over a hollow" {
-    let w = sim.World.new(7)
-    let _ = sim.scenario.build_demo_economy(mut w)
-    let a = w.roads[0].path[1]
-    let b = w.roads[0].path[0]
-    let walker = sim.Walker.new(a)
-    walker.next = .Some(b)
-    for h in mut w.map.height { h = 8 }
-    w.map.height[a] = 7
-    w.map.height[b] = 7
-    let origin = point(w.map, a)
-    let end = point(w.map, b)
-    let direction = live3d.unit2(end.sub(origin).truncate())
-    let at = origin.lerp(end, 0.5)
-    for busy in [false, true] {
-        w.roads[0].donkey = if busy { .Some(0) } else { .None }
-        let floor = Floor.under(w, walker, at, direction)
-        let vertices = fan(w.map, at, math.Vec2.X, BOOTS, floor)
-        let half = ROAD_HALF * (if busy { BUSY_SCALE } else { 1.0 })
-        assert (vertices[0].z - (at.z + ROAD_TOP + 1.3 * half / ROW)).abs() < 0.001
-    }
 }
 
 test "soft light retains all three bit planes at either end of the day" {

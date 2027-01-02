@@ -398,6 +398,12 @@ fn mottled(v: Scene) -> f32 {
 }
 fn ground(v: Scene, colour: vec3f, pixel: f32) -> vec3f {
     var c = colour;
+    if v.nrm.w < -2.5 {
+        // Worn earth on the level cap, measured across and towards the flag.
+        let edge = abs(v.uv.x) + 0.42 * (noise(vec3f(v.world.xy * 1.7, 1.0)) - 0.5);
+        let wear = smoothstep(0.0, 3.5, v.uv.y) * (1.0 - smoothstep(0.48, 1.16, edge));
+        c = mix(c, vec3f(179.0, 151.0, 107.0) / 255.0, wear);
+    }
     let n = v.nrm.xyz;
     let lit = saturate(length(n));
     // The terrain and whatever fades into it carry its cover (`terrain_vertex`), scaled by
@@ -423,11 +429,16 @@ fn ground(v: Scene, colour: vec3f, pixel: f32) -> vec3f {
         c *= 1.0 - 0.34 * u.day.y * (1.0 - groveLight(v));
     }
     if abs(v.nrm.w + 2.0) < 0.5 {
-        let row = floor(v.world.z / 0.9);
-        let along = dot(v.world.xy, vec2f(-n.y, n.x)) / 1.7 + row * 0.5;
-        let cell = vec2f(fract(along), fract(v.world.z / 0.9));
-        let joint = smoothstep(0.0, 0.06, min(cell.x, 1.0 - cell.x)) * smoothstep(0.0, 0.1, min(cell.y, 1.0 - cell.y));
-        c *= (0.62 + 0.38 * joint) * (0.86 + 0.18 * hash(vec3f(floor(along), row, 3.0)));
+        // The same fitted courses run down the bevel and the wall.
+        let hewn = noise(v.world * 2.2) - 0.5;
+        let depth = v.uv.y + 0.06 * hewn;
+        let row = floor(depth);
+        let along = v.uv.x + 0.4 * (row % 2.0) - 0.2 + 0.03 * hewn;
+        let cell = fract(vec2f(along, depth));
+        let edge = min(cell, 1.0 - cell) * vec2f(1.9, 0.9);
+        let face = smoothstep(0.008, 0.058, min(edge.x, edge.y));
+        let glint = 1.0 - smoothstep(0.04, 0.1, min(edge.x, cell.y * 0.9));
+        c *= mix(0.59, 1.0 + 0.16 * glint, face) * (0.86 + 0.22 * hash(vec3f(floor(along), row, 3.0)) + 0.13 * hewn);
     }
     if painted == 0.0 { c *= mottled(v); }
     return c;
