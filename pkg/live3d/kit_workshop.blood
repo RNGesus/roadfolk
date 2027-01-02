@@ -304,71 +304,92 @@ pub fn workbench(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), depth: f32, 
     f.boxed(mut g, .Plank, 0.85, (u.0 + 0.1, u.1 - 0.1), (0.7, 0.98), (0.15, depth - 0.15), 0.05)
 }
 
-/// A hammer, its handle from `a` along `dir` (`len` long), its head across `side`.
-pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32) {
+/// A hammer, its handle from `a` along `dir` (`len` long), its head across `side`, `size` times
+/// the usual.
+pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32, size: f32 = 1.0) {
     let d = unit3(dir)
     let s = unit3(side)
     let t = unit3(d.cross(s))
-    rod(mut g, .Plank, .Plank, 0.95, a, a.add(d.scale(len)), 0.11, 6)
+    rod(mut g, .Plank, .Plank, 0.95, a, a.add(d.scale(len)), 0.11 * size, 6)
     let head = a.add(d.scale((len - 0.1)))
     cuboid(
         mut g,
         .Steel,
         0.8,
-        head.sub(s.scale(0.5)).sub(d.scale(0.22)).sub(t.scale(0.22)),
-        s.scale(1.0),
-        d.scale(0.46),
-        t.scale(0.44),
+        head.sub(s.scale(0.5 * size)).sub(d.scale(0.22 * size)).sub(t.scale(0.22 * size)),
+        s.scale(size),
+        d.scale(0.46 * size),
+        t.scale(0.44 * size),
         0.06,
     )
 }
 
-/// Tools hanging from a peg rail on a wall: hammers, a hand saw and tongs, along `u` of `f`,
-/// the rail at height `z`.
+/// Tools hanging from a peg rail on a wall: a hammer, a hand saw, tongs, then hammers again,
+/// along `u` of `f`, the rail at height `z`.
 pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32) {
     f.boxed(mut g, .Oak, 0.9, u, (z, z + 0.34), (0.0, 0.22), 0.05)
     let n = std.f32.max(((u.1 - u.0) / 1.0).floor(), 1.0).to_u64()
     for i in 0..n {
         let x: f32 = u.0 + (i.to_f32() + 0.5) * (u.1 - u.0) / n.to_f32()
-        let peg = f.at(x, z - 0.05, 0.34)
+        let len: f32 = 1.6 + if i % 2 == 0 { rng.range(0.0, 0.3) } else { 0.15 }
         match i % 4 {
-            0 | 2 => {
-                let len: f32 = 1.6 + rng.range(0.0, 0.3)
-                hammer(mut g, peg.sub(math.Vec3.Z.scale(len)), math.Vec3.Z, f.u, len)
-            }
-            1 => {
-                // A hand saw: a steel blade tapering down from its wooden grip.
-                let top = peg.sub(math.Vec3.Z.scale(0.1))
-                cuboid(
-                    mut g,
-                    .Plank,
-                    0.95,
-                    top.sub(f.u.scale(0.3)).sub(math.Vec3.Z.scale(0.55)).sub(f.n.scale(0.1)),
-                    f.u.scale(0.6),
-                    math.Vec3.Z.scale(0.55),
-                    f.n.scale(0.2),
-                    0.05,
-                )
-                g.next_part()
-                let b: [math.Vec3; 4] = [
-                    top.sub(f.u.scale(0.24)).sub(math.Vec3.Z.scale(0.55)),
-                    top.add(f.u.scale(0.24)).sub(math.Vec3.Z.scale(0.55)),
-                    top.add(f.u.scale(0.14)).sub(math.Vec3.Z.scale(2.4)),
-                    top.sub(f.u.scale(0.24)).sub(math.Vec3.Z.scale(2.4)),
-                ]
-                for (side, off) in [(1.0f32, 0.04f32), (-1.0f32, -0.02f32)] {
-                    let p: Vec<math.Vec3> = mapped(b, { p => p.add(f.n.scale(off)) })
-                    g.face(.Steel, 1.0, f.n.scale(side), p, [math.Vec2.new(0.0, 0.0); 4])
-                }
-            }
-            _ => {
-                // Tongs: two iron arms crossed at the rivet.
-                let a = peg.sub(math.Vec3.Z.scale(0.1))
-                rod(mut g, .Iron, .Iron, 1.0, a.add(f.u.scale(0.22)), a.sub(f.u.scale(0.28)).sub(math.Vec3.Z.scale(2.1)), 0.08, 5)
-                rod(mut g, .Iron, .Iron, 1.0, a.sub(f.u.scale(0.22)), a.add(f.u.scale(0.28)).sub(math.Vec3.Z.scale(2.1)), 0.08, 5)
-            }
+            1 => hand_saw(mut g, f, math.Vec3.new(x, z - 0.12, 0.34), len + 0.2)
+            2 => tongs(mut g, f, math.Vec3.new(x, z - 0.12, 0.34), len + 0.2)
+            _ => hammer(mut g, f.at(x, z - 0.2 - len, 0.34), math.Vec3.Z, f.u, len, 1.2)
         }
     }
+}
+
+/// A hand saw hung by its grip, `top` its upper middle in `f`'s coordinates (along, up, out):
+/// an open wooden grip over a broad steel blade, its toothed edge raked in to a narrow toe.
+pub fn hand_saw(mut g: Geo, f: Frame, top: math.Vec3, len: f32) {
+    let (x, z, d) = (top.x, top.y, top.z)
+    let heel: f32 = z - 0.58
+    g.one_part({ g =>
+        for (u0, u1, z0, z1) in [
+            (-0.42f32, 0.42f32, z - 0.20f32, z), (-0.42, 0.42, heel - 0.06, heel + 0.14),
+            (-0.42, -0.22, heel, z - 0.1), (0.20, 0.42, heel, z - 0.1),
+        ] {
+            f.boxed(mut g, .Plank, 0.95, (x + u0, x + u1), (z0, z1), (d - 0.1, d + 0.1), 0.04)
+        }
+    })
+    // The back of the blade hangs straight and the teeth rake across to it.
+    let (back, toe): (f32, f32) = (0.36, z - len)
+    g.one_part({ g =>
+        for side in [1.0f32, -1.0] {
+            let out = d + side * 0.04
+            saw_face(mut g, f, side, [f.at(x + back, heel, out), f.at(x - 0.40, heel, out), f.at(x + 0.10, toe, out), f.at(x + back, toe, out)])
+            for k in 0..SAW_TEETH {
+                let (a, b) = (k.to_f32() / SAW_TEETH.to_f32(), (k + 1).to_f32() / SAW_TEETH.to_f32())
+                let (u0, u1) = (-0.40 + 0.50 * a, -0.40 + 0.50 * b)
+                let (z0, z1) = (heel + (toe - heel) * a, heel + (toe - heel) * b)
+                saw_face(mut g, f, side, [f.at(x + u0, z0, out), f.at(x + u1 - 0.18, z1 + 0.03, out), f.at(x + u1, z1, out)])
+            }
+        }
+    })
+}
+
+priv const SAW_TEETH: u64 = 5
+
+priv fn saw_face(mut g: Geo, f: Frame, side: f32, points: [math.Vec3]) {
+    let order: Vec<math.Vec3> = generate_range(0, points.len(), { i => points[if side > 0.0 { i } else { points.len() - 1 - i }] })
+    g.face(.Steel, 1.0, f.n.scale(side), order, mapped(order, { _ => math.Vec2.ZERO }))
+}
+
+/// Blacksmith's tongs hung jaws up, `top` the tip of the jaws in `f`'s coordinates (along, up,
+/// out): two bowed jaws meeting over the rivet, and the long reins spreading below it.
+pub fn tongs(mut g: Geo, f: Frame, top: math.Vec3, len: f32) {
+    let r: f32 = 0.085
+    let bar: [math.Vec2; 4] = [math.Vec2.new(-r, -r), math.Vec2.new(r, -r), math.Vec2.new(r, r), math.Vec2.new(-r, r)]
+    g.one_part({ g =>
+        for side in [1.0f32, -1.0] {
+            let d = top.z + side * 0.05
+            let path: [(f32, f32); 6] = [(0.07, 0.0), (0.30, -0.16), (0.30, -0.40), (0.0, -0.72), (-0.20, -1.05), (-0.36, -len)]
+            let arm: Vec<(math.Vec3, f32)> = mapped(path, { p => (f.at(top.x + side * p.0, top.y + p.1, d), 0.0f32) })
+            twisted_sweep(mut g, .Iron, 1.5, bar, f.n, arm)
+        }
+        rod(mut g, .Iron, .Iron, 1.5, f.at(top.x, top.y - 0.72, top.z - 0.1), f.at(top.x, top.y - 0.72, top.z + 0.2), 0.16, 8)
+    })
 }
 
 /// A lantern hanging from an iron bracket at `at` on a wall facing `out`: an iron cage round a
