@@ -14,7 +14,7 @@ Start with what a player can distinguish at 2.8×. Check the same feature on foo
 | Mint | [PR #347](https://github.com/RNGesus/roadfolk/pull/347) open | 2 → 3 → 4 | [Oak press](https://github.com/RNGesus/roadfolk/blob/6306305b42cdf123f21743aae0b6c9154c3c866f/docs/concepts/bloodshot-foundry/mint-pair.mp4), softer relief and sign clearance. All six poses retained, each down 1,788 vertices and 12 triangles. The die still stops 0.23 model units above the blank, as on main. |
 | Sawmill and Quarry | [PR #346](https://github.com/RNGesus/roadfolk/pull/346) open | Sawmill 2 → 4, Quarry 3 → 4 | [Close views](https://github.com/RNGesus/roadfolk/blob/325fd9a6802830b96e6bbf6477b585d07edc9253/docs/concepts/bloodshot-saw-quarry/walk.png) · Cooler blade and strong grain. The gantry is freestanding and its bindings read as brackets. Together +1,136 vertices and +1,522 triangles. |
 | Well and Forester | [PR #348](https://github.com/RNGesus/roadfolk/pull/348) open | Well 2 → 3 → 4, Forester 3 → 4 | [Walk](https://github.com/RNGesus/roadfolk/blob/16c12cd3ddf228b001adeb49a7aad38859cf5ea7/docs/concepts/bloodshot-well-forester/walk.png) · [Nursery](https://github.com/RNGesus/roadfolk/blob/16c12cd3ddf228b001adeb49a7aad38859cf5ea7/docs/concepts/bloodshot-well-forester/nursery.png) · [Bucket cycle](https://github.com/RNGesus/roadfolk/blob/16c12cd3ddf228b001adeb49a7aad38859cf5ea7/docs/concepts/bloodshot-well-forester/well-pair.mp4) · The rope is thick and yellow on foot. The upper leaf still narrows in profile. |
-| Storehouse and mines | Storehouse and headframes in modelling | Pending | [Storehouse](concepts/bloodshot-catalogue/settlement.png) · [Mines](concepts/bloodshot-catalogue/mines.png) · Check sack folds and the three winding wheels. Granite has no wheel. |
+| Storehouse and mines | Storehouse passed, mine supports in revision | Storehouse 3 → 4, Coal and Iron 2 → 4, Gold 2 → 3 | [Storehouse](concepts/bloodshot-catalogue/settlement.png) · [Mines](concepts/bloodshot-catalogue/mines.png) · Gold failed on a post emerging through the rear cliff. Check the rope guide on all three. |
 
 Scores are item 7 out of 5 from blind, independent Opus reviews of the changed forms. Pass requires at least 4 on that item and at least 3 on every other applicable item. An open PR still needs the owner's decision. A blank score means no campaign verdict. **Keep** records a specific feature worth preserving from the initial comparison. **Inspect** flags a question to test before committing to a change. Priority 1 is the next sequence, 2 follows, 3 is a smaller or previously polished detail.
 
@@ -53,7 +53,7 @@ Scores are item 7 out of 5 from blind, independent Opus reviews of the changed f
 | [DonkeyBreeder](../pkg/live3d/donkeys.blood) | Adult and foal pen, harness rack | Inspect 2 · [Gate, shelter and rails](concepts/donkeys-and-sawmill/donkeys.png) against moving animals. Keep entry gaps clear. |
 | [WildSoybeanGatherer](../pkg/live3d/soybean_gatherer.blood) | Sorting bench, hanging baskets | Keep distinctive roof tiers and green [basket contents](concepts/soybean-gatherer-174/painting-vs-model.png). Inspect 3 · handle thickness and shadows. |
 | [SoybeanFarm](../pkg/live3d/soybean_farm.blood) | Watering can, beds and channel | Inspect 2 · [Leaf overlap, row spacing and water edge](concepts/soybean-farm-173/comparison.png). Keep low channel inside plot. |
-| [TofuPress](../pkg/live3d/tofu_press.blood) | Cloth rack, vats and press | Inspect 2 · [Draped cloth, drainage, wet vat rims](concepts/tofu-press-175/painting-vs-model.png). Preserve readable screw and open bay. |
+| [TofuPress](../pkg/live3d/tofu_press.blood) | Cloth rack, vats and press | Round 1 · [Draped cloth, drainage, wet vat rims](concepts/tofu-press-175/painting-vs-model.png). Preserve readable screw and open bay. |
 
 ### [Mines](concepts/bloodshot-catalogue/mines.png)
 
@@ -64,13 +64,13 @@ The [mine builder](../pkg/live3d/mine.blood) serves all four. Keep [#333's rock 
 | CoalMine | Coal tub | Inspect 1 · separate black coal from the dark opening and check cart wheels against rails. |
 | IronMine | Ore windlass | Inspect 1 · separate rusty ore, pale host rock and cut faces at map zoom. |
 | GoldMine | Gold sluice | Inspect 1 · preserve [large amber masses](concepts/gold-mine-and-fisher/gold-mine.png), check blown highlights and cart load. |
-| GraniteMine | Granite wedges | Inspect 1 · distinguish square stock from the pale slope. Keep crisp quarried edges. |
+| GraniteMine | Granite wedges | Keep · Square stock remains clear against the pale slope. No winding wheel. Mesh, lineup and both walk turns unchanged in the first mine study. |
 
 ### [Storage, civic buildings and transport](concepts/bloodshot-catalogue/settlement.png)
 
 | Model | Variants and yard | Decision and focus |
 | --- | --- | --- |
-| [Storehouse](../pkg/live3d/storehouse.blood) | Freight cart, sacks and crates | Round 1 · Soft folds, tied necks and plank separation in the shaded doorway. Check [shared cargo](concepts/cargo-props/lineup.png) from [#325](https://github.com/RNGesus/roadfolk/pull/325). |
+| [Storehouse](../pkg/live3d/storehouse.blood) | Freight cart, sacks and crates | Passed · Golden crate faces, stacked sacks and smoother feet. The floor sack rests on the raised plank floor but has little contact shadow. Keep [shared cargo](concepts/cargo-props/lineup.png) stable. |
 | [WorksOffice](../pkg/live3d/works_office.blood) | Drafting board and bell tower | Inspect 2 · bell silhouette, paper edges, town-facing notice board. The lineup reuses the Storehouse painting. Preserve the office's distinct blue roof. |
 | [Headquarters](../pkg/live3d/castle.blood) | Small legacy HQ and Castle, gate bell | Keep the fitted stone, clear turret spacing and gateway. The [2.8× pair](concepts/bloodshot-catalogue/hq.png) uses the castle twice. Check [both sizes](concepts/headquarters/lineup.png) for slit depth and flag clearance, priority 3. |
 | [Harbour](../pkg/live3d/harbour.blood) | Crane, suspended cargo and landing | Inspect 2 · [Crane rope, hook and dock contact](concepts/harbour/harbour-lineup.png). Use the [harbour target](concepts/harbour/harbour-front.png), independent of the Fisher sprite fallback. |
