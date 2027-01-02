@@ -98,10 +98,11 @@ priv fn storehouse_sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32,
         let pitch = std.f32.TAU / tie.len().to_f32()
         // Height, radius, depth of the gathers, pinch at the low fold.
         for (z, width, gather, tuck) in [
-            (0.0f32, 0.855f32, 0.0f32, 0.0f32),
+            // Inset the cap fan so its uneven triangles don't shade the visible foot.
+            (0.0f32, 0.76f32, 0.0f32, 0.0f32),
+            (0.0, 0.91, 0.0, 0.0),
             (0.13, 1.075, 0.0, 0.0),
-            (0.205, 1.04, 0.01, 0.134),
-            (0.29, 1.045, 0.02, 0.0),
+            (0.27, 1.06, 0.02, 0.04),
             (0.45, 0.98, 0.07, 0.0),
             (0.6, 0.83, 0.22, 0.0),
             (0.72, 0.56, 0.265, 0.0),
@@ -113,7 +114,7 @@ priv fn storehouse_sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32,
                 let pinch = square(std.f32.max(side.cos(), 0.0))
                 let radius = r * width * (1.0 + 0.07 * (side * 3.0).sin() - gather * crease - tuck * pinch)
                 let angle = a + (0.7 - z) * turn.sin() * 0.65
-                let rise = if z == 0.0 { 0.0 } else { (0.08 - z * 0.08) * side.sin() }
+                let rise = std.f32.min(z * 0.18, 0.08 - z * 0.08) * side.sin()
                 let p = math.Vec3.new(radius * angle.cos(), radius * angle.sin(), h * (z + rise))
                 (at.add(p), math.Vec2.new(pitch * (i + first).to_f32(), z))
             })
