@@ -58,7 +58,7 @@ The [Bloodshot armour](armour.blood) changes the Armory from the original Rust r
 
 The [Donkey Breeder](donkeys.blood) keeps one post at each paddock corner. Removing four duplicate posts from the Rust mesh subtracts 384 vertices and 528 indices. The pen bounds and gate are unchanged.
 
-The [Farm](farm.blood) shares the yard door jamb with the adjacent window and keeps the taller wheat-fence corner post. The two omitted timbers subtract 192 vertices and 264 indices. Staggering the thatch ends leaves the counts and bounds unchanged.
+The [Farm](farm.blood) shares the yard door jamb with the adjacent window and keeps the taller wheat-fence corner post. The two omitted timbers subtract 192 vertices and 264 indices. Its [thatch](kit_roof.blood) has one lofted sheet per course in place of a bevelled box per bundle. That subtracts 3,379 vertices, adds 24,342 indices and moves the back eaves out by up to 0.25 units. The ridge has a new profile, a flared saddle under crossed spars. The model's overall top stays at 11.028471 because that is the chimney's.
 
 | Model | Vertices | Indices | Extra poses |
 | --- | ---: | ---: | ---: |

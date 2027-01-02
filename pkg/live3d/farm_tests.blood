@@ -44,3 +44,54 @@ test "farm seam: wheat fence corner has one flat post top" {
     assert parts.len() == 1
     assert (top - 1.54158).abs() < 0.001
 }
+
+test "thatch: the heavy cut edge is at the eave and the verges lap in planes of their own" {
+    let g = Geo.new()
+    let slant = math.Vec3.new(PITCH.cos(), 0.0, -PITCH.sin())
+    let up = math.Vec3.new(PITCH.sin(), 0.0, PITCH.cos())
+    slope(mut g, mut Rng.new(5), .Thatch, math.Vec3.ZERO, math.Vec3.Y, 5.0, slant, 4.6)
+    let (upper, eave, tip) = (0.0f32, 0.0f32, 0.0f32)
+    let ends: Map<u8, f32> = Map.new()
+    for v in g.vertices {
+        let (d, h) = (position(v).dot(slant), position(v).dot(up))
+        if d < 3.7 { upper = upper.max(h) } else { eave = eave.max(h) }
+        tip = tip.max(d)
+        if v.ny > 0.999 { let _ = ends.insert(v.a, v.y) }
+    }
+    assert eave > upper + 0.15
+    assert tip > 4.6 + 0.4
+    // The bed and three courses, each ending clear of the others.
+    let planes: Vec<f32> = []
+    for (_, y) in ends.entries() {
+        for other in planes { assert (y - other).abs() > 0.02 }
+        planes.push(y)
+    }
+    assert planes.len() == 4
+}
+
+test "thatch: no strip folds back or collapses on the farm's own roofs" {
+    // Half the length and half the span of the farmhouse and the barn. The course that packs the
+    // farmhouse's ridge is the shortest: it starts only 0.01 above its line.
+    for (half_len, half_span) in [(4.6f32, 2.8f32), (5.4, 3.1)] {
+        let len: f32 = half_len + OVERHANG * 0.7
+        let down = math.Vec3.new(PITCH.cos(), 0.0, -PITCH.sin())
+        let roof = Geo.new()
+        slope(mut roof, mut Rng.new(5), .Thatch, math.Vec3.ZERO, math.Vec3.Y, len, down, (half_span + OVERHANG) / PITCH.cos())
+        // The bed board comes first, a plain cuboid of 12 triangles.
+        assert roof.indices.len() > 36
+        unfolded(roof, 12)
+        let ridge = Geo.new()
+        thatch_ridge(mut ridge, mut Rng.new(5), math.Vec3.ZERO, math.Vec3.Y, len)
+        unfolded(ridge, 0)
+    }
+}
+
+/// Every triangle from `first` on has an area and faces the way its normals do.
+priv fn unfolded(g: Geo, first: u64) {
+    for t in first..g.indices.len() / 3 {
+        let (a, b, c) = (g.vertices[g.indices[t * 3]], g.vertices[g.indices[t * 3 + 1]], g.vertices[g.indices[t * 3 + 2]])
+        let face = position(b).sub(position(a)).cross(position(c).sub(position(a)))
+        assert face.length() > 0.00001
+        assert face.dot(normal(a).add(normal(b)).add(normal(c))) > 0.0
+    }
+}
