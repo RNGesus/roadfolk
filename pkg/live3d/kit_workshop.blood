@@ -324,7 +324,7 @@ pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f3
 }
 
 /// Tools hanging from a peg rail on a wall: a hammer, a hand saw, tongs, then hammers again,
-/// along `u` of `f`, the rail at height `z`. None hangs lower than `z + 0.34 - reach`.
+/// along `u` of `f`, the rail at height `z`. They hang about `reach` down from `z + 0.34`.
 pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32, reach: f32 = 1.9) {
     f.boxed(mut g, .Oak, 0.9, u, (z, z + 0.34), (0.0, 0.22), 0.05)
     let n = std.f32.max(((u.1 - u.0) / 1.0).floor(), 1.0).to_u64()
