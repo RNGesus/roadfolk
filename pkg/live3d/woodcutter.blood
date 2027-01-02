@@ -74,26 +74,153 @@ pub fn woodcutter() -> Model {
     roof.build(mut g, mut rng)
     roof.gable_end(mut g, mut rng, 1.0)
     roof.gable_end(mut g, mut rng, -1.0)
-    // The felled trunks, cut to length and stacked end-on in the bay.
+    // Keep the three draws per log in woodpile order. Vary the cut instead of shrinking
+    // the bearing surfaces. The upper pair nest at 60 degrees on the lower three.
     let r: f32 = 1.35
-    woodpile(
-        mut g,
-        mut rng,
-        math.Vec3.new((WOODCUTTER_XW + WOODCUTTER_X1) * 0.5 - 0.1, (WOODCUTTER_Y0 + WOODCUTTER_Y1) * 0.5, 0.0),
-        math.Vec3.X,
-        math.Vec3.Y,
-        WOODCUTTER_X1 - WOODCUTTER_XW - 0.4,
-        r,
-        3,
-        2,
+    let half = math.Vec3.X.scale((WOODCUTTER_X1 - WOODCUTTER_XW - 0.4) * 0.5)
+    for (offset, row) in [(-2.0f32, 0.0f32), (0.0, 0.0), (2.0, 0.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let centre = math.Vec3.new(
+            (WOODCUTTER_XW + WOODCUTTER_X1) * 0.5 - 0.1 + rng.range(-0.15, 0.15),
+            (WOODCUTTER_Y0 + WOODCUTTER_Y1) * 0.5 + offset * r,
+            r * (0.96 + row * 3.0f32.sqrt()),
+        )
+        let turn = rng.range(0.0, std.f32.TAU)
+        sawn_trunk(mut g, centre.sub(half), centre.add(half), r, turn, jitter(mut rng, 0.06))
+    }
+    // The stump, embedded axe and short offcut beside the door.
+    let foot = math.Vec3.new(1.6, WOODCUTTER_Y1 + 1.9, 0.0)
+    let top = foot.add(math.Vec3.Z.scale(1.5))
+    sawn_trunk(mut g, foot, top, 1.3, 0.4, jitter(mut rng, 0.05))
+    felling_axe(mut g, top)
+    sawn_trunk(
+        mut g, math.Vec3.new(3.9, WOODCUTTER_Y1 + 2.5, 0.62), math.Vec3.new(4.9, WOODCUTTER_Y1 + 2.0, 0.62),
+        0.62, 2.4, jitter(mut rng, 0.06),
     )
-    // The chopping block by the door with the axe in it, and a round cut off a trunk.
-    chopping_block(mut g, mut rng, math.Vec3.new(1.6, WOODCUTTER_Y1 + 1.9, 0.0), 1.3, 1.5, math.Vec3.new(-1.0, 0.4, 0.0))
-    log(mut g, mut rng, math.Vec3.new(3.9, WOODCUTTER_Y1 + 2.5, 0.62), math.Vec3.new(4.9, WOODCUTTER_Y1 + 2.0, 0.62), 0.62)
     chips(mut g, mut rng, math.Vec2.new(3.42, 4.65), math.Vec2.new(0.18, 1.0))
     chips(mut g, mut rng, math.Vec2.new(1.5, 6.05), math.Vec2.new(1.64, 0.05))
     for (x, y, size) in [(5.45f32, -4.7f32, 1.18f32), (5.15, -3.1, 0.64), (5.45, 2.9, 0.95), (-5.2, 4.0, 1.26), (-3.9, 4.15, 0.6)] {
         verge(mut g, mut rng, math.Vec2.new(x, y), size)
     }
     Model { geo: g, emitters: [], spin: .None, lamp: .None }
+}
+
+// Eighteen facets put a corner on every bearing and a flat between the two lowest
+// corners. The short upright block has a wider, furrowed root instead.
+priv const BARK_SIDES: u64 = 18
+
+priv fn sawn_trunk(mut g: Geo, a: math.Vec3, b: math.Vec3, r: f32, turn: f32, tone: f32) {
+    let axis = unit3(b.sub(a))
+    let stump = axis.z > 0.9
+    let across = if stump { math.Vec3.X } else { unit3(math.Vec3.Z.cross(axis)) }
+    let up = axis.cross(across)
+    let rng = own_stream(b)
+    let furrows: Vec<f32> = generate_range(0, BARK_SIDES, { i =>
+        if stump {
+            if i % 2 == 1 { rng.range(0.84, 0.94) } else { rng.range(0.97, 1.04) }
+        } else if i % 3 == 0 { 1.0 } else { rng.range(0.9, 1.04) }
+    })
+    let bark = Loft.new(BARK_SIDES)
+    let length = a.distance(b)
+    let sections: Vec<f32> = if stump { [0.0, 0.39, 0.94, 1.0] } else { [0.0, 0.96, 1.0] }
+    for t in sections {
+        bark.ring({ i =>
+            let angle = std.f32.TAU * i.to_f32() / BARK_SIDES.to_f32() + (if stump { 0.1 * t } else { 0.0 })
+            let depth = furrows[i]
+            let radius = if stump {
+                depth + (depth - 0.84) * (1.0 - t) * (1.0 - t) * 0.7
+            } else { depth }
+            // The flat sits on the floor for the bottom row and the loose offcut.
+            let y = if !stump && (i == 13 || i == 14) { -a.z.min(r) / r } else { angle.sin() * radius }
+            let ray = across.scale(angle.cos() * radius).add(up.scale(y))
+            let width = if t == 1.0 { 0.92 } else { 1.0 }
+            (a.lerp(b, t).add(ray.scale(r * width)), math.Vec2.new(t * length, i.to_f32()))
+        })
+    }
+    g.bloodshot_tinted(.Bark, math.Vec3.ZERO, bark.mesh(40.0), { _, _, uv =>
+        let ridge = furrows[uv.y.to_u64()]
+        let glint = if uv.x > length * 0.9 { 0.16 } else { 0.0 }
+        math.Vec3.splat(tone * (0.49 + (ridge - 0.84) * 3.9 + glint))
+    })
+    // The rear cap closes the round even when seen from behind on foot.
+    g.next_part()
+    for i in 0..BARK_SIDES {
+        let p = bark.control_point(0, (i + 1) % BARK_SIDES)
+        let q = bark.control_point(0, i)
+        sawn_face(mut g, [a, p, q], axis.neg(), a, across.scale(1.0 / r), tone)
+    }
+    // Move the pith and rotate the grain separately from the drying checks.
+    let direction = across.scale(turn.cos()).add(up.scale(turn.sin()))
+    let heart = b.add(direction.scale(r * 0.13))
+    let grain = direction.scale(1.08 / r)
+    let end = sections.len() - 1
+    let split = rng.range(0.0, BARK_SIDES.to_f32()).to_u64()
+    g.next_part()
+    g.tinted({ mut cut =>
+        for i in 0..BARK_SIDES {
+            let p = bark.control_point(end, i)
+            let q = bark.control_point(end, (i + 1) % BARK_SIDES)
+            let sector = (i + split) % BARK_SIDES
+            let shade = tone * jitter(mut rng, 0.055)
+            // Inlay the checks in the cut so they cannot flicker against the grain.
+            if sector == 0 || sector == 7 || sector == 12 {
+                let left = p.lerp(q, 0.32)
+                let right = p.lerp(q, 0.61)
+                let tip = heart.lerp(p.lerp(q, 0.6), if sector == 0 { 0.09 } else { rng.range(0.36, 0.64) })
+                for (points, k) in [
+                    ([heart, p, tip], 1.0f32), ([heart, tip, q], 1.0),
+                    ([tip, p, left], 1.12), ([tip, right, q], 0.9), ([tip, left, right], 0.23),
+                ] {
+                    sawn_face(mut cut, points, axis, heart, grain, shade * k)
+                }
+            } else {
+                sawn_face(mut cut, [heart, p, q], axis, heart, grain, shade)
+            }
+        }
+    }, { _, _ => math.Vec3.new(1.12, 1.0, 0.82) })
+}
+
+priv fn sawn_face(mut g: Geo, points: [math.Vec3; 3], n: math.Vec3, heart: math.Vec3, grain: math.Vec3, shade: f32) {
+    g.face(.Endgrain, shade, n, points, mapped(points, { p =>
+        math.Vec2.new(p.sub(heart).dot(grain), p.sub(heart).dot(n.cross(grain)))
+    }))
+}
+
+priv fn felling_axe(mut g: Geo, top: math.Vec3) {
+    let lean = unit3(math.Vec3.new(-1.0, 0.4, 0.0))
+    let haft = unit3(lean.add(math.Vec3.Z.scale(0.56)))
+    let side = lean.cross(math.Vec3.Z)
+    let down = haft.cross(side)
+    let eye = top.sub(lean.scale(0.195)).sub(down.scale(1.19))
+    // A square poll, a pinched neck and a wide honed cheek disappearing into the cut.
+    let head = Loft.new(8)
+    for (d, width, thick) in [
+        (-0.31f32, 0.34f32, 0.24f32), (0.22, 0.35, 0.27), (0.43, 0.36, 0.18),
+        (0.79, 0.63, 0.12), (1.02, 0.76, 0.11), (1.42, 0.87, 0.035),
+    ] {
+        let profile = bevel(math.Vec2.new(width, thick), thick * 0.45)
+        head.ring({ i =>
+            let p = profile[i]
+            (eye.add(down.scale(d)).add(haft.scale(p.x)).add(side.scale(p.y)), math.Vec2.new(d, p.x))
+        })
+    }
+    head.cap(.Start)
+    head.cap(.End)
+    g.bloodshot_tinted(.Steel, math.Vec3.ZERO, head.mesh(18.0), { _, n, uv =>
+        let shine = if uv.x > 1.0 || n.z > 0.6 { 1.4 } else if uv.x < 0.3 { 0.82 } else { 1.05 }
+        math.Vec3.new(0.95, 1.0, 1.08).scale(shine)
+    })
+    // A cross pin in the eye and an iron collar around the haft.
+    cylinder(mut g, .Iron, 0.84, eye.sub(side.scale(0.29)), eye.add(side.scale(0.29)), 0.095, 8)
+    cylinder(mut g, .Iron, 1.15, eye.add(haft.scale(0.33)), eye.add(haft.scale(0.55)).sub(down.scale(0.02)), 0.24, 8)
+    let grip = Loft.branch(8, side, [
+        (eye.sub(haft.scale(0.49)), 0.18), (eye.add(haft.scale(0.38)), 0.20),
+        (eye.add(haft.scale(1.28)).sub(down.scale(0.1)), 0.15),
+        (eye.add(haft.scale(2.42)).add(down.scale(0.08)), 0.18),
+        (eye.add(haft.scale(2.76)), 0.23), (eye.add(haft.scale(2.83)), 0.18),
+    ])
+    grip.cap(.Start)
+    grip.cap(.End)
+    g.bloodshot_tinted(.Plank, math.Vec3.ZERO, grip.mesh(50.0), { _, n, _ =>
+        math.Vec3.splat(0.85 + 0.3 * n.z)
+    })
 }
