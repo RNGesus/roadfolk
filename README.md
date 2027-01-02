@@ -546,21 +546,35 @@ This applies per invocation, without a shared lock. Local tests ignore an inheri
 `BLOOD_NO_VERDICT_CACHE=1` and print a reminder. Use `blood` directly for fresh
 measurements. The launcher preserves CI settings.
 
-While editing, start with the affected package or case, for example
-`tools/blood test pkg/walk -k "economy 64"`. For a wider local check, run
-`tools/blood test --all-reaching --skip-tag slow`. Use `--tag slow` to run only the slow
-tests. Both selections include GPU tests. Run a relevant slow case directly even
-if you skip the rest.
-
-The `slow` tag marks tests that took at least three seconds in either profile
-in the [timing pass](docs/performance.md#test-timings). It does not change the default
-selection or replace the full checks before handoff.
-
-Run these from the checkout root with access to a hardware EGL device. The default
-debug and optimized suites both include GPU readback and the full model bank.
+While editing, run the affected case or package from the checkout root.
+For routine native handoff, use **Test workspace (quick)** in T3 or the last command below.
 
 ```sh
-tools/blood handoff
+tools/blood test pkg/walk -k "input clamps frame time" --skip-tag slow
+tools/blood test pkg/walk --skip-tag slow
+tools/blood quick
+```
+
+`quick` runs check, lint and the debug suite with `--skip-tag slow`. It includes quick
+GPU tests and needs a hardware EGL device. Without one, run `tools/blood check`,
+`tools/blood lint` and `xvfb-run -a tools/blood test --all-reaching --skip-tag gpu,slow`
+to match the hosted PR selection. Plain `tools/blood test` keeps Blood's usual selection.
+
+[CI](.github/workflows/ci.yml) runs quick non-GPU tests in debug and release on game PRs,
+plus web and gameplay checks. Standalone tools have package and CLI checks.
+Nightly at 02:27 UTC and on manual runs, CI includes the [slow tests](docs/performance.md#test-timings),
+extra simulation seeds and full gameplay captures. Hardware tests run separately on
+`main` when `ROADFOLK_GPU_RUNNER` is configured.
+
+For full verification before release or to investigate a failure, run
+`tools/blood handoff` on a GPU host. It checks both profiles and older GLES compatibility.
+Linked checkouts can reuse a [matching pass](docs/performance.md#native-handoff).
+Use `tools/blood handoff --fresh` to repeat the sequence. To run just the slow tests,
+use `BLOOD_TEST_TIMEOUT_MS=300000 xvfb-run -a tools/blood test --all-reaching --release --tag slow`.
+
+Additional checks by area are available on demand.
+
+```sh
 tools/test-walk.sh
 # Optional PNGs using the same build, before editing any inputs
 tools/test-walk.sh --full target/walk-test
@@ -571,16 +585,6 @@ tools/blood run tools/check-tooling.blood
 node --test tools/check-tooling.test.mjs tools/builder/*.mjs
 node --test tools/test_*.mjs
 ```
-
-The [native handoff](docs/performance.md#native-handoff) checks and lints the workspace,
-then runs both unfiltered test suites. Linked checkouts can reuse a matching pass.
-Use `tools/blood handoff --fresh` to run the four commands again.
-
-Tests that need the GPU are tagged `gpu`. [CI](.github/workflows/ci.yml) runs on machines without one,
-so it skips them with `--skip-tag gpu`, plays the gameplay scenarios and draws a frame on Mesa's CPU
-renderer. Run the full suites above on a machine with a GPU before merging. Tag any new test that
-opens a headless context. Changes confined to the standalone PNG and turntable tools
-run lint, package and CLI checks without the game build matrix or gameplay captures.
 
 `tools/test-walk.sh` checks the release executable once for all three scenarios.
 The default checks gameplay on seed 7. Full mode renders 29 PNGs across the three scenarios.

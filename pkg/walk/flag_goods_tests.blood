@@ -89,6 +89,7 @@ priv fn beneath(ground: [Mesh], spot: math.Vec2) -> Mesh {
     out
 }
 
+@tag("slow")
 test "flag goods: every visible corner clears the drawn land, roads and path" {
     // The four widest kinds, each on every spot.
     let images = [pixfolk.ware(kind) for kind in [sim.Ware.Plank, .Grain, .Log, .Stone]]

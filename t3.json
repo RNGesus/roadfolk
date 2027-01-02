@@ -10,8 +10,8 @@
       "stopOnSettle": true
     },
     {
-      "name": "Test workspace",
-      "command": "tools/blood test --all-reaching",
+      "name": "Test workspace (quick)",
+      "command": "tools/blood quick",
       "icon": "test"
     },
     {

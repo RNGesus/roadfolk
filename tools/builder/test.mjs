@@ -323,6 +323,43 @@ if [ "$EDIT" = "$1" ]; then echo edit >> assets/a; fi
   assert.match(run(other, "--fresh").stderr, /inputs changed/);
 });
 
+test("quick runs check, lint and fast debug tests without handoff receipts", t => {
+  const {root, env, command} = fixture(t);
+  execFileSync("git", ["init", "-q", root]);
+  const script = join(root, "tools/blood");
+  put(script, `#!/bin/sh
+echo "$*" >> "$LOG"
+if [ "$FAIL_STEP" = "$1" ]; then exit 13; fi
+`);
+  chmodSync(script, 0o700);
+  const quick = (...args) => command(["--cli", root, "quick", ...args], root);
+  const steps = "check\nlint\ntest --all-reaching --skip-tag slow\n";
+  env.DISPLAY = ":fixture";
+  const first = quick();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(read(env.LOG), steps);
+  assert.ok(!existsSync(join(env.XDG_CACHE_HOME, "roadfolk/handoffs")));
+  for (const [step, seen] of [["check", "check\n"], ["lint", "check\nlint\n"], ["test", steps]]) {
+    rmSync(env.LOG, { force: true });
+    env.FAIL_STEP = step;
+    const failed = quick();
+    assert.equal(failed.status, 13, step);
+    assert.equal(read(env.LOG), seen, step);
+  }
+  delete env.FAIL_STEP;
+  rmSync(env.LOG, { force: true });
+  for (const extra of ["extra", "--fresh"]) {
+    const rejected = quick(extra);
+    assert.equal(rejected.status, 2, extra);
+    assert.match(rejected.stderr, /quick/);
+    assert.ok(!existsSync(env.LOG), extra);
+  }
+  const help = quick("--help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout + help.stderr, /Usage:.*quick/);
+  assert.ok(!existsSync(env.LOG));
+});
+
 test("browser publication validates both files, shares gzip and recovers after failure", async t => {
   const {root, env, command, count} = fixture(t);
   execFileSync("git", ["init", "-q", root]);

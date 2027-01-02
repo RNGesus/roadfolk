@@ -30,7 +30,8 @@ Before asking the user, check the relevant child’s latest replies and pending 
 
 For read-only reviews and before marking a change ready, use
 [evidence-review](.agents/skills/evidence-review/SKILL.md) for separate
-correctness and simplicity passes. Apply the checks relevant to the change:
+correctness and simplicity passes. Use focused quick cases for the relevant risks below.
+Leave slow coverage to nightly CI and flag any missing hardware coverage in the handoff.
 
 - **Simulation, dispatch and placement:** check determinism by replaying the same seed and commands with and without a mid-job save/reload. Compare save bytes and checksums, but also check derived sites, reservations and promised deliveries: a portal can move before the checksum changes. For changes to world generation or save interpretation, verify compatibility by continuing an older save.
 - **Launch modes and saving:** use isolated saves. Check that failed resumes and previews cannot overwrite a good slot through manual save, autosave, quit or browser page exit. Then start or load a real game and verify it saves normally.
@@ -50,11 +51,11 @@ and X11 headers on Linux. Use the default compiler and linker. Run `blood --vers
 See the [migration report](docs/blood-migration-experiment.md).
 
 - Use `tools/blood` in place of `blood` for local tests, checks and builds, including delegated work. It keeps verdict caching on for tests and limits workers on a busy machine. Use the installed `blood` directly for deliberate uncached profiling or cache investigations.
-- **During development** run the affected case or package (`tools/blood test <package> -k <case>` or `tools/blood test <package>`). Use check and lint as relevant. Investigate timeouts with the failing case first.
-- For repeated package checks, add `--skip-tag slow` when the [slow tests](docs/performance.md#test-timings) are unrelated. Run affected slow cases explicitly. Add `--slowest 5` to an already planned run to locate expensive tests.
+- **During development** run the affected quick case or package (`tools/blood test <package> -k <case> --skip-tag slow` or `tools/blood test <package> --skip-tag slow`). Use check and lint as relevant. Add `--slowest 5` to an already planned run to locate expensive tests.
+- **Slow tests** run [nightly](docs/performance.md#test-timings). They are optional during development and PR review. To investigate a failure, run the specific case without `--skip-tag slow`.
 - For native fixtures that read an empty store and never advance the clock, use `Clock.Fixed` and `SaveStore.Empty`. The latter fails on writes. Use the stateful mocks for tests of clock changes, saving and deletion. Check cache eligibility by repeating the affected debug case with `--json`.
 - **On a busy machine** stagger heavy jobs within your team. The launcher sets `BLOOD_JOBS` to at most 3 when one-minute load reaches half the available CPU count. An explicit `BLOOD_JOBS` takes precedence.
-- **Before handoff** for native game or test changes the lead runs `tools/blood handoff`. It runs check, lint, `test --all-reaching` and `test --all-reaching --release` in order or reports the matching successful run from this repository on this host. Reserve these unfiltered suites for handoff. Use `handoff --fresh` to investigate a suspect result. Keep the change-specific checks above. Use the relevant tool or docs checks for tooling-only or docs-only changes.
+- **Before handoff** for native game or test changes the lead runs `tools/blood quick` (check, lint and debug tests excluding slow cases). Use the relevant tool or docs checks for tooling-only or docs-only changes. Reserve `tools/blood handoff` for full verification on a GPU host before release or on request. Use `handoff --fresh` to investigate a suspect result.
 - Start with `tools/blood run native.main`. For [reusable native binaries](README.md#release-builds), including new tools, use `tools/build ENTRY NAME`. Resolve the binary once per batch. The launcher checks the inputs and reuses an unchanged build.
 - Linked worktrees automatically reuse finished binaries, Wasm, gzip and the ABI probe. Keep using this checkout's own paths. Use `ROADFOLK_BUILD_CACHE=0` for fresh build measurements or cache investigations. Blood reuses eligible debug verdicts locally. Individual test commands still run GPU and other host-dependent cases.
 - Use `tools/test-walk.sh` for scripted play. Select one case with `--scenario settlement`, `dig` or `portal`. Append `--full DIR` only for PNGs. For references use `tools/shots.sh capture DIR --only demo walk-lineup` in an empty directory. Omit `--only` for the full set. These scripts and `tools/variants` reuse the game automatically. Set `ROADFOLK_BIN` only to select a specific build and bypass validation.

@@ -297,6 +297,7 @@ test "tree shadow follows the world sun on a slope at any yaw and growth scale" 
     }
 }
 
+@tag("slow")
 test "neighbour light follows a tree past the camera, through growth and removal" {
     let w = sim.World.new(7)
     for n in 0..w.map.len() {

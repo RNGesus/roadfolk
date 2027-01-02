@@ -36,6 +36,14 @@ fn standard_release(root: str, args: Vec<str>) -> bool {
 fn launch(b: Build, cwd: str, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc }
     fails { std.sys.IoError } {
+    if args.get_cloned(0) == .Some("quick") {
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("Usage: tools/blood quick")
+            return if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") { 0 } else { 2 }
+        }
+        // Quick checks must never read or write a full handoff receipt.
+        return checks(b, true)?
+    }
     if args.get_cloned(0) == .Some("handoff") {
         if args.len() > 2 || (args.len() == 2 && args[1] != "--fresh") {
             std.sys.Stdio.eprintln("Usage: tools/blood handoff [--fresh]")
