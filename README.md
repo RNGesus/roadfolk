@@ -562,9 +562,11 @@ to match the hosted PR selection. Plain `tools/blood test` keeps Blood's usual s
 
 [CI](.github/workflows/ci.yml) runs quick non-GPU tests in debug and release on game PRs,
 plus web and gameplay checks. Standalone tools have package and CLI checks.
-Nightly at 02:27 UTC and on manual runs, CI includes the [slow tests](docs/performance.md#test-timings),
-extra simulation seeds and full gameplay captures. Hardware tests run separately on
-`main` when `ROADFOLK_GPU_RUNNER` is configured.
+A local T3 task runs the full native suite on hardware each night, including
+[slow tests](docs/performance.md#test-timings). To run extra simulation seeds and
+full gameplay captures, select **Actions → CI → Run workflow** on GitHub.
+Manual runs include slow tests and can use a separate GPU runner on `main`
+when `ROADFOLK_GPU_RUNNER` is configured.
 
 For full verification before release or to investigate a failure, run
 `tools/blood handoff` on a GPU host. It checks both profiles and older GLES compatibility.

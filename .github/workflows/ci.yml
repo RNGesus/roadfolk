@@ -15,8 +15,6 @@ on:
     branches: [main]
     paths: *build-inputs
   workflow_dispatch:
-  schedule:
-    - cron: '27 2 * * *'
 
 permissions:
   contents: read
@@ -27,7 +25,7 @@ concurrency:
 
 # Hosted runners have no GPU, only Mesa's CPU renderer (llvmpipe). The game and its GPU tests refuse
 # that renderer on purpose, so CI splits the work:
-#   - PRs run quick tests. Nightly and manual runs include slow tests in both profiles.
+#   - PRs run quick tests. Manual runs include slow tests in both profiles.
 #   - Hardware tests carry the independent gpu tag and run on a trusted GPU runner when configured.
 #   - test-walk.sh without --full plays its scenarios without opening a graphics context.
 #   - Captures pass --allow-software. They show that shaders compile and frames come out, not that
@@ -59,12 +57,11 @@ jobs:
         run: bash .github/ci-scope.sh "$BASE" >> "$GITHUB_OUTPUT"
       - name: Report missing hardware coverage
         if: >-
-          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          github.event_name == 'workflow_dispatch' &&
           (github.ref != 'refs/heads/main' || vars.ROADFOLK_GPU_RUNNER == '')
         run: echo 'GPU tests skipped. Hardware coverage requires main and a configured ROADFOLK_GPU_RUNNER.' >> "$GITHUB_STEP_SUMMARY"
 
   lint:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -245,13 +242,13 @@ jobs:
           "$RUNNER_TEMP/roadfolk-software" --demo --seed 7 --warmup 2000 --screenshot target/smoke.png
           test -s target/smoke.png
       - name: Run full gameplay captures on the CPU renderer
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           ROADFOLK_BIN="$RUNNER_TEMP/roadfolk-software" ./tools/test-walk.sh --full
           shots=(target/walk-test/*.png)
           test "${#shots[@]}" -eq 29
       - name: Save gameplay screenshots
-        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gameplay-screenshots
@@ -271,7 +268,7 @@ jobs:
   # the pinned Blood toolchain and native build dependencies. Main only.
   gpu:
     if: >-
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' && vars.ROADFOLK_GPU_RUNNER != ''
     runs-on: [self-hosted, linux, "${{ vars.ROADFOLK_GPU_RUNNER }}"]
     timeout-minutes: 45
@@ -290,7 +287,7 @@ jobs:
           MESA_GLES_VERSION_OVERRIDE=3.0 tools/blood test native --release -k "figure compute: older GLES"
 
   properties:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
