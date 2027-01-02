@@ -56,6 +56,12 @@ the painting it was sampled from noted beside it.
 
 ## 3. One kit (`pkg/live3d/kit*.blood`): shared proportions
 
+For a silhouette that changes along its length, try the [Bloodshot loft kit](../pkg/live3d/API.md#sculpted-forms).
+Shape a few sections in Z-up model space. Check the outline before subdividing.
+Use [open rows and vertex tints](../pkg/live3d/API.md#open-sheets-and-painted-folds)
+for draped cloth or for colour that follows a sculpted surface. Keep existing
+terrain and road builders for surfaces that need to follow the playable ground.
+
 | Constant | Value | Meaning |
 |---|---|---|
 | `DOOR_H` × `DOOR_W` | 5.2 × 2.6 | a door fits a carrier (about 7 units tall in chibi scale, as in the paintings) |
@@ -104,7 +110,8 @@ Parts:
   blocks under a rim of blocks round a sooty hollow). A small roof takes `Gable.build_finer`:
   the same planes and reach in smaller tiles, so its short slopes show enough courses (0.72 on the
   smelter and tofu press, about the tile of the headquarters' turrets; 0.6 on the well).
-- Props: `barrel` (separate staves), `sack`, `loaf`, `bread_basket`, `woodpile` (logs
+- Props: `barrel` (separate staves, a wooden head in three boards), `sack` (six deep folds under a
+  cord), `crate_box` (boards behind a braced frame), `loaf`, `bread_basket`, `woodpile` (logs
   lengthwise), `log`, `plank_stack`, `bench`, `saw_blade`, `chopping_block` + `axe`, `anvil`
   (on a stump), `grindstone`, `workbench`, `hammer`, `hanging_tools` (a rack of hammers, saws
   and tongs), `lantern` (returns the flame for a `Glow` emitter), `planter` + `sapling` +
@@ -136,6 +143,9 @@ into the building.
 
 A shared part that gains detail must not move what a model lays after it. Draw the new detail
 from `live3d.own_stream(at)` and take as many numbers from the model's `Rng` as the part did before.
+Grass moves too: `foot_greenery` plants by the triangles within one unit of the ground, so keep the
+lowest faces of a prop where they were. A crate's boards lie over its old flat sides, which show as
+the dark joints.
 
 ## 4. Footprint and height
 

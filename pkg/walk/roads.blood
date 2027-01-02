@@ -1,0 +1,319 @@
+/// Finished land roads, as worn earth draped over the terrain.
+///
+/// Every link between neighbouring nodes runs along the edge between two terrain triangles. Each
+/// half of a segment keeps to its own triangle. A joint at each node fills the triangles between
+/// them from the same vertices and runs on underneath, so no quad crosses a change of grade and
+/// the land cannot show through.
+///
+/// A sheet sinks as it fades: where two roads overlap, depth keeps the more worn of the two.
+namespace walk
+
+/// How far the brown rim and the verge reach, in half widths of the tread.
+priv const RIM: f32 = 1.65 / ROAD_HALF
+priv const VERGE: f32 = 2.7 / ROAD_HALF
+/// The tread crumbles into the rim over this width. The step is shallow, as a steep one turns
+/// edge-on in a low view and its colours break up. Round a flag it stays below the footpaths and
+/// the flag's own ground.
+priv const CRUMBLE: f32 = 0.14
+priv const CRUMBLE_LIFT: f32 = 0.112
+priv const RIM_LIFT: f32 = 0.09
+priv const VERGE_LIFT: f32 = 0.045
+/// A joint lies this far under a road that enters it, and over two that overlap.
+priv const TUCK: f32 = 0.003
+/// Half widths from the centre: the worn stripe, the rut and the plain tread.
+priv const TREAD: [f32; 5] = [0.0, 0.28, 0.54, 0.80, 1.0]
+/// The widest verge leaves its triangles within 2.4 units of a node.
+priv const ROAD_ROWS: u64 = 13
+/// The tread, then the crumbling edge, the rim and the verge.
+priv const ROAD_COLUMNS: u64 = 8
+/// Both halves of a segment, without its pebbles.
+priv const SEGMENT_INDICES: u64 = 2 * (ROAD_ROWS - 1) * (ROAD_COLUMNS - 1) * 6
+priv const JOINT_STEPS: u64 = 5
+/// The tread of the widest joint ends about here along an arm.
+priv const JOINT_REACH: f32 = 4.4
+priv const SLANT: f32 = 0.57735027
+
+priv fn ease(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn speck(i: u32, j: u32, salt: u32) -> f32 { scene.hash01(i.wrapping_mul(7919) ^ j.wrapping_mul(104729) ^ salt) }
+
+/// Smooth value noise from 0 to 1, one bump per unit. It depends on the place alone, so wear runs
+/// on from one segment to the next and is the same for every road at a flag.
+priv fn mottle(p: math.Vec2, salt: u32) -> f32 {
+    let (x, y) = (p.x.floor(), p.y.floor())
+    let (i, j) = ((x + 4096.0).to_u32(), (y + 4096.0).to_u32())
+    let u = ease(0.0, 1.0, p.x - x)
+    let v = ease(0.0, 1.0, p.y - y)
+    let low = speck(i, j, salt) * (1.0 - u) + speck(i + 1, j, salt) * u
+    let high = speck(i, j + 1, salt) * (1.0 - u) + speck(i + 1, j + 1, salt) * u
+    low * (1.0 - v) + high * v
+}
+
+/// A ragged verge, `reach` from the centre on average.
+priv fn fray(p: math.Vec2, reach: f32) -> f32 {
+    reach + 0.45 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
+}
+
+priv fn rim_color(gravel: f32) -> math.Vec3 { rgb(145, 118, 82).lerp(rgb(140, 131, 112), gravel) }
+
+/// The tread at `p`. `worn` is how close it lies to the middle of a path, `rut` to a wheel track.
+priv fn tread_color(p: math.Vec2, worn: f32, rut: f32, gravel: f32) -> math.Vec3 {
+    let c = rgb(189, 159, 113).lerp(rgb(176, 166, 142), gravel)
+    let broken = ease(0.30, 0.62, mottle(p.scale(0.36), 11))
+    c = c.lerp(rgb(138, 108, 70).lerp(rgb(128, 118, 98), gravel), rut * 0.60 * ease(0.34, 0.60, mottle(p.scale(0.42), 23)))
+    c = c.lerp(rgb(212, 187, 142).lerp(rgb(200, 191, 168), gravel), worn * (0.20 + 0.75 * broken))
+    c = c.lerp(rgb(150, 120, 80).lerp(rgb(138, 128, 108), gravel), 0.30 * ease(0.60, 0.82, mottle(p.scale(0.74), 53)))
+    c.lerp(rgb(216, 206, 184), 0.34 * ease(0.62, 0.80, mottle(p.scale(0.62), 37)))
+}
+
+/// Worn stripe and rut at `x` half widths from the centre of a road.
+priv fn stripe(x: f32) -> (f32, f32) {
+    let worn = 1.0 - ease(0.20, 0.56, x)
+    (worn, (1.0 - (x - 0.54).abs() / 0.26).max(0.0))
+}
+
+/// Feet and hooves scuff the ground round a flag.
+priv fn scuff(from_flag: f32, half: f32) -> f32 { 1.0 - ease(0.55 * half, 1.45 * half, from_flag) }
+
+priv fn Mesh.grid(mut m: Mesh, base: u32, rows: u64, columns: u64) {
+    for i in 0..rows - 1 {
+        for j in 0..columns - 1 {
+            let a = base + (i * columns + j).to_u32()
+            let b = a + columns.to_u32()
+            for k in [a, b, b + 1, a, b + 1, a + 1] { m.indices.push(k) }
+        }
+    }
+}
+
+/// A road end. At a flag the joint belongs to all its land roads at once.
+priv struct Joint {
+    node: u32
+    flag: bool
+    busy: bool
+    arms: Vec<math.Vec2>
+}
+
+/// A flag's ground takes the gravel of any donkey road that meets there.
+priv fn gravelled(world: sim.World, flag: sim.Flag) -> bool {
+    flag.roads[..].any({ id => world.roads[id].boat.is_none() && world.roads[id].donkey.is_some() })
+}
+
+/// The joint at step `i` of a road, or nothing if an earlier road at the same flag draws it.
+priv fn joint_at(world: sim.World, road: u32, i: u64) -> Option<Joint> {
+    let map = world.map
+    let r = world.roads[road]
+    let last = r.path.len() - 1
+    let node = r.path[i]
+    let at = point(map, node).truncate()
+    let joint = Joint { node, flag: i == 0 || i == last, busy: r.donkey.is_some(), arms: [] }
+    if !joint.flag {
+        for n in [r.path[i - 1], r.path[i + 1]] { joint.arms.push(live3d.unit2(point(map, n).truncate().sub(at))) }
+        return .Some(joint)
+    }
+    let flag = world.flags[r.ends[if i == 0 { 0 } else { 1 }]]
+    joint.busy = gravelled(world, flag)
+    let first = true
+    for id in flag.roads {
+        let other = world.roads[id]
+        if other.boat.is_some() { continue }
+        if first && id != road { return .None }
+        first = false
+        let n = other.path.len()
+        if other.path[0] == node { joint.arms.push(live3d.unit2(point(map, other.path[1]).truncate().sub(at))) }
+        if other.path[n - 1] == node { joint.arms.push(live3d.unit2(point(map, other.path[n - 2]).truncate().sub(at))) }
+    }
+    .Some(joint)
+}
+
+/// Reach of the tread from the node in direction `d`, in half widths: to the corner of the nearest
+/// arm, and how far the ground is worn. That fillets acute bends, and is wider round a flag.
+priv fn Joint.reach(j: Joint, d: math.Vec2) -> (f32, f32) {
+    let closest: f32 = -1.0
+    let crowd: f32 = 0.0
+    for a in j.arms {
+        let c = a.dot(d)
+        closest = closest.max(c)
+        if c > 0.0 { crowd += c.pow(6.0) }
+    }
+    let c = closest.clamp(0.0, 0.5)
+    let corner = 1.0 / (1.0 - c * c).sqrt()
+    let trodden: f32 = if j.flag { 1.45 + 1.2 * crowd.min(1.0) } else { 1.0 + 1.25 * crowd.min(1.0) }
+    (corner, corner.max(trodden))
+}
+
+priv fn joint_mesh(j: Joint, map: sim.Map, palette: [Look]) -> Mesh {
+    let m = Mesh {}
+    let at = point(map, j.node).truncate()
+    let gravel: f32 = if j.busy { 1.0 } else { 0.0 }
+    let half = ROAD_HALF * (if j.busy { BUSY_SCALE } else { 1.0 })
+    let c = rim_color(gravel)
+    for face in 0..6 {
+        let middle = axis((face.to_f32() + 0.5) * std.f32.PI / 3.0)
+        let base = m.vertices.len().to_u32()
+        let (_, normal) = color_at(map, palette, at.add(middle.scale(2.0))) ?? (math.Vec3.ZERO, math.Vec3.ZERO)
+        for i in 0..=JOINT_STEPS {
+            let d = axis((face.to_f32() + i.to_f32() / JOINT_STEPS.to_f32()) * std.f32.PI / 3.0)
+            let (corner, reach) = j.reach(d)
+            // An arm covers the two triangles on either side of it, up to their far edges.
+            let covered = j.arms[..].count({ a => a.dot(d) > 0.51 })
+            let worn_to = half * reach * (if j.flag { 0.96 + 0.10 * mottle(at.add(d.scale(half * 2.0)).scale(0.8), 5) } else { 1.0 })
+            for k in 0..=TREAD.len() {
+                let q = d.scale(if k < TREAD.len() { half * corner * TREAD[k] } else { worn_to })
+                m.vertices.push(j.ground(map, at, q, covered, half, gravel))
+            }
+            // A bare bend meets its arms vertex for vertex.
+            let (rim, outer) = if j.flag {
+                let rim = worn_to + (RIM - 1.0) * half
+                (rim, (worn_to + fray(at.add(d.scale(1.5)), (VERGE - 1.0) * half)).max(rim + 0.5))
+            } else { (worn_to * RIM, (corner * fray(at, VERGE * half)).max(worn_to * RIM + 0.5 * corner)) }
+            for (x, lift) in [(worn_to + CRUMBLE * corner, if j.flag { RIM_LIFT } else { CRUMBLE_LIFT }), (rim, RIM_LIFT)] {
+                m.vertices.push(land_vertex(grounded(map, at.add(d.scale(x)), lift), c, math.Vec3.ZERO))
+            }
+            m.vertices.push(verge(map, palette, at.add(d.scale(outer)), c, normal))
+        }
+        m.grid(base, JOINT_STEPS + 1, ROAD_COLUMNS + 1)
+    }
+    m
+}
+
+/// The tread `q` from a joint's node, where `covered` arms run over it.
+priv fn Joint.ground(j: Joint, map: sim.Map, at: math.Vec2, q: math.Vec2, covered: u64, half: f32, gravel: f32) -> scene.SceneLitVertex {
+    let (worn, rut) = (0.0f32, 0.0f32)
+    let over: u32 = 0
+    for a in j.arms {
+        if a.dot(q) < -0.01 { continue }
+        let x = perp(a).dot(q).abs() / half
+        if x < 1.1 { over += 1 }
+        let (w, k) = stripe(x)
+        worn = worn.max(w)
+        rut = rut.max(k)
+    }
+    if j.flag { worn = worn.max(scuff(length(q), half)) }
+    let lift: f32 = if covered == 0 { 0.0 } else if over > 1 && covered > 1 { TUCK } else { -TUCK }
+    let p = at.add(q)
+    land_vertex(grounded(map, p, ROAD_TOP + lift), tread_color(p, worn, rut * (1.0 - worn), gravel), math.Vec3.ZERO)
+}
+
+/// The outer edge of a road, in the colour and light of the terrain triangle it lies on.
+priv fn verge(map: sim.Map, palette: [Look], p: math.Vec2, earth: math.Vec3, normal: math.Vec3) -> scene.SceneLitVertex {
+    let (grass, _) = color_at(map, palette, p) ?? (earth, normal)
+    land_vertex(grounded(map, p, VERGE_LIFT), grass, normal)
+}
+
+/// What a segment runs into at one of its nodes.
+@derive(Copy)
+priv struct End {
+    flag: bool
+    gravel: f32
+}
+
+priv fn end_at(world: sim.World, road: u32, i: u64) -> End {
+    let r = world.roads[road]
+    let last = r.path.len() - 1
+    if i > 0 && i < last { return End { flag: false, gravel: if r.donkey.is_some() { 1.0 } else { 0.0 } } }
+    let busy = gravelled(world, world.flags[r.ends[if i == 0 { 0 } else { 1 }]])
+    End { flag: true, gravel: if busy { 1.0 } else { 0.0 } }
+}
+
+/// Share of gravel `far` from the node, on the way to the road's own surface.
+priv fn End.blend(end: End, busy: bool, far: f32) -> f32 {
+    let own: f32 = if busy { 1.0 } else { 0.0 }
+    end.gravel + (own - end.gravel) * ease(JOINT_REACH, 2.0 * JOINT_REACH, far)
+}
+
+/// Distance along a segment of its point in `row`, `x` out from the centre line. Rows lie square
+/// across the road, but for the ends: they follow the next terrain edge.
+priv fn station(row: u64, span: f32, x: f32) -> f32 {
+    let k = std.num.min(row, ROAD_ROWS - 1 - row)
+    let t = if k == 0 { SLANT * x } else if k == 1 { 1.5 + 0.5 * SLANT * x } else { 3.0 + (span - 6.0) * (k - 2).to_f32() / (ROAD_ROWS - 5).to_f32() }
+    if row == k { t } else { span - t }
+}
+
+/// The stretch of road from step `i - 1` to step `i`.
+priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Mesh {
+    let map = world.map
+    let r = world.roads[road]
+    let ends = [end_at(world, road, i - 1), end_at(world, road, i)]
+    let busy = r.donkey.is_some()
+    let a = point(map, r.path[i - 1]).truncate()
+    let b = point(map, r.path[i]).truncate()
+    let along = live3d.unit2(b.sub(a))
+    let span = length(b.sub(a))
+    let half = ROAD_HALF * (if busy { BUSY_SCALE } else { 1.0 })
+    let m = Mesh {}
+    for sign in [-1.0f32, 1.0] {
+        let side = perp(along).scale(sign)
+        let (_, normal) = color_at(map, palette, a.lerp(b, 0.5).add(side.scale(2.0))) ?? (math.Vec3.ZERO, math.Vec3.ZERO)
+        let base = m.vertices.len().to_u32()
+        for row in 0..ROAD_ROWS {
+            let centre = a.add(along.scale(station(row, span, 0.0)))
+            // The tread wanders from side to side at one width, but not into the joints. Its rim
+            // and verge are ragged on their own.
+            let t = station(row, span, 0.0).min(span - station(row, span, 0.0))
+            let free = ease(2.6, 5.0, t)
+            let shift = (centre.x * 0.57 + centre.y * 0.84).sin() * 0.045 + (centre.y * 1.74).cos() * 0.04 + 0.10 * (mottle(centre.scale(0.9), 61) - 0.5)
+            let edge = half * (1.0 + sign * shift * free)
+            let ragged = 0.7 * (mottle(centre.scale(0.9), if sign < 0.0 { 67 } else { 71 }) - 0.5) * free
+            let rim = edge + (RIM - 1.0) * half * (1.0 + ragged)
+            for x in TREAD {
+                let d = edge * x
+                let s = station(row, span, d)
+                let p = a.add(along.scale(s)).add(side.scale(d))
+                let (end, far) = if s < span * 0.5 { (ends[0], s) } else { (ends[1], span - s) }
+                let (worn, rut) = stripe(x)
+                if end.flag { worn = worn.max(scuff((far * far + d * d).sqrt(), half)) }
+                let gravel = end.blend(busy, far)
+                m.vertices.push(land_vertex(grounded(map, p, ROAD_TOP), tread_color(p, worn, rut * (1.0 - worn), gravel), math.Vec3.ZERO))
+            }
+            let end = if row * 2 < ROAD_ROWS { ends[0] } else { ends[1] }
+            let c = rim_color(end.blend(busy, t))
+            let clear: f32 = if end.flag { ease(JOINT_REACH, 1.5 * JOINT_REACH, t) } else { 1.0 }
+            for (d, lift) in [(edge + CRUMBLE, RIM_LIFT + (CRUMBLE_LIFT - RIM_LIFT) * clear), (rim, RIM_LIFT)] {
+                let p = a.add(along.scale(station(row, span, d))).add(side.scale(d))
+                m.vertices.push(land_vertex(grounded(map, p, lift), c, math.Vec3.ZERO))
+            }
+            let d = (fray(centre, VERGE * half) + edge - half).max(rim + 0.5)
+            m.vertices.push(verge(map, palette, a.add(along.scale(station(row, span, d))).add(side.scale(d)), c, normal))
+        }
+        m.grid(base, ROAD_ROWS, ROAD_COLUMNS)
+    }
+    m.pebbles(map, a, along, span, half, r.path[i - 1] ^ r.path[i].wrapping_mul(31), busy)
+    m
+}
+
+/// A few loose stones, alone or in small groups, off the line that feet follow.
+priv fn Mesh.pebbles(mut m: Mesh, map: sim.Map, a: math.Vec2, along: math.Vec2, span: f32, half: f32, seed: u32, busy: bool) {
+    let s = seed.wrapping_mul(0x9E3779B1)
+    let groups: u32 = if busy { 4 } else { 2 }
+    for g in 0..groups {
+        let t = 3.5 + (span - 7.0) * (g.to_f32() + scene.hash01(s ^ (g * 16))) / groups.to_f32()
+        let sign: f32 = if scene.hash01(s ^ (g * 16 + 1)) < 0.5 { -1.0 } else { 1.0 }
+        let count = 1 + (scene.hash01(s ^ (g * 16 + 15)) * 2.99).to_u32()
+        for k in 0..count {
+            let h = g * 16 + 2 + k * 4
+            let r = 0.06 + 0.11 * scene.hash01(s ^ h)
+            let p = a.add(along.scale(t + 1.1 * (scene.hash01(s ^ (h + 1)) - 0.5)))
+                .add(perp(along).scale(sign * half * (0.58 + 0.44 * scene.hash01(s ^ (h + 2)))))
+            m.pebble(map, p, r, scene.hash01(s ^ (h + 3)))
+        }
+    }
+}
+
+priv fn Mesh.pebble(mut m: Mesh, map: sim.Map, p: math.Vec2, r: f32, turn: f32) {
+    let base = m.vertices.len().to_u32()
+    let top = rgb(166, 150, 124).lerp(rgb(206, 194, 168), (turn * 7.0).fract())
+    for (f, lift, c) in [(1.0f32, 0.04f32, rgb(124, 110, 88)), (0.72, 0.12 + 0.55 * r, top)] {
+        for i in 0..5 {
+            let d = axis((i.to_f32() + turn) * std.f32.TAU / 5.0)
+            m.vertices.push(land_vertex(grounded(map, p.add(math.Vec2.new(d.x * 1.3, d.y).scale(r * f)), lift), c, math.Vec3.ZERO))
+        }
+    }
+    for i in 0u32..5 {
+        let j = (i + 1) % 5
+        for k in [i, j, 5 + j, i, 5 + j, 5 + i] { m.indices.push(base + k) }
+    }
+    for i in 1u32..4 { for k in [0u32, i, i + 1] { m.indices.push(base + 5 + k) } }
+}

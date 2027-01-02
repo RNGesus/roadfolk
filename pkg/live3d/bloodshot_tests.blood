@@ -87,3 +87,65 @@ test "Bloodshot branch follows its stations and leaves the ends open" {
         assert v.u == v.z && v.v == v.x && v.nw == Mat.Trunk.grain().code()
     }
 }
+
+test "Bloodshot sheets subdivide across a fold without closing the back" {
+    let cloth = Loft.sheet(3)
+    for y in [0.0f32, 1.0] {
+        cloth.row({ i =>
+            let x = i.to_f32()
+            (math.Vec3.new(x, y, if i == 1 { 0.5 } else { 0.0 }), math.Vec2.new(x, y))
+        })
+    }
+    cloth.ridge(1, 1.0)
+    for passes in [0u32, 1u32] {
+        let g = Geo.new()
+        g.bloodshot_mesh(.Sack, 1.0, math.Vec3.ZERO, cloth.mesh(180.0, passes))
+        check_mesh(g)
+        assert g.indices.len() == (if passes == 0 { 12 } else { 48 })
+        for v in g.vertices { assert v.nz > 0.0 }
+        assert g.bounds().1.z == 0.5
+    }
+}
+
+test "Bloodshot sheets keep two grain coordinates and one smooth normal at a seam" {
+    let profile = [math.Vec2.X, math.Vec2.Y, math.Vec2.X.neg(), math.Vec2.Y.neg()]
+    let cloth = Loft.sheet(5)
+    for z in [0.0f32, 1.0] {
+        cloth.row({ i => (profile[i % 4].extend(z), math.Vec2.new(i.to_f32(), z)) })
+    }
+    let mesh = cloth.mesh(180.0)
+    let g = Geo.new()
+    g.bloodshot_mesh(.Sack, 1.0, math.Vec3.ZERO, mesh)
+    check_mesh(g)
+    assert g.vertices.len() == 10 && g.indices.len() == 24
+    for z in [0.0f32, 1.0] {
+        let seam: Vec<scene.SceneLitVertex> = []
+        for v in g.vertices {
+            if v.x == 1.0 && v.z == z { seam.push(v) }
+        }
+        assert seam.len() == 2 && (seam[0].u - seam[1].u).abs() == 4.0
+        assert normal(seam[0]) == normal(seam[1]) && seam[0].nx > 0.0
+    }
+}
+
+test "Bloodshot tint follows the finished surface and changes only its RGB" {
+    let mesh = Loft.branch(6, math.Vec3.X, [(math.Vec3.ZERO, 1.0), (math.Vec3.Z, 0.5)]).mesh(180.0, 1)
+    let g = Geo.new()
+    g.bloodshot_mesh(.Oak, 1.0, math.Vec3.ZERO, mesh)
+    let first = g.vertices.clone()
+    let origin = math.Vec3.Z.scale(4.0)
+    g.bloodshot_tinted(.Trunk, origin, mesh, { p, n, uv =>
+        assert p.z >= 4.0 && (n.length() - 1.0).abs() < 0.00001
+        math.Vec3.new(if uv.x > 0.5 { 0.5 } else { 1.0 }, 3.0, if n.x < 0.0 { 0.0 } else { 1.0 })
+    })
+    check_mesh(g)
+    assert g.part == 2 && g.vertices.len() == 2 * first.len() && g.roof_max_z() == g.bounds().1.z
+    for i in 0..first.len() {
+        assert g.vertices[i] == first[i]
+        let v = g.vertices[first.len() + i]
+        assert position(v) == origin.add(position(first[i])) && normal(v) == normal(first[i])
+        assert v.u == first[i].u && v.v == first[i].v && v.a == 3 && v.nw == Mat.Trunk.grain().code()
+        assert v.r == (if v.u > 0.5 { 94 } else { 188 }) && v.g == 255
+        assert v.b == (if v.nx < 0.0 { 0 } else { 50 })
+    }
+}

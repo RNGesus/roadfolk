@@ -1,4 +1,4 @@
-/// Terrain-conforming decals, road shoulders, level foundations and scaffold.
+/// Terrain-conforming decals, level foundations and scaffold.
 namespace walk
 
 priv fn rgb(r: u8, g: u8, b: u8) -> math.Vec3 { math.Vec3.new(r.to_f32(), g.to_f32(), b.to_f32()).scale(1.0 / 255.0) }
@@ -42,74 +42,107 @@ pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lif
     }
 }
 
-priv fn fray(p: math.Vec2, reach: f32) -> f32 {
-    reach + 0.45 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
-}
-
-priv fn road_mesh(map: sim.Map, palette: [Look], from: u32, to: u32, busy: bool) -> Mesh {
-    let edge = if busy { rgb(140, 131, 112) } else { rgb(145, 118, 82) }
-    let dirt = if busy { rgb(176, 166, 142) } else { rgb(189, 159, 113) }
-    let scale: f32 = if busy { BUSY_SCALE } else { 1.0 }
-    let inner = 1.62 * scale
-    let outer = 2.7 * scale
-    let a = point(map, from).truncate()
-    let b = point(map, to).truncate()
-    let m = Mesh {}
-    if from == to {
-        for i in 0..12 {
-            let x = axis(i.to_f32() * std.f32.TAU / 12.0)
-            let y = axis((i + 1).to_f32() * std.f32.TAU / 12.0)
-            m.quad([
-                ground_vertex(map, palette, a.add(x.scale(inner)), 0.07, edge, 0.0),
-                ground_vertex(map, palette, a.add(y.scale(inner)), 0.07, edge, 0.0),
-                ground_vertex(map, palette, a.add(y.scale(outer)), 0.07, edge, 1.0),
-                ground_vertex(map, palette, a.add(x.scale(outer)), 0.07, edge, 1.0)
-            ])
-        }
-        m.patch(map, a, 1.65 * scale, 0.09, edge)
-        m.patch(map, a, ROAD_HALF * scale, ROAD_TOP, dirt)
-    } else {
-        let side = perp(live3d.unit2(b.sub(a)))
-        let n = (length(b.sub(a)) / 1.5).ceil().max(1.0).to_u64()
-        for i in 0..n {
-            let x = a.lerp(b, i.to_f32() / n.to_f32())
-            let y = a.lerp(b, (i + 1).to_f32() / n.to_f32())
-            for sign in [-1.0f32, 1.0] {
-                let d = side.scale(sign)
-                m.quad([
-                    ground_vertex(map, palette, x.add(d.scale(inner)), 0.07, edge, 0.0),
-                    ground_vertex(map, palette, y.add(d.scale(inner)), 0.07, edge, 0.0),
-                    ground_vertex(map, palette, y.add(d.scale(fray(y, outer))), 0.07, edge, 1.0),
-                    ground_vertex(map, palette, x.add(d.scale(fray(x, outer))), 0.07, edge, 1.0)
-                ])
-            }
-        }
-        m.strip(map, from, to, 1.65 * scale, 0.09, edge)
-        m.strip(map, from, to, ROAD_HALF * scale, ROAD_TOP, dirt)
-    }
-    m
-}
-
 /// How far a field's bank leans in under its bed, in model units: less than the soil's bevel.
 priv const BANK_LEAN: f32 = 0.02
 
-pub fn Mesh.skirt(mut m: Mesh, map: sim.Map, centre: math.Vec3, half: f32, stone: bool) -> math.Vec3 {
+pub fn Mesh.field_bank(mut m: Mesh, map: sim.Map, centre: math.Vec3, half: f32) -> math.Vec3 {
     let ring = rim(map, centre.truncate(), half, MODEL_YAW)
     let top = centre.z
     for p in ring { top = top.max(p.z) }
     // A field's bank runs up inside the bed's rounded edge, leaning in so the two faces cross
     // and never share a plane: no grass shows between them and neither flickers.
-    let (brim, lean) = if stone { (0.0f32, 0.0f32) } else { (live3d.SOIL_EDGE * NATURE_SCALE, BANK_LEAN * NATURE_SCALE / half) }
+    let (brim, lean) = (live3d.SOIL_EDGE * NATURE_SCALE, BANK_LEAN * NATURE_SCALE / half)
     let crest = ring.map({ p => p.truncate().lerp(centre.truncate(), lean).extend(top + brim) })
-    let c = if stone { rgb(166, 150, 122) } else { rgb(108, 82, 55) }
     for i in 0..24 {
         let a = ring[i]
         let b = ring[(i + 1) % 24]
         let n = live3d.unit3(b.sub(a).cross(math.Vec3.Z))
         if n.dot(a.sub(centre)) < 0.0 { n = n.scale(-1.0) }
-        m.face3([a, b, crest[(i + 1) % 24], crest[i]], c, n, if stone { -2.0 } else { -1.0 })
+        m.face3([a, b, crest[(i + 1) % 24], crest[i]], rgb(108, 82, 55), n)
     }
     centre.truncate().extend(top)
+}
+
+/// One section through the wall, from the buried foot to the level yard.
+@derive(Copy)
+priv struct RetainingEdge {
+    toe: math.Vec3
+    face: math.Vec3
+    lip: math.Vec3
+    u: f32
+    dust: f32
+}
+
+priv fn stone_vertex(p: math.Vec3, n: math.Vec3, color: math.Vec3, along: f32, top: f32) -> scene.SceneLitVertex {
+    let v = land_vertex(p, color, n)
+    v.nw = -2.0
+    v.u = along
+    v.v = 0.11 + (top - p.z) / live3d.COURSE
+    v
+}
+
+priv fn cap_vertex(p: math.Vec3, centre: math.Vec3, gate: math.Vec2) -> scene.SceneLitVertex {
+    let v = land_vertex(p, rgb(145, 134, 94), math.Vec3.ZERO)
+    let d = p.sub(centre).truncate()
+    v.nw = -3.0
+    v.u = d.dot(perp(gate))
+    v.v = d.dot(gate)
+    v
+}
+
+priv fn Mesh.raised_site(mut m: Mesh, map: sim.Map, centre: math.Vec3, half: f32, gate: math.Vec2, seed: u32) {
+    let top = centre.z + 0.06
+    let width = half * 2.0
+    let count = (width / 1.9).round().to_u64()
+    let turn = axis(MODEL_YAW)
+    let edges: Vec<RetainingEdge> = Vec.with_capacity(4 * (count + 1))
+    for wall in 0..4 {
+        let a = CORNERS[wall]
+        let b = CORNERS[(wall + 1) % 4]
+        for i in 0..=count {
+            let key = seed.wrapping_mul(97).wrapping_add((wall * count + i).to_u32())
+            let along = (i.to_f32() * width / count.to_f32() + 0.42 * (scene.hash01(key) - 0.5)).clamp(0.19, width - 0.19)
+            let offset = rotate(turn, a.lerp(b, along / width).scale(half))
+            let xy = centre.truncate().add(offset)
+            let ground = grounded(map, xy).z.min(centre.z)
+            let rise = top - ground
+            let bevel = (0.10 + 0.07 * scene.hash01(key.wrapping_add(17))).min(rise * 0.55)
+            let inset = (0.29 + 0.16 * scene.hash01(key.wrapping_add(11))).min(rise * 0.9)
+            // Reflect the bond on alternate walls. The two sides of a
+            // clipped corner share a stone, well clear of either row's joint.
+            let u = (if wall % 2 == 0 { i } else { count - i }).to_f32().clamp(0.5, count.to_f32() - 0.5)
+            edges.push(RetainingEdge {
+                toe: xy.extend(ground - 0.08)
+                face: xy.extend(top - bevel)
+                lip: centre.truncate().add(offset.scale(1.0 - inset / half)).extend(top)
+                u
+                dust: if offset.dot(gate) > 0.0 { 1.0 - std.f32.smoothstep(0.65, 1.9, offset.dot(perp(gate)).abs()) } else { 0.0 }
+            })
+        }
+    }
+    let stone = rgb(174, 151, 121)
+    let foot = rgb(108, 86, 66)
+    let lip = rgb(157, 138, 108)
+    let dust = rgb(196, 159, 102)
+    let middle = cap_vertex(centre.truncate().extend(top), centre, gate)
+    for i in 0..edges.len() {
+        let a = edges[i]
+        let b = edges[(i + 1) % edges.len()]
+        let n = live3d.unit3(b.face.sub(a.face).cross(math.Vec3.Z))
+        let up = live3d.unit3(n.scale(0.48).add(math.Vec3.Z))
+        // Continue below the toe where a crease in the terrain dips
+        // between samples. Share each edge up through the bevel and cap.
+        let left = stone_vertex(a.toe, n, foot, a.u, top)
+        let right = stone_vertex(b.toe, n, foot, b.u, top)
+        m.quad([stone_vertex(a.toe.truncate().extend(0.0), n, foot, a.u, top),
+            stone_vertex(b.toe.truncate().extend(0.0), n, foot, b.u, top), right, left])
+        m.quad([left, right, stone_vertex(b.face, n, stone, b.u, top), stone_vertex(a.face, n, stone, a.u, top)])
+        m.quad([stone_vertex(a.face, up, stone, a.u, top), stone_vertex(b.face, up, stone, b.u, top),
+            stone_vertex(b.lip, up, lip.lerp(dust, b.dust), b.u, top), stone_vertex(a.lip, up, lip.lerp(dust, a.dust), a.u, top)])
+        m.push(middle)
+        m.push(cap_vertex(a.lip, centre, gate))
+        m.push(cap_vertex(b.lip, centre, gate))
+    }
 }
 
 priv fn apron_point(map: sim.Map, palette: [Look], centre: math.Vec2, half: f32, wear: f32, seed: u32, j: u64, ring: (f32, f32)) -> scene.SceneLitVertex {
@@ -131,17 +164,14 @@ priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3, mut
     let b = world.buildings[i]
     let m = Mesh {}
     if b.kind == .DigSite { return m }
-    m.strip(map, b.node, world.flags[b.flag].node, 0.83, 0.10, rgb(179, 151, 107))
+    let flag = world.flags[b.flag].node
+    m.strip(map, b.node, flag, 0.83, 0.10, rgb(179, 151, 107))
     let half = live3d.footprint_half(b.size_on(map))
     let p = point(map, b.node)
     let ring = rim(map, p.truncate(), half, MODEL_YAW)
     if at.z > p.z + 0.05 || ring[..].any({ q => q.z < at.z - 0.05 }) {
-        let _ = platform.skirt(map, at, half, true)
-        let q = [math.Vec3.ZERO; 4]
-        for k in 0..4 { q[k] = p.truncate().add(rotate(axis(MODEL_YAW), CORNERS[k].scale(half))).extend(at.z + 0.06) }
-        // -3 is the level cap above the -2 dry stone. The -1 apron
-        // and flag approach already receive the terrain projection.
-        platform.face3(q, rgb(145, 134, 94), math.Vec3.ZERO, -3.0)
+        let gate = live3d.unit2(point(map, flag).sub(p).truncate())
+        platform.raised_site(map, at, half, gate, b.node)
     } else {
         let wear: f32 = if b.is_active() { 0.65 } else { 0.9 }
         let rings: [(f32, f32); 5] = [(0.0, 1.0), (0.85, 1.0), (1.08, 0.7), (1.28, 0.35), (1.5, 0.0)]

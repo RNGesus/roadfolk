@@ -1747,6 +1747,7 @@ test "pictures: models and figures only, from a folder without a single painting
         let ctx = platform.Context.headless(1600, 1000)?
         let art = Art.new()
         let studio = Studio.open(mut ctx, bare_assets(dir)?, mut art)?
+        assert studio.pipeline.terrain.zoom.exists() && studio.pipeline.terrain.light.exists()
         let st = Stage { ctx, studio, presenter: Presenter.new(move art) }
         let app = app_of("--demo --seed 7 --map-size 128 --warmup 12000 --zoom 2.8 --size 1600x1000")
         // The palette needs every building, but no landmarks, animal poses or

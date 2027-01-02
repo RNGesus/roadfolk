@@ -9,34 +9,25 @@ pub const ANIMAL_SCALE: f32 = 0.34 * pixfolk.MODEL_H / pixfolk.PX_PER_WORLD
 pub enum Floor {
     Land
     Apron(f32)
-    Road { across: math.Vec2, rise: f32 }
+    Road
     Pen(f32)
 }
 
-/// A road through a hollow spans the heights on its two edges.
-pub fn Floor.under(world: sim.World, walker: sim.Walker, at: math.Vec3, direction: math.Vec2) -> Floor {
+/// The tread follows the land at one height, through hollows and over ridges.
+pub fn Floor.under(world: sim.World, walker: sim.Walker) -> Floor {
     let map = world.map
-    let road: Option<u32> = .None
     for n in [walker.pos, walker.stop_node()] {
-        if map.road[n] is .Some(id) {
-            if road.is_none() { road = .Some(id) }
-        } else if !(map.at(n) is .Flag(_)) { return .Land }
+        if map.road[n].is_none() && !(map.at(n) is .Flag(_)) { return .Land }
     }
-    if !walker.is_moving() { return .Road { across: math.Vec2.ZERO, rise: 0.0 } }
-    let busy = if road is .Some(id) { world.roads[id].donkey.is_some() } else { false }
-    let half = ROAD_HALF * (if busy { BUSY_SCALE } else { 1.0 })
-    let side = perp(direction)
-    let a = surface(map, at.truncate().add(side.scale(half))) ?? (0, at.z)
-    let b = surface(map, at.truncate().sub(side.scale(half))) ?? (0, at.z)
-    .Road { across: side.scale(1.0 / half), rise: (a.1 + b.1) * 0.5 - at.z }
+    .Road
 }
 
-pub fn Floor.height(f: Floor, offset: math.Vec2, z: f32) -> f32 {
+pub fn Floor.height(f: Floor, z: f32) -> f32 {
     match f {
         .Land => z
         .Apron(lift) => z + lift
         .Pen(top) => z.max(top)
-        .Road { across, rise } => z + (ROAD_TOP + rise * (1.0 - offset.dot(across).abs()).max(0.0)).max(0.0)
+        .Road => z + ROAD_TOP
     }
 }
 
@@ -52,7 +43,7 @@ pub fn fan(map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, 
         let xy = at.truncate().add(offset)
         let (_, z) = surface(map, xy) ?? (0, at.z)
         let local = rotate(inverse, offset)
-        vertices[i] = scene.SceneLitVertex { x: xy.x, y: xy.y, z: floor.height(offset, z), u: local.x / radii.x, v: local.y / radii.y }
+        vertices[i] = scene.SceneLitVertex { x: xy.x, y: xy.y, z: floor.height(z), u: local.x / radii.x, v: local.y / radii.y }
     }
     vertices
 }
@@ -83,7 +74,7 @@ pub fn Contacts.add(mut batch: Contacts, map: sim.Map, at: math.Vec3, direction:
 
 pub fn Contacts.walker(mut batch: Contacts, world: sim.World, w: sim.Walker, at: math.Vec3, yaw: f32, animal: bool) {
     let dir = axis(yaw)
-    let floor = Floor.under(world, w, at, dir)
+    let floor = Floor.under(world, w)
     if animal { batch.add(world.map, at, dir, HOOVES.scale(ANIMAL_SCALE), floor) }
     else { batch.add(world.map, at, math.Vec2.X, BOOTS, floor) }
 }
