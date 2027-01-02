@@ -50,7 +50,8 @@ async function testAbi(binary) {
   const symbols = new Set([...allSymbols].filter(n => !n.startsWith("rf_wgpu_")));
   assert.deepEqual(symbols, new Set(source("platform.c").match(/\brf_\w+(?=\()/g)));
   const nativeOnly = new Set(["rf_init_headless", "rf_finish", "rf_layout_create", "rf_layout_stride",
-    "rf_shader_create", "rf_bound_width", "rf_bound_height", "rf_read_pixels", "rf_target_covers", "rf_target_read_raw"]);
+    "rf_shader_create", "rf_compute_create", "rf_compute", "rf_bound_width", "rf_bound_height",
+    "rf_read_pixels", "rf_target_covers", "rf_target_read_raw"]);
   assert.deepEqual(new Set(Object.keys(api)), new Set([...allSymbols].filter(n => !nativeOnly.has(n))));
   const browser = new Set([...symbols].filter(n => !nativeOnly.has(n)));
   browser.add("rf_wgpu_program");
