@@ -63,6 +63,19 @@ order using the world seed.
 When section 7 follows an empty section 6, both the boat and order
 counts are zero. Older builds cannot read saves containing section 7.
 
+Format 2 adds an optional section 8 for mountain surveys. A world with
+no active prospectors or signs omits it. Earlier saves therefore start
+with no survey markers and keep every mineral and remaining load in
+the saved map. Older builds cannot read a world with section 8.
+
+The section records a count and then each prospector in dispatch order.
+The destination and home flags are map nodes, followed by the walker,
+appearance byte, remaining survey ticks and phase byte. Phase 0 travels
+to the flag, 1 stores a sample node and remaining work ticks, 2 returns
+to the flag and 3 goes home. A second count precedes pairs of node and
+planting tick for signs in planting order. Grades come from the map's
+live reserves. Only finished tests plant a sign.
+
 ## Moving the window
 
 1. Before changing the writer, keep a small fixture from it and verify replay.

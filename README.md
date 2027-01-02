@@ -225,7 +225,7 @@ fields and flags. To step into the walk somewhere other than home, add `--look-a
 | `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far, each ware's stock target (**-**/**+**, Shift for 10) and **Keep all** |
 | `O` | Toggle the Works Office board (once a Works Office is built) |
 | `H` | Pin headquarters (and center on it in map view) |
-| Left click | Use tool (after placing a building, you're dropped into road mode from its flag); inspect otherwise |
+| Left click | Use the selected tool or inspect a site. Inspect a connected flag to **Send prospector**, or a mineral sign to select a mine. |
 | Right click | Cancel the active tool or road |
 | `Esc` | Close the build palette, cancel the tool/road, or open/close the game menu |
 | `F` | Switch between the overhead map and first person |
@@ -248,6 +248,31 @@ zero-scaling where the window gets raw pixels) and scales both the map and the H
 window is too narrow for the top bar.
 
 Tip: put flags on long roads (tool `1`): each split adds a carrier and increases throughput.
+
+### Prospecting a mountain
+
+Try **Demos → Mountain prospecting**, or start with `--demo prospecting --seed 7`.
+The flag is at (40, 40). You can follow the same prospector from the map and on foot.
+
+1. Place a flag within **five steps** of open mountain ground and connect it by land
+   to headquarters or a finished storehouse. A building's delivery flag works too.
+2. Put away the road tool with **Esc**. Click the flag and choose **Send prospector**.
+   One prospector at a time leaves for that flag from the nearest reachable warehouse.
+   They bring their own pick, so the trip costs no tools.
+3. After reaching the flag, the prospector spends up to **30 game seconds** walking
+   between samples and testing the ground. Each test takes three seconds. Inspect the
+   flag to follow progress. Cutting the only road or removing the flag ends the trip.
+4. Read the signs for **coal**, **iron ore**, **gold** or **granite**.
+   One mark means a small deposit, two mean medium and three mean large.
+   An **X** means the spot is empty. Click a sign to select the matching mine tool,
+   then choose where to build. You can also take a chance on unsurveyed ground.
+5. The marks drop as miners work. A sign lasts five game minutes unless you build
+   over it. Another trip samples unmarked ground, including spots where signs expired.
+
+Each sign describes the deposit beneath it. A mine can reach several deposits
+within **two steps**, and nearby mines can draw from the same one. Inspect a
+finished mine for its remaining total. Once the last load is claimed, the mine
+finishes work in progress and stops ordering food. Promised deliveries still arrive.
 
 ### Removing buildings, roads and flags
 
@@ -327,7 +352,8 @@ warehouse, works office, field worker, workshop, mine or restoration).
   waits, so the smelter → toolmaker chain matters once the 16 starting tools run out. Carriers never bring
   tools to workers. Storehouses, the Works Office and restoration yards need no one to walk in: they are staffed
   the moment they are finished ([clip: a quarry worker leaves the headquarters](docs/concepts/workers/walk-in.mp4)).
-- **Mines** eat one food (fish, a tofu block or bread) per cycle and dig the deposit within two nodes until it runs out.
+- **Mines** eat one food (fish, a tofu block or bread) per cycle.
+  [Prospect the mountain](#prospecting-a-mountain) to find a suitable deposit.
 - **Delivery priority.** Inspect a construction site or a building that uses inputs and choose
   **Low**, **Normal** or **High**. The choice applies to future orders for all its materials.
   Goods already promised stay on their way. When work finishes the building starts at Normal.
