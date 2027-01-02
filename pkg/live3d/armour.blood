@@ -9,6 +9,33 @@ priv fn plate_harness(mut g: Geo, at: math.Vec3) {
     armet(mut g, at)
 }
 
+/// A spare helm like the suit's, without its plume, standing on `at` and turned `yaw` from +x.
+/// The eye opening gapes wider than the suit's, so it still shows on a shelf from the map.
+priv fn shelf_helm(mut g: Geo, at: math.Vec3, yaw: f32, scale: f32) {
+    let helm = Geo.new()
+    helmet_shell(mut helm, math.Vec3.ZERO, 0.13)
+    set_out(mut g, mut helm, 4.55, at, yaw, 0.0, scale)
+}
+
+/// The suit's breastplate and pauldrons by themselves, standing on `at` and leaning back a little.
+priv fn bench_cuirass(mut g: Geo, at: math.Vec3, yaw: f32, scale: f32) {
+    let plate = Geo.new()
+    cuirass(mut plate, math.Vec3.ZERO)
+    for side in [-1.0f32, 1.0] { pauldron(mut plate, math.Vec3.Y.scale(side * 0.80), -side * 0.15) }
+    set_out(mut g, mut plate, 2.56, at, yaw, 0.2, scale)
+}
+
+// Move one piece of the suit, its foot at height `foot`, to stand on `at`.
+priv fn set_out(mut g: Geo, mut piece: Geo, foot: f32, at: math.Vec3, yaw: f32, lean: f32, scale: f32) {
+    let turn = math.Quat.from_rotation_z(yaw).mul(math.Quat.from_axis_angle(math.Vec3.Y, -lean))
+    for v in mut piece.vertices {
+        set_position(mut v, turn.mul_vec3(position(v).sub(math.Vec3.Z.scale(foot)).scale(scale)).add(at))
+        set_normal(mut v, turn.mul_vec3(normal(v)))
+    }
+    piece.roof_height = at.z
+    g.merge(piece)
+}
+
 // Sections go anticlockwise from the keel. The front and back can move independently,
 // so a plate can swell over the ribs or extend over a toe without swelling in depth
 // elsewhere. The tip drops to a point and the shoulder lames cant outwards.
@@ -98,12 +125,7 @@ priv fn plate_arm(mut g: Geo, at: math.Vec3, side: f32) {
     shell_plate(mut g, at, .Iron, 0.86, [hoop(2.80, 0.30, -0.12, 0.18), hoop(3.94, 0.21, -0.24, 0.24)])
     shell_plate(mut g, at, .Steel, 0.78, [hoop(3.21, 0.29, -0.16, 0.21), hoop(3.78, 0.25, -0.25, 0.25)])
     shell_plate(mut g, at, .Steel, 0.70, [hoop(3.65, 0.42, -0.42, 0.36, 0.11, tilt), hoop(4.04, 0.33, -0.33, 0.31, 0.0, tilt)])
-    shell_plate(mut g, shoulder, .Ochre, 1.10, [hoop(3.94, 0.53, -0.53, 0.49, 0.15, tilt), hoop(4.01, 0.51, -0.51, 0.48, 0.15, tilt)], true)
-    shell_plate(mut g, shoulder, .Steel, 1.06, [
-        hoop(4.00, 0.54, -0.54, 0.50, 0.15, tilt),
-        hoop(4.25, 0.48, -0.48, 0.47, 0.10, tilt),
-        hoop(4.48, 0.09, -0.09, 0.10, 0.0, tilt * 0.18),
-    ], true)
+    pauldron(mut g, shoulder, tilt)
     shell_plate(mut g, at, .Steel, 1.0, [hoop(2.91, 0.31, -0.13, 0.20), hoop(3.04, 0.38, -0.21, 0.29), hoop(3.16, 0.30, -0.12, 0.20)])
     shell_plate(mut g, at, .Steel, 0.94, [hoop(2.26, 0.42, 0.06, 0.16), hoop(2.66, 0.40, -0.07, 0.23), hoop(2.92, 0.36, -0.13, 0.22)])
     shell_plate(mut g, at, .Iron, 1.12, [hoop(1.80, 0.48, 0.16, 0.12), hoop(1.97, 0.50, 0.07, 0.18), hoop(2.29, 0.43, 0.05, 0.17)])
@@ -112,10 +134,26 @@ priv fn plate_arm(mut g: Geo, at: math.Vec3, side: f32) {
     shell_plate(mut g, at, .Steel, 0.83, [hoop(2.04, 0.56, 0.02, 0.21, 0.04), hoop(2.19, 0.47, 0.05, 0.19), hoop(2.39, 0.51, -0.05, 0.25)])
 }
 
+priv fn pauldron(mut g: Geo, shoulder: math.Vec3, tilt: f32) {
+    shell_plate(mut g, shoulder, .Ochre, 1.10, [hoop(3.94, 0.53, -0.53, 0.49, 0.15, tilt), hoop(4.01, 0.51, -0.51, 0.48, 0.15, tilt)], true)
+    shell_plate(mut g, shoulder, .Steel, 1.06, [
+        hoop(4.00, 0.54, -0.54, 0.50, 0.15, tilt),
+        hoop(4.25, 0.48, -0.48, 0.47, 0.10, tilt),
+        hoop(4.48, 0.09, -0.09, 0.10, 0.0, tilt * 0.18),
+    ], true)
+}
+
 priv fn armet(mut g: Geo, at: math.Vec3) {
-    // The brow and visor project over a continuous shadowed eye opening.
+    helmet_shell(mut g, at)
+    lathe(mut g, .Ochre, 1.05, at, math.Vec3.Z, [(0.18, 5.57), (0.12, 5.76)], 8)
+    plume(mut g, at)
+}
+
+// The brow and visor project over a continuous shadowed eye opening, `gape` wider than the
+// suit wears it.
+priv fn helmet_shell(mut g: Geo, at: math.Vec3, gape: f32 = 0.0) {
     shell_plate(mut g, at, .Iron, 0.48, [hoop(4.55, 0.31, -0.37, 0.34), hoop(5.03, 0.52, -0.44, 0.46), hoop(5.26, 0.45, -0.44, 0.44)])
-    shell_plate(mut g, at, .Steel, 1.03, [
+    shell_plate(mut g, at.add(math.Vec3.Z.scale(gape)), .Steel, 1.03, [
         hoop(5.18, 0.65, -0.50, 0.52, 0.08), hoop(5.38, 0.48, -0.51, 0.51, 0.03),
         hoop(5.58, 0.29, -0.32, 0.34), hoop(5.62, 0.11, -0.17, 0.16),
     ], true)
@@ -139,8 +177,6 @@ priv fn armet(mut g: Geo, at: math.Vec3) {
             g.face(.Iron, 0.34, n, [bottom.sub(w), bottom.add(w), top.add(w), top.sub(w)], [math.Vec2.ZERO; 4])
         }
     }
-    lathe(mut g, .Ochre, 1.05, at, math.Vec3.Z, [(0.18, 5.57), (0.12, 5.76)], 8)
-    plume(mut g, at)
 }
 
 // Four corners across the sweep, turning from vertical at the socket to nearly
