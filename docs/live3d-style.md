@@ -202,9 +202,14 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   inside of an open shop goes dark a few units in. Looking down 30° under a gable's tie beam,
   the camera sees only the lower few units of a back wall more than about 4 units in. Keep
   open bays shallow (the toolmaker closes the back of its bay with a partition and keeps its
-  deep building), hang what the bay shows low (its tool rack tops out at 4.4), keep it to
-  the left of the back wall (the near side wall hides the right), and light it with a
-  `Model.lamp`.
+  deep building), or bring the work forward (an arm of its bench and the tool board behind it
+  stand 1 to 2.6 units in, on the left), hang what the bay shows low (the tool board tops out at
+  4.5), keep it to the left of the back wall (the near side wall hides the right), and light it
+  with a `Model.lamp`. Leave floor clear in front and to the right, so the bay stays deep.
+- **Place a bay's goods for both cameras.** A point `d` behind the opening shows on the map `d`
+  further right and 0.8 `d` higher than from the street. In the armory the right jamb hides the
+  right of the bay from the map and the suit outside hides the left from the street, so its helms
+  and breastplate step down from the left of the shelf to the bench at the front.
 - **Model every side.** The map shows only the +x and +y walls, but the first-person walk
   goes all the way round. Every building has windows on its back walls and a back or side door
   where the work would want one (to the yard, the pens, the woodpile), signs and emblems on

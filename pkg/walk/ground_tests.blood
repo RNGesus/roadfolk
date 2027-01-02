@@ -1,0 +1,249 @@
+namespace walk
+
+test "walk heights, shading and picks follow the drawn facets on both row parities" {
+    let w = sim.World.new(7)
+    let palette = looks(w.map, w.regions())
+    let mesh = meshes(w.map, palette).land
+    let bend = point(w.map, w.map.node(35, 37)).truncate()
+    // Probe interiors and shared edges independently of the sampler's
+    // choice of triangle. Include the steep corner on the mine road.
+    for i in 0..mesh.indices.len() / 3 {
+        let a = live3d.position(mesh.vertices[mesh.indices[i * 3]])
+        if i % 101 != 0 && length(a.truncate().sub(bend)) > STEP { continue }
+        let b = live3d.position(mesh.vertices[mesh.indices[i * 3 + 1]])
+        let c = live3d.position(mesh.vertices[mesh.indices[i * 3 + 2]])
+        let p = a.add(b).add(c).scale(1.0 / 3.0)
+        let (n, z, normal) = surface_at(w.map, p.x, p.y) ?? (0, -1.0, math.Vec3.ZERO)
+        assert (z - p.z).abs() < 0.0002
+        let up = math.Vec3.ZERO
+        for j in 0..3 { up = up.add(live3d.normal(mesh.vertices[mesh.indices[i * 3 + j]])) }
+        assert normal.dot(live3d.unit3(up)) > 0.9999
+        let .Some(verge) = look_at(w.map, palette, p.truncate()) else { fail NotFound {} }
+        assert normal.dot(verge.normal) > 0.99999
+        if w.map.is_interior(n) && water(w.map, p.truncate()).is_none() {
+            let pose = WalkPose { pos: p.truncate(), focus: p.truncate() }
+            let eye = pose.eye(w.map)
+            assert (eye.z - p.z - EYE).abs() < 0.0002
+            let .Some(cam) = Camera.facing(eye, p, SCREEN, FOVY) else { fail NotFound {} }
+            assert cam.pick(w.map, Obstacles {}, SCREEN.scale(0.5)) == .Some(n)
+            if w.map.at(n) == .None {
+                // A vertical hit arrives at the first 0.35 step below
+                // the visible triangle, never at the old coarse height.
+                let origin = p.add(math.Vec3.Z.scale(1.28))
+                assert Obstacles {}.hit(w.map, origin, math.Vec3.NEG_Z, 1.25).is_none()
+                assert Obstacles {}.hit(w.map, origin, math.Vec3.NEG_Z, 1.31) == .Some(n)
+            }
+        }
+        let edge = a.lerp(b, 0.5)
+        let d = live3d.unit2(perp(b.sub(a).truncate())).scale(0.001)
+        for xy in [edge.truncate().add(d), edge.truncate().sub(d)] {
+            if surface(w.map, xy) is .Some((_, height)) { assert (height - edge.z).abs() < 0.002 }
+        }
+    }
+}
+
+test "mine road rounds the grade under a loaded carrier without changing the saved trip" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let unseen = w.clone()
+    let node = w.map.node(35, 37)
+    let .Some(id) = w.map.road[node] else { fail NotFound {} }
+    let palette = looks(w.map, w.regions())
+    let path = w.roads[id].path.clone()
+    let pos = point(w.map, node)
+    let left = point(w.map, path[1])
+    let right = point(w.map, path[3])
+    assert path[2] == node && w.map.height[path[3]] - w.map.height[node] == 7
+    let low = grounded(w.map, pos.lerp(left, 0.1).truncate()).z
+    let high = grounded(w.map, pos.lerp(right, 0.1).truncate()).z
+    assert low < pos.z && pos.z < high
+    assert (high + low - 2.0 * pos.z).abs() < 0.3
+    let road = segment_mesh(w, palette, id, 3)
+    let carrier = w.roads[id].carrier
+    // Wait for the loaded uphill leg, then reload during the climb.
+    while w.tick < 1000 {
+        let c = w.carriers[carrier]
+        if c.carrying.is_some() && c.walker.pos == node && c.walker.next == .Some(path[3]) && c.walker.step == 1 { break }
+        w.tick()
+        unseen.tick()
+    }
+    assert w.carriers[carrier].carrying.is_some()
+    let loaded = sim.World.from_bytes(w.to_bytes())?
+    for _ in 0..5 {
+        let walker = w.carriers[carrier].walker
+        assert walker.pos == node && walker.next == .Some(path[3])
+        for alpha in [0.0f32, 0.3, 0.7] {
+            let at = actor(w.map, walker, 0, math.Vec2.X, alpha).at
+            let .Some(tread) = topmost(road, at.truncate()) else { fail NotFound {} }
+            assert (at.z - tread).abs() < 0.001
+            let cells = pixfolk.walk_cells(.Carrier, 0, [1.0, 0.0], .Standing, true)
+            let body = settler(cells, at, live3d.unit3(right.sub(pos).truncate().extend(0.0)), pixfolk.CARRIER_SHIRT)[0]
+            let fitted = Mesh {}
+            grounded_sprite(mut fitted, w.map, body, at)
+            assert fitted.vertices[0] == body.vertices[0] && fitted.vertices[3] == body.vertices[3]
+            for v in fitted.vertices {
+                if v.z > at.z + 1.5 { continue }
+                assert (v.z - grounded(w.map, math.Vec2.new(v.x, v.y), ROAD_TOP).z).abs() < 0.001
+            }
+            for radii in [BOOTS, HOOVES.scale(ANIMAL_SCALE)] {
+                let shadow = fan(w.map, at, math.Vec2.X, radii, Floor.under(w, walker))
+                assert (shadow[0].z - tread).abs() < 0.001
+                for v in shadow { assert (v.z - grounded(w.map, math.Vec2.new(v.x, v.y), ROAD_TOP).z).abs() < 0.001 }
+            }
+        }
+        w.tick()
+        unseen.tick()
+        loaded.tick()
+    }
+    for other in [unseen, loaded] {
+        assert other.checksum() == w.checksum() && other.to_bytes() == w.to_bytes()
+    }
+}
+
+test "shallow bakery apron stays earthen while the mine keeps its level stone cap" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let palette = looks(w.map, w.regions())
+    for kind in [sim.BuildingKind.Bakery, .IronMine] {
+        let i = for j in 0..w.buildings.len() { if w.buildings[j].kind == kind { break j } } else { fail NotFound {} }
+        let at = base(w.map, w.buildings[i])
+        let platform = Mesh {}
+        let apron = foundation(w, palette, i, at, mut platform)
+        assert !apron.indices.is_empty()
+        if kind == .Bakery {
+            assert platform.indices.is_empty()
+            let .Some(z) = topmost(apron, at.truncate().add(math.Vec2.X.scale(2.0))) else { fail NotFound {} }
+            assert (z - at.z - 0.05).abs() < 0.001
+        } else {
+            assert platform.vertices.any({ v => v.nw == -3.0 && v.z == at.z + 0.06 })
+        }
+    }
+}
+
+test "a pending walk terrain bake keeps its own heights across a reload" {
+    let w = sim.World.new(7)
+    let original = sim.World.from_bytes(w.to_bytes())?
+    let bake = WalkScene.start_build(w, w.regions())
+    assert !bake.step(4096) && !bake.step(1024)
+    let n = w.map.node(35, 37)
+    let p = point(original.map, n)
+    w.map.height[n] += 5
+    assert !bake.scene.fits(w) && bake.scene.fits(original)
+    assert point(w.map, n).z > p.z + 1.0
+    assert bake.scene.models.meshes.len() == 1
+    // Until publication the current walk can still pick the old slope.
+    let eye = p.add(math.Vec3.Z.scale(EYE))
+    let o = Obstacles.new(original)
+    assert o.hit(original.map, eye, math.Vec3.NEG_Z) == .Some(n)
+    assert o.obstruction(original.map, p.truncate()) <= 0.0
+    while bake.scene.models.meshes.len() == 1 { assert !bake.step(1024) }
+    assert same_mesh_bits(bake.scene.models.meshes[1], meshes(original.map, bake.scene.palette).land)
+}
+
+/// Sample edges and interiors, including triangles straddling a ridge.
+priv fn yard_clearance(m: Mesh, map: sim.Map) -> (f32, f32) {
+    let (low, high) = (std.f32.MAX, std.f32.MIN)
+    for i in 0..m.indices.len() / 3 {
+        let a = live3d.position(m.vertices[m.indices[3 * i]])
+        let b = live3d.position(m.vertices[m.indices[3 * i + 1]])
+        let c = live3d.position(m.vertices[m.indices[3 * i + 2]])
+        for x in 0..=4 {
+            for y in 0..=4 - x {
+                let p = a.add(b.sub(a).scale(x.to_f32() * 0.25)).add(c.sub(a).scale(y.to_f32() * 0.25))
+                let lift = p.z - grounded(map, p.truncate()).z
+                low = low.min(lift)
+                high = high.max(lift)
+            }
+        }
+    }
+    (low, high)
+}
+
+test "yard mats clear the mine road crease and fade below the road shoulder" {
+    let w = sim.World.new(7)
+    let palette = looks(w.map, w.regions())
+    let node = w.map.node(35, 37)
+    let bend = point(w.map, node)
+    for offset in [math.Vec2.ZERO, math.Vec2.new(3.0, -4.0), math.Vec2.new(-2.0, 2.0)] {
+        let p = Placement { cluster: .FisherNetFrame, pos: bend.add(offset.extend(0.0)), node, yaw: 0.0, seed: 7 }
+        let m = p.ground_mesh(w.map, palette)
+        let (low, high) = yard_clearance(m, w.map)
+        assert low > 0.038 && low < VERGE_LIFT
+        assert high > VERGE_LIFT && high < RIM_LIFT
+    }
+}
+
+test "earth apron shadows clear the fill and cross the walls without a step" {
+    let sites: u64 = 0
+    let (bakery, smelter) = (false, false)
+    for seed in [7u64, 11, 23] {
+        let w = sim.World.new(seed)
+        let _ = sim.scenario.build_demo_economy(mut w)
+        let palette = looks(w.map, w.regions())
+        for i in 0..w.buildings.len() {
+            let b = w.buildings[i]
+            let at = base(w.map, b)
+            let platform = Mesh {}
+            let apron = foundation(w, palette, i, at, mut platform)
+            if !platform.indices.is_empty() || apron.vertices.is_empty() { continue }
+            let half = live3d.footprint_half(b.size_on(w.map))
+            let shadow = shade_mesh(sunlight.Light.at(9603), 1.8 * half, at, MODEL_YAW, half, w.map, .Some(b.node))
+            // Sample the actual triangles, including the ragged outer rings.
+            // The approach precedes the four apron bands and runs beyond them.
+            let bands = 4 * 40 * 2
+            let end = apron.indices.len() / 3
+            for t in end - bands..end {
+                let v = [live3d.position(apron.vertices[apron.indices[3 * t + j]]) for j in 0..3]
+                let (a, m, c) = (v[0], v[1], v[2])
+                for p in [a, m, c, a.lerp(m, 0.5), m.lerp(c, 0.5), c.lerp(a, 0.5), a.add(m).add(c).scale(1.0 / 3.0)] {
+                    let .Some(z) = topmost(shadow, p.truncate()) else { fail NotFound {} }
+                    assert z > p.z + 0.01
+                }
+            }
+            // A flat quad over a lower hillside leaves a slit at eye level.
+            for side in 0..4 {
+                for j in 0..24 {
+                    let d = rotate(axis(MODEL_YAW), CORNERS[side].lerp(CORNERS[(side + 1) % 4], j.to_f32() / 24.0))
+                    let .Some(inside) = topmost(shadow, at.truncate().add(d.scale(half - 0.01))) else { fail NotFound {} }
+                    let .Some(outside) = topmost(shadow, at.truncate().add(d.scale(half + 0.01))) else { fail NotFound {} }
+                    assert (inside - outside).abs() < 0.005
+                }
+            }
+            // A positive extent would discard the shadow inside the square.
+            for v in shadow.vertices { assert v.nz <= 0.0 }
+            sites += 1
+            bakery = bakery || seed == 7 && b.kind == .Bakery && b.node == w.map.node(32, 28)
+            smelter = smelter || seed == 11 && b.kind == .IronSmelter && b.node == w.map.node(33, 28)
+        }
+    }
+    assert sites == 28 && bakery && smelter
+}
+
+test "a faded fisher yard cannot cut through its neighbour's worn centre" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    while w.tick < 9603 { w.tick() }
+    let palette = looks(w.map, w.regions())
+    let sites = compute_placements(w, Obstacles.new(w))
+    let net = for p in sites { if p.cluster == .FisherNetFrame { break p } } else { fail NotFound {} }
+    let fish = for p in sites { if p.cluster == .FisherCatch { break p } } else { fail NotFound {} }
+    let mats = [net.ground_mesh(w.map, palette), fish.ground_mesh(w.map, palette)]
+    let crossed = false
+    // At the outer grass edge of either mat the other one should show
+    // through wherever its earth still has colour.
+    for i in 0..2 {
+        for v in mats[i].vertices {
+            let xy = math.Vec2.new(v.x, v.y)
+            let .Some(l) = look_at(w.map, palette, xy) else { fail NotFound {} }
+            let rgb = l.grass.scale(255.0)
+            if v.r != rgb.x.to_u8() || v.g != rgb.y.to_u8() || v.b != rgb.z.to_u8() { continue }
+            let ground = grounded(w.map, xy).z
+            assert v.z < ground + VERGE_LIFT
+            if topmost(mats[1 - i], xy) is .Some(z) && z > ground + 0.06 {
+                assert z > v.z + 0.015
+                crossed = true
+            }
+        }
+    }
+    assert crossed
+}

@@ -41,6 +41,12 @@ g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
 - `Loft.new(sides)` needs at least three sides. Each `ring` callback returns
   a point and a UV for each corner, counterclockwise as seen from the tip.
   Keep the starting corner aligned between rings. For wood, run U along the grain.
+- `control_point(section, corner)` returns the original Z-up position from a
+  ring or sheet row. Both indices start at zero. For example, use
+  `sheet.control_point(i, 0)` and `sheet.control_point(i + 1, 0)` to fit a
+  cut end to an unsubdivided sheet without storing a second grid. Add the
+  same origin as the mesh. Subdivision can move the finished edge away
+  from these control points.
 - `rim(weight)` sharpens the latest perimeter. `ridge(corner, weight)` sharpens
   the edge from the previous ring to that corner. Each subdivision consumes
   one unit of weight. Cap convex, even-sided ends when visible.
@@ -114,8 +120,8 @@ differ across it. Use ordinary rings for a continuous subdivided shell.
 position including the origin, unit normal and grain UV. Return RGB
 multipliers for the material. The ink ID, grain, normals and indices stay
 intact. For example, the [tree trunk](tree_wood.blood) sets V to the trunk
-radius at ridges and zero in hollows. Check for later colour overrides
-such as the fir base coat in [conifer](nature.blood).
+radius at ridges and zero in hollows. The trunk and bough painters use the
+base multiplier from `fir_wood` to shade fir bark and branch collars.
 
 ## Nature, animals and yards
 
@@ -618,7 +624,7 @@ pub fn chips(mut g: Geo, mut rng: Rng, at: math.Vec2, along: math.Vec2)
 pub fn chopping_block(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, direction: math.Vec3)
 pub fn grindstone(mut g: Geo, mut rng: Rng, at: math.Vec3, axis: math.Vec3, r: f32)
 pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32)
-pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32)
+pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32, reach: f32 = 1.9)
 pub fn lantern(mut g: Geo, at: math.Vec3, out: math.Vec3) -> math.Vec3
 pub fn plank_stack(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, len: f32, per_row: u64, rows: u64)
 pub fn saw_blade(mut g: Geo, c: math.Vec3, axis: math.Vec3, r: f32, teeth: u64) -> (u64, u64)

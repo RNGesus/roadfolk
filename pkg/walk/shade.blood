@@ -611,16 +611,32 @@ priv fn shadow_quad(mut mesh: Mesh, light: sunlight.Light, half: f32, origin: ma
     mesh.quad(quad)
 }
 
-pub fn shade_mesh(light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32, yard: f32, map: sim.Map, node: Option<u32>) -> Mesh {
+pub fn shade_mesh(light: sunlight.Light, half: f32, origin: math.Vec3, yaw: f32, yard: f32, map: sim.Map, node: Option<u32>, raised: bool = false) -> Mesh {
     let mesh = Mesh {}
     let extent = yard / (2.0 * half)
     let lift: f32 = if node.is_some() { 0.13 } else { 0.0 }
     let turn = axis(-yaw)
-    if yard > 0.0 { shadow_quad(mut mesh, light, half, origin, yaw, yard, lift, -extent) }
+    // Only stone platforms have a step. Keep a single continuous shadow
+    // across an earth apron and carry the wear mask over the same mesh.
+    let apron = yard > 0.0 && node.is_some() && !raised
+    if yard > 0.0 && !apron { shadow_quad(mut mesh, light, half, origin, yaw, yard, lift, -extent) }
     if node is .Some(n) {
+        // Bound the rounded apron by its square, allowing for the frayed
+        // edge extending up to 15% past a ring.
+        let width = 1.15 * yard
+        // Ignore rounding in the sampled footing height on a level field.
+        let level = origin.z - 0.0001
+        let fill: Option<(f32, f32)> = if apron { .Some((level, 1.5 * width)) } else { .None }
         nearby_faces(map, n, half, { tri =>
-            for p in tri { mesh.push(receiver(light, half, origin, turn, p.add(math.Vec3.Z.scale(lift)), extent)) }
-        })
+            for p in tri {
+                let q = p.add(math.Vec3.Z.scale(lift))
+                if apron && p.z < level {
+                    let d = rotate(turn, p.sub(origin).truncate())
+                    q.z += apron_fill(origin.z - p.z, d.x.abs().max(d.y.abs()) / width)
+                }
+                mesh.push(receiver(light, half, origin, turn, q, if apron { -extent } else { extent }))
+            }
+        }, fill)
     }
     mesh
 }

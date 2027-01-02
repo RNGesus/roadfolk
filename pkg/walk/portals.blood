@@ -1,5 +1,5 @@
 /// The sim owns unlocks and the shared timer. Walk owns approach clearance,
-/// aim, menu hit testing and arrival. All views use live3d's marker anchors.
+/// aim, menu hit testing and arrival. Both views use live3d's marker positions.
 namespace walk
 
 @derive(Copy)
@@ -31,7 +31,7 @@ priv fn landing(map: sim.Map, o: Obstacles, arch: u32, front: u32) -> Option<u32
 }
 
 priv fn approach(map: sim.Map, o: Obstacles, marker: live3d.PortalMarker) -> Gate {
-    Gate { portal: marker.portal, arch: marker.arch, at: marker.at, front: marker.front,
+    Gate { portal: marker.portal, arch: marker.arch, at: grounded(map, marker.at.truncate()), front: marker.front,
         landing: landing(map, o, marker.arch, marker.front) }
 }
 
@@ -274,12 +274,21 @@ priv fn PortalMesh.draw(p: PortalMesh, mut f: WalkFrame, node: Option<u32>, mut 
 
 priv fn draw_portals(mut f: WalkFrame, world: sim.World, mut bank: Models, mut dots: Vec<Dot>, knob: (str, str) -> f32) {
     for m in live3d.portal_markers(world) {
-        if !f.visible(m.at) { continue }
-        let id = bank.portal(m.art, m.at, m.yaw) { m.geometry(world.map) }
+        let at = grounded(world.map, m.at.truncate())
+        if !f.visible(at) { continue }
+        let id = bank.portal(m.art, at, m.yaw) {
+            let turn = axis(m.yaw)
+            let geo = m.art.geometry({ xy =>
+                let p = at.truncate().add(rotate(turn, xy))
+                (surface(world.map, p) ?? (0, at.z)).1 - at.z
+            })
+            geo.transform(m.yaw - MODEL_YAW, math.Vec3.ZERO)
+            geo
+        }
         let p = bank.portals[id]
         if p.ids.shade is .Some(shade) {
             let below = (surface(world.map, m.at.truncate()) ?? (m.arch, 0.0)).0
-            shadow(mut f, .Portals, world.map, m.at, below, 0.0, bank, shade)
+            shadow(mut f, .Portals, world.map, at, below, 0.0, bank, shade)
         }
         p.draw(mut f, .Some(m.arch), mut dots, knob)
     }
