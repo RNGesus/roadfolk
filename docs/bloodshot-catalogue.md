@@ -10,9 +10,9 @@ Start with what a player can distinguish at 2.8×. Check the same feature on foo
 | --- | --- | --- | --- |
 | Bakery and Brewery | [PR #343](https://github.com/RNGesus/roadfolk/pull/343) open | Bakery 2 → 4, Brewery 2 → 4 | [Walk](https://github.com/RNGesus/roadfolk/blob/e8d61ebf953607e422212658f31188cdf3ad28ab/docs/concepts/bloodshot-hearths/close.png) · Clay is warmer and flue more flared than painted. Copper still mottles slightly in shade. |
 | Woodcutter and Fisher | [PR #344](https://github.com/RNGesus/roadfolk/pull/344) open | Woodcutter 2 → 4, Fisher 2 → 4 | [Walk](https://github.com/RNGesus/roadfolk/blob/e18228bf9091ffe353727d5a2d37a126cc07fff9/docs/concepts/bloodshot-timber-and-boat/walk.png) · Bright axe poll and strong splits. Net approaches the window. |
-| Iron Smelter | Round 2 in progress | 2 → 3 in round 1 | [Baseline](concepts/bloodshot-catalogue/metal.png) · Lower the flames and correct wedge shadows. |
+| Iron Smelter | Round 2 passed, angle study requested | 2 → 3 → 4 | [Baseline](concepts/bloodshot-catalogue/metal.png) · Low coals, tapered masonry and new tongs. Flames still look rounded up close. Turn the oven toward the map camera and recheck the stair, barrels, glow and fire cycle. |
 | Mint | Round 2 passed, awaiting batch PR | 2 → 3 → 4 | Oak press, softer relief and sign clearance. All six poses retained, each down 1,788 vertices and 12 triangles. The die still stops 0.23 model units above the blank, as on main. |
-| Sawmill and Quarry | Sawmill modelling, Quarry queued | Pending | [Baseline](concepts/bloodshot-catalogue/timber.png) · Check the turning saw and hoist against their backgrounds. |
+| Sawmill and Quarry | Both modelling | Pending | [Baseline](concepts/bloodshot-catalogue/timber.png) · Check the turning saw and hoist against their backgrounds. |
 
 Scores are item 7 out of 5 from blind, independent Opus reviews of the changed forms. Pass requires at least 4 on that item and at least 3 on every other applicable item. An open PR still needs the owner's decision. A blank score means no campaign verdict. **Keep** records a specific feature worth preserving from the initial comparison. **Inspect** flags a question to test before committing to a change. Priority 1 is the next sequence, 2 follows, 3 is a smaller or previously polished detail.
 
@@ -27,7 +27,7 @@ Scores are item 7 out of 5 from blind, independent Opus reviews of the changed f
 | [Woodcutter](../pkg/live3d/woodcutter.blood) | Firewood rack, sawhorse, stumps | #344 covers the log bearings, cut faces and axe. Inspect 3 · [Yard stumps](concepts/yards/woodcutter-walk.png) still use the shared kit. |
 | [Fisher](../pkg/live3d/fisher.blood) | Net frame, catch, oars and reeds | #344 covers the hauled boat and net. Keep the land rollers and mooring. Inspect 3 · [Drying fish](concepts/yards/fisher-walk.png) at shoreline distance. |
 | [Sawmill](../pkg/live3d/sawmill.blood) | Planks, logs, blade stand | Modelling · Flat pale blade, teeth against the dark bay, feed log and table contact. Preserve the [lumber stacks](concepts/donkeys-and-sawmill/sawmill.png). |
-| [Quarry](../pkg/live3d/quarry.blood) | Dressed blocks, mason trestle, stone sled | Inspect 1 · Hoist rope, pulley and weight of the hanging block. Keep [fractured faces](concepts/mine-and-quarry/quarry.png) from [#333](https://github.com/RNGesus/roadfolk/pull/333). |
+| [Quarry](../pkg/live3d/quarry.blood) | Dressed blocks, mason trestle, stone sled | Modelling · Hoist rope, pulley and weight of the hanging block. Keep [fractured faces](concepts/mine-and-quarry/quarry.png) from [#333](https://github.com/RNGesus/roadfolk/pull/333). |
 | [Well](../pkg/live3d/well.blood) | Five bucket heights, trough, pails, barrels | Inspect 1 · Bucket disappears under eave. Check winding drum, rope continuity and coping thickness through the cycle. |
 | [Forester](../pkg/live3d/forester.blood) | Nursery, potting bench, water butt | Inspect 1 · Thin stems and sparse flat leaves. Check [sapling silhouettes](concepts/live-forester-closeup.png), soil and planter rims. |
 
@@ -35,7 +35,7 @@ Scores are item 7 out of 5 from blind, independent Opus reviews of the changed f
 
 | Model | Variants and yard | Decision and focus |
 | --- | --- | --- |
-| [IronSmelter](../pkg/live3d/smelter.blood) | Four fire poses, casting ladle | Modelling · Stepped box shoulders, shallow bright mouth and flat hearth. [Previous close view](concepts/live-furnace-mouth-compare.png). |
+| [IronSmelter](../pkg/live3d/smelter.blood) | Four fire poses, casting ladle | Angle study · Show more of the hearth without turning the hall. [Previous close view](concepts/live-furnace-mouth-compare.png). |
 | [Mint](../pkg/live3d/mint.blood) | Six press poses, assay balance | Round 2 passed · Coin now hangs clear of the column. The press still overlaps the entrance from some angles. Keep lit lattice and [press travel](concepts/live-mint-press.mp4). |
 | [Toolmaker](../pkg/live3d/toolmaker.blood) | Coal and iron, timber and wheel, quench rack | Keep the [open bench, tool board and warm lamp](concepts/workshops/toolmaker.png) from [#323](https://github.com/RNGesus/roadfolk/pull/323). Inspect 3 · grindstone hub and anvil edge. |
 | [Armory](../pkg/live3d/armory.blood) | Shield rack, plate harness, helmets, polearms | Keep [modelled armour](concepts/bloodshot/armour.jpg) and separated highlights. Inspect 3 · [shield visibility and spearhead spacing](concepts/workshops/armory.png). |
