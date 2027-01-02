@@ -251,27 +251,88 @@ pub fn mine(deposit: Deposit) -> Model {
         g.vertices[vi] = v
     }
     let flame = flame.add(math.Vec3.Y.scale(MINE_AY))
-    // A winding wheel on a headframe over the shaft on the hilltop (not for the granite mine,
-    // which quarries its face).
-    if deposit != Deposit.Granite {
-        let (hx, top) = (-3.4f32, 15.8f32)
-        for y in [-1.5f32, 1.5] {
-            block(mut g, Mat.Oak, jitter(mut rng, 0.05), math.Vec3.new(hx - 0.4, y - 0.4, 8.0), math.Vec3.new(hx + 0.4, y + 0.4, top), BEVEL)
-            beam(mut g, Mat.Oak, math.Vec3.new(hx + 3.0, y, 8.6), math.Vec3.new(hx + 0.3, y, top - 1.2), 0.5)
-        }
-        block(mut g, Mat.Oak, 0.95, math.Vec3.new(hx - 0.5, -2.2, top - 0.1), math.Vec3.new(hx + 0.5, 2.2, top + 0.6), BEVEL)
-        block(mut g, Mat.Oak, 0.9, math.Vec3.new(hx - 0.45, -1.9, top - 5.2), math.Vec3.new(hx + 0.45, 1.9, top - 4.6), BEVEL)
-        let hub = math.Vec3.new(hx, 0.0, top - 2.3)
-        wheel(mut g, mut rng, hub, math.Vec3.Y, 2.05, 0.45, 8)
-        rod(mut g, Mat.Iron, Mat.Iron, 1.0, hub.sub(math.Vec3.Y.scale(1.6)), hub.add(math.Vec3.Y.scale(1.6)), 0.13, 6)
-        rope(mut g, Mat.Iron, hub.add(math.Vec3.new(2.0, 0.0, 0.0)), math.Vec3.new(hx + 2.0, 0.0, 8.0), 0.08)
-    }
+    if deposit != Deposit.Granite { headframe(mut g, mut rng) }
     Model {
         geo: g,
         emitters: [(Emit.Glow, flame)],
         spin: .None,
         lamp: .Some((flame.add(math.Vec3.new(0.6, 0.6, 0.0)), 1.3)),
     }
+}
+
+/// Carry the axle forward of the posts on two braced ledgers, clear of the cap.
+priv fn headframe(mut g: Geo, mut rng: Rng) {
+    let hub = math.Vec3.new(-2.75, 0.0, 13.85)
+    let axis = math.Vec3.Y
+    for y in [-2.4f32, 2.4] {
+        // Keep both feet on the crown, inside the undercut below the moss.
+        block(mut g, .Oak, jitter(mut rng, 0.05), math.Vec3.new(-5.15, y - 0.4, 9.7), math.Vec3.new(-4.35, y + 0.4, 15.7), BEVEL)
+        beam(mut g, .Oak, math.Vec3.new(-1.5, y, 9.7), math.Vec3.new(hub.x, y, 13.0), 0.63)
+        block(mut g, .Oak, 1.04, math.Vec3.new(-4.85, y - 0.38, 12.75), math.Vec3.new(-1.97, y + 0.38, 13.38), 0.09)
+        let seat = hub.add(axis.scale(y))
+        block(mut g, .Iron, 1.16, seat.sub(math.Vec3.new(0.57, 0.32, 0.5)), seat.add(math.Vec3.new(0.57, 0.32, 0.41)), BEVEL)
+        lathe(mut g, .Steel, 0.68, seat, axis.scale(y.signum()), [(0.36, 0.3), (0.32, 0.4), (0.2, 0.4)], 10)
+    }
+    block(mut g, .Plank, 0.95, math.Vec3.new(-5.25, -3.4, 15.62), math.Vec3.new(-4.25, 3.4, 16.4), BEVEL)
+    rod(mut g, .Iron, .Steel, 1.05, hub.sub(axis.scale(2.94)), hub.add(axis.scale(2.94)), 0.21, 8)
+    rod(mut g, .DarkWood, .Oak, 1.0, hub.sub(axis.scale(1.42)), hub.add(axis.scale(1.42)), 0.89, 12)
+    let shade = jitter(mut rng, 0.05)
+    for side in [-1.0f32, 1.0] {
+        let n = axis.scale(side)
+        let centre = hub.add(n.scale(1.12))
+        for i in 0..3 {
+            let a = (i.to_f32() + 0.28) * std.f32.PI / 3.0
+            let d = math.Vec3.new(a.cos(), 0.0, a.sin()).scale(1.98)
+            beam(mut g, .Plank, centre.sub(d), centre.add(d), 0.32)
+        }
+        winding_rim(mut g, centre, shade)
+        lathe(mut g, .Iron, 1.25, centre, n, [(0.56, 0.28), (0.53, 0.39), (0.19, 0.39)], 10)
+    }
+    winding_rope(mut g, hub)
+}
+
+/// A broad flat cheek with a worn arris and a darker return behind the spokes.
+priv fn winding_rim(mut g: Geo, centre: math.Vec3, shade: f32) {
+    let sides: u64 = 20
+    let rim = Loft.new(sides)
+    let profile = bevel(math.Vec2.new(0.26, 0.23), 0.08)
+    for i in 0..=profile.len() {
+        let p = profile[i % profile.len()]
+        rim.ring({ j =>
+            let a = j.to_f32() * std.f32.TAU / sides.to_f32()
+            let r = 2.1 + p.x
+            (math.Vec3.new(r * a.cos(), p.y, -r * a.sin()), math.Vec2.new(a * r, p.x))
+        })
+    }
+    g.bloodshot_tinted(.Plank, centre, rim.mesh(30.0), { _, n, uv =>
+        let edge = if n.y.abs() > 0.5 && n.y.abs() < 0.9 { 0.23 } else { 0.0 }
+        math.Vec3.splat(shade * (0.93 + 0.67 * uv.y + edge))
+    })
+}
+
+/// Four turns of hemp, with the last running straight down into the shaft.
+priv fn winding_rope(mut g: Geo, hub: math.Vec3) {
+    let (radius, pitch) = (1.03f32, 0.34f32)
+    let steps: u64 = 16
+    let last = 4 * steps
+    let cord = Loft.new(8)
+    for i in 0..=last + 1 {
+        let turn = std.num.min(i, last).to_f32() / steps.to_f32()
+        let a = turn * std.f32.TAU
+        let out = math.Vec3.new(a.cos(), 0.0, -a.sin())
+        // Bury the first end inside the drum. Extend the last ring below the guide.
+        let centre = out.scale(if i == 0 { 0.67 } else { radius })
+            .add(math.Vec3.new(0.0, (2.0 - turn) * pitch, if i > last { -5.0 } else { 0.0 }))
+        cord.ring({ j =>
+            let t = j.to_f32() * std.f32.TAU / 8.0
+            (centre.add(math.Vec3.Y.scale(0.18 * t.cos())).add(out.scale(0.18 * t.sin())), math.Vec2.new(turn, t.sin()))
+        })
+    }
+    g.bloodshot_tinted(.Sack, hub, cord.mesh(55.0), { _, _, uv => math.Vec3.splat(0.64 + 0.33 * uv.y) })
+    // Seat the guide on the higher shelf, clear of the seam behind the roof.
+    let guide = hub.add(math.Vec3.new(radius, -2.0 * pitch, -2.35))
+    block(mut g, .Oak, 1.04, guide.sub(math.Vec3.new(0.56, 0.56, 1.0)), guide.add(math.Vec3.new(0.56, 0.56, 0.0)), 0.09)
+    lathe(mut g, .Iron, 1.16, guide, math.Vec3.Z, [(0.42, -0.03), (0.36, 0.1), (0.24, 0.1), (0.22, 0.0)], 10)
 }
 
 /// A square timber `w` thick from `a` to `b`, its faces square to the vertical plane through it.

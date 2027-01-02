@@ -126,6 +126,15 @@ const FOLD_COLUMNS: u64 = 3
 /// A full flour sack sitting at `at`: a slumped, lumpy body, the neck gathered into deep folds
 /// under a cord, the cloth above it flaring into an open, uneven mouth.
 pub fn sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32) {
+    sack_with_body(mut g, mut rng, at, r, h, { _, _, _, _ => false })
+}
+
+/// A custom body can meet the gathered mouth at the tie. Return true after drawing it
+/// as one part to continue the same ink across the cloth, false for the usual belly.
+priv fn sack_with_body(
+    mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32,
+    body: (mut Geo, [math.Vec3], u64, f32) -> bool,
+) {
     // Radius, height, fold depth and how far the edge wanders, up the outside from the base and
     // down into the mouth. [`foot_greenery`] plants round the lower body: move that and the
     // grass of every yard with a sack moves too.
@@ -177,10 +186,13 @@ pub fn sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32) {
             cloth.push(at.add(math.Vec3.new(d.x * s, d.y * s, std.f32.max(d.z, 0.0))).add(slump.scale(square(d.z / h))))
         }
     }
-    g.next_part()
+    let start = if body(mut g, cloth[tie * columns..(tie + 1) * columns], first, shade) { tie } else {
+        g.next_part()
+        0
+    }
     let base = g.vertices.len().to_u32()
     let wide = columns + 1
-    for row in 0..rows.len() {
+    for row in start..rows.len() {
         let (radius, height, depth, _) = rows[row]
         let (below, above) = (if row == 0 { 0 } else { row - 1 }, std.num.min(row + 1, rows.len() - 1))
         let inside = row + 2 >= rows.len()
@@ -196,9 +208,9 @@ pub fn sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32) {
             lit_point(mut g, vertex_paint(g, .Sack, shade * tone), cloth[row * columns + here], n, uv)
         }
     }
-    for row in 0..rows.len() - 1 {
+    for row in start..rows.len() - 1 {
         for c in 0..columns {
-            let a = base + (row * wide + c).to_u32()
+            let a = base + ((row - start) * wide + c).to_u32()
             let b = a + wide.to_u32()
             if row > 0 { for i in [a, a + 1, b + 1] { g.indices.push(i) } }
             if row + 2 < rows.len() { for i in [a, b + 1, b] { g.indices.push(i) } }
