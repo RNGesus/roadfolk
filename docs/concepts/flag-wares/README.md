@@ -1,7 +1,7 @@
 # Goods at a flag
 
-Goods waiting at a flag on foot, with eight at once. Each pair shows `f99fb49a` on the left and now
-on the right.
+Each pair shows eight goods waiting at a flag in the walk. Both views use the smoothed terrain
+from #339, with `2ef8d5ec` on the left and `a42aa0f9` on the right.
 
 On level ground by the castle:
 
@@ -18,6 +18,8 @@ On the hillside by the mine, the last from a low angle:
 
 - Goods lean with the slope across them. Planks and logs are drawn with the far end higher, so they
   lean only by what is left, and their shadows run back beneath that end.
+- Each shadow samples the same ground as the goods at its centre and six corners. A small lift
+  keeps it visible where a path crosses a hollow or the lake bed drops away.
 
 At a cliff edge, with a drop of seven height steps:
 
