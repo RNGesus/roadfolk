@@ -39,66 +39,75 @@ priv fn leaf_in_tri(p: [math.Vec3; 3], toward: math.Vec3, k: f32, mut g: Geo, ma
     g.face(mat, shade * k, n, ordered, uv)
 }
 
-/// A young tree `h` tall, as forester.png paints it: a clear slender stem, three pairs of plump
-/// leaves held up on short twigs, each pair across the one below, and one leaf upright at the
-/// tip. The crown is narrower than it is tall, so a row of them keeps air between the trees.
+/// A young tree with a flared foot, three pairs of forks and an upright bud.
 pub fn sapling(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32) {
-    let top = at.add(math.Vec3.new(rng.range(-0.05, 0.05), rng.range(-0.05, 0.05), h * 0.76))
-    // The leaves draw from a stream of their own, and the model's gives up what the
-    // first saplings took, so nothing laid after a tree moves.
+    let lean = math.Vec3.new(rng.range(-0.05, 0.05), rng.range(-0.05, 0.05), 0.0)
+    // Keep later props in the model's stream in step with the original trees.
     for _ in 0..16 { let _ = rng.range(0.0, 1.0) }
     let own = own_stream(at)
-    rod(mut g, .Trunk, .Trunk, 0.8, at, top, h * 0.026, 6)
-    let pairs: [(f32, f32, f32); 3] = [(0.47, 0.235, 0.65), (0.64, 0.26, 0.75), (0.81, 0.235, 0.95)]
-    for i in 0..pairs.len() {
-        let (t, len, rise) = pairs[i]
-        let root = at.add(top.sub(at).scale(t))
-        // Across the last pair, and never end on to the map's camera.
-        let a: f32 = (i % 2).to_f32() * std.f32.PI * 0.5 + own.range(-0.16, 0.16)
+    let top = at.add(lean).add(math.Vec3.Z.scale(h * 0.75))
+    let stem = Loft.branch(6, unit3(math.Vec3.Y.cross(top.sub(at))), [
+        (at, h * 0.052),
+        (at.add(math.Vec3.Z.scale(h * 0.09)), h * 0.034),
+        (at.lerp(top, 0.47), h * 0.029),
+        (top, h * 0.016),
+    ])
+    stem.cap(.End)
+    g.bloodshot_tinted(.Trunk, math.Vec3.ZERO, stem.mesh(65.0), { p, _, _ =>
+        math.Vec3.splat(0.65 + 0.45 * std.f32.min((p.z - at.z) / (0.18 * h), 1.0))
+    })
+    // The middle pair reaches round the stem, leaving light between the two side forks.
+    let forks: [(f32, f32, f32, f32); 3] = [
+        (0.316, -0.04, 0.56, 0.237), (0.444, 1.91, 1.04, 0.224), (0.564, -0.08, 0.925, 0.25),
+    ]
+    for (level, angle, rise, len) in forks {
         for side in [-1.0f32, 1.0] {
+            let root = at.lerp(top, (level + own.range(-0.024, 0.024)) / 0.75)
+            let a = angle + own.range(-0.14, 0.14)
             let out = math.Vec3.new(a.cos(), a.sin(), 0.0).scale(side)
-            let dir = unit3(out.add(math.Vec3.Z.scale((rise + own.range(-0.08, 0.08)))))
-            let base = root.add(dir.scale(h * 0.065))
-            rod(mut g, .Trunk, .Trunk, 0.8, root, base.add(dir.scale(h * 0.02)), h * 0.013, 4)
-            young_leaf(mut g, jitter(mut own, 0.06), base, dir, h * len)
+            let dir = unit3(out.add(math.Vec3.Z.scale(rise + own.range(-0.12, 0.12))))
+            let base = root.add(out.scale(h * 0.064)).add(math.Vec3.Z.scale(h * 0.081))
+            let twig = Loft.branch(4, out.cross(math.Vec3.Z), [
+                (root, h * 0.018),
+                (base.add(dir.scale(h * 0.017)), h * 0.009),
+            ])
+            twig.cap(.End)
+            g.bloodshot_mesh(.Trunk, 1.18, math.Vec3.ZERO, twig.mesh(75.0))
+            young_leaf(mut g, jitter(mut own, 0.06), base, dir, h * len, own.range(-0.09, 0.09))
         }
     }
-    young_leaf(mut g, 1.06, top.sub(math.Vec3.Z.scale(h * 0.01)), math.Vec3.Z, h * 0.28)
+    young_leaf(mut g, 1.08, top.sub(math.Vec3.Z.scale(h * 0.02)), math.Vec3.Z, h * 0.30, own.range(-0.105, 0.105))
 }
 
-/// One plump leaf of a [`sapling`], `len` long from `base` along `dir`: broad below its middle,
-/// pointed at the tip and as thick as it needs to show from its edge too. Pale above and a deeper
-/// green below, with the fold of the midrib between a lighter and a darker half. It turns its
-/// upper side to the sun and the map's camera, as far as its stalk lets it.
-priv fn young_leaf(mut g: Geo, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32) {
-    let s = unit3(dir.cross(math.Vec3.new(0.5, 0.5, 0.45)))
-    let up = s.cross(dir)
-    g.one_part({ g =>
-        for face in [1.0f32, -1.0] {
-            for side in [-1.0f32, 1.0] {
-                let tone: f32 = shade * if face > 0.0 { 1.16 + 0.11 * side } else { 0.98 + 0.06 * side }
-                // Anticlockwise from the side it shows.
-                let turn: [(u64, f32); 4] = if face * side > 0.0 { [(0, 0.0), (0, 1.0), (1, 1.0), (1, 0.0)] } else { [(0, 0.0), (1, 0.0), (1, 1.0), (0, 1.0)] }
-                for i in 0..3 {
-                    let p: Vec<math.Vec3> = []
-                    let n: Vec<math.Vec3> = []
-                    for (step, edge) in turn {
-                        // Both halves meet in one point at the tip.
-                        if i + step == 3 && edge > 0.0 { continue }
-                        let (along, wide, thick) = YOUNG_LEAF[i + step]
-                        let round = up.scale(face * (1.0 - 0.55 * edge)).add(s.scale(side * edge))
-                        p.push(base.add(dir.scale(along * len)).add(s.scale(side * edge * wide * len)).add(up.scale(face * (1.0 - edge) * thick * len)))
-                        n.push(unit3(round.add(dir.scale(along - 0.45))))
-                    }
-                    g.smooth(.Leaf, tone, n, p, Vec.filled(p.len(), math.Vec2.ZERO))
-                }
-            }
-        }
+/// Bend a broad blade over its midrib. One shoulder unfurls before the other,
+/// and the tip turns back towards the light.
+priv fn young_leaf(mut g: Geo, shade: f32, base: math.Vec3, dir: math.Vec3, len: f32, bend: f32) {
+    let across = unit3(dir.cross(math.Vec3.new(0.52, 0.70, 0.36)))
+    let up = across.cross(dir)
+    let blade = Loft.sheet(5)
+    // Distance along the blade, width on either side, curl and fold.
+    let rows: [(f32, f32, f32, f32, f32); 5] = [
+        (0.0, 0.04, 0.04, 0.0, 0.01),
+        (0.216, 0.32, 0.26, -0.02, 0.11),
+        (0.49, 0.41, 0.395, 0.03, 0.17),
+        (0.758, 0.235, 0.31, 0.058, 0.11),
+        (1.0, 0.008, 0.008, 0.13, 0.003),
+    ]
+    for (t, left, right, curl, fold) in rows {
+        blade.row({ i =>
+            let u = [-1.0f32, -0.26, 0.0, 0.26, 1.0][i]
+            let x = u * if u < 0.0 { left } else { right }
+            let y = curl + fold * (1.0 - u.abs()) + x * (t - 0.4) * 0.64
+            let p = dir.scale(t).add(across.scale(x + bend * t * t)).add(up.scale(y))
+            (p.scale(len), math.Vec2.new(t, u))
+        })
+    }
+    g.bloodshot_tinted(.Leaf, base, blade.mesh(54.0), { _, _, uv =>
+        let ridge = if uv.y == 0.0 { 0.21f32 } else { 0.0 }
+        let light = 1.02 + 0.41 * uv.x + ridge - 0.25 * uv.y.abs() - 0.09 * uv.y
+        math.Vec3.new(light * (0.87 + 0.245 * uv.x), light, 0.83).scale(shade)
     })
 }
-
-/// Along a [`young_leaf`]: how far, how wide to each side, how thick at the midrib.
-priv const YOUNG_LEAF: [(f32, f32, f32); 4] = [(0.0, 0.05, 0.04), (0.28, 0.36, 0.19), (0.64, 0.3, 0.16), (1.0, 0.0, 0.0)]
 
 /// A pine `h` tall at `at`, its lowest boughs reaching `r`: a short trunk under five tiers of
 /// thick drooping boughs, as hunter.png paints it. Each bough swells to a rounded tip that hangs
@@ -193,21 +202,40 @@ priv fn bough_put(tone: f32, points: [math.Vec3], toward: math.Vec3, mut g: Geo,
 
 /// A plank box of soil `w` square and `h` high at `at`, with a sapling `tree` tall in it.
 pub fn planter(mut g: Geo, mut rng: Rng, at: math.Vec3, w: f32, h: f32, tree: f32) {
-    let hw: f32 = w * 0.5
-    let t: f32 = 0.24
-    let rows: i64 = 2
-    for k in 0..rows {
-        let (z0, z1) = (h * k.to_f32() / rows.to_f32(), h * (k + 1).to_f32() / rows.to_f32())
-        for (o, a, b) in [
-            (math.Vec3.new(-hw, -hw, 0.0), math.Vec3.X.scale(w), math.Vec3.Y.scale(t)),
-            (math.Vec3.new(-hw, hw - t, 0.0), math.Vec3.X.scale(w), math.Vec3.Y.scale(t)),
-            (math.Vec3.new(-hw, -hw + t, 0.0), math.Vec3.X.scale(t), math.Vec3.Y.scale((w - 2.0 * t))),
-            (math.Vec3.new(hw - t, -hw + t, 0.0), math.Vec3.X.scale(t), math.Vec3.Y.scale((w - 2.0 * t))),
-        ] {
-            let shade = jitter(mut rng, 0.08)
-            cuboid(mut g, .Plank, shade, at.add(o).add(math.Vec3.Z.scale((z0 + 0.02))), a, b, math.Vec3.Z.scale((z1 - z0 - 0.04)), 0.07)
+    let hw = w * 0.5
+    let t = w * 0.135
+    let sill = h * 0.57
+    // Recess the lower boards between upright corner cleats.
+    let inset = hw - t * 0.28
+    block(mut g, .Plank, 1.12, at.add(math.Vec3.new(-inset, -inset, 0.02)), at.add(math.Vec3.new(inset, inset, sill)), 0.055)
+    for x in [-hw, hw - t] {
+        for y in [-hw, hw - t] {
+            let foot = at.add(math.Vec3.new(x, y, 0.02))
+            block(mut g, .Plank, 1.12 * jitter(mut rng, 0.08), foot, foot.add(math.Vec3.new(t, t, sill - 0.02)), 0.05)
         }
     }
-    block(mut g, .Soil, 1.0, at.sub(math.Vec3.new(hw - t, hw - t, 0.0)), at.add(math.Vec3.new(hw - t, hw - t, h - 0.15)), 0.0)
-    sapling(mut g, mut rng, at.add(math.Vec3.Z.scale((h - 0.15))), tree)
+    for (o, a, b) in [
+        (math.Vec3.new(-hw, -hw, sill), math.Vec3.X.scale(w), math.Vec3.Y.scale(t)),
+        (math.Vec3.new(-hw, hw - t, sill), math.Vec3.X.scale(w), math.Vec3.Y.scale(t)),
+        (math.Vec3.new(-hw, -hw + t, sill), math.Vec3.X.scale(t), math.Vec3.Y.scale(w - 2.0 * t)),
+        (math.Vec3.new(hw - t, -hw + t, sill), math.Vec3.X.scale(t), math.Vec3.Y.scale(w - 2.0 * t)),
+    ] {
+        cuboid(mut g, .Plank, 1.16 * jitter(mut rng, 0.08), at.add(o), a, b, math.Vec3.Z.scale(h - sill), 0.075)
+    }
+    let soil = at.add(math.Vec3.Z.scale(h - 0.15))
+    let bed = Loft.sheet(5)
+    let own = own_stream(soil)
+    for row in 0..5 {
+        let y = row.to_f32() * 0.5 - 1.0
+        bed.row({ i =>
+            let x = i.to_f32() * 0.5 - 1.0
+            let uv = math.Vec2.new(x, y)
+            let z = own.range(0.03, 0.12) - 0.07 * uv.length_sq()
+            (uv.scale(hw - t + 0.02).extend(z), uv)
+        })
+    }
+    g.bloodshot_tinted(.Soil, soil, bed.mesh(22.0), { p, _, uv =>
+        math.Vec3.splat(1.47 + 4.0 * (p.z - soil.z) - 0.36 * uv.length_sq())
+    })
+    sapling(mut g, mut rng, soil, tree)
 }
