@@ -41,21 +41,17 @@ pub fn soybean_gatherer() -> Model {
     steps(mut g, mut rng, front, 4.3, 7.9, 1, 0.65, 1.4)
     let centre = front.at(width * 0.5, 7.0, -width * 0.5)
     let scale: f32 = 0.83
-    let first = g.vertices.len()
-    g.finer(centre, scale, { g =>
-        let _ = hip_roof(mut g, mut rng, .Ochre, centre.truncate(), 4.65 / scale, centre.z, 0.75)
-    })
-    // Weather the bright ochre towards the moss in the painting. Keep the
-    // tile grain and the kit's variation across the courses.
-    for i in first..g.vertices.len() {
-        let v = g.vertices[i]
-        if v.nw != Mat.Ochre.grain().code() { continue }
+    g.tinted({ mut part =>
+        part.finer(centre, scale, { g =>
+            let _ = hip_roof(mut g, mut rng, .Ochre, centre.truncate(), 4.65 / scale, centre.z, 0.75)
+        })
+    }, { _, v =>
+        // Weather the bright ochre towards the moss in the painting. Keep the
+        // tile grain and the kit's variation across the courses.
+        if v.nw != Mat.Ochre.grain().code() { return math.Vec3.ONE }
         let k = 0.81 - 0.12 * v.ny.abs()
-        v.r = channel(v.r, k * 0.92)
-        v.g = channel(v.g, k)
-        v.b = channel(v.b, k * 1.05)
-        g.vertices[i] = v
-    }
+        math.Vec3.new(k * 0.92, k, k * 1.05)
+    })
     let smoke = chimney(mut g, mut rng, centre.truncate(), 9.9, 12.74, 1.93, .Limestone)
     let flame = lantern(mut g, front.at(0.01, 6.0, 0.14), math.Vec3.X)
     picking_hook(mut g, front)
