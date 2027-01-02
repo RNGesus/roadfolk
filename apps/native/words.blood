@@ -289,7 +289,7 @@ priv fn survey_panel(g: Game, n: u32, mut words: Words) {
     let nearby = w.signs.count({ s => w.map.dist(n, s.node) <= sim.SURVEY_RADIUS })
     if nearby > 0 {
         words.site.push("Nearby signs: $nearby")
-        words.site.push("I Small   II Medium   III Large   X Empty")
+        words.site.push("More clumps, more to mine. X is empty.")
     }
 }
 

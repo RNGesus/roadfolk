@@ -265,11 +265,11 @@ The flag is at (40, 40). You can follow the same prospector from the map and on 
    between samples and testing the ground. Each test takes three seconds. Inspect the
    flag to follow progress. Cutting the only road or removing the flag ends the trip.
 4. Read the signs for **coal**, **iron ore**, **gold** or **granite**.
-   One mark means a small deposit, two mean medium and three mean large.
+   One mineral clump means a small deposit, two mean medium and three mean large.
    An **X** means the spot is empty. Click a sign to see a mine's reach and choose
    the matching mine tool, then pick the site yourself. You can also take a
    chance on unsurveyed ground.
-5. The marks drop as miners work. A sign lasts five game minutes unless you build
+5. Clumps disappear as miners work. A sign lasts five game minutes unless you build
    over it. Another trip samples unmarked ground, including spots where signs expired.
 
 Each sign describes the deposit beneath it. A mine can reach several deposits
