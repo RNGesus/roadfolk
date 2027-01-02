@@ -124,8 +124,10 @@ Parts:
   double-sided swallowtail. Use `stepped_gable` for a continuous stone gable.
   The castle has its own wall, arch, drum and battlement builders in
   [castle_ashlar.blood](../pkg/live3d/castle_ashlar.blood).
-- Thatch: a `Gable` or `slope` with `tile: Mat.Thatch` lays bundled straw courses with a thick
-  eave and a rolled ridge held by hazel spars instead of tiles.
+- Thatch: a `Gable` or `slope` with `tile: Mat.Thatch` lays courses of bundled straw with a
+  thick, scalloped eave instead of tiles. Each course is one part, so the ink follows the courses and
+  not the bundles: outlined one by one, the bundles read as shingles. The ridge is a saddle of straw
+  under crossed hazel spars ([before and after](concepts/farm-thatch/README.md)).
 - For a rock face, give `outcrop` the limits of each horizontal bed and one entry per
   stone along its longer axis. It staggers the joints and returns each `Boulder` with its
   entry. `build_ledge` sets the coal vein or iron and gold pockets into the side of the

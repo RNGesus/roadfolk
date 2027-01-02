@@ -452,12 +452,12 @@ test "wall workshop and yard kit in Rust draw order" {
     chips(mut g, mut rng, math.Vec2.ZERO, math.Vec2.X)
     shrub(mut g, mut rng, o, 1.6)
     moss(mut g, mut rng, o, y, 1.6)
-    assert g.vertices.len() == 32902
-    assert g.indices.len() == 45348
-    assert g.part == 472 && g.walls.len() == 8 && g.light_faces.len() == 670
+    assert g.vertices.len() == 31821
+    assert g.indices.len() == 46500
+    assert g.part == 453 && g.walls.len() == 8 && g.light_faces.len() == 670
     let low = math.Vec3.new(-4.55, -4.55, -2.6599998)
     let high = math.Vec3.new(6.21, 12.0, 7.0)
-    reference(g, low, high, 22420098268644, 2443031092042, 12676857)
+    reference(g, low, high, 22298621035709, 2137005652474, 12274983)
 }
 
 test "a sapling keeps to its own planter and leaves the model's random numbers in step" {
@@ -703,7 +703,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[10].0 == .Farm
     rust_building(
         all[10].1,
-        (95339, 147375, (-10.957385, -11.182959, -0.029999971), (10.7, 10.504993, 11.028471)),
+        (90542, 169383, (-11.198459, -11.3475685, -0.029999971), (10.7, 10.504993, 11.028471)),
         [],
         .Some((math.Vec3.new(-3.5000002, -4.0, 3.0), 0.9)),
     )

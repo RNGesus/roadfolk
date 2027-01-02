@@ -44,3 +44,27 @@ test "farm seam: wheat fence corner has one flat post top" {
     assert parts.len() == 1
     assert (top - 1.54158).abs() < 0.001
 }
+
+test "thatch: the heavy cut edge is at the eave and the verges lap in planes of their own" {
+    let g = Geo.new()
+    let slant = math.Vec3.new(PITCH.cos(), 0.0, -PITCH.sin())
+    let up = math.Vec3.new(PITCH.sin(), 0.0, PITCH.cos())
+    slope(mut g, mut Rng.new(5), .Thatch, math.Vec3.ZERO, math.Vec3.Y, 5.0, slant, 4.6)
+    let (upper, eave, tip) = (0.0f32, 0.0f32, 0.0f32)
+    let ends: Map<u8, f32> = Map.new()
+    for v in g.vertices {
+        let (d, h) = (position(v).dot(slant), position(v).dot(up))
+        if d < 3.7 { upper = upper.max(h) } else { eave = eave.max(h) }
+        tip = tip.max(d)
+        if v.ny > 0.999 { let _ = ends.insert(v.a, v.y) }
+    }
+    assert eave > upper + 0.15
+    assert tip > 4.6 + 0.4
+    // The bed and three courses, each ending clear of the others.
+    let planes: Vec<f32> = []
+    for (_, y) in ends.entries() {
+        for other in planes { assert (y - other).abs() > 0.02 }
+        planes.push(y)
+    }
+    assert planes.len() == 4
+}
