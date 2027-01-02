@@ -95,7 +95,7 @@ priv fn mint_build(frame: u64) -> Model {
     for (dx, dy, n) in [(-0.4f32, 0.5f32, 5u64), (0.3, 0.6, 3), (0.0, 1.1, 4), (0.45, 0.05, 2)] {
         for k in 0..n {
             let c = table.add(math.Vec3.new(dx + 0.03 * (k % 2).to_f32(), dy, 2.0 + k.to_f32() * 0.12))
-            lathe(mut g, Mat.Gold, 1.0, c, math.Vec3.Z, [(0.0, 0.0), (0.24, 0.0), (0.24, 0.11), (0.0, 0.11)], 10)
+            minted_coin(mut g, c, math.Vec3.Z, 0.24, 0.11, 1.0)
         }
     }
     let coal = math.Vec3.new(MINT_X0 + 3.6, MINT_Y1 + 1.5, 0.0)
@@ -286,19 +286,58 @@ priv fn glazing(mut g: Geo, f: Frame, l: Light, mat: Mat, shade: f32, shape: [ma
     }
 }
 
+/// The two raised ribs follow the casting right round the throat. Keep the inside
+/// straight at ±0.78 past the highest travel of the ram (3.33), then turn in.
+priv fn press_arch(mut g: Geo, at: math.Vec3) {
+    // Outer and inner edges (distance from screw, height), and half depth.
+    let stations: [(f32, f32, f32, f32, f32); 9] = [
+        (1.51, 0.64, 0.78, 0.64, 0.59),
+        (1.51, 0.88, 0.78, 0.88, 0.59),
+        (1.36, 1.22, 0.78, 1.22, 0.42),
+        (1.36, 2.85, 0.78, 2.85, 0.42),
+        (1.55, 3.78, 0.78, 3.42, 0.49),
+        (1.55, 4.26, 0.71, 3.73, 0.52),
+        (1.42, 4.61, 0.58, 3.91, 0.54),
+        (1.08, 4.82, 0.40, 4.0, 0.55),
+        (0.63, 4.90, 0.31, 4.0, 0.55),
+    ]
+    // Front half of the section, from outside to inside. Mirror on the back.
+    let section: [(f32, f32); 8] = [
+        (0.77, 0.0), (1.0, 0.13), (1.0, 0.28), (0.82, 0.38),
+        (0.82, 0.62), (1.0, 0.72), (1.0, 0.87), (0.77, 1.0),
+    ]
+    let arch = Loft.new(16)
+    for side in [-1.0f32, 1.0] {
+        for i in 0..stations.len() {
+            let (yo, zo, yi, zi, depth) = stations[if side < 0.0 { i } else { stations.len() - 1 - i }]
+            arch.ring({ j =>
+                let (x, t) = section[j % 8]
+                let (x, t) = if j < 8 { (x, t) } else { (-x, 1.0 - t) }
+                let p = math.Vec3.new(x * depth, side * (yo + (yi - yo) * t), zo + (zi - zo) * t)
+                (p, math.Vec2.new(x.abs(), t))
+            })
+        }
+    }
+    g.bloodshot_tinted(.Copper, at, arch.mesh(38.0), { _, _, uv =>
+        if uv.x > 0.95 { math.Vec3.new(1.16, 1.38, 1.45) }
+        else if uv.y > 0.3 && uv.y < 0.7 { math.Vec3.new(0.61, 0.58, 0.7) }
+        else { math.Vec3.new(0.82, 0.87, 0.97) }
+    })
+}
+
 /// A fly press (the screw press that struck coins) standing on its stone at `at`, in pose
 /// `frame`: a heavy bronze arch, an iron screw through its crown driving a ram and the upper die
 /// down onto a gold blank, and on the screw's head a long iron arm with a heavy ball on each
 /// end, swung round to drive the screw. Bigger than life, so it reads at gameplay zoom.
 priv fn press(mut g: Geo, at: math.Vec3, frame: u64) {
     let (swing, lift) = (MINT_SWING[frame], MINT_LIFT[frame])
-    // The stone, the bronze frame on it: two flared uprights and a crown.
+    // Bronze casting on a pair of broad shoes, with brass pins at the shoulders.
     block(mut g, Mat.Limestone, 0.95, at.add(math.Vec3.new(-1.35, -1.6, -0.6)), at.add(math.Vec3.new(1.35, 1.6, 0.25)), BEVEL)
     for y in [-1.0f32, 1.0] {
-        block(mut g, Mat.Copper, 0.95, at.add(math.Vec3.new(-0.75, y * 1.15 - 0.45, 0.25)), at.add(math.Vec3.new(0.75, y * 1.15 + 0.45, 0.75)), BEVEL)
-        block(mut g, Mat.Copper, 1.0, at.add(math.Vec3.new(-0.42, y * 1.1 - 0.32, 0.75)), at.add(math.Vec3.new(0.42, y * 1.1 + 0.32, 4.1)), BEVEL)
+        block(mut g, Mat.Copper, 0.83, at.add(math.Vec3.new(-0.75, y * 1.15 - 0.45, 0.25)), at.add(math.Vec3.new(0.75, y * 1.15 + 0.45, 0.75)), BEVEL)
+        lathe(mut g, .Gold, 0.95, at.add(math.Vec3.new(0.4, y * 1.05, 4.26)), math.Vec3.X, [(0.16, 0.0), (0.16, 0.16), (0.11, 0.21), (0.0, 0.22)], 8)
     }
-    block(mut g, Mat.Copper, 1.02, at.add(math.Vec3.new(-0.55, -1.6, 4.0)), at.add(math.Vec3.new(0.55, 1.6, 4.9)), BEVEL)
+    press_arch(mut g, at)
     lathe(mut g, Mat.Copper, 1.0, at.add(math.Vec3.Z.scale(4.9)), math.Vec3.Z, [(0.0, 0.0), (0.75, 0.0), (0.7, 0.25), (0.45, 0.5), (0.0, 0.55)], 14)
     // The bed die and the blank on it.
     lathe(mut g, Mat.Steel, 1.0, at.add(math.Vec3.Z.scale(0.25)), math.Vec3.Z, [(0.0, 0.0), (0.55, 0.0), (0.5, 0.75), (0.0, 0.75)], 12)
@@ -337,6 +376,27 @@ priv fn press(mut g: Geo, at: math.Vec3, frame: u64) {
     rope(mut g, Mat.Sack, ball.sub(math.Vec3.Z.scale(0.3)), ball.add(math.Vec3.new(-0.5, 0.3, -2.4)), 0.06)
 }
 
+/// A dark edge under a narrow polished bevel separates even the stacked coins.
+priv fn minted_coin(mut g: Geo, c: math.Vec3, n: math.Vec3, r: f32, h: f32, shade: f32) {
+    let u = unit3(math.Vec3.Y.cross(n))
+    let v = n.cross(u)
+    let coin = Loft.new(10)
+    for (radius, z) in [(r, 0.0f32), (r, h * 0.63), (r - 0.045, h)] {
+        coin.ring({ j =>
+            let a = std.f32.TAU * j.to_f32() / 10.0
+            let d = u.scale(a.cos()).add(v.scale(a.sin()))
+            (d.scale(radius).add(n.scale(z)), math.Vec2.new(d.x, z))
+        })
+    }
+    coin.cap(.Start)
+    coin.cap(.End)
+    g.bloodshot_tinted(.Gold, c, coin.mesh(40.0), { _, _, uv =>
+        if uv.y == 0.0 { math.Vec3.new(0.84, 0.53, 0.42) }
+        else if uv.y < h && uv.x > 0.6 { math.Vec3.new(1.0, 1.23, 2.45) }
+        else { math.Vec3.new(1.0, 0.95 + uv.x * 0.16, 1.0 + uv.x * 0.6).scale(shade) }
+    })
+}
+
 /// A plank chest at `at` (its foot centre) heaped with gold coins, its lid thrown back.
 priv fn coin_chest(mut g: Geo, mut rng: Rng, at: math.Vec3) {
     let (w, d, h) = (1.9f32, 1.3f32, 1.0f32)
@@ -361,11 +421,11 @@ priv fn coin_chest(mut g: Geo, mut rng: Rng, at: math.Vec3) {
         let r: f32 = 0.25 + 0.06 * k.to_f32()
         let c = at.add(math.Vec3.new(a.cos() * r * 0.6, a.sin() * r, h + 0.2 + 0.18 * (1.0 - r)))
         let n = unit3(math.Vec3.new(rng.range(-0.4, 0.4), rng.range(-0.4, 0.4), 1.0))
-        lathe(mut g, Mat.Gold, jitter(mut rng, 0.08), c, n, [(0.0, 0.0), (0.26, 0.0), (0.26, 0.09), (0.0, 0.09)], 10)
+        minted_coin(mut g, c, n, 0.26, 0.09, jitter(mut rng, 0.08))
     }
     // A few spilled before it.
     for (dx, dy) in [(1.0f32, 0.2f32), (0.85, -0.6)] {
-        lathe(mut g, Mat.Gold, 1.0, at.add(math.Vec3.new(dx, dy, 0.0)), math.Vec3.Z, [(0.0, 0.0), (0.26, 0.0), (0.26, 0.09), (0.0, 0.09)], 10)
+        minted_coin(mut g, at.add(math.Vec3.new(dx, dy, 0.0)), math.Vec3.Z, 0.26, 0.09, 1.0)
     }
 }
 
@@ -373,40 +433,101 @@ priv fn coin_chest(mut g: Geo, mut rng: Rng, at: math.Vec3) {
 /// to the street from `at` (high on the portico's front corner), its face to the viewer.
 priv fn coin_sign(mut g: Geo, mut rng: Rng, at: math.Vec3) {
     let out = unit3(math.Vec3.new(1.0, -1.0, 0.0))
-    let reach: f32 = 2.2
+    // Hang the whole rim clear of the column, including on the reverse.
+    let (reach, centre) = (2.7f32, 1.87f32)
     rod(mut g, Mat.Iron, Mat.Iron, 1.0, at, at.add(out.scale(reach)), 0.1, 6)
     strut(mut g, Mat.Iron, at.sub(math.Vec3.Z.scale(1.1)).add(out.scale(0.1)), at.add(out.scale((reach * 0.6))), math.Vec3.Z.cross(out), 0.12)
     let n = unit3(math.Vec3.new(1.0, 1.0, 0.0))
     let r: f32 = 1.35
-    let c = at.add(out.scale((reach * 0.55))).sub(math.Vec3.Z.scale((0.55 + r)))
+    let c = at.add(out.scale(centre)).sub(math.Vec3.Z.scale((0.55 + r)))
     for e in [-0.6f32, 0.6] {
-        rope(mut g, Mat.Iron, at.add(out.scale((reach * 0.55 + e))), c.add(out.scale(e).scale(0.9)).add(math.Vec3.Z.scale((r * 0.75))), 0.05)
+        rope(mut g, Mat.Iron, at.add(out.scale(centre + e)), c.add(out.scale(e).scale(0.9)).add(math.Vec3.Z.scale((r * 0.75))), 0.05)
     }
-    // A thick milled rim, a raised face with a crowned head in the middle, both sides gilt.
-    lathe(mut g, Mat.Gold, jitter(mut rng, 0.03), c.sub(n.scale(0.14)), n, [(0.0, 0.0), (r - 0.1, 0.0), (r, 0.06), (r, 0.22), (r - 0.1, 0.28), (0.0, 0.28)], 24)
-    // The face struck on both sides: the walk sees the back.
+    // The extra ring confines the milled rim's baked shadows to the edge of the field.
+    let shade = jitter(mut rng, 0.03)
+    g.tinted({ mut blank =>
+        lathe(mut blank, .Gold, shade, c, n, [
+            (0.0, -0.12), (0.91, -0.12), (1.15, -0.12),
+            (1.15, 0.12), (0.91, 0.12), (0.0, 0.12),
+        ], 16)
+    }, { _, v => math.Vec3.new(0.92, 0.71, 0.4).scale(1.0 - 0.18 * (v.z - c.z)) })
     for n in [n, n.neg()] {
-        lathe(mut g, Mat.Gold, 0.9, c.add(n.scale(0.12)), n, [(r - 0.3, 0.0), (r - 0.12, 0.02), (r - 0.12, 0.1), (r - 0.3, 0.12)], 24)
-        lathe(mut g, Mat.Gold, 0.94, c.add(n.scale(0.12)).add(math.Vec3.Z.scale(0.05)), n, [(0.0, 0.0), (0.42, 0.0), (0.38, 0.1), (0.0, 0.14)], 14)
-        cuboid(
-            mut g,
-            Mat.Gold,
-            0.85,
-            c.add(n.scale(0.14)).sub(out.scale(0.32)).add(math.Vec3.Z.scale(0.45)),
-            out.scale(0.64),
-            math.Vec3.Z.scale(0.22),
-            n.scale(0.1),
-            0.03,
-        )
+        let u = math.Vec3.Z.cross(n)
+        // Alternate high and low cuts across the raised rim.
+        let rim = Loft.new(64)
+        for (radius, depth) in [(r, 0.0f32), (r, 0.12), (1.25, 0.23), (1.10, 0.23), (1.04, 0.1)] {
+            rim.ring({ j =>
+                let a = std.f32.TAU * j.to_f32() / 64.0
+                let cut = if j % 2 == 0 && depth > 0.2 { 0.06f32 } else { 0.0 }
+                let radial = u.scale(a.cos()).add(math.Vec3.Z.scale(a.sin()))
+                (radial.scale(radius).add(n.scale(depth - cut)), math.Vec2.new(cut, depth))
+            })
+        }
+        g.bloodshot_tinted(.Gold, c, rim.mesh(35.0), { _, _, uv =>
+            if uv.x > 0.0 { math.Vec3.new(0.9, 0.68, 0.45) }
+            else if uv.y > 0.2 { math.Vec3.new(1.0, 1.26, 2.8) }
+            else { math.Vec3.new(0.94, 0.82, 0.75) }
+        })
+        coin_portrait(mut g, c, n, u)
     }
+}
+
+/// Low relief from shoulder to hairline. The left edge traces the chin, nose
+/// and brow. Roll the cheek forward and leave a warm shadow under the curls.
+priv fn coin_portrait(mut g: Geo, c: math.Vec3, n: math.Vec3, u: math.Vec3) {
+    let bust = Loft.sheet(5)
+    for (z, left, right, depth) in [
+        (-0.79f32, -0.43f32, 0.45f32, 0.1f32),
+        (-0.68, -0.59, 0.57, 0.24),
+        (-0.53, -0.36, 0.40, 0.28),
+        (-0.39, -0.08, 0.29, 0.22),
+        (-0.33, -0.11, 0.32, 0.22),
+        (-0.29, -0.34, 0.37, 0.23),
+        (-0.21, -0.44, 0.41, 0.27),
+        (-0.15, -0.42, 0.43, 0.28),
+        (-0.10, -0.47, 0.45, 0.29),
+        (-0.01, -0.44, 0.47, 0.31),
+        (0.04, -0.56, 0.48, 0.32),
+        (0.22, -0.41, 0.50, 0.3),
+        (0.34, -0.46, 0.48, 0.32),
+        (0.49, -0.43, 0.43, 0.31),
+        (0.65, -0.32, 0.32, 0.27),
+        (0.75, -0.12, 0.13, 0.1),
+    ] {
+        bust.row({ j =>
+            let t = [0.0f32, 0.09, 0.38, 0.78, 1.0][j]
+            let d = std.f32.max(0.1, [0.1f32, depth - 0.06, depth, depth - 0.06, 0.1][j])
+            let p = u.scale(left + (right - left) * t).add(n.scale(d)).add(math.Vec3.Z.scale(z))
+            (p, math.Vec2.new(t, z))
+        })
+    }
+    g.bloodshot_tinted(.Gold, c, bust.mesh(43.0), { _, _, uv =>
+        if uv.x > 0.7 || uv.y > 0.49 { math.Vec3.new(0.94, 0.84, 0.74) }
+        else { math.Vec3.new(1.0, 1.21, 2.55) }
+    })
+    // The diadem sweeps down from the brow and tucks under a chignon.
+    g.one_part({ g =>
+        let bun = c.add(u.scale(0.45)).add(math.Vec3.Z.scale(0.24))
+        lathe(mut g, .Gold, 1.02, bun, n, [(0.24, 0.1), (0.20, 0.27), (0.09, 0.32), (0.0, 0.29)], 10)
+        let band = Loft.sheet(3)
+        for (x, z, depth) in [(-0.49f32, 0.45f32, 0.11f32), (-0.31, 0.53, 0.31), (-0.10, 0.47, 0.36), (0.14, 0.30, 0.32), (0.38, 0.21, 0.20)] {
+            band.row({ j =>
+                let p = u.scale(x).add(math.Vec3.Z.scale(z + (1.0 - j.to_f32()) * 0.085))
+                (p.add(n.scale(if j == 1 { depth } else { 0.1 })), math.Vec2.ZERO)
+            })
+        }
+        g.bloodshot_mesh(.Gold, 1.17, c, band.mesh(40.0))
+        let eye = c.sub(u.scale(0.29)).add(math.Vec3.Z.scale(0.22))
+        lathe(mut g, .Gold, 0.6, eye, n, [(0.067, 0.2), (0.055, 0.28), (0.0, 0.30)], 6)
+    })
 }
 
 /// A pair of balance scales standing at `at`: a post, a beam and two gold pans on cords.
 priv fn scales(mut g: Geo, at: math.Vec3) {
-    lathe(mut g, Mat.Copper, 1.0, at, math.Vec3.Z, [(0.0, 0.0), (0.4, 0.0), (0.3, 0.12), (0.0, 0.14)], 10)
-    rod(mut g, Mat.Copper, Mat.Copper, 1.0, at, at.add(math.Vec3.Z.scale(1.5)), 0.07, 6)
+    lathe(mut g, .Gold, 0.91, at, math.Vec3.Z, [(0.0, 0.0), (0.4, 0.0), (0.38, 0.09), (0.16, 0.16), (0.07, 0.28)], 10)
+    lathe(mut g, .Gold, 1.0, at, math.Vec3.Z, [(0.08, 0.17), (0.06, 1.33), (0.14, 1.5), (0.09, 1.62), (0.0, 1.68)], 8)
     let d = math.Vec3.Y
-    rod(mut g, Mat.Copper, Mat.Copper, 1.0, at.add(math.Vec3.Z.scale(1.5)).sub(d.scale(0.75)), at.add(math.Vec3.Z.scale(1.5)).add(d.scale(0.75)), 0.05, 5)
+    rod(mut g, .Gold, .Gold, 0.97, at.add(math.Vec3.Z.scale(1.5)).sub(d.scale(0.75)), at.add(math.Vec3.Z.scale(1.5)).add(d.scale(0.75)), 0.05, 5)
     for e in [-1.0f32, 1.0] {
         let hang = at.add(math.Vec3.Z.scale(1.5)).add(d.scale(e).scale(0.7))
         let pan = hang.sub(math.Vec3.Z.scale((0.95 + 0.08 * e)))
@@ -414,6 +535,10 @@ priv fn scales(mut g: Geo, at: math.Vec3) {
             let a: f32 = k.to_f32() / 3.0 * std.f32.TAU
             rope(mut g, Mat.Iron, hang, pan.add(math.Vec3.new(a.cos(), a.sin(), 0.0).scale(0.28)), 0.02)
         }
-        lathe(mut g, Mat.Gold, 1.0, pan.sub(math.Vec3.Z.scale(0.1)), math.Vec3.Z, [(0.0, 0.0), (0.2, 0.0), (0.32, 0.1), (0.3, 0.12)], 10)
+        g.tinted({ mut bowl =>
+            lathe(mut bowl, .Gold, 1.0, pan, math.Vec3.Z, [(0.0, -0.13), (0.2, -0.11), (0.32, 0.0), (0.32, 0.045), (0.28, 0.045), (0.19, -0.06), (0.0, -0.08)], 10)
+        }, { _, v =>
+            if v.z > pan.z { math.Vec3.new(1.0, 1.25, 2.8) } else { math.Vec3.new(0.95, 0.78, 0.6) }
+        })
     }
 }
