@@ -39,6 +39,20 @@ priv fn hugs(map: sim.Map, m: Mesh, triangles: u64) {
     }
 }
 
+/// The tread is as wide in every row, though it wanders.
+priv fn even(m: Mesh, half: f32) {
+    let wander: f32 = 0.0
+    for row in 0..ROAD_ROWS {
+        let i = row * ROAD_COLUMNS
+        let edge = i + TREAD.len() - 1
+        let left = live3d.position(m.vertices[edge]).truncate()
+        let right = live3d.position(m.vertices[ROAD_ROWS * ROAD_COLUMNS + edge]).truncate()
+        assert (length(left.sub(right)) - 2.0 * half).abs() < 0.001
+        wander = wander.max(length(left.lerp(right, 0.5).sub(live3d.position(m.vertices[i]).truncate())))
+    }
+    assert wander > 0.01
+}
+
 test "finished roads hug every slope, and leave no gap from flag to flag" {
     let w = rough_roads()
     let regions = w.regions()
@@ -61,9 +75,9 @@ test "finished roads hug every slope, and leave no gap from flag to flag" {
             }
             if i == 0 { continue }
             let m = segment_mesh(w, palette, id, i)
-            let grids = 2 * (ROAD_ROWS - 1) * 7 * 2
             assert m.vertices.len() <= 328
-            hugs(w.map, m, grids)
+            hugs(w.map, m, SEGMENT_INDICES / 3)
+            even(m, half)
             let a = point(w.map, road.path[i - 1]).truncate()
             let b = point(w.map, road.path[i]).truncate()
             let side = perp(live3d.unit2(b.sub(a)))
@@ -107,29 +121,39 @@ test "a joint alone covers the ground under every bend and flag" {
     assert joints > w.flags.len()
 }
 
+/// Boots and hooves, halfway along a segment and where its joint begins.
 test "contact lies on the tread of both road widths, in a hollow and over a ridge" {
     let w = sim.World.new(7)
     let _ = sim.scenario.build_demo_economy(mut w)
     let palette = looks(w.map, w.regions())
-    let a = w.roads[0].path[0]
-    let b = w.roads[0].path[1]
+    let a = w.roads[0].path[1]
+    let b = w.roads[0].path[2]
     let walker = sim.Walker.new(a)
     walker.next = .Some(b)
     for along in [7i32, 9] {
         for h in mut w.map.height { h = 8 }
         w.map.height[a] = along
         w.map.height[b] = along
-        let at = point(w.map, a).lerp(point(w.map, b), 0.5)
+        let direction = live3d.unit2(point(w.map, b).sub(point(w.map, a)).truncate())
         for busy in [false, true] {
             w.roads[0].donkey = if busy { .Some(0) } else { .None }
-            let m = segment_mesh(w, palette, 0, 1)
-            m.indices.truncate(2 * (ROAD_ROWS - 1) * 7 * 6)
-            let vertices = fan(w.map, at, math.Vec2.X, BOOTS, Floor.under(w, walker))
-            assert (vertices[0].z - (at.z + ROAD_TOP)).abs() < 0.001
-            for v in vertices {
-                let p = at.truncate().lerp(math.Vec2.new(v.x, v.y), 0.5)
-                let .Some(z) = topmost(m, p) else { fail std.NotFound {} }
-                assert z <= (vertices[0].z + v.z) * 0.5 + 0.001
+            let m = segment_mesh(w, palette, 0, 2)
+            m.indices.truncate(SEGMENT_INDICES)
+            let .Some(j) = joint_at(w, 0, 1) else { fail std.NotFound {} }
+            let joint = joint_mesh(j, w.map, palette)
+            for (toward, radii) in [(math.Vec2.X, BOOTS), (direction, HOOVES.scale(ANIMAL_SCALE))] {
+                // By a joint the fan spans a fold of the terrain. The draw's depth bias covers that.
+                for (t, bound) in [(0.1f32, 0.025f32), (0.5, 0.001)] {
+                    let at = point(w.map, a).lerp(point(w.map, b), t)
+                    let vertices = fan(w.map, at, toward, radii, Floor.under(w, walker))
+                    assert (vertices[0].z - (at.z + ROAD_TOP)).abs() < 0.001
+                    for v in vertices[1..] {
+                        let p = at.truncate().lerp(math.Vec2.new(v.x, v.y), 0.5)
+                        let here = topmost(m, p)
+                        let .Some(z) = if here.is_some() { here } else { topmost(joint, p) } else { fail std.NotFound {} }
+                        assert ((vertices[0].z + v.z) * 0.5 - z).abs() < bound
+                    }
+                }
             }
         }
     }

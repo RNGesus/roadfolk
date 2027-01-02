@@ -11,8 +11,11 @@ namespace walk
 /// How far the brown rim and the verge reach, in half widths of the tread.
 priv const RIM: f32 = 1.65 / ROAD_HALF
 priv const VERGE: f32 = 2.7 / ROAD_HALF
-/// Width of the crumbling step from the tread down to the rim.
-priv const CRUMBLE: f32 = 0.16
+/// The tread crumbles into the rim over this width. The step is shallow, as a steep one turns
+/// edge-on in a low view and its colours break up. Round a flag it stays below the footpaths and
+/// the flag's own ground.
+priv const CRUMBLE: f32 = 0.14
+priv const CRUMBLE_LIFT: f32 = 0.112
 priv const RIM_LIFT: f32 = 0.09
 priv const VERGE_LIFT: f32 = 0.045
 /// A joint lies this far under a road that enters it, and over two that overlap.
@@ -21,7 +24,13 @@ priv const TUCK: f32 = 0.003
 priv const TREAD: [f32; 5] = [0.0, 0.28, 0.54, 0.80, 1.0]
 /// The widest verge leaves its triangles within 2.4 units of a node.
 priv const ROAD_ROWS: u64 = 13
+/// The tread, then the crumbling edge, the rim and the verge.
+priv const ROAD_COLUMNS: u64 = 8
+/// Both halves of a segment, without its pebbles.
+priv const SEGMENT_INDICES: u64 = 2 * (ROAD_ROWS - 1) * (ROAD_COLUMNS - 1) * 6
 priv const JOINT_STEPS: u64 = 5
+/// The tread of the widest joint ends about here along an arm.
+priv const JOINT_REACH: f32 = 4.4
 priv const SLANT: f32 = 0.57735027
 
 priv fn ease(a: f32, b: f32, x: f32) -> f32 {
@@ -160,12 +169,12 @@ priv fn joint_mesh(j: Joint, map: sim.Map, palette: [Look]) -> Mesh {
                 let rim = worn_to + (RIM - 1.0) * half
                 (rim, (worn_to + fray(at.add(d.scale(1.5)), (VERGE - 1.0) * half)).max(rim + 0.5))
             } else { (worn_to * RIM, (corner * fray(at, VERGE * half)).max(worn_to * RIM + 0.5 * corner)) }
-            for x in [worn_to + CRUMBLE * corner, rim] {
-                m.vertices.push(land_vertex(grounded(map, at.add(d.scale(x)), RIM_LIFT), c, math.Vec3.ZERO))
+            for (x, lift) in [(worn_to + CRUMBLE * corner, if j.flag { RIM_LIFT } else { CRUMBLE_LIFT }), (rim, RIM_LIFT)] {
+                m.vertices.push(land_vertex(grounded(map, at.add(d.scale(x)), lift), c, math.Vec3.ZERO))
             }
             m.vertices.push(verge(map, palette, at.add(d.scale(outer)), c, normal))
         }
-        m.grid(base, JOINT_STEPS + 1, TREAD.len() + 4)
+        m.grid(base, JOINT_STEPS + 1, ROAD_COLUMNS + 1)
     }
     m
 }
@@ -212,7 +221,7 @@ priv fn end_at(world: sim.World, road: u32, i: u64) -> End {
 /// Share of gravel `far` from the node, on the way to the road's own surface.
 priv fn End.blend(end: End, busy: bool, far: f32) -> f32 {
     let own: f32 = if busy { 1.0 } else { 0.0 }
-    end.gravel + (own - end.gravel) * ease(2.0, 6.0, far)
+    end.gravel + (own - end.gravel) * ease(JOINT_REACH, 2.0 * JOINT_REACH, far)
 }
 
 /// Distance along a segment of its point in `row`, `x` out from the centre line. Rows lie square
@@ -241,12 +250,14 @@ priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Me
         let base = m.vertices.len().to_u32()
         for row in 0..ROAD_ROWS {
             let centre = a.add(along.scale(station(row, span, 0.0)))
-            // The tread wanders from side to side, but not into the joints.
+            // The tread wanders from side to side at one width, but not into the joints. Its rim
+            // and verge are ragged on their own.
             let t = station(row, span, 0.0).min(span - station(row, span, 0.0))
-            let shift = sign * ((centre.x * 0.57 + centre.y * 0.84).sin() * 0.045 + (centre.y * 1.74).cos() * 0.04)
-            let crumble = 0.16 * (mottle(centre.scale(0.9), if sign < 0.0 { 61 } else { 67 }) - 0.5)
-            let edge = half * (1.0 + (shift + crumble) * ease(2.6, 5.0, t))
-            let rim = edge * RIM
+            let free = ease(2.6, 5.0, t)
+            let shift = (centre.x * 0.57 + centre.y * 0.84).sin() * 0.045 + (centre.y * 1.74).cos() * 0.04 + 0.10 * (mottle(centre.scale(0.9), 61) - 0.5)
+            let edge = half * (1.0 + sign * shift * free)
+            let ragged = 0.7 * (mottle(centre.scale(0.9), if sign < 0.0 { 67 } else { 71 }) - 0.5) * free
+            let rim = edge + (RIM - 1.0) * half * (1.0 + ragged)
             for x in TREAD {
                 let d = edge * x
                 let s = station(row, span, d)
@@ -257,30 +268,33 @@ priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Me
                 let gravel = end.blend(busy, far)
                 m.vertices.push(land_vertex(grounded(map, p, ROAD_TOP), tread_color(p, worn, rut * (1.0 - worn), gravel), math.Vec3.ZERO))
             }
-            let c = rim_color((if row * 2 < ROAD_ROWS { ends[0] } else { ends[1] }).blend(busy, t))
-            for d in [edge + CRUMBLE, rim] {
+            let end = if row * 2 < ROAD_ROWS { ends[0] } else { ends[1] }
+            let c = rim_color(end.blend(busy, t))
+            let clear: f32 = if end.flag { ease(JOINT_REACH, 1.5 * JOINT_REACH, t) } else { 1.0 }
+            for (d, lift) in [(edge + CRUMBLE, RIM_LIFT + (CRUMBLE_LIFT - RIM_LIFT) * clear), (rim, RIM_LIFT)] {
                 let p = a.add(along.scale(station(row, span, d))).add(side.scale(d))
-                m.vertices.push(land_vertex(grounded(map, p, RIM_LIFT), c, math.Vec3.ZERO))
+                m.vertices.push(land_vertex(grounded(map, p, lift), c, math.Vec3.ZERO))
             }
-            let d = fray(centre, VERGE * half).max(rim + 0.5)
+            let d = (fray(centre, VERGE * half) + edge - half).max(rim + 0.5)
             m.vertices.push(verge(map, palette, a.add(along.scale(station(row, span, d))).add(side.scale(d)), c, normal))
         }
-        m.grid(base, ROAD_ROWS, TREAD.len() + 3)
+        m.grid(base, ROAD_ROWS, ROAD_COLUMNS)
     }
     m.pebbles(map, a, along, span, half, r.path[i - 1] ^ r.path[i].wrapping_mul(31), busy)
     m
 }
 
-/// A few loose stones in small groups, off the line that feet follow.
+/// A few loose stones, alone or in small groups, off the line that feet follow.
 priv fn Mesh.pebbles(mut m: Mesh, map: sim.Map, a: math.Vec2, along: math.Vec2, span: f32, half: f32, seed: u32, busy: bool) {
     let s = seed.wrapping_mul(0x9E3779B1)
     let groups: u32 = if busy { 4 } else { 2 }
     for g in 0..groups {
         let t = 3.5 + (span - 7.0) * (g.to_f32() + scene.hash01(s ^ (g * 16))) / groups.to_f32()
         let sign: f32 = if scene.hash01(s ^ (g * 16 + 1)) < 0.5 { -1.0 } else { 1.0 }
-        for k in 0u32..3 {
+        let count = 1 + (scene.hash01(s ^ (g * 16 + 15)) * 2.99).to_u32()
+        for k in 0..count {
             let h = g * 16 + 2 + k * 4
-            let r = 0.07 + 0.09 * scene.hash01(s ^ h)
+            let r = 0.06 + 0.11 * scene.hash01(s ^ h)
             let p = a.add(along.scale(t + 1.1 * (scene.hash01(s ^ (h + 1)) - 0.5)))
                 .add(perp(along).scale(sign * half * (0.58 + 0.44 * scene.hash01(s ^ (h + 2)))))
             m.pebble(map, p, r, scene.hash01(s ^ (h + 3)))
@@ -290,7 +304,8 @@ priv fn Mesh.pebbles(mut m: Mesh, map: sim.Map, a: math.Vec2, along: math.Vec2, 
 
 priv fn Mesh.pebble(mut m: Mesh, map: sim.Map, p: math.Vec2, r: f32, turn: f32) {
     let base = m.vertices.len().to_u32()
-    for (f, lift, c) in [(1.0f32, 0.04f32, rgb(124, 110, 88)), (0.72, 0.12 + 0.55 * r, rgb(200, 187, 160))] {
+    let top = rgb(166, 150, 124).lerp(rgb(206, 194, 168), (turn * 7.0).fract())
+    for (f, lift, c) in [(1.0f32, 0.04f32, rgb(124, 110, 88)), (0.72, 0.12 + 0.55 * r, top)] {
         for i in 0..5 {
             let d = axis((i.to_f32() + turn) * std.f32.TAU / 5.0)
             m.vertices.push(land_vertex(grounded(map, p.add(math.Vec2.new(d.x * 1.3, d.y).scale(r * f)), lift), c, math.Vec3.ZERO))
