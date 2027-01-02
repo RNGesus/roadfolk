@@ -1,6 +1,6 @@
 # Rounded grades in the walk
 
-The left column shows `e0e3fe56` and the right shows `0d9c55a4` at the same camera settings and simulation tick. [Issue #321](https://github.com/RNGesus/roadfolk/issues/321) began with the sharp fold under a carrier at the foot of the mine road.
+The left column shows `e0e3fe56` and the right shows `067a99bf` at the same camera settings and simulation tick. [Issue #321](https://github.com/RNGesus/roadfolk/issues/321) began with the sharp fold under a carrier at the foot of the mine road.
 
 ## Roads and feet
 
@@ -14,7 +14,9 @@ The original tiles rise seven height levels in one step here. The walk eases the
 
 The fishing net and catch have overlapping patches of worn earth. A grass-coloured edge used to cover the darker centre of the next patch. Each patch now splits at terrain edges and tapers in height with wear. The same depth ordering keeps the bakery garden from covering the road shoulder.
 
-![Fisher yard, water approach, fisher foundation, farm wall and mine entrance](yards.png)
+Packed earth fills shallow dips under the walls. Behind the bakery and iron smelter, one continuous shadow follows that fill back down to the grass. Raised stone foundations still cast onto separate surfaces above and below the retaining wall.
+
+![Fisher yard, shore, farm, mine and the shadows behind the bakery and iron smelter](yards.png)
 
 ## From a distance
 
@@ -42,6 +44,8 @@ tools/capture --demo --seed 7 --warmup 9600 --size 1280x800 --walk \
 | Fisher side | 39,26 | 54,1.04 | -19 |
 | Farm rear | 27,30 | 154,1.65 | 8 |
 | Mine | 41,39 | -48,1.23 | -12 |
+| Bakery rear | 32,28 | 160,1.4 | -8 |
+| Iron smelter rear, seed 11 | 33,28 | 160,1.4 | -8 |
 | Hillside flag | 35,37 | 18,1.42 | -12 |
 | Plateau | 36,38 | 38,1.6 | -16 |
 | Ridge | 32,55 | -45,1.93 | -3 |
