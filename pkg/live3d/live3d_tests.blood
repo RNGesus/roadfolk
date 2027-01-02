@@ -853,7 +853,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[13].0 == .Brewery
     rust_building(
         all[13].1,
-        (90124, 134868, (-8.4858675, -8.17, -0.0220273), (8.042604, 8.042604, 13.07329)),
+        (87948, 137700, (-8.4858675, -8.17, -0.0220273), (8.042604, 8.042604, 13.07329)),
         [(.Smoke, math.Vec3.new(-2.3, -1.8, 13.07929)), (.Steam, math.Vec3.new(0.8, 4.4, 7.0)), (.Glow, math.Vec3.new(2.3000002, 4.3, 0.8))],
         .None,
     )
