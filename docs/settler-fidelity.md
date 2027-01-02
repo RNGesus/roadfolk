@@ -71,8 +71,9 @@ Both views use `pixfolk.body_variant` to select the same body. Variant 2 has [a 
 | **Hunter** | Deep pointed ranger hood | Angled back quiver with pale fletching + strap | Cuffed |
 | **Fisher** | Broad oilskin sou'wester with rear rain flap | Pale canvas bib-and-waist apron | Cuffed |
 | **Quarry** | Tied forehead bandana with fluttering back tails | Heavy tan leather workman's apron | Rolled |
+| **Prospector** | Ochre field hat with a dark band and brass disc | Teal tunic, leather strap and sample pack | Rolled |
 
-Only `BuildingKind.Quarry` maps to `Trade.Quarry`; other non-field trades fall back to `Trade.Carrier` and use carrier outfits / bare-headed carrier counter staff.
+The [prospector](concepts/prospecting/README.md) travels to a flag independently of the trade buildings. Only `BuildingKind.Quarry` maps to `Trade.Quarry`. Other non-field trades use carrier outfits and bare-headed carrier counter staff.
 
 - **Variants at zero extra ray-march cost:** `render_person()` ray-marches each pose once into a `Grid` and shades **`VARIANTS = 3`** palette variants (skin tone, hair colour, trade-specific accent/cap colour, and moustache) sharing one neutral-grey `vox.Mat.Shirt` tint layer.
 - The map and walk share the outfit, variant, facing and walk phase. The map gets its figures from `Art.figure` with a `pixfolk.BakeJob` (walking or field-work); the walk looks up the corresponding atlas cells with `walk_cells` and `work_cells` (`pkg/pixfolk/atlas.blood`).
@@ -104,20 +105,21 @@ depth along the view to separate overlapping limbs. The original comparison
 covered outdoor walkers. The walk now also uses the lower camera for field work.
 
 When the walk builds the scene (`Trail.open` in `apps/native/trail.blood`) it loads the [settler atlas](../assets/walk-settlers.png)
-(2048 × 1728 pixels)
+(2048 × 1920 pixels)
 alongside the [animal atlas](../assets/walk-animals.png), and bakes every ware icon procedurally via `pixfolk.ware`. The map and walk use the same facing, trade and worker ID.
 
 | Group | Layout | Cell | Foot anchor |
 | --- | --- | --- | --- |
-| Walking and carrying | 8 outfits × 40 poses on the left | 32 × 48 | (16, 38) |
-| Field work | 8 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
+| Walking and carrying | 9 outfits × 40 poses on the left | 32 × 48 | (16, 38) |
+| Field work | 9 actions × 12 poses starting at x = 1280 | 48 × 48 | (24, 42) |
 | Greeting, stretch, glance | 4 directions × 3 frames each starting at x = 1856 | 32 × 38 | (16, 34) |
 | Brow wipe | 4 directions × 4 frames in the same strip width | 24 × 38 | (12, 34) |
 | Restoration crew | 4 directions × 8 frames below y = 1536 (3 bodies + shared shirt) | 48 × 48 | (24, 38) |
 
 Each walking group includes four directions, four strides and standing, with and
 without a load. Each action includes three frames in each direction. The wider
-cells leave space for the axe, pick, scythe, fishing rod and bow. All 96 field
+cells leave space for the axe, pick, scythe, fishing rod and bow. The prospector's
+walking and testing cells start at y = 1728, below the restoration crew. All 108 field
 poses are baked offline. A woodcutter can swing an axe on the first frame of the
 walk even if the map has yet to finish its own bake.
 

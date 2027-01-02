@@ -391,7 +391,7 @@ Normal players use their browser's own support.
 - Play uses seed 7, a 64² economy after 12,000 ticks, and a 1280×720 canvas
   at device scale 1. First and ready are navigation to the first returned
   game frame and to the frame that submitted all models and figure jobs.
-  The current runner checks for 94 models and 548 figure jobs. Walk also
+  The current runner checks for 94 models and 600 figure jobs. Walk also
   requires the first-person scene. The loading gaps start
   after the first frame and include the last loading frame. Allow three
   seconds to settle, then keep 300 consecutive frame-return gaps. Each

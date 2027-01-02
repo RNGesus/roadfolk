@@ -47,6 +47,7 @@ priv fn tint(p: Page) -> [u8; 3] {
     if p.action == .Counter { return pixfolk.shirt_tint(pixfolk.worker_shirt(.Bakery)) }
     if p.action == .Work(.Gather) { return pixfolk.shirt_tint(pixfolk.worker_shirt(.WildSoybeanGatherer)) }
     if p.trade == .Carrier { return pixfolk.shirt_tint(pixfolk.CARRIER_SHIRT) }
+    if p.trade == pixfolk.PROSPECTOR { return pixfolk.shirt_tint(pixfolk.PROSPECTOR_SHIRT) }
     for kind in sim.KINDS {
         if pixfolk.Trade.of(kind) == p.trade && kind != .WildSoybeanGatherer { return pixfolk.shirt_tint(pixfolk.worker_shirt(kind)) }
     }

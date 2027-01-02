@@ -277,6 +277,9 @@ within **two steps**, and nearby mines can draw from the same one. Inspect a
 finished mine for its remaining total. Once the last load is claimed, the mine
 finishes work in progress and stops ordering food. Promised deliveries still arrive.
 
+[Watch a prospector follow the road and test for iron (7-second MP4)](docs/concepts/prospecting/survey.mp4)
+or [compare the twelve mineral signs and see a gold mine work through a deposit](docs/concepts/prospecting/README.md#reading-the-signs).
+
 ### Removing buildings, roads and flags
 
 On the map or on foot, press **3** or choose **3 Remove**. Point at a target to see

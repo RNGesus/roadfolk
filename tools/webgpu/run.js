@@ -29,7 +29,7 @@ let platform, counters, failed, faces;
 const next = () => new Promise(resolve => requestAnimationFrame(resolve));
 function require(condition, message) { if (!condition) throw Error(message); }
 function checkPlayWorkload({ models, figures }) {
-  require(models === 94 && figures === 548, `Unexpected workload: ${models} models, ${figures} figure jobs`);
+  require(models === 94 && figures === 600, `Unexpected workload: ${models} models, ${figures} figure jobs`);
 }
 function finish(state, data) {
   output.textContent = JSON.stringify(data);

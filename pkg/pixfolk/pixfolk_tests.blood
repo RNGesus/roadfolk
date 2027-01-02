@@ -11,8 +11,8 @@ test "animation and job selection" {
 
 /// FNV-1a over RGBA bytes, then opaque texel count. Map bakes include
 /// all three bodies and the shared shirt mask for each person.
-/// Rows: eight outfits, counter, eight tools, seven animals, ware strip.
-priv const GOLDEN: [(u64, u64); 25] = [
+/// Rows: nine outfits, counter, nine tools, seven animals, ware strip.
+priv const GOLDEN: [(u64, u64); 27] = [
     (0x5eeba1a2ac75cee0, 53149),
     (0xdfc1854a6d2fb0ce, 51729),
     (0xffd0dc456ab51afe, 57121),
@@ -21,6 +21,7 @@ priv const GOLDEN: [(u64, u64); 25] = [
     (0xecbcf699b6b25aad, 54674),
     (0x8d55cbd940ac9ee6, 54567),
     (0x4031c9308c2f2c71, 52486),
+    (0x60d582661e2a2cfe, 61937),
     (0x3b77141d4841663a, 15435),
     (0xf60b2faf9e79006b, 17676),
     (0xcee494192498b47a, 17619),
@@ -30,6 +31,7 @@ priv const GOLDEN: [(u64, u64); 25] = [
     (0xf92e578bcb68335f, 17600),
     (0xe5f7d85ef0faf4de, 18761),
     (0x55c334fa2e5d6063, 21386),
+    (0x3e2f1db3800805f4, 20663),
     (0xa9fa82610ab7aa59, 9246),
     (0x9b0cc60c0883c72d, 10018),
     (0xf6956abfda8c1985, 6416),
@@ -108,10 +110,10 @@ priv fn check_group(group: u64) {
     for job in jobs() {
         let g: u64 = match job {
             .Walker { outfit, .. } => outfit.index()
-            .Counter { .. } => 8
-            .Worker { pose, .. } => 9 + pose_index(pose)
-            .Animal { kind, .. } => 17 + kind.index()
-            .Ware(_) => 24
+            .Counter { .. } => OUTFITS.len()
+            .Worker { pose, .. } => OUTFITS.len() + 1 + pose_index(pose)
+            .Animal { kind, .. } => OUTFITS.len() + 1 + vox.POSES.len() + kind.index()
+            .Ware(_) => GOLDEN.len() - 1
         }
         if g == group { order.push(job) }
     }
@@ -141,35 +143,42 @@ test "Map RGBA: hunter" { check_group(5) }
 test "Map RGBA: fisher" { check_group(6) }
 @tag("slow")
 test "Map RGBA: quarry" { check_group(7) }
-test "Map RGBA: counter" { check_group(8) }
-test "Map RGBA: chop" { check_group(9) }
-test "Map RGBA: pick" { check_group(10) }
-test "Map RGBA: dig" { check_group(11) }
-test "Map RGBA: fish" { check_group(12) }
-test "Map RGBA: reap" { check_group(13) }
-test "Map RGBA: sow" { check_group(14) }
-test "Map RGBA: shoot" { check_group(15) }
-test "Map RGBA: gather" { check_group(16) }
-test "Rust RGBA: deer" { check_group(17) }
-test "Rust RGBA: stag" { check_group(18) }
-test "Rust RGBA: pack-donkey" { check_group(19) }
-test "Rust RGBA: pig" { check_group(20) }
-test "Rust RGBA: piglet" { check_group(21) }
-test "Rust RGBA: donkey" { check_group(22) }
-test "Rust RGBA: foal" { check_group(23) }
-test "RGBA: wares" { check_group(24) }
+@tag("slow")
+test "Map RGBA: prospector" { check_group(8) }
+test "Map RGBA: counter" { check_group(9) }
+test "Map RGBA: chop" { check_group(10) }
+test "Map RGBA: pick" { check_group(11) }
+test "Map RGBA: dig" { check_group(12) }
+test "Map RGBA: fish" { check_group(13) }
+test "Map RGBA: reap" { check_group(14) }
+test "Map RGBA: sow" { check_group(15) }
+test "Map RGBA: shoot" { check_group(16) }
+test "Map RGBA: gather" { check_group(17) }
+test "Map RGBA: sample" { check_group(18) }
+test "Rust RGBA: deer" { check_group(19) }
+test "Rust RGBA: stag" { check_group(20) }
+test "Rust RGBA: pack-donkey" { check_group(21) }
+test "Rust RGBA: pig" { check_group(22) }
+test "Rust RGBA: piglet" { check_group(23) }
+test "Rust RGBA: donkey" { check_group(24) }
+test "Rust RGBA: foal" { check_group(25) }
+test "RGBA: wares" { check_group(26) }
 
 test "walk atlas positions and eye-level lighting" {
-    assert ATLAS_WIDTH == 2048 && ATLAS_HEIGHT == 1728
+    assert ATLAS_WIDTH == 2048 && ATLAS_HEIGHT == 1920
     let bare = walk_cells(.Carrier, 1, [1.0, 0.0], .Standing, true)
     assert bare.body == 5 && bare.shirt == 7 && bare.left == 24 * WALK_WIDTH
     let shot = work_cells(.Shoot, 5, [1.0, -1.0], 5)
     assert shot.left + shot.width == GESTURE_LEFT && shot.body == 26 && shot.shirt == 27
+    let survey = walk_cells(PROSPECTOR, 0, [1.0, 0.0], .Standing, false)
+    let test_pick = work_cells(SAMPLE_POSE, 2, [-1.0, 1.0], 0)
+    assert survey.body == 36 && survey.shirt == 39 && test_pick.body == 38 && test_pick.shirt == 39
+    assert WalkCells.crew(0, 0, 0).body == 32
 }
 
 /// Each group hashes the shipped walk-settlers.png cells in column order.
 /// Within a column, read the three bodies followed by the shared shirt mask.
-priv const WALK_GOLDEN: [(u64, u64); 16] = [
+priv const WALK_GOLDEN: [(u64, u64); 18] = [
     (0xe67f81e7daf95d3a, 50307),
     (0x6229eea783d29bb4, 49437),
     (0x934a56b961671858, 52949),
@@ -178,6 +187,7 @@ priv const WALK_GOLDEN: [(u64, u64); 16] = [
     (0xb5c496b36e7d9459, 52220),
     (0x8f44a94981c74b55, 51550),
     (0x1fa2e2b4649562cc, 49911),
+    (0x707235f61b355cce, 58329),
     (0x9b4fd149c2e80be5, 16976),
     (0xa19dd3a66bb3b7cc, 16885),
     (0x1fa4a36dbd3992e4, 17317),
@@ -186,6 +196,7 @@ priv const WALK_GOLDEN: [(u64, u64); 16] = [
     (0x42ce53d5d7778cc3, 16218),
     (0x7a38915e2e1f0ead, 17872),
     (0x5d02a59467e20d86, 19281),
+    (0xd685558434ff0646, 19299),
 ]
 
 priv fn check_walk(group: u64) {
@@ -194,7 +205,8 @@ priv fn check_walk(group: u64) {
     let count = if walking { OUTFIT_SLOTS } else { WORK_SLOTS }
     for col in 0..count {
         let (cell, b) = bake_walk(group, col)
-        assert cell.body == (if walking { group } else { group - OUTFITS.len() }) * 4
+        let pair = if walking { group } else { group - OUTFITS.len() }
+        assert cell.body == (if pair == 8 { 36 } else { pair * 4 })
         assert cell.left == (if walking { 0 } else { WORK_LEFT }) + col * cell.width
         for body in b.bodies { d.layer(cell.fit(body)) }
         if b.shirt is .Some(shirt) {
@@ -222,14 +234,32 @@ test "Walk atlas: hunter" { check_walk(5) }
 test "Walk atlas: fisher" { check_walk(6) }
 @tag("slow")
 test "Walk atlas: quarry" { check_walk(7) }
-test "Walk atlas: chop" { check_walk(8) }
-test "Walk atlas: pick" { check_walk(9) }
-test "Walk atlas: dig" { check_walk(10) }
-test "Walk atlas: fish" { check_walk(11) }
-test "Walk atlas: reap" { check_walk(12) }
-test "Walk atlas: sow" { check_walk(13) }
-test "Walk atlas: shoot" { check_walk(14) }
-test "Walk atlas: gather" { check_walk(15) }
+@tag("slow")
+test "Walk atlas: prospector" { check_walk(8) }
+test "Walk atlas: chop" { check_walk(9) }
+test "Walk atlas: pick" { check_walk(10) }
+test "Walk atlas: dig" { check_walk(11) }
+test "Walk atlas: fish" { check_walk(12) }
+test "Walk atlas: reap" { check_walk(13) }
+test "Walk atlas: sow" { check_walk(14) }
+test "Walk atlas: shoot" { check_walk(15) }
+test "Walk atlas: gather" { check_walk(16) }
+test "Walk atlas: sample" { check_walk(17) }
+
+test "prospector keeps the outfit for three taps on the same spot" {
+    let p = sim.Prospector { flag: 0, home: 0, walker: sim.Walker.new(1), appearance: sim.Appearance {} }
+    assert Outfit.of(PROSPECTOR, 0) == .Prospector && Trade.from_pose(SAMPLE_POSE) == PROSPECTOR
+    let contacts = 0u64
+    let last = sample_frame(p)
+    for tick in 0..sim.SAMPLE_TICKS {
+        p.phase = .Sample { node: 1, work: sim.SAMPLE_TICKS - tick }
+        let key = sample_frame(p)
+        assert key < vox.POSE_FRAMES
+        if key == 2 && last != 2 { contacts += 1 }
+        last = key
+    }
+    assert contacts == 3
+}
 
 test "phase, direction, tint and pack alignment" {
     assert facing([-1.0, -0.05]) == 1 && facing([0.0, -0.051]) == 3

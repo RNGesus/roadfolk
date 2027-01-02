@@ -50,9 +50,9 @@ pub fn Motion.person_frame(motion: Motion) -> u64 {
 }
 
 @derive(Copy, Eq, Show, std.arena.Ordinal)
-pub enum Trade { Carrier, Farm, Woodcutter, Forester, Hunter, Fisher, Quarry }
+pub enum Trade { Carrier, Farm, Woodcutter, Forester, Hunter, Fisher, Quarry, Prospector }
 
-pub const TRADES: [Trade; 7] = [.Carrier, .Farm, .Woodcutter, .Forester, .Hunter, .Fisher, .Quarry]
+pub const TRADES: [Trade; 8] = [.Carrier, .Farm, .Woodcutter, .Forester, .Hunter, .Fisher, .Quarry, .Prospector]
 
 pub fn Trade.from_job(job: sim.Job) -> Trade {
     if job is .Field { task, .. } {
@@ -73,6 +73,7 @@ pub fn Trade.from_pose(pose: vox.Pose) -> Trade {
     match pose {
         .Chop => .Woodcutter
         .Pick => .Quarry
+        .Sample => .Prospector
         .Dig => .Forester
         .Fish => .Fisher
         .Reap | .Sow | .Gather => .Farm
@@ -81,13 +82,13 @@ pub fn Trade.from_pose(pose: vox.Pose) -> Trade {
 }
 
 pub fn head_top(trade: Trade) -> f32 {
-    if trade is .Farm | .Woodcutter { HEAD_TOP + 0.45 * MODEL_H / PX_PER_WORLD } else { HEAD_TOP }
+    if trade is .Farm | .Woodcutter | .Prospector { HEAD_TOP + 0.45 * MODEL_H / PX_PER_WORLD } else { HEAD_TOP }
 }
 
 @derive(Copy, Eq, Show, std.arena.Ordinal)
-pub enum Outfit { CarrierCap, CarrierBare, Farm, Woodcutter, Forester, Hunter, Fisher, Quarry }
+pub enum Outfit { CarrierCap, CarrierBare, Farm, Woodcutter, Forester, Hunter, Fisher, Quarry, Prospector }
 
-pub const OUTFITS: [Outfit; 8] = [.CarrierCap, .CarrierBare, .Farm, .Woodcutter, .Forester, .Hunter, .Fisher, .Quarry]
+pub const OUTFITS: [Outfit; 9] = [.CarrierCap, .CarrierBare, .Farm, .Woodcutter, .Forester, .Hunter, .Fisher, .Quarry, .Prospector]
 
 pub fn Outfit.of(trade: Trade, id: u32) -> Outfit {
     if trade == .Carrier {

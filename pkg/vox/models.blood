@@ -20,9 +20,11 @@ pub enum Pose {
     Shoot
     /// Drawing a pod up from the grass with a picking hook.
     Gather
+    /// Testing the ground with a short geology pick.
+    Sample
 }
 
-pub const POSES: [Pose; 8] = [.Chop, .Pick, .Dig, .Fish, .Reap, .Sow, .Shoot, .Gather]
+pub const POSES: [Pose; 9] = [.Chop, .Pick, .Dig, .Fish, .Reap, .Sow, .Shoot, .Gather, .Sample]
 
 /// Frames of each `Pose`.
 pub const POSE_FRAMES: u64 = 3
@@ -43,6 +45,7 @@ pub fn worker(pose: Pose, frame: u64) -> (Scene, [[f32; 3]; 2], f32) {
         .Sow => sow(mut s, f),
         .Shoot => shoot(mut s, f),
         .Gather => gather(mut s, f),
+        .Sample => sample_pick(mut s, f),
     }
     (s, hands, stance)
 }
@@ -82,6 +85,32 @@ priv fn swing_tool(mut s: Scene, pose: Pose, f: u64) -> ([[f32; 3]; 2], f32) {
         }
     }
     ([[h[0], 1.85, h[2]], [h[0] - u[0] * 0.65, 2.15, h[2] - u[2] * 0.65]], 0.18)
+}
+
+/// A small hammer poll opposite a curved point. Keep both grips on the
+/// haft as the head swings from shoulder height to the ground.
+priv fn sample_pick(mut s: Scene, f: u64) -> ([[f32; 3]; 2], f32) {
+    let (grip, u): ([f32; 3], [f32; 3]) = match f {
+        0 => ([4.10, 2.0, 4.90], [0.75, 0.0, 0.661])
+        1 => ([4.10, 2.0, 3.74], [0.995, 0.0, 0.10])
+        _ => ([4.02, 2.0, 2.35], [0.835, 0.0, -0.55])
+    }
+    let head = along(grip, u, 2.16)
+    let e = [u[2], 0.0, -u[0]]
+    s.rod(.Beam, by_settler(along(grip, u, -1.05)), by_settler(head), 0.20)
+    s.tone(2)
+    s.obox(.Iron, by_settler(along(head, e, -0.30)), u, [0.30, 0.24, 0.68], 0.08)
+    s.tone(2)
+    s.obox(.Iron, by_settler(along(head, e, -0.86)), u, [0.37, 0.31, 0.20], 0.05)
+    s.tone(3)
+    let bend = along(head, e, 0.73)
+    let point = along(along(head, e, 1.40), u, -0.25)
+    s.rod(.Iron, by_settler(head), by_settler(bend), 0.23)
+    s.tone(3)
+    s.rod(.Iron, by_settler(bend), by_settler(point), 0.14)
+    s.tone(3)
+    let low = along(grip, u, -0.72)
+    ([[grip[0], 1.84, grip[2]], [low[0], 2.16, low[2]]], -0.21)
 }
 
 /// The blade in the ground, levering, lifting a clod.

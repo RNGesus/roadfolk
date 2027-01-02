@@ -20,6 +20,7 @@ priv struct Palette {
     hair: [u8; 3] = [106, 60, 32]
     accent: [u8; 3] = [196, 54, 44]
     moustache: bool = false
+    brass: bool = false
 }
 
 priv fn palette(trade: Trade, variant: u64) -> Palette {
@@ -34,8 +35,10 @@ priv fn palette(trade: Trade, variant: u64) -> Palette {
         .Hunter => [[98, 86, 52], [76, 88, 56], [116, 80, 48]]
         .Fisher => [[56, 108, 132], [204, 160, 56], [68, 92, 116]]
         .Quarry => [[196, 54, 44], [214, 152, 48], [64, 118, 140]]
+        .Prospector => [[232, 150, 40], [222, 138, 36], [238, 158, 44]]
     }
-    Palette { skin: skins[v], hair: hair[v], accent: accents[v], moustache: v == 1 || (trade == .Woodcutter && v == 0) }
+    Palette { skin: skins[v], hair: hair[v], accent: accents[v], brass: trade == .Prospector,
+        moustache: v == 1 || (trade == .Woodcutter && v == 0) }
 }
 
 priv fn base(mat: vox.Mat, p: Palette) -> [u8; 3] {
