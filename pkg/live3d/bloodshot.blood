@@ -28,21 +28,33 @@ pub fn Geo.bloodshot_mesh(mut g: Geo, mat: Mat, shade: f32, origin: math.Vec3, m
     }
 }
 
-/// Multiply the material RGB at each finished vertex. Sample in Z-up model
-/// space, including origin, with the final unit normal and grain UV.
-pub fn Geo.bloodshot_tinted(
-    mut g: Geo, mat: Mat, origin: math.Vec3, mesh: bloodshot.Mesh3D,
-    tint: (math.Vec3, math.Vec3, math.Vec2) -> math.Vec3,
+/// Run draw once, then multiply the RGB of only the vertices it appended.
+/// The tint receives the zero-based local index and finished vertex.
+pub fn Geo.tinted(
+    mut g: Geo, draw: (mut Geo) -> (),
+    tint: (u64, scene.SceneLitVertex) -> math.Vec3,
 ) {
     let first = g.vertices.len()
-    g.bloodshot_mesh(mat, 1.0, origin, mesh)
+    draw(mut g)
     for i in first..g.vertices.len() {
         let v = g.vertices[i]
-        let k = tint(position(v), normal(v), math.Vec2.new(v.u, v.v))
+        let k = tint(i - first, v)
         assert k.is_finite()
         v.r = channel(v.r, k.x)
         v.g = channel(v.g, k.y)
         v.b = channel(v.b, k.z)
         g.vertices[i] = v
     }
+}
+
+/// Multiply the material RGB at each finished vertex. Sample in Z-up model
+/// space, including origin, with the final unit normal and grain UV.
+pub fn Geo.bloodshot_tinted(
+    mut g: Geo, mat: Mat, origin: math.Vec3, mesh: bloodshot.Mesh3D,
+    tint: (math.Vec3, math.Vec3, math.Vec2) -> math.Vec3,
+) {
+    g.tinted(
+        { mut part => part.bloodshot_mesh(mat, 1.0, origin, mesh) },
+        { _, v => tint(position(v), normal(v), math.Vec2.new(v.u, v.v)) },
+    )
 }

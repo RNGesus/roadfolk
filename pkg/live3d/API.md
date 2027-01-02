@@ -41,6 +41,12 @@ g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
 - `Loft.new(sides)` needs at least three sides. Each `ring` callback returns
   a point and a UV for each corner, counterclockwise as seen from the tip.
   Keep the starting corner aligned between rings. For wood, run U along the grain.
+- `control_point(section, corner)` returns the original Z-up position from a
+  ring or sheet row. Both indices start at zero. For example, use
+  `sheet.control_point(i, 0)` and `sheet.control_point(i + 1, 0)` to fit a
+  cut end to an unsubdivided sheet without storing a second grid. Add the
+  same origin as the mesh. Subdivision can move the finished edge away
+  from these control points.
 - `rim(weight)` sharpens the latest perimeter. `ridge(corner, weight)` sharpens
   the edge from the previous ring to that corner. Each subdivision consumes
   one unit of weight. Cap convex, even-sided ends when visible.
@@ -55,6 +61,29 @@ g.bloodshot_mesh(.Steel, 1.0, math.Vec3.ZERO, shell.mesh(20.0, 1))
 - For booleans and signed distance fields see the [Bloodshot guide](../bloodshot/README.md).
   Keep game-specific modelling helpers in `live3d` so updates to the vendored
   algorithms stay independent of the art.
+
+### Painting a sheet and its end faces together
+
+Use `g.tinted` when one stroke crosses a Bloodshot mesh and other geometry.
+Draw the parts in the first callback. The second receives a zero-based index
+within that group and the finished vertex. Its RGB multipliers apply to the
+already shaded colour, so a darker end face keeps its contrast.
+
+```blood
+g.tinted({ mut group =>
+    group.bloodshot_mesh(.Thatch, 1.0, math.Vec3.ZERO, sheet.mesh(50.0))
+    group.face(.Thatch, 0.8, end_normal, end_points, end_uv)
+}, { _, v =>
+    let crest = v.nz.max(0.0)
+    math.Vec3.new(1.0 + 0.1 * crest, 1.0, 0.9)
+})
+```
+
+For a single flat triangle, return `corner_tints[i]` in face winding order.
+A shared mesh vertex gets one tint even if several triangles use it.
+Use position, normal or UV for a loft since subdivision and normal splits
+can change vertex order. The group adds no ink ID. Use `one_part` when
+the whole assembly should share one outline.
 
 ### Open sheets and painted folds
 
@@ -125,6 +154,7 @@ pub enum Emit
 pub struct Geo
 pub fn Geo.bloodshot_mesh(mut g: Geo, mat: Mat, shade: f32, origin: math.Vec3, mesh: bloodshot.Mesh3D)
 pub fn Geo.bloodshot_tinted(mut g: Geo, mat: Mat, origin: math.Vec3, mesh: bloodshot.Mesh3D, tint: (math.Vec3, math.Vec3, math.Vec2) -> math.Vec3)
+pub fn Geo.tinted(mut g: Geo, draw: (mut Geo) -> (), tint: (u64, scene.SceneLitVertex) -> math.Vec3)
 pub fn Geo.bounds(g: Geo) -> (math.Vec3, math.Vec3)
 pub fn Geo.face(mut g: Geo, mat: Mat, shade: f32, n: math.Vec3, points: [math.Vec3], uv: [math.Vec2])
 pub fn Geo.finer<T>(mut g: Geo, pivot: math.Vec3, scale: f32, draw: (mut Geo) -> T) -> T
