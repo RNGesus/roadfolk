@@ -1,21 +1,18 @@
 namespace live3d
 
 /// A plank door in an opening `u0..u0+w` from `z0`, recessed into the wall, with an oak frame
-/// and iron straps.
+/// and iron straps. A dark panel between the boards' faces closes the gaps from both sides.
 pub fn door(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let planks: i64 = 4
     let pw: f32 = w / planks.to_f32()
     for i in 0..planks {
         let a: f32 = u0 + i.to_f32() * pw
-        f.boxed(
-            mut g,
-            .Plank,
-            jitter(mut rng, 0.07),
-            (a + 0.03, a + pw - 0.03),
-            (z0, z0 + h),
-            (-0.42, if i % 2 == 0 { -0.27 } else { -0.22 }),
-            0.05,
-        )
+        let tone = jitter(mut rng, 0.07)
+        // The panel shares the first board's ink ID, so the parts after the door keep theirs.
+        g.one_part({ g =>
+            if i == 0 { f.boxed(mut g, .Void, 1.0, (u0, u0 + w), (z0, z0 + h), (-0.40, -0.34), 0.0) }
+            f.boxed(mut g, .Plank, tone, (a + 0.03, a + pw - 0.03), (z0, z0 + h), (-0.42, if i % 2 == 0 { -0.27 } else { -0.22 }), 0.05)
+        })
     }
     for zz in [z0 + 0.6, z0 + h - 1.1] {
         strap(mut g, f, (u0 + 0.1, u0 + w - 0.4), zz, -0.22)
@@ -25,30 +22,28 @@ pub fn door(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32
 }
 
 /// A forged strap hinge across a door's boards from the jamb at `u.0` to its point at `u.1`,
-/// foot at `z`, lying on the boards at depth `d`: a tapering bar with three nail heads.
+/// foot at `z`, lying on the boards at depth `d`: a tapering bar with a bevelled edge and three
+/// nail heads.
 priv fn strap(mut g: Geo, f: Frame, u: (f32, f32), z: f32, d: f32) {
     let (len, high, thick) = (u.1 - u.0, 0.34f32, 0.08f32)
     let mid: f32 = z + high * 0.5
     // Its outline from the jamb round the point: broad at the pin, narrowing to a spear tip.
-    let shape: [(f32, f32); 7] = map7([(0.0f32, -0.5f32), (0.8f32, -0.28f32), (0.84f32, -0.5f32), (1.0f32, 0.0f32), (0.84f32, 0.5f32), (0.8f32, 0.28f32), (0.0f32, 0.5f32)], {
-        point => let (a, b) = point
-        (u.0 + len * a, mid + high * b)
-    })
+    let shape: [(f32, f32); 7] = [(0.0f32, -0.5f32), (0.8, -0.28), (0.84, -0.5), (1.0, 0.0), (0.84, 0.5), (0.8, 0.28), (0.0, 0.5)]
+    // The same outline inside the bevel, where the flat of the iron starts.
+    let flat: [(f32, f32); 7] = [(0.0f32, -0.38f32), (0.8, -0.17), (0.855, -0.33), (0.965, 0.0), (0.855, 0.33), (0.8, 0.17), (0.0, 0.38)]
+    let foot: [math.Vec3; 7] = map7(shape, { p => f.at(u.0 + len * p.0, mid + high * p.1, d - 0.04) })
+    let edge: [math.Vec3; 7] = map7(shape, { p => f.at(u.0 + len * p.0, mid + high * p.1, d + thick - 0.04) })
+    let top: [math.Vec3; 7] = map7(flat, { p => f.at(u.0 + len * p.0, mid + high * p.1, d + thick) })
     g.one_part({ g =>
-        let bar: [(f32, f32); 4] = [shape[0], shape[1], shape[5], shape[6]]
-        let tip: [(f32, f32); 3] = [shape[2], shape[3], shape[4]]
-        for face in [bar[..].to_vec(), tip[..].to_vec()] {
-            let p: Vec<math.Vec3> = mapped(face, {
-                point => let (a, b) = point
-                f.at(a, b, d + thick)
-            })
-            g.face(.Iron, 1.25, f.n, p, Vec.filled(p.len(), math.Vec2.ZERO))
+        for (i, j, k, l) in [(0u64, 1u64, 5u64, 6u64), (1, 2, 4, 5)] {
+            g.face(.Iron, 1.25, f.n, [top[i], top[j], top[k], top[l]], [math.Vec2.ZERO; 4])
         }
+        g.face(.Iron, 1.25, f.n, [top[2], top[3], top[4]], [math.Vec2.ZERO; 3])
         for i in 0..shape.len() {
-            let ((a0, b0), (a1, b1)) = (shape[i], shape[(i + 1) % shape.len()])
-            let n = unit3((f.u.scale((b1 - b0)).sub(math.Vec3.Z.scale((a1 - a0)))))
-            let p: [math.Vec3; 4] = [f.at(a0, b0, d - 0.04), f.at(a1, b1, d - 0.04), f.at(a1, b1, d + thick), f.at(a0, b0, d + thick)]
-            g.face(.Iron, 1.0, n, p, [math.Vec2.ZERO; 4])
+            let j = (i + 1) % shape.len()
+            let out = unit3(edge[j].sub(edge[i]).cross(f.n))
+            g.face(.Iron, 1.0, out, [foot[i], foot[j], edge[j], edge[i]], [math.Vec2.ZERO; 4])
+            g.face(.Iron, 1.7, out.add(f.n), [edge[i], edge[j], top[j], top[i]], [math.Vec2.ZERO; 4])
         }
     })
     for t in [0.1f32, 0.38, 0.66] {
@@ -58,9 +53,20 @@ priv fn strap(mut g: Geo, f: Frame, u: (f32, f32), z: f32, d: f32) {
 }
 
 /// An iron ring hanging from its plate at `u`, `z` on a door whose boards face out at depth `d`.
+/// Its bevelled rim catches the light, as the straps' edges do.
 priv fn ring_pull(mut g: Geo, f: Frame, u: f32, z: f32, d: f32) {
     f.boxed(mut g, .Iron, 1.0, (u - 0.1, u + 0.1), (z, z + 0.4), (d - 0.05, d + 0.05), 0.0)
-    lathe(mut g, .Iron, 1.5, f.at(u, z + 0.02, d + 0.05), f.n, [(0.2, 0.0), (0.2, 0.08), (0.11, 0.08), (0.11, 0.0)], 10)
+    // Turned in bands, or the shading runs smoothly over the edges and the rim is lost.
+    g.one_part({ g =>
+        for (shade, a, b) in [
+            (1.2f32, (0.2f32, 0.0f32), (0.2f32, 0.05f32)),
+            (2.0, (0.2, 0.05), (0.17, 0.08)),
+            (1.4, (0.17, 0.08), (0.11, 0.08)),
+            (1.2, (0.11, 0.08), (0.11, 0.0)),
+        ] {
+            lathe(mut g, .Iron, shade, f.at(u, z + 0.02, d + 0.05), f.n, [a, b], 10)
+        }
+    })
 }
 
 /// The hole an [`arched_door`] at `u0`, `z0`, `w` wide and `h` to its crown needs in the wall
@@ -163,7 +169,7 @@ pub struct Station {
     pub outward: math.Vec3
 }
 
-/// Recess the room behind the wall. The shelf, crock and books sit behind
+/// Recess the room behind the wall. The shelf and what stands on it ([`furnish`]) sit behind
 /// the resident so they move in parallax as the walker passes the sill.
 pub fn room(mut g: Geo, f: Frame, u: f32, z: f32, w: f32, h: f32) {
     let (end, top) = (u + w, z + h)
@@ -177,13 +183,62 @@ pub fn room(mut g: Geo, f: Frame, u: f32, z: f32, w: f32, h: f32) {
     if w < 1.35 || h < 1.3 { return }
     let level: f32 = z + h * 0.32
     f.boxed(mut g, .Plank, 1.2, (u, end), (level - 0.11, level), (-1.77, -1.27), 0.025)
-    for i in 0..[Mat.Red, Mat.Sack, Mat.Banner].len() {
-        let mat = [Mat.Red, Mat.Sack, Mat.Banner][i]
-        let start: f32 = end - 0.19 * (i + 1).to_f32()
-        f.boxed(mut g, mat, 1.3, (start, start + 0.16), (level, level + [0.50f32, 0.42, 0.55][i]), (-1.69, -1.33), 0.015)
-    }
-    lathe(mut g, .Copper, 1.2, f.at(u + 0.31, level, -1.51), math.Vec3.Z, [(0.14, 0.0), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)], 8)
+    furnish(mut g, f, (u, end), z, level)
     stand_at(mut g, f, u, top, w)
+}
+
+/// Windows side by side stand at least this far apart and at most twice as far on buildings of
+/// the present sizes ([`back_wall`] lays three at most), so stepping the shelves along a wall by
+/// it never repeats a neighbour's. A wall much over 18 long would need a longer step.
+priv const SHELF_STEP: f32 = 4.6
+
+/// Which shelf stands behind a window at `u`, `z` of a wall: one of three, and whether it is
+/// turned left to right. Windows with a door between them may share a shelf, but then one is turned.
+priv fn shelf_at(f: Frame, u: f32, z: f32) -> (u64, bool) {
+    let wall = own_stream(f.at(0.0, z, 0.0))
+    let k = (wall.f() * 6.0).to_u64() + (std.f32.max(u, 0.0) / SHELF_STEP).to_u64()
+    (k % 3, k / 3 % 2 == 1)
+}
+
+/// Stock the shelf at `level` behind a window `u.0..u.1` whose foot is at `z`: bowls and
+/// a round flask, folded blankets with the rest of it bare, or a crock and books. Few big shapes,
+/// as the lit room turns them to silhouettes. Each takes the same four ink IDs.
+priv fn furnish(mut g: Geo, f: Frame, u: (f32, f32), z: f32, level: f32) {
+    let (kind, turned) = shelf_at(f, u.0, z)
+    let own = own_stream(f.at(u.0, level, -1.5))
+    // Measured along the shelf from one end, or from the other when turned.
+    let (from, way) = if turned { (u.1, -1.0f32) } else { (u.0, 1.0f32) }
+    let len: f32 = u.1 - u.0
+    let depth: (f32, f32) = (-1.69, -1.33)
+    match kind {
+        0 => {
+            let flask: [(f32, f32); 7] = [(0.16, 0.0), (0.24, 0.11), (0.21, 0.22), (0.07, 0.33), (0.07, 0.42), (0.12, 0.47), (0.0, 0.46)]
+            lathe(mut g, .Clay, 1.1, f.at(from + way * (len - 0.36 + own.range(-0.04, 0.04)), level, -1.5), math.Vec3.Z, flask, 8)
+            for (i, r) in [(0u64, 0.25f32), (1, 0.21)] {
+                let bowl: [(f32, f32); 4] = [(0.12, 0.0), (r, 0.15), (r, 0.19), (0.0, 0.17)]
+                lathe(mut g, .Copper, 1.2, f.at(from + way * 0.36, level + 0.17 * i.to_f32(), -1.5), math.Vec3.Z, bowl, 8)
+            }
+            g.next_part()
+        }
+        1 => {
+            let at: f32 = from + way * (len - 0.42)
+            for (i, mat, half) in [(0u64, Mat.Sack, 0.33f32), (1, Mat.Red, 0.29)] {
+                let (low, slip) = (level + 0.16 * i.to_f32(), own.range(-0.03, 0.03))
+                f.boxed(mut g, mat, 1.2, (at - half + slip, at + half + slip), (low, low + 0.16), depth, 0.05)
+            }
+            g.next_part()
+            g.next_part()
+        }
+        _ => {
+            let books: [(Mat, f32); 3] = [(.Red, 0.50), (.Sack, 0.42), (.Banner, 0.55)]
+            for i in 0..books.len() {
+                let (mat, high) = books[i]
+                let at: f32 = from + way * (len - 0.11 - 0.19 * i.to_f32())
+                f.boxed(mut g, mat, 1.3, (at - 0.08, at + 0.08), (level, level + high + own.range(-0.05, 0.05)), depth, 0.015)
+            }
+            lathe(mut g, .Copper, 1.2, f.at(from + way * 0.31, level, -1.51), math.Vec3.Z, [(0.14, 0.0), (0.22, 0.18), (0.10, 0.36), (0.13, 0.41)], 8)
+        }
+    }
 }
 
 /// Stand the resident at a window `w` wide from `u` whose top is at `top`: a street-facing
@@ -227,18 +282,30 @@ priv fn sash(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32, shared_left
     f.boxed(mut g, .Limestone, 1.0, (u0 - 0.45, u0 + w + 0.45), (z0 - 0.5, z0 - 0.2), (-0.3, 0.35), BEVEL)
 }
 
-/// Two plank shutters swung open against the wall either side of an opening.
+/// Two plank shutters swung open against the wall either side of an opening. Each rail ends at
+/// the jamb in an iron leaf round a pin, held by a tang let into the side of the jamb.
 pub fn shutters(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let sw: f32 = w * 0.5
-    for (a, b) in [(u0 - 0.32f32 - sw, u0 - 0.36f32), (u0 + w + 0.36f32, u0 + w + 0.32f32 + sw)] {
+    let leaf: f32 = sw * 0.24
+    for (a, b, left) in [(u0 - 0.32f32 - sw, u0 - 0.36f32, true), (u0 + w + 0.36f32, u0 + w + 0.32f32 + sw, false)] {
+        let (rail, iron, pin) = if left { ((a, b - leaf), (b - leaf, b), b) } else { ((a + leaf, b), (a, a + leaf), a) }
+        // Hidden behind the pin from the front, and deep enough to meet the jamb below its bevel.
+        let tang = if left { (pin - 0.01, pin + 0.065) } else { (pin - 0.065, pin + 0.01) }
         let boards: i64 = 3
         let bw: f32 = (b - a) / boards.to_f32()
         for i in 0..boards {
             let x: f32 = a + i.to_f32() * bw
             f.boxed(mut g, .Plank, jitter(mut rng, 0.06), (x + 0.02, x + bw - 0.02), (z0 + 0.05, z0 + h - 0.05), (0.1, 0.24), 0.03)
         }
-        f.boxed(mut g, .Plank, 0.85, (a, b), (z0 + h * 0.2, z0 + h * 0.2 + 0.18), (0.24, 0.32), 0.0)
-        f.boxed(mut g, .Plank, 0.85, (a, b), (z0 + h * 0.75, z0 + h * 0.75 + 0.18), (0.24, 0.32), 0.0)
+        for z in [z0 + h * 0.2, z0 + h * 0.75] {
+            // One ink part, as the plain rail was: the change from wood to iron is line enough.
+            g.one_part({ g =>
+                f.boxed(mut g, .Plank, 0.85, rail, (z, z + 0.18), (0.24, 0.32), 0.0)
+                f.boxed(mut g, .Iron, 0.85, iron, (z - 0.01, z + 0.19), (0.23, 0.335), 0.03)
+                f.boxed(mut g, .Iron, 0.85, tang, (z - 0.01, z + 0.19), (-0.02, 0.25), 0.0)
+                lathe(mut g, .Iron, 1.0, f.at(pin, z - 0.05, 0.25), math.Vec3.Z, [(0.0, 0.0), (0.07, 0.0), (0.07, 0.28), (0.0, 0.28)], 6)
+            })
+        }
     }
 }
 
