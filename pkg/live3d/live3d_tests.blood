@@ -1334,6 +1334,40 @@ test "ruin shrubs keep a matte heart and tilt the leaf tops both ways within one
     }
 }
 
+test "ruin shrub tangents follow the leaf edges through lobe, placement and map turns" {
+    let g = Geo.new()
+    for x in [0.0f32, 1.0] {
+        let lo = math.Vec3.X.scale(x)
+        leaf_cube(mut g, lo, lo.add(math.Vec3.ONE), OLIVE.1, OLIVE.0)
+    }
+    let original = g.vertices.clone()
+    let turn = math.Quat.from_rotation_z(0.61).mul(math.Quat.from_rotation_y(0.32))
+    bush_lobe(mut g.vertices[0..g.vertices.len()], math.Vec3.ZERO, math.Vec3.Y, turn, 0.96, 0.6)
+    check_leaf_edges(g, original)
+    pose(mut g, 0, math.Quat.from_rotation_x(0.53), math.Vec3.Z)
+    check_leaf_edges(g, original)
+    let map = ruin_for_map_scaled(move g, .None, MAP_SCALE, math.Quat.from_rotation_z(0.67))
+    check_leaf_edges(map, original)
+}
+
+priv fn check_leaf_edges(g: Geo, original: [scene.SceneLitVertex]) {
+    for i in 0..g.vertices.len() {
+        let v = g.vertices[i]
+        let bucket = (v.u * 0.5).floor()
+        assert v.u - 2.0 * bucket == original[i].u % 2.0 && v.v == original[i].v
+        // Decode as in leaf_frame. The closest of 256 turns is at most half a step off.
+        let n = unit3(normal(v))
+        let r = unit3((if n.z.abs() < 0.9 { math.Vec3.Z } else { math.Vec3.X }).cross(n))
+        let a = bucket * std.f32.TAU / 256.0
+        let tangent = r.scale(a.cos()).add(n.cross(r).scale(a.sin()))
+        let next = g.vertices[i / 4 * 4 + (i + 1) % 4]
+        assert (next.u * 0.5).floor() == bucket
+        let edge = unit3(position(next).sub(position(v)))
+        let expected = tangent.scale(next.u - v.u).add(n.cross(tangent).scale(next.v - v.v))
+        assert edge.dot(expected) > 0.999924
+    }
+}
+
 test "ruin shrubs cover a hollow with one outer leaf even when the heart is closer" {
     let g = Geo.new()
     g.one_part({ lobe =>
