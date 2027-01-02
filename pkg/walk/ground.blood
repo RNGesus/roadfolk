@@ -211,7 +211,7 @@ priv fn land_vertex(p: math.Vec3, rgb: math.Vec3, normal: math.Vec3) -> scene.Sc
 priv struct Soil {
     grass: math.Vec3
     /// 0 turf, 1 bare rock, 2 deep snow. Going from turf to snow passes through rock.
-    height: f32
+    stony: f32
     sand: f32
 }
 
@@ -226,17 +226,17 @@ priv fn cover(map: sim.Map, n: u32) -> (f32, f32) {
 
 /// Averaged with the neighbours once, so borders curve between nodes.
 priv fn soil(map: sim.Map, palette: [Look], n: u32) -> Soil {
-    let (height, sand) = cover(map, n)
+    let (stony, sand) = cover(map, n)
     let around = map.neighbors(n)
     let k = 0.5 / around.items().len().to_f32()
-    height *= 0.5
+    stony *= 0.5
     sand *= 0.5
     for m in around.items() {
         let (h, s) = cover(map, m)
-        height += h * k
+        stony += h * k
         sand += s * k
     }
-    Soil { grass: palette[n].grass.scale((0.94 + scene.hash01(n) * 0.11) / 255.0), height, sand }
+    Soil { grass: palette[n].grass.scale((0.94 + scene.hash01(n) * 0.11) / 255.0), stony, sand }
 }
 
 pub struct Terrain {
@@ -252,7 +252,7 @@ pub fn meshes(map: sim.Map, palette: [Look]) -> Terrain {
 }
 
 /// Only these vertices carry a texcoord among those tagged as ground: u is 1 to 3 on land
-/// (one more than `Soil.height`) and -1 on water. Roads, yards and footings stay at 0.
+/// (one more than `Soil.stony`) and -1 on water. Roads, yards and footings stay at 0.
 priv fn terrain_cells(mut out: Terrain, map: sim.Map, soils: [Soil], first: u32, end: u32) {
     for cell in first..end {
         let x = cell % (map.w - 1)
@@ -261,7 +261,7 @@ priv fn terrain_cells(mut out: Terrain, map: sim.Map, soils: [Soil], first: u32,
             let normal = upward(ground(map, t[0]), ground(map, t[1]), ground(map, t[2]))
             for n in t {
                 let s = soils[n]
-                out.land.push(scene.SceneLitVertex { u: 1.0 + s.height, v: s.sand, ..land_vertex(ground(map, n), s.grass, normal) })
+                out.land.push(scene.SceneLitVertex { u: 1.0 + s.stony, v: s.sand, ..land_vertex(ground(map, n), s.grass, normal) })
             }
             if level(map, t) is .Some(z) {
                 for n in t {

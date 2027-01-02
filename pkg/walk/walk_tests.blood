@@ -55,15 +55,15 @@ test "only open ground carries a material, and high mountains carry snow" {
         let s = soil(map, palette, n)
         let around = map.neighbors(n)
         if amid(map, n, .Mountain) {
-            assert s.height > 0.999 && s.sand == 0.0
+            assert s.stony > 0.999 && s.sand == 0.0
             if map.height[n] >= 22 && around.items().all({ m => map.height[m] >= 22 }) {
-                assert s.height > 1.99
+                assert s.stony > 1.99
                 peak = true
             }
-            if map.height[n] <= 17 && around.items().all({ m => map.height[m] <= 17 }) { assert s.height < 1.01 }
+            if map.height[n] <= 17 && around.items().all({ m => map.height[m] <= 17 }) { assert s.stony < 1.01 }
         }
         if amid(map, n, .Grass) && s.sand == 0.0 {
-            assert s.height == 0.0
+            assert s.stony == 0.0
             turf = true
         }
         if map.terrain[n] == .Water || around.items().any({ m => map.terrain[m] == .Water }) {
