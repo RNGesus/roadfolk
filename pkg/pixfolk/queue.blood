@@ -5,7 +5,7 @@ namespace pixfolk
 pub const OUTFIT_SLOTS: u64 = 2 * FACINGS * PERSON_FRAMES
 priv const COUNTERS: u64 = FACINGS * 3
 pub const STARTUP_JOBS: u64 = OUTFIT_SLOTS + COUNTERS
-priv const WORK_START: u64 = 8 * OUTFIT_SLOTS + COUNTERS
+priv const WORK_START: u64 = OUTFITS.len() * OUTFIT_SLOTS + COUNTERS
 pub const WORK_SLOTS: u64 = FACINGS * vox.POSE_FRAMES
 priv const ANIMAL_START: u64 = WORK_START + vox.POSES.len() * WORK_SLOTS
 priv const WARE_START: u64 = ANIMAL_START + FACINGS * (7 * vox.WALK_FRAMES + 2)
@@ -127,7 +127,7 @@ pub fn BakeJob.bake(job: BakeJob) -> Baked {
     match job {
         .Walker { outfit, facing: f, .. } => render_person(job_scene(job), f, outfit.trade(), false)
         .Counter { facing: f, .. } => render_person(job_scene(job), f, .Carrier, false)
-        .Worker { pose, facing: f, .. } => render_person(job_scene(job), f, Trade.from_pose(pose), false)
+        .Worker { pose, facing: f, frame } => render_worker(pose, frame, f, false)
         .Animal { .. } => Baked { bodies: [render(job_scene(job), 1.0)] }
         .Ware(w) => Baked { bodies: [ware(w)] }
     }

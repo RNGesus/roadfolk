@@ -139,6 +139,7 @@ pub fn ComputeBatch.paint(mut batch: ComputeBatch, result: [f32]) -> Vec<Baked> 
         out.push(match s.job {
             .Walker { outfit, facing: f, .. } => paint_person(s.grid, f, outfit.trade())
             .Counter { facing: f, .. } => paint_person(s.grid, f, .Carrier)
+            .Worker { pose: .Sample, facing: f, frame } => paint_sample(mut s.grid, frame, f, false)
             .Worker { pose, facing: f, .. } => paint_person(s.grid, f, Trade.from_pose(pose))
             .Animal { .. } => Baked { bodies: [shade_grid(s.grid, Palette {}, .None)] }
             .Ware(w) => Baked { bodies: [shade_grid(s.grid, Palette { tofu: w == .TofuBlock }, .None)] }

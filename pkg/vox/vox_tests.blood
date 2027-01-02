@@ -76,7 +76,7 @@ priv const WARE_GOLDEN: [Golden; 20] = [
 ]
 
 /// Each pose in `POSES` order, by frame.
-priv const WORKER_GOLDEN: [Golden; 24] = [
+priv const WORKER_GOLDEN: [Golden; 27] = [
     // Chop 0
     Golden { scene: 0xa0d20310385fc754, turned: 0x23233e84ffb2cf00, voxels: 0xe874a01f3d8c84a4, solid: 16, field: 0x4c784faccfcc1316 },
     // Chop 1
@@ -125,6 +125,12 @@ priv const WORKER_GOLDEN: [Golden; 24] = [
     Golden { scene: 0xdfd5574501a27251, turned: 0x7c792fe5f294f214, voxels: 0x083b2fbb4243a502, solid: 239, field: 0xd53cc195fbe25976 },
     // Gather 2
     Golden { scene: 0xc79e14f1444a4c00, turned: 0xe19ab482ea0107ce, voxels: 0xc5d30c3a14e80552, solid: 238, field: 0x8f03e6620bd579b3 },
+    // Sample 0
+    Golden { scene: 0xe8e5521e71c97f1a, turned: 0x6e7dde092839d213, voxels: 0x7378efa4ea5fa564, solid: 28, field: 0x4fa1d6cc372a120f },
+    // Sample 1
+    Golden { scene: 0x286fd0ead6a61336, turned: 0xba8bd9790b62f111, voxels: 0x5debb8de0bbcf404, solid: 30, field: 0x41e3215b408ce533 },
+    // Sample 2
+    Golden { scene: 0x6ca00577b9b4fc18, turned: 0x96ed84cf05179c9a, voxels: 0x4fa35c469d7670c4, solid: 34, field: 0x600973d2566b5dfa },
 ]
 
 /// By walk frame: pack donkey, donkey, pig, foal, piglet.
@@ -348,7 +354,22 @@ test "grips and stances match the reference poses, and frames past the last wrap
             digest_f32(mut d, stance)
         }
     }
-    assert d.h == 0xce1242c861ee1d38
+    assert d.h == 0x6aa2e6b177814218
+}
+
+test "both hands hold the geology pick and only the last key touches the ground" {
+    for frame in 0..POSE_FRAMES {
+        let (sc, grips, _) = worker(.Sample, frame)
+        for grip in grips {
+            assert sc.prims.any({ p => p.mat == .Some(.Beam) && p.sdf.d(by_settler(grip)) <= 0.0 })
+        }
+        let tip = std.f32.MAX
+        for p in sc.prims {
+            if p.mat == .Some(.Iron) { tip = tip.min(p.sdf.aabb().0[2]) }
+        }
+        if frame == 2 { assert tip.abs() < 0.02 }
+        else { assert tip > 1.0 }
+    }
 }
 
 test "sine and cosine match Rust" {

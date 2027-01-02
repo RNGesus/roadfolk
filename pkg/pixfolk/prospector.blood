@@ -1,13 +1,50 @@
-/// The prospector has a dedicated tint and borrows the quarry outfit and
-/// pick until the trade art is ready. Both projections use the same poses.
+/// The same expedition outfit and three testing keys for both projections.
 namespace pixfolk
 
-pub const PROSPECTOR: Trade = .Quarry
-pub const PROSPECTOR_SHIRT: [u8; 3] = [53, 134, 122]
-pub const SAMPLE_POSE: vox.Pose = .Pick
+pub const PROSPECTOR: Trade = .Prospector
+pub const PROSPECTOR_SHIRT: [u8; 3] = [61, 120, 105]
+pub const SAMPLE_POSE: vox.Pose = .Sample
 
+/// Three light taps over the sample, pausing at contact before lifting again.
 pub fn sample_frame(p: sim.Prospector) -> u64 {
     let .Sample { work, .. } = p.phase else { return 0 }
-    let frame = (sim.SAMPLE_TICKS - work) * 6 / sim.SAMPLE_TICKS
-    [0u64, 0, 1, 2, 2, 1][frame]
+    let frame = (sim.SAMPLE_TICKS - work) * 15 / sim.SAMPLE_TICKS
+    [0u64, 1, 2, 2, 1][frame % 5]
+}
+
+priv fn sample_lean(frame: u64) -> UpperBody {
+    // Drop the chin in whole texels and keep the feet planted.
+    let reach: f32 = match frame % vox.POSE_FRAMES { 0 => 0.0, 1 => 1.0, _ => 3.0 }
+    UpperBody {
+        forward: reach * PX_PER_WORLD / (4.0 * DENSITY)
+        lift: -reach * PX_PER_WORLD / (MODEL_H * DENSITY)
+    }
+}
+
+priv fn sample_pack(mut s: vox.Scene, off: f32, lean: f32) {
+    // A cross-body strap with a brass buckle, ending under the flap of a
+    // russet leather box set low enough to clear the braid.
+    for x in [1.12f32, 2.88] {
+        s.rod(.Beam, offset(off, [x + lean, 1.18, 4.76]), offset(off, [x + lean * 0.18, 2.84, 2.81]), 0.23)
+        s.tone(2)
+    }
+    s.rounded(.Gold, offset(off, [2.96 + lean * 0.54, 1.73, 3.44]), offset(off, [3.19 + lean * 0.54, 2.31, 4.04]), 0.08)
+    let dx = lean * 0.23
+    s.rounded(.Ore, offset(off, [0.02 + dx, 1.0, 1.82]), offset(off, [1.36 + dx, 3.02, 3.46]), 0.22)
+    s.rounded(.Copper, offset(off, [-0.08 + dx, 0.95, 2.66]), offset(off, [1.33 + dx, 3.07, 3.58]), 0.18)
+    s.rounded(.Gold, offset(off, [-0.19 + dx, 1.78, 2.32]), offset(off, [0.14 + dx, 2.24, 2.93]), 0.07)
+}
+
+priv fn prospect_hat(mut s: vox.Scene, off: f32, dx: f32, dz: f32) {
+    let centre = (1.94 + off + dx, 2.0 + off)
+    let brim = 7.32 + dz
+    s.frustum(.Banner, centre, brim - 0.16, brim + 0.15, 1.90, 1.80)
+    s.frustum(.Banner, centre, brim, brim + 1.26, 1.39, 1.04)
+    s.frustum(.Bark, centre, brim + 0.13, brim + 0.65, 1.43, 1.30)
+    // Raised brass disc in a dark bezel, facing forward above the eyes.
+    let badge = (centre.1, brim + 0.56)
+    s.cyl(.Boots, 0, badge, 0.67, centre.0 + 1.12, centre.0 + 1.47)
+    s.cyl(.Gold, 0, badge, 0.53, centre.0 + 1.44, centre.0 + 1.65)
+    s.tone(1)
+    s.ellipsoid(.Paper, offset(off, [3.59 + dx, 2.0, brim + 0.73]), [0.15, 0.24, 0.19])
 }

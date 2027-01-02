@@ -60,6 +60,10 @@ priv fn Grid.material(g: Grid, x: i32, y: i32) -> Option<vox.Mat> {
 priv fn headgear(m: vox.Mat) -> bool { m is .Hair | .Banner | .Grain | .Coat | .Bark }
 
 priv fn colour(g: Grid, x: i32, y: i32, t: Texel, p: Palette) -> [u8; 3] {
+    // At three texels across, a seam through the brass disc swallows its
+    // glint on the shaded facing. Keep the dark bezel and light the metal.
+    if p.brass && t.paint.mat == .Paper { return [252, 240, 176] }
+    if p.brass && t.paint.mat == .Gold { return shade(t.paint, std.num.max(MID_BAND, band_of(t.light)), p) }
     for (dx, dy) in N4 {
         let .Some(o) = g.texel(x + dx, y + dy) else { continue }
         let face = t.paint.mat == .Skin && headgear(o.paint.mat)

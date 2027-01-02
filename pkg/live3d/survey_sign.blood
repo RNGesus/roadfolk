@@ -6,29 +6,86 @@ pub const SIGN_HALF_WIDTH: f32 = 1.65
 pub const SIGN_BASE: f32 = 1.5
 pub const SIGN_TOP: f32 = 4.4
 
+priv const SIGN_X: f32 = SIGN_HALF_WIDTH / scene.SIGN_HALF_WIDTH
+priv const SIGN_Z: f32 = (SIGN_TOP - SIGN_BASE) / (scene.SIGN_TOP - scene.SIGN_BASE)
+priv const SIGN_FIELD: f32 = 0.19
+
+priv fn sign_height(h: f32) -> f32 { SIGN_BASE + (h - scene.SIGN_BASE) * SIGN_Z }
+
+/// Reverse the horizontal axis on the far face so each specimen reads
+/// the same way round. Both rings wind outwards, including the bevels.
+priv fn sign_ring(side: f32, inset: f32, depth: f32) -> [math.Vec3; 8] {
+    map8(scene.sign_outline(inset), { p => math.Vec3.new(-side * p.x * SIGN_X, side * depth, sign_height(p.y)) })
+}
+
+priv fn sign_board(mut g: Geo, side: f32) {
+    g.next_part()
+    let ring = sign_ring(side, 0.0, 0.0)
+    for (inset, depth, timber, shade) in [
+        (0.0f32, 0.16f32, Mat.Oak, 1.0f32),
+        (0.40, 0.29, .Wicker, 1.30),
+        (1.06, 0.29, .Wicker, 1.13),
+        (1.35, SIGN_FIELD, .Oak, 1.13)
+    ] {
+        let next = sign_ring(side, inset, depth)
+        for i in 0..8 {
+            let j = (i + 1) % 8
+            let cut = if i % 2 == 0 { shade } else { shade * 0.91 }
+            quad(mut g, timber, cut, [ring[i], ring[j], next[j], next[i]])
+        }
+        ring = next
+    }
+    g.face(.DarkWood, 1.20, math.Vec3.Y.scale(side), ring, map8(ring, { p => math.Vec2.new(p.x, p.z) }))
+}
+
+priv fn sign_stones(mut g: Geo, side: f32, mineral: sim.Deposit, grade: u8) {
+    let finish: [(Mat, f32); 5] = match mineral {
+        .Coal => [(.Coal, 0.51), (.Coal, 0.77), (.Slate, 0.85), (.Slate, 1.28), (.Steel, 0.96)]
+        .Iron => [(.Ore, 0.66), (.Red, 0.98), (.Tile, 1.13), (.Tile, 1.38), (.Copper, 1.24)]
+        .Gold => [(.Copper, 0.89), (.Wheat, 0.85), (.Wheat, 1.05), (.Gold, 0.95), (.Gold, 1.43)]
+        _ => [(.Granite, 0.7), (.Granite, 1.1), (.Ashlar, 0.9), (.Ashlar, 1.03), (.Ashlar, 1.06)]
+    }
+    g.next_part()
+    scene.sign_facets(mineral, grade, { pts, tone, edge =>
+        let p = map3(pts, { q =>
+            let depth = SIGN_FIELD + 0.065 + 0.28 * q.2
+            math.Vec3.new(-side * SIGN_X * q.0, side * depth, sign_height(q.1))
+        })
+        let n = p[1].sub(p[0]).cross(p[2].sub(p[0]))
+        let (mat, shade) = finish[tone]
+        g.face(mat, shade, n, p, map3(p, { v => math.Vec2.new(v.x, v.z) }))
+        if edge {
+            let a = math.Vec3.new(p[0].x, side * SIGN_FIELD, p[0].z)
+            let b = math.Vec3.new(p[1].x, side * SIGN_FIELD, p[1].z)
+            quad(mut g, .Void, 1.0, [a, b, p[1], p[0]])
+        }
+        if mineral == .Granite {
+            // Flecks sit in the plane of the cut, just clear of its surface.
+            let normal = unit3(n)
+            for (along, up, r) in [(0.26f32, 0.19f32, 0.043f32), (0.69, 0.33, 0.032), (0.38, 0.62, 0.050)] {
+                let at = p[0].lerp(p[1], along).lerp(p[2], up).add(normal.scale(0.005))
+                disc(mut g, .Granite, if tone == 4 { 1.13 } else { 0.82 }, at, normal, if grade == 1 { r } else { r * 0.65 }, 5)
+            }
+        }
+    })
+}
+
 pub fn survey_sign(mineral: sim.Deposit, grade: u8) -> Geo {
     let g = Geo.new()
-    block(mut g, .Oak, 1.0, math.Vec3.new(-0.2, -0.18, -0.65), math.Vec3.new(0.2, 0.18, SIGN_BASE), 0.04)
-    block(mut g, .DarkWood, 1.0, math.Vec3.new(-SIGN_HALF_WIDTH, -0.2, SIGN_BASE), math.Vec3.new(SIGN_HALF_WIDTH, 0.2, SIGN_TOP), 0.08)
-    let stone: Mat = match mineral { .Iron => .Ore, .Gold => .Gold, .Coal => .Coal, _ => .Granite }
+    block(mut g, .Plank, 0.98, math.Vec3.new(-0.33, -0.15, -0.65), math.Vec3.new(0.33, 0.15, SIGN_BASE + 0.06), 0.075)
     for side in [-1.0f32, 1.0] {
-        let y = side * 0.25
-        if grade == 0 {
-            for dx in [-0.9f32, 0.9] {
-                rod(mut g, .Bone, .Bone, 1.0, math.Vec3.new(dx, y, 2.0), math.Vec3.new(-dx, y, 3.9), 0.14, 6)
-            }
-            continue
-        }
-        if grade == 1 {
-            block(mut g, stone, 1.3, math.Vec3.new(-0.88, y - 0.05, 2.24), math.Vec3.new(0.88, y + 0.05, 3.66), 0.08)
-            continue
-        }
-        let h = if grade == 3 { 2.35f32 } else { 2.95 }
-        for x in [-0.7f32, 0.7] {
-            block(mut g, stone, 1.3, math.Vec3.new(x - 0.52, y - 0.05, h - 0.44), math.Vec3.new(x + 0.52, y + 0.05, h + 0.44), 0.08)
-        }
-        if grade == 3 {
-            block(mut g, stone, 1.3, math.Vec3.new(-0.52, y - 0.05, 3.1), math.Vec3.new(0.52, y + 0.05, 3.98), 0.08)
+        sign_board(mut g, side)
+        if grade > 0 { sign_stones(mut g, side, mineral, grade) }
+    }
+    // The empty cross runs right through the board, proud of both faces.
+    if grade == 0 {
+        for d in [-1.0f32, 1.0] {
+            let depth: f32 = if d < 0.0 { 0.28 } else { 0.30 }
+            let a = math.Vec3.new(1.30, 0.0, d * 1.36)
+            let b = math.Vec3.new(-d * 0.30, 0.0, 0.29)
+            let c = math.Vec3.Y.scale(2.0 * depth)
+            let centre = math.Vec3.Z.scale((SIGN_BASE + SIGN_TOP) * 0.5)
+            cuboid(mut g, .Bone, 1.15, centre.sub(a.add(b).add(c).scale(0.5)), a, c, b, 0.046)
         }
     }
     g

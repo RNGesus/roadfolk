@@ -7,7 +7,7 @@ priv fn lerp(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
 }
 
-/// Offsets in the unturned carrier's frame. All other figures use the resting pose.
+/// Offsets in the unturned figure's frame.
 @derive(Copy)
 priv struct UpperBody {
     forward: f32 = 0.0
@@ -29,8 +29,13 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
     }
     // Base tunic: skirt hem below the belt, torso, pale linen collar, leather belt + gold buckle.
     s.rounded(.Shirt, offset(off, [1.10, 1.06, 1.72]), offset(off, [2.90, 2.94, 2.45]), 0.20)
-    s.rounded(.Shirt, offset(off, [1.16, 1.12, 2.33]), offset(off, [2.84, 2.88, 4.92]), 0.42)
-    s.ellipsoid(.Plaster, offset(off, [2.12, 2.0, 4.80]), [0.93, 1.06, 0.25])
+    let lean = if outfit == .Prospector { pose.forward * 0.64 } else { 0.0 }
+    if lean > 0.0 {
+        s.obox(.Shirt, offset(off, [2.0 + lean * 0.5, 2.0, 3.60]), [lean, 0.0, 2.55], [1.30, 0.88, 0.84], 0.42)
+    } else {
+        s.rounded(.Shirt, offset(off, [1.16, 1.12, 2.33]), offset(off, [2.84, 2.88, 4.92]), 0.42)
+    }
+    s.ellipsoid(.Plaster, offset(off, [2.12 + lean, 2.0, 4.80]), [0.93, 1.06, 0.25])
     // Over-garments layered on top of the tunic.
     match outfit {
         .CarrierCap | .CarrierBare => {
@@ -82,18 +87,19 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
             s.rounded(.Plank, offset(off, [2.42, 1.20, 2.75]), offset(off, [3.04, 2.80, 4.50]), 0.16)
             s.rounded(.Plank, offset(off, [2.20, 1.02, 1.28]), offset(off, [3.08, 2.98, 2.66]), 0.18)
         }
+        .Prospector => sample_pack(mut s, off, lean)
     }
     // Leather belt + brass buckle (drawn cleanly at the waist over tunic/jerkin/apron).
     s.rounded(.Boots, offset(off, [1.08, 1.04, 2.36]), offset(off, [2.99, 2.96, 2.66]), 0.16)
     s.tone(1)
     let buckle_x: f32 = 2.94
     s.rounded(.Gold, offset(off, [buckle_x, 1.74, 2.25]), offset(off, [buckle_x + 0.20, 2.26, 2.72]), 0.08)
-    // Arms: rolled sleeves showing bare forearms on Farm/Woodcutter/Quarry, cuffed sleeves on the rest.
-    let rolled = outfit is .Farm | .Woodcutter | .Quarry
+    // Rolled sleeves leave a bare forearm below the cuff.
+    let rolled = outfit is .Farm | .Woodcutter | .Quarry | .Prospector
     for i in 0..2 {
         let side: f32 = if i == 0 { -1.0 } else { 1.0 }
         let hand = hands[i]
-        let shoulder: [f32; 3] = [2.0, 2.0 + side * 1.09, 4.62 + side * pose.shoulder_tilt]
+        let shoulder: [f32; 3] = [2.0 + lean, 2.0 + side * 1.09, 4.62 + side * pose.shoulder_tilt]
         // The elbow bends out from the torso. A high grip on an axe
         // reaches in front of the cheek, a load rests beside the temple.
         let elbow: [f32; 3] = if pose.elbows is .Some(pair) {
@@ -115,7 +121,7 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
             s.rod(.Shirt, offset(off, elbow), offset(off, cuff), 0.44)
             s.tone(SLEEVE)
         }
-        s.ellipsoid(.Plaster, offset(off, cuff), [0.50, 0.48, 0.44])
+        s.ellipsoid(if outfit == .Prospector { .Shirt } else { .Plaster }, offset(off, cuff), [0.50, 0.48, 0.44])
         s.ellipsoid(.Skin, offset(off, hand), [0.44, 0.42, 0.49])
     }
     let dx = pose.forward
@@ -138,6 +144,7 @@ priv fn figure(mut s: vox.Scene, off: f32, hands: [[f32; 3]; 2], stride: f32, li
             s.ellipsoid(.Gold, offset(off, [2.12 + dx, 3.22, brim + 0.25]), [0.20, 0.15, 0.18])
             s.ellipsoid(.Banner, offset(off, [1.93 + dx, 2.0, brim]), [1.60, 1.51, 0.14])
         }
+        .Prospector => prospect_hat(mut s, off, dx, dz)
         .CarrierBare => {
             // Bare-headed tousled hair: fuller crown and top tuft, leaving brow & eyes clear.
             s.ellipsoid(.Hair, offset(off, [1.75 + dx, 2.0, 7.10 + dz]), [1.21, 1.34, 0.64])
@@ -198,8 +205,26 @@ pub fn walker(frame: u64, carrying: bool, outfit: Outfit) -> vox.Scene {
 
 pub fn worker(pose: vox.Pose, frame: u64) -> vox.Scene {
     let (scene, hands, stride) = vox.worker(pose, frame)
-    figure(mut scene, vox.WORKER_OFFSET, hands, stride, .None, Outfit.of(Trade.from_pose(pose), 0))
+    let body = if pose == .Sample { sample_lean(frame) } else { UpperBody {} }
+    figure(mut scene, vox.WORKER_OFFSET, hands, stride, .None, Outfit.of(Trade.from_pose(pose), 0), body)
     scene
+}
+
+priv fn render_worker(pose: vox.Pose, frame: u64, f: u64, walk: bool) -> Baked {
+    let sc = job_scene(.Worker { pose, facing: f, frame })
+    if pose != .Sample { return render_person(sc, f, Trade.from_pose(pose), walk) }
+    let grid = march_view(sc, 1.0, walk)
+    paint_sample(mut grid, frame, f, walk)
+}
+
+// Keep the eyes and braid on the leaning head after either baker has filled the grid.
+priv fn paint_sample(mut grid: Grid, frame: u64, f: u64, walk: bool) -> Baked {
+    let body = sample_lean(frame)
+    let shift = body.forward * 4.0 * DENSITY / PX_PER_WORLD
+    let rise = shift * (if walk { 0.125 } else { 0.5 })
+    let drop = -body.lift * grid.hh + (if f < 2 { rise } else { -rise })
+    grid.gaze = [if f == 0 || f == 3 { shift.to_i32() } else { -shift.to_i32() }, drop.round().to_i32()]
+    paint_person(grid, f, .Prospector)
 }
 
 pub fn counter(reach: f32) -> vox.Scene {
