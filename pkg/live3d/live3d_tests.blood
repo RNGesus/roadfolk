@@ -1421,7 +1421,72 @@ test "portal walk, map and sloped meshes match Rust" {
     }
 }
 
-test "Watchtower body, floating pieces, repeat, rotated bake and dry slope match Rust" {
+test "ruin shrubs keep a matte heart and tilt the leaf tops both ways within one bush" {
+    let g = Geo.new()
+    let rng = Rng.new(77)
+    clump_bush(mut g, mut rng, math.Vec3.ZERO, 4.3, 0.72, OLIVE, 1.05)
+    for v in g.vertices { assert v.nw == Grain.MatteLeaf.code() }
+    // Ignore the curved heart. A whole-bush turn leaves the box tops parallel.
+    for side in [-1.0f32, 1.0f32] {
+        assert g.vertices.any({ v => v.v != 0.5 && v.nz > 0.85 && v.nx * side > 0.15 })
+    }
+}
+
+test "ruin shrub tangents follow the leaf edges through lobe, placement and map turns" {
+    let g = Geo.new()
+    for x in [0.0f32, 1.0] {
+        let lo = math.Vec3.X.scale(x)
+        leaf_cube(mut g, lo, lo.add(math.Vec3.ONE), OLIVE.1, OLIVE.0)
+    }
+    let original = g.vertices.clone()
+    let turn = math.Quat.from_rotation_z(0.61).mul(math.Quat.from_rotation_y(0.32))
+    bush_lobe(mut g.vertices[0..g.vertices.len()], math.Vec3.ZERO, math.Vec3.Y, turn, 0.96, 0.6)
+    check_leaf_edges(g, original)
+    pose(mut g, 0, math.Quat.from_rotation_x(0.53), math.Vec3.Z)
+    check_leaf_edges(g, original)
+    let map = ruin_for_map_scaled(move g, .None, MAP_SCALE, math.Quat.from_rotation_z(0.67))
+    check_leaf_edges(map, original)
+}
+
+priv fn check_leaf_edges(g: Geo, original: [scene.SceneLitVertex]) {
+    for i in 0..g.vertices.len() {
+        let v = g.vertices[i]
+        let bucket = (v.u * 0.5).floor()
+        assert v.u - 2.0 * bucket == original[i].u % 2.0 && v.v == original[i].v
+        // Decode as in leaf_frame. The closest of 256 turns is at most half a step off.
+        let n = unit3(normal(v))
+        let r = unit3((if n.z.abs() < 0.9 { math.Vec3.Z } else { math.Vec3.X }).cross(n))
+        let a = bucket * std.f32.TAU / 256.0
+        let tangent = r.scale(a.cos()).add(n.cross(r).scale(a.sin()))
+        let next = g.vertices[i / 4 * 4 + (i + 1) % 4]
+        assert (next.u * 0.5).floor() == bucket
+        let edge = unit3(position(next).sub(position(v)))
+        let expected = tangent.scale(next.u - v.u).add(n.cross(tangent).scale(next.v - v.v))
+        assert edge.dot(expected) > 0.999924
+    }
+}
+
+test "ruin shrubs cover a hollow with one outer leaf even when the heart is closer" {
+    let g = Geo.new()
+    g.one_part({ lobe =>
+        for x in [0.0f32, 1.0, 2.0] {
+            let lo = math.Vec3.X.scale(x)
+            leaf_cube(mut lobe, lo, lo.add(math.Vec3.ONE), OLIVE.1, OLIVE.0)
+        }
+    })
+    let before = g.vertices.clone()
+    let gap = math.Vec3.new(0.85, 0.5, 0.5)
+    cover_bush_gap(mut g.vertices[0..g.vertices.len()], gap, 1.0)
+    let sum = math.Vec3.ZERO
+    for i in 0..g.vertices.len() {
+        if i < 24 || i >= 48 { assert g.vertices[i] == before[i]; continue }
+        assert position(g.vertices[i]) != position(before[i])
+        sum = sum.add(position(g.vertices[i]))
+    }
+    assert sum.scale(1.0 / 24.0).distance(gap) < 0.00001
+}
+
+test "Watchtower body, floating pieces, repeat, rotated bake and dry slope match the reference meshes" {
     let kind = sim.RuinKind.Watchtower
     assert colliders(kind).len() == 10
     assert accent(kind, 0).light != accent(kind, 1).light
@@ -1431,8 +1496,8 @@ test "Watchtower body, floating pieces, repeat, rotated bake and dry slope match
         assert m.accent == accent(kind, variant.to_u8()).light
         landmark_mesh(
             m.geo,
-            (94513, 122439, (-27.473785, -28.059578, -9.0), (28.263407, 27.493494, 74.57267), 0x3465ab772c065a12, 13397214349921),
-            if variant == 0 { 0x3788447e5ec30996 } else { 0x0193f97b79636c2e },
+            (94513, 122439, (-27.473785, -28.059578, -9.0), (28.263407, 27.493494, 74.57267), 0x3465ab772c065a12, 13400303584801),
+            if variant == 0 { 0x4b683b430b2fe84e } else { 0x87d7f5255d3de7e6 },
         )
         landmark_mesh(
             m.floating[0].geo,
@@ -1449,8 +1514,8 @@ test "Watchtower body, floating pieces, repeat, rotated bake and dry slope match
     assert pieces.len() == effects.pieces.len() && pieces.len() == 2
     landmark_mesh(
         body.geo,
-        (94513, 122439, (-20.487541, -19.473646, -0.2), (19.588627, 20.435862, 54.111687), 0x3465ab772c065a12, 13397214349921),
-        0x3788447e5ec30996,
+        (94513, 122439, (-20.487541, -19.473646, -0.2), (19.588627, 20.435862, 54.111687), 0x3465ab772c065a12, 13400303584801),
+        0x4b683b430b2fe84e,
     )
     landmark_mesh(
         pieces[0].geo,
@@ -1464,8 +1529,8 @@ test "Watchtower body, floating pieces, repeat, rotated bake and dry slope match
     )
     landmark_mesh(
         ruin_on_ground(kind, 0, test_slope, { _ => .None }).geo,
-        (94513, 122439, (-27.473785, -28.059578, -9.0), (28.263407, 27.493494, 74.57267), 0x3465ab772c065a12, 13397214349921),
-        0x3788447e5ec30996,
+        (94513, 122439, (-27.473785, -28.059578, -9.0), (28.263407, 27.493494, 74.57267), 0x3465ab772c065a12, 13400303584801),
+        0x4b683b430b2fe84e,
     )
 }
 
@@ -1569,16 +1634,17 @@ test "StoneRing keeps its warm stones and foliage through the map bake and dry s
         assert m.accent == accent(kind, variant.to_u8()).light
         landmark_shape(
             m.geo,
-            (362636, 521940, (-50.872692, -52.181572, -3.5722733), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 273888783036867),
+            (362636, 521940, (-50.872692, -52.181572, -3.9798596), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 274008963739947),
         )
         check_same_paint(m.geo, body.geo)
         if variant == 0 {
             check_paint(m.geo, .Megalith, (170.0, 141.0, 110.0))
             check_paint(m.geo, .MossyMegalith, (150.0, 130.0, 107.0))
-            check_paint(m.geo, .MatteLeaf, (163.0, 151.0, 46.0))
+            // The dark shrub hearts now contribute to the matte mean, leaving the lichen plain.
+            check_paint(m.geo, .MatteLeaf, (155.0, 145.0, 44.0))
             check_paint(m.geo, .GrassBlade, (156.0, 157.0, 63.0))
             check_paint(m.geo, .RingMeadow, (155.0, 153.0, 71.0))
-            check_paint(m.geo, .Plain, (97.0, 92.0, 25.0))
+            check_paint(m.geo, .Plain, (162.0, 126.0, 52.0))
         }
         landmark_mesh(
             m.floating[0].geo,
@@ -1593,7 +1659,7 @@ test "StoneRing keeps its warm stones and foliage through the map bake and dry s
     }
     landmark_shape(
         body.geo,
-        (362636, 521940, (-34.625538, -38.489212, -0.2), (33.978046, 46.49591, 23.907408), 0x43ae73b2217cda21, 273888783036867),
+        (362636, 521940, (-34.665535, -38.489212, -0.2), (33.978046, 46.49591, 23.907408), 0x43ae73b2217cda21, 274008963739947),
     )
     landmark_mesh(
         pieces[0].geo,
@@ -1608,7 +1674,7 @@ test "StoneRing keeps its warm stones and foliage through the map bake and dry s
     let slope = ruin_on_ground(kind, 0, test_slope, { _ => .None })
     landmark_shape(
         slope.geo,
-        (362636, 521940, (-50.872692, -52.181572, -3.5722733), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 273888783036867),
+        (362636, 521940, (-50.872692, -52.181572, -3.9798596), (57.91264, 58.48997, 32.947395), 0x43ae73b2217cda21, 274008963739947),
     )
     check_same_paint(slope.geo, body.geo)
 }

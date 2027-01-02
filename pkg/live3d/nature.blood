@@ -192,6 +192,15 @@ pub fn leaf_cube(mut g: Geo, lo: math.Vec3, hi: math.Vec3, rgb: math.Vec3, side:
 /// The buckets [`leaf_box`] packs a face's turn into.
 priv const LEAF_TURNS: f32 = 256.0
 
+priv fn leaf_turn(n: math.Vec3, tu: math.Vec3) -> f32 {
+    let r1 = unit3((if n.z.abs() < 0.9 { math.Vec3.Z } else { math.Vec3.X }).cross(n))
+    let r2 = n.cross(r1)
+    let angle = tu.dot(r2).atan2(tu.dot(r1))
+    let turn = if angle < 0.0 { angle + std.f32.TAU } else { angle }
+    let bucket: f32 = (turn / std.f32.TAU * LEAF_TURNS).round() % LEAF_TURNS
+    2.0 * bucket
+}
+
 /// A leaf box from `o` along three square edges, its own part: its top `rgb`, its sides going
 /// to `side`, as the painted leaf cubes are lit yellow on top and greener down their sides. A
 /// plain box whose faces carry [`WALK_LEAF`], for the leaf light (`bake.LEAF_LIGHT`,
@@ -228,12 +237,7 @@ pub fn leaf_box(mut g: Geo, o: math.Vec3, axes: [math.Vec3; 3], rgb: math.Vec3, 
             tu = tu.neg()
             f.x = 1.0 - f.x
         }
-        let r1 = unit3((if n.z.abs() < 0.9 { math.Vec3.Z } else { math.Vec3.X }).cross(n))
-        let r2 = n.cross(r1)
-        let angle = tu.dot(r2).atan2(tu.dot(r1))
-        let turn = if angle < 0.0 { angle + std.f32.TAU } else { angle }
-        let bucket: f32 = (turn / std.f32.TAU * LEAF_TURNS).round() % LEAF_TURNS
-        v.u = f.x + 2.0 * bucket
+        v.u = f.x + leaf_turn(n, tu)
         v.v = f.y
         v.nw = WALK_LEAF
         g.vertices[vi] = v

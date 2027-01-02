@@ -877,32 +877,11 @@ priv fn ring_stump_shoulder(p: math.Vec2, size: math.Vec3, cuts: [f32; 4]) -> ma
     p.scale((0.88 - 0.05 * ring_stump_chip(p) + 0.08 * ring_stump_sunk(p))).extend(std.f32.min(z, ring_stump_height(p, size, cuts) - 0.3) * (1.0 - 0.75 * ring_stump_sunk(p)) - 0.4 * ring_stump_sunk(p))
 }
 
-/// The ruins' leaves from `from` on take the light softly, with no glossy highlight.
-priv fn matte(mut g: Geo, from: u64) {
-    for vi in from..g.vertices.len() {
-        let v = g.vertices[vi]
-        if v.nw != WALK_LEAF { continue }
-        v.nw = Grain.MatteLeaf.code()
-        // Carry the warm light on the crown partway down each side.
-        // Leave the bottom in shade so adjacent clumps still separate.
-        if normal(v).z.abs() < 0.5 {
-            let factors: [f32; 3] = [239.0, 211.0, 78.0]
-            let rgb = [v.r, v.g, v.b]
-            set_rgb(mut v, make3({ i =>
-                let (c, sun) = (rgb[i], factors[i])
-                ((c).to_f32() + (sun - (c).to_f32()) * 0.5 * v.v).to_u8()
-            }))
-        }
-        g.vertices[vi] = v
-    }
-}
-
 /// A heaped mound of the meadow's leaf cubes behind the ring: a high middle clump of large
 /// cubes, a few lower ones round it of smaller cubes, each its own size and height, sunk well
 /// into the ground (where the land falls away behind the ring they still meet it), and a couple
 /// of small low clusters tucked in at its foot.
 priv fn ring_mound(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32, tall: f32) {
-    let from = g.vertices.len()
     let cube = rng.range(0.95, 1.23)
     clump_bush(mut g, mut rng, at.sub(math.Vec3.Z.scale(0.9)), size * 0.74, tall * 1.45, MEADOW, cube)
     let turn = rng.range(0.0, std.f32.TAU)
@@ -921,15 +900,12 @@ priv fn ring_mound(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32, tall: f32
         let c = at.truncate().add(d.scale(size).scale(rng.range(0.85, 1.0)))
         clump_bush(mut g, mut rng, c.extend(at.z - 0.9), r, 0.95, MEADOW, 0.55)
     }
-    matte(mut g, from)
 }
 
 /// A small low cluster of the meadow's leaf cubes tucked in at the foot of a stone.
 priv fn ring_tuck(mut g: Geo, mut rng: Rng, at: math.Vec3, size: f32) {
-    let from = g.vertices.len()
     let (tall, cube) = (rng.range(0.75, 0.95), rng.range(0.5, 0.62))
     clump_bush(mut g, mut rng, at.sub(math.Vec3.Z.scale(0.5)), size, tall, MEADOW, cube)
-    matte(mut g, from)
 }
 
 /// Yellow tips above the darker grass at the foot of the stones.
@@ -1226,13 +1202,9 @@ priv fn stone_ring(ground: (math.Vec2) -> f32, finished: u8) -> RuinModel {
             ring_mound(mut g, mut bush_rng, ring_spot(angle, r).extend(-0.42), size * 0.9, tall)
         } else if angle < 85.0 {
             // Keep foreground entrance shrubs built from smaller cubes so they read as foliage clumps up close.
-            let from = g.vertices.len()
             clump_bush(mut g, mut bush_rng, ring_spot(angle, r).extend(-0.15), size * 0.86, 0.78, MEADOW, 0.58)
-            matte(mut g, from)
         } else {
-            let from = g.vertices.len()
             clump_bush(mut g, mut bush_rng, ring_spot(angle, r).extend(-0.42), size, tall, MEADOW, 1.09)
-            matte(mut g, from)
         }
     }
     // Small clusters tucked in at the outer foot of each upright.

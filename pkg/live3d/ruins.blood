@@ -285,6 +285,7 @@ pub fn ruin_for_map(kind: sim.RuinKind, variant: u8, turn: f32, stage: sim.Resto
 priv fn ruin_for_map_at(p: math.Vec3, k: f32, q: math.Quat) -> math.Vec3 { q.mul_vec3(p).scale(k) }
 
 priv fn ruin_for_map_scaled(move geo: Geo, floor: Option<f32>, k: f32, q: math.Quat) -> Geo {
+    if q != math.Quat.IDENTITY { turn_bush_faces(mut geo.vertices[0..geo.vertices.len()], q, Grain.MatteLeaf.code()) }
     for v in mut geo.vertices {
         set_position(mut v, ruin_for_map_at(position(v), k, q))
         set_normal(mut v, q.mul_vec3(normal(v)))

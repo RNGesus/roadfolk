@@ -248,13 +248,134 @@ priv fn crack(mut g: Geo, points: [math.Vec3], n: math.Vec3, w: f32) {
     })
 }
 
-/// A rounded bush of leaf-cube clumps round a dark heart, as the oak's crown: olive-yellow on
-/// top to dark olive underneath.
-priv fn clump_bush(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, tall: f32, leaf: (math.Vec3, math.Vec3), cube: f32) {
+/// Keep the oak's clumps and random draws so later shrubs and grass stay put.
+/// As at the harbour, each ink part is one lobe with its own turn and size.
+priv fn clump_bush(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, tall: f32, leaf: (math.Vec3, math.Vec3), cube: f32,
+                   gap: Option<math.Vec3> = .None) {
     let rz: f32 = r * tall
-    // Tiny differences in a leaf corner's local height can change the byte
-    // produced by the additional matte lighting pass on landmark shrubs.
-    crown_blocks(.Walk, mut g, mut rng, at.add(math.Vec3.Z.scale(rz * 0.85)), r, rz, cube, leaf, precise_direction)
+    let centre = at.add(math.Vec3.Z.scale(rz * 0.85))
+    let first = g.vertices.len()
+    crown_blocks(.Walk, mut g, mut rng, centre, r, rz, cube, leaf, precise_direction)
+
+    // The solid heart precedes the leaf boxes. Give its dark olive the same
+    // green bounce in deep shade, with a neutral UV on the curved surface.
+    while first < g.vertices.len() && g.vertices[first].nw != WALK_LEAF {
+        let v = g.vertices[first]
+        v.nw = Grain.MatteLeaf.code()
+        v.u = 0.5
+        v.v = 0.5
+        g.vertices[first] = v
+        first += 1
+    }
+    let boxes = first
+    let heap = own_stream(centre)
+    let lean = from_angle(heap.range(0.0, std.f32.TAU))
+    while first < g.vertices.len() {
+        let end = first + 1
+        let sum = position(g.vertices[first])
+        while end < g.vertices.len() && g.vertices[end].a == g.vertices[first].a {
+            sum = sum.add(position(g.vertices[end]))
+            end += 1
+        }
+        let mid = sum.scale(1.0 / (end - first).to_f32())
+        let offset = mid.sub(centre)
+        // Leave the middle full. Tip the shoulders unevenly and let a few
+        // smaller clumps spill down and out along the skirt.
+        let edge = std.f32.clamp(offset.truncate().length() / r, 0.0, 1.0)
+        let free: f32 = 0.65 + 0.5 * edge
+        let turn = bush_turn(mut heap, 0.74 * free, 0.28 * free)
+        let low = offset.z < 0.0 && edge > 0.5 && heap.f() < 0.28
+        let scale = jitter(mut heap, 0.16 * free) * if low { 0.9 } else { 1.03 }
+        let shoulder: f32 = offset.truncate().dot(lean) / r * 0.44 + heap.range(-0.16, 0.16) * edge
+        let rise = if offset.z < 0.0 { std.f32.min(shoulder, -0.24) } else { shoulder }
+        let shift = if low { unit2(offset.truncate()).scale(0.32 * cube).extend(-0.48 * cube) }
+            else { offset.truncate().scale(-0.07).extend(rise * cube) }
+        let pivot = mid.add(shift)
+        let sun = std.f32.clamp(0.46 + 0.58 * (pivot.z - centre.z) / rz, 0.10, 0.8)
+        bush_lobe(mut g.vertices[first..end], mid, pivot, turn, scale, sun)
+        first = end
+    }
+    if gap is .Some(p) { cover_bush_gap(mut g.vertices[boxes..g.vertices.len()], p, cube) }
+}
+
+// Six quads per leaf box, including the darker cube at the heart of each lobe.
+priv const LEAF_BOX_VERTICES: u64 = 6 * 4
+
+/// Spread the nearest tip within one cube of the hollow, leaving the
+/// first box in each part (its dark heart) in place.
+priv fn cover_bush_gap(mut vertices: [scene.SceneLitVertex], gap: math.Vec3, cube: f32) {
+    let nearest: Option<(u64, math.Vec3)> = .None
+    let reach = cube
+    for i in 1..vertices.len() / LEAF_BOX_VERTICES {
+        let start = i * LEAF_BOX_VERTICES
+        if vertices[start].a != vertices[start - 1].a { continue }
+        let mid = math.Vec3.ZERO
+        for j in start..start + LEAF_BOX_VERTICES { mid = mid.add(position(vertices[j])) }
+        mid = mid.scale(1.0 / LEAF_BOX_VERTICES.to_f32())
+        let distance = mid.distance(gap)
+        if distance < reach {
+            nearest = .Some((start, mid))
+            reach = distance
+        }
+    }
+    let .Some((first, centre)) = nearest else { return }
+    let scale = 1.4 * cube / position(vertices[first]).distance(position(vertices[first + 1]))
+    for i in first..first + LEAF_BOX_VERTICES {
+        let p = position(vertices[i])
+        set_position(mut vertices[i], gap.add(p.sub(centre).scale(scale)))
+    }
+}
+
+priv fn bush_turn(mut rng: Rng, spin: f32, tilt: f32) -> math.Quat {
+    math.Quat.from_rotation_z(rng.range(-spin, spin))
+        .mul(math.Quat.from_rotation_x(rng.range(-tilt, tilt)))
+        .mul(math.Quat.from_rotation_y(rng.range(-tilt, tilt)))
+}
+
+priv fn bush_lobe(mut vertices: [scene.SceneLitVertex], mid: math.Vec3, pivot: math.Vec3, turn: math.Quat, scale: f32, sun: f32) {
+    let tips = own_stream(mid)
+    // Each leaf box has six quads. Keep the first (dark) cube full
+    // behind the others. Fan the tips to break the exposed squares of four.
+    let box = LEAF_BOX_VERTICES
+    assert vertices.len() % box == 0
+    for i in 0..vertices.len() / box {
+        let q = if i == 0 { turn } else { turn.mul(bush_turn(mut tips, 0.31, 0.22)) }
+        let size = if i == 0 { std.f32.max(scale, 1.05) } else { scale * jitter(mut tips, 0.13) }
+        turn_bush_faces(mut vertices[i * box..(i + 1) * box], q, WALK_LEAF)
+        for j in i * box..(i + 1) * box {
+            let v = vertices[j]
+            set_position(mut v, pivot.add(q.mul_vec3(position(v).sub(mid)).scale(size)))
+            v.nw = Grain.MatteLeaf.code()
+            // Carry the warm light of an upper lobe partway down its sides.
+            if normal(v).z.abs() < 0.5 {
+                let rgb = math.Vec3.new(v.r.to_f32(), v.g.to_f32(), v.b.to_f32())
+                let warm = rgb.lerp(math.Vec3.new(239.0, 211.0, 78.0), sun * v.v)
+                set_rgb(mut v, map3(to_array(warm), { c => c.to_u8() }))
+            }
+            set_normal(mut v, q.mul_vec3(normal(v)))
+            vertices[j] = v
+        }
+    }
+}
+
+// Rotate the +u edge directly so repeated turns only incur one rounding error.
+// Each box turns in its lobe, on a ledge and again for a rotated map bake.
+priv fn turn_bush_faces(mut vertices: [scene.SceneLitVertex], q: math.Quat, grain: f32) {
+    let i: u64 = 0
+    while i < vertices.len() {
+        let a = vertices[i]
+        // Curved hearts and moss carry neutral UVs.
+        if a.nw != grain || a.v == 0.5 { i += 1; continue }
+        let b = if a.v == vertices[i + 1].v { vertices[i + 1] } else { vertices[i + 3] }
+        let edge = if b.u > a.u { position(b).sub(position(a)) } else { position(a).sub(position(b)) }
+        let turn = leaf_turn(unit3(q.mul_vec3(normal(a))), q.mul_vec3(edge))
+        // The lower endpoint holds just the packed turn, up to corner roundoff.
+        let old = std.f32.min(a.u, b.u).round()
+        for j in i..i + 4 {
+            vertices[j].u = turn + std.f32.clamp(vertices[j].u - old, 0.0, 1.0)
+        }
+        i += 4
+    }
 }
 
 /// The highland bushes' leaves, dark to light: olive.
@@ -350,6 +471,7 @@ priv const DROP: f32 = 0.01
 /// Turns the vertices of `g` from `from` on by `q` about the origin, then moves them to `at`:
 /// for a piece built at the origin and set in place.
 priv fn pose(mut g: Geo, from: u64, q: math.Quat, at: math.Vec3) {
+    turn_bush_faces(mut g.vertices[from..g.vertices.len()], q, Grain.MatteLeaf.code())
     for vi in from..g.vertices.len() {
         let v = g.vertices[vi]
         set_position(mut v, q.mul_vec3(position(v)).add(at))
