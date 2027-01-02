@@ -1,0 +1,148 @@
+/// Host side of the native-only figure experiment. Float indices are exact
+/// within a batch. Keep the CPU projection, spatial index and final painting.
+namespace pixfolk
+
+priv fn encode_shape(mut data: Vec<f32>, shape: vox.Sdf) {
+    // At most 17 floats: tag, centre, radius, half size, and obox axes.
+    let start = data.len()
+    match shape {
+        .Cube { lo, hi, r } => {
+            data.push(0.0)
+            for i in 0..3 { data.push((lo[i] + hi[i]) / 2.0) }
+            data.push(r)
+            for i in 0..3 { data.push((hi[i] - lo[i]) / 2.0 - r) }
+        }
+        .Cyl { axis, c, r, lo, hi } => {
+            for x in [1.0f32, axis.to_f32(), c.0, c.1, r, lo, hi] { data.push(x) }
+        }
+        .Frustum { c, z0, z1, r0, r1 } => {
+            for x in [2.0f32, c.0, c.1, z0, z1, r0, r1] { data.push(x) }
+        }
+        .Ellipsoid { c, r } => {
+            data.push(3.0)
+            for x in c { data.push(x) }
+            for x in r { data.push(x) }
+        }
+        .Capsule { a, b, r } => {
+            data.push(4.0)
+            for x in a { data.push(x) }
+            data.push(r)
+            let ba = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+            for x in ba { data.push(x) }
+            data.push(dot(ba, ba).max(0.000001))
+        }
+        .Obox { c, ax, half, r } => {
+            data.push(5.0)
+            for x in c { data.push(x) }
+            data.push(r)
+            for x in half { data.push(x - r) }
+            for axis in ax { for x in axis { data.push(x) } }
+        }
+    }
+    for _ in data.len()..(start + 17) { data.push(0.0) }
+}
+
+priv struct Slice {
+    job: BakeJob
+    sc: vox.Scene
+    grid: Grid
+    offset: u64
+}
+
+pub struct ComputeBatch {
+    pub data: Vec<f32>
+    pub pixels: u64 = 0
+    pub groups: u32 = 0
+    priv slices: Vec<Slice> = []
+}
+
+pub fn compute_batch(jobs_in: [BakeJob]) -> ComputeBatch {
+    let batch = ComputeBatch { data: Vec.filled(jobs_in.len(), 0.0) }
+    for job in jobs_in {
+        let sc = job_scene(job)
+        let scale = if job is .Ware(_) { vox.WARE_DETAIL / 2.0 } else { 1.0 }
+        let v = project(sc, scale, false)
+        let (w, h) = (v.grid.width, v.grid.height)
+        let size = v.b.size
+        let base = batch.data.len()
+        batch.data[batch.slices.len()] = base.to_f32()
+        let prims = base + 32 + SS * (w + h)
+        let cells = prims + 20 * sc.prims.len()
+        for x in [
+            size[0], size[1], size[2], w.to_f32(),
+            v.b.lo[0], v.b.lo[1], v.b.lo[2], h.to_f32(),
+            v.b.hi[0], v.b.hi[1], v.b.hi[2], batch.pixels.to_f32(),
+            v.dn[0], v.dn[1], v.dn[2], v.dl,
+            v.sun[0], v.sun[1], v.sun[2], scale,
+            (base + 32).to_f32(), prims.to_f32(), cells.to_f32(), 0.0,
+            1.0 / v.dn[0], 1.0 / v.dn[1], 1.0 / v.dn[2], 0.0,
+            1.0 / v.sun[0], 1.0 / v.sun[1], 1.0 / v.sun[2], 0.0,
+        ] { batch.data.push(x) }
+        for i in 0..w * SS {
+            let sx = (i.to_f32() + 0.5) / SS.to_f32()
+            batch.data.push((sx - MARGIN + v.cx.fract() - size[1] * v.a) / v.a)
+        }
+        for i in 0..h * SS {
+            let sy = (i.to_f32() + 0.5) / SS.to_f32()
+            let y = sy - MARGIN + v.cy.fract() - size[2] * v.grid.hh
+            batch.data.push((y + size[2] * v.grid.hh) / v.rise)
+        }
+        for i in 0..sc.prims.len() {
+            let p = sc.prims[i]
+            encode_shape(mut batch.data, p.sdf)
+            // Identity is material AND tone. Zero is reserved for carves.
+            let id: u64 = 0
+            if p.mat.is_some() {
+                while sc.prims[id].mat != p.mat || sc.prims[id].tone != p.tone { id += 1 }
+                id += 1
+            }
+            batch.data.push(id.to_f32())
+            batch.data.push(if p.mat == .Some(.Skin) { 1.0 } else { 0.0 })
+            batch.data.push(if p.mat is .Some(m) && thin(m) { 1.0 } else { 0.0 })
+        }
+        assert batch.data.len() == cells
+        let field = vox.Field.for_sprites(sc)
+        let lists = field.sprite_cells()
+        let cursor = cells + lists.len() + 1
+        for list in lists {
+            batch.data.push(cursor.to_f32())
+            cursor += list.len()
+        }
+        batch.data.push(cursor.to_f32())
+        for list in lists { for i in list { batch.data.push((prims + 20 * i.to_u64()).to_f32()) } }
+        batch.slices.push(Slice { job, sc, grid: v.grid, offset: batch.pixels })
+        batch.pixels += w * h
+        batch.groups = std.num.max(batch.groups, ((w * h + 3) / 4).to_u32())
+    }
+    assert batch.data.len() < 16_777_216 && batch.pixels < 16_777_216
+    batch
+}
+
+pub fn ComputeBatch.paint(mut batch: ComputeBatch, result: [f32]) -> Vec<Baked> {
+    let out: Vec<Baked> = []
+    for s in mut batch.slices {
+        for i in 0..s.grid.width * s.grid.height {
+            let j = 6 * (s.offset + i)
+            let id = result[j].to_u64()
+            if id == 0 { s.grid.texels.push(.None); continue }
+            let p = s.sc.prims[id - 1]
+            let .Some(mat) = p.mat else { assert false; continue }
+            let inside = [result[j + 3], result[j + 4], result[j + 5]]
+            s.grid.texels.push(.Some(Texel {
+                paint: vox.Paint { mat, tone: p.tone }
+                light: result[j + 1].abs()
+                sunlit: result[j + 1] >= 0.0
+                depth: result[j + 2]
+                part: part_at(s.sc, inside)
+            }))
+        }
+        out.push(match s.job {
+            .Walker { outfit, facing: f, .. } => paint_person(s.grid, f, outfit.trade())
+            .Counter { facing: f, .. } => paint_person(s.grid, f, .Carrier)
+            .Worker { pose, facing: f, .. } => paint_person(s.grid, f, Trade.from_pose(pose))
+            .Animal { .. } => Baked { bodies: [shade_grid(s.grid, Palette {}, .None)] }
+            .Ware(w) => Baked { bodies: [shade_grid(s.grid, Palette { tofu: w == .TofuBlock }, .None)] }
+        })
+    }
+    out
+}

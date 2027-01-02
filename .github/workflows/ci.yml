@@ -159,7 +159,7 @@ jobs:
           done
           grep -Eq '^export default "[0-9a-f]{64}";$' target/web/gpu-version.js
           test ! -e target/web/rf_webgl2.js
-          if grep -aEq 'gl_FragColor|gl_Position|uniform sampler2D|rf_target_read_raw|rf_shader_create|rf_wgpu_active' target/web/native.wasm; then
+          if grep -aEq 'gl_FragColor|gl_Position|gl_WorkGroupID|uniform sampler2D|rf_target_read_raw|rf_shader_create|rf_compute|rf_wgpu_active' target/web/native.wasm; then
             echo "Native GL shader or readback leaked into browser Wasm"
             exit 1
           fi
@@ -260,6 +260,24 @@ jobs:
         with:
           path: ~/.cache/blood/objs
           key: ${{ steps.objs.outputs.cache-primary-key }}
+
+  # Opt in with the label of a Linux GPU runner provisioned with Mesa,
+  # the pinned Blood toolchain and native build dependencies. Main only.
+  figure-gpu:
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && vars.ROADFOLK_GPU_RUNNER != ''
+    runs-on: [self-hosted, linux, "${{ vars.ROADFOLK_GPU_RUNNER }}"]
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *fetch
+      - name: Compare every figure with the hardware baker
+        run: |
+          ROADFOLK_FULL_FIGURE_CACHE=1 tools/blood test native --release -k "figure compute:"
+      - name: Check CPU compatibility on Mesa ES 3.0
+        run: |
+          MESA_GLES_VERSION_OVERRIDE=3.0 tools/blood test native --release -k "figure compute: older GLES"
 
   properties:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

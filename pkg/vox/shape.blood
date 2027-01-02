@@ -269,6 +269,9 @@ pub struct Field {
     priv cells: Vec<Vec<u16>>
 }
 
+/// Ordered cell lists for the experimental sprite compute shader.
+pub fn Field.sprite_cells(f: Field) -> [Vec<u16>] { f.cells.view_of() }
+
 pub fn Field.new(sc: Scene) -> Field { index_field(sc, false) }
 
 /// A tighter index for the many short rays through a small sprite.

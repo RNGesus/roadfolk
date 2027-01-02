@@ -39,6 +39,8 @@ pub extern service Gpu {
     priv fn clipboard_get(mut out: [u8]) -> i32 = "rf_clipboard_get"
 
     priv fn shader_create(vertex: [u8], fragment: [u8]) -> u32 = "rf_shader_create"
+    priv fn compute_create(source: [u8]) -> u32 = "rf_compute_create"
+    priv fn compute(program: u32, x: u32, y: u32, data: [f32], mut result: [f32]) -> i32 = "rf_compute"
     priv fn shader_use(shader: u32) = "rf_shader_use"
     priv fn shader_destroy(shader: u32) = "rf_shader_destroy"
     priv fn uniform_location(shader: u32, name: [u8]) -> i32 = "rf_uniform_location"
@@ -112,4 +114,13 @@ pub extern service Gpu {
     priv fn wgpu_snapshot_size(ticket: u32) -> i32 = "rf_wgpu_snapshot_size"
     priv fn wgpu_snapshot_take(ticket: u32, mut pixels: [u8]) = "rf_wgpu_snapshot_take"
     priv fn wgpu_release(pose: u32) = "rf_wgpu_release"
+}
+
+/// Native experiment. Two std430 float buffers, synchronous readback.
+pub fn Context.compute_shader(_ctx: Context, source: str) -> Shader needs { Gpu } fails { Error } {
+    Shader { raw: expect_id(Gpu.compute_create(source))? }
+}
+
+pub fn Context.compute(_ctx: Context, shader: Shader, x: u32, y: u32, data: [f32], mut result: Vec<f32>) needs { Gpu } fails { Error } {
+    expect(Gpu.compute(shader.raw, x, y, data, mut result))?
 }

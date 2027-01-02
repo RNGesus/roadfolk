@@ -343,6 +343,7 @@ priv fn review_args(argv: Vec<str>) -> contracts.ParseResult {
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, platform.Gpu, Clock.Live } {
         let started = Clock.now_ns()
+        if std.sys.Env.arg(0) == .Some("--figure-experiment") { return run_figure_trial(started) }
         let argv = contracts.expand_shot(std.os.args(), { path => read_shot(path)? }) catch {
             BadScene { why } => {
                 std.sys.Stdio.eprintln(why)

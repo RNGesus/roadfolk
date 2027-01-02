@@ -1,6 +1,9 @@
 /// Linux keeps one file per slot. Builds reuse the names to bound disk usage.
 namespace native
 
+@derive(Copy, Eq)
+pub enum FigureTrial { Off, Cpu, Gpu }
+
 priv struct BakeCache {
     folder: str
     build: u64
@@ -18,7 +21,7 @@ priv fn cache_at(dir: str, build: u64) -> Option<BakeCache> needs { std.sys.Fs }
 
 /// The executable includes the models, poses, palettes, shaders and job order.
 /// Read it once via proc, even if a rebuild has since replaced it on disk.
-priv fn open_bake_caches(info: platform.GpuInfo) -> BakeCaches needs { std.sys.Env, std.sys.Fs } {
+priv fn open_bake_caches(info: platform.GpuInfo, trial: FigureTrial = .Off) -> BakeCaches needs { std.sys.Env, std.sys.Fs } {
     let caches = BakeCaches {}
     let figures = std.sys.Env.var("ROADFOLK_FIGURE_CACHE") != .Some("0")
     let models = std.sys.Env.var("ROADFOLK_MODEL_CACHE") != .Some("0")
@@ -33,16 +36,21 @@ priv fn open_bake_caches(info: platform.GpuInfo) -> BakeCaches needs { std.sys.E
     if std.sys.Env.var("ROADFOLK_TEST_PROFILE") is .Some(profile) && (profile == "dev" || profile == "release") {
         root = std.path.join(root, "tests/$profile/${build % 4}")
     }
-    if figures { caches.figures = cache_at(std.path.join(root, "figures"), build) }
-    // Only model bakes depend on GPU rasterization and the driver's shaders.
-    if models && !info.vendor.is_empty() && !info.renderer.is_empty() && !info.version.is_empty() {
+    if trial != .Off {
+        root = std.path.join(root, if trial == .Gpu { "figure-experiment/gpu" } else { "figure-experiment/cpu" })
+    }
+    if figures && trial != .Gpu { caches.figures = cache_at(std.path.join(root, "figures"), build) }
+    // Experimental figure caches also depend on the driver.
+    if (models || trial == .Gpu) && !info.vendor.is_empty() && !info.renderer.is_empty() && !info.version.is_empty() {
         let gpu: Vec<u8> = []
         bind.Pack.pack(info.vendor, mut gpu.items)
         bind.Pack.pack(info.renderer, mut gpu.items)
         bind.Pack.pack(info.version, mut gpu.items)
         bind.Pack.pack(info.max_samples, mut gpu.items)
         bind.Pack.pack(info.is_software, mut gpu.items)
-        caches.models = cache_at(std.path.join(root, "models"), std.hash.xxh64(gpu, build))
+        let key = std.hash.xxh64(gpu, build)
+        if models { caches.models = cache_at(std.path.join(root, "models"), key) }
+        if figures && trial == .Gpu { caches.figures = cache_at(std.path.join(root, "figures"), key) }
     }
     caches
 }

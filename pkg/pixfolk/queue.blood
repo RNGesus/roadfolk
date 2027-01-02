@@ -113,12 +113,22 @@ pub fn PixelImage.pack_lift(im: PixelImage) -> f32 {
     0.0
 }
 
+priv fn job_scene(job: BakeJob) -> vox.Scene {
+    match job {
+        .Walker { outfit, carrying, facing: f, frame } => walker(frame, carrying, outfit).turned(f.to_u32())
+        .Counter { facing: f, frame } => counter(frame.to_f32() - 1.0).turned(f.to_u32())
+        .Worker { pose, facing: f, frame } => worker(pose, frame).turned(f.to_u32())
+        .Animal { kind, facing: f, frame } => kind.scene(f, frame).turned(f.to_u32())
+        .Ware(w) => vox.ware(w.idx())
+    }
+}
+
 pub fn BakeJob.bake(job: BakeJob) -> Baked {
     match job {
-        .Walker { outfit, carrying, facing: f, frame } => render_person(walker(frame, carrying, outfit).turned(f.to_u32()), f, outfit.trade(), false)
-        .Counter { facing: f, frame } => render_person(counter(frame.to_f32() - 1.0).turned(f.to_u32()), f, .Carrier, false)
-        .Worker { pose, facing: f, frame } => render_person(worker(pose, frame).turned(f.to_u32()), f, Trade.from_pose(pose), false)
-        .Animal { kind, facing: f, frame } => Baked { bodies: [render(kind.scene(f, frame).turned(f.to_u32()), 1.0)] }
+        .Walker { outfit, facing: f, .. } => render_person(job_scene(job), f, outfit.trade(), false)
+        .Counter { facing: f, .. } => render_person(job_scene(job), f, .Carrier, false)
+        .Worker { pose, facing: f, .. } => render_person(job_scene(job), f, Trade.from_pose(pose), false)
+        .Animal { .. } => Baked { bodies: [render(job_scene(job), 1.0)] }
         .Ware(w) => Baked { bodies: [ware(w)] }
     }
 }

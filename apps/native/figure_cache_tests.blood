@@ -154,3 +154,23 @@ test "figure cache: opening, incremental work and finishing share the same slots
         st.ctx.close()
     }
 }
+
+test "figure experiment: isolate both banks and invalidate GPU figures on driver change" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc/self")?
+        std.sys.Fs.write("/proc/self/exe", [1, 2, 3])?
+        let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", "/cache")])?
+        provide { std.sys.Env.Fixed(move env) } {
+            let info = test_gpu()
+            let .Some(cpu) = open_bake_caches(info, .Cpu).figures else { fail std.NotFound {} }
+            let .Some(gpu) = open_bake_caches(info, .Gpu).figures else { fail std.NotFound {} }
+            assert cpu.folder == "/cache/roadfolk/figure-experiment/cpu/figures"
+            assert gpu.folder == "/cache/roadfolk/figure-experiment/gpu/figures"
+            assert !std.sys.Fs.exists("/cache/roadfolk/figures")?
+            assert !std.sys.Fs.exists("/cache/roadfolk/models")?
+            info.version = "new driver"
+            let .Some(updated) = open_bake_caches(info, .Gpu).figures else { fail std.NotFound {} }
+            assert updated.build != gpu.build
+        }
+    }
+}

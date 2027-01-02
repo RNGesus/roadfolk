@@ -922,7 +922,7 @@ static GLuint compile(GLenum kind, const char *source, size_t len) {
     char log[4096] = "";
     glGetShaderInfoLog(shader, sizeof log, NULL, log);
     glDeleteShader(shader);
-    fail(ERR_SHADER, "%s shader: %s", kind == GL_VERTEX_SHADER ? "vertex" : "fragment", log);
+    fail(ERR_SHADER, "%s shader: %s", kind == GL_VERTEX_SHADER ? "vertex" : kind == GL_COMPUTE_SHADER ? "compute" : "fragment", log);
     return 0;
 }
 
@@ -1459,3 +1459,54 @@ void rf_set_cull(uint32_t mode) {
 void rf_stats_reset(void) { g.draw_calls = g.triangles = 0; }
 uint64_t rf_stats_draw_calls(void) { return g.draw_calls; }
 uint64_t rf_stats_triangles(void) { return g.triangles; }
+
+// Native experiment. The game has no other SSBO users.
+uint32_t rf_compute_create(const char *source, size_t len) {
+    if (!g.open || g.software) return fail(ERR_CONTEXT, "compute requires a hardware context");
+    GLint major = 0, minor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    if (major < 3 || (major == 3 && minor < 2)) return fail(ERR_CONTEXT, "compute requires OpenGL ES 3.2");
+    GLuint shader = compile(GL_COMPUTE_SHADER, source, len);
+    if (!shader) return 0;
+    GLuint program = glCreateProgram();
+    glAttachShader(program, shader);
+    glLinkProgram(program);
+    glDeleteShader(shader);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (ok) return program;
+    char log[4096] = "";
+    glGetProgramInfoLog(program, sizeof log, NULL, log);
+    glDeleteProgram(program);
+    return fail(ERR_SHADER, "compute link: %s", log);
+}
+
+int32_t rf_compute(uint32_t program, uint32_t x, uint32_t y, const float *data, size_t n,
+                   float *out, size_t count) {
+    if (!g.open || !program || !x || !y || !n || !count) return fail(ERR_ARGUMENT, "invalid compute batch");
+    GLuint buffers[2] = {0};
+    glGenBuffers(2, buffers);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffers[0]);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, n * sizeof(float), data, GL_STREAM_DRAW);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, buffers[1]);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, count * sizeof(float), NULL, GL_STREAM_READ);
+    glUseProgram(program);
+    int ok = gl_ok("compute setup");
+    if (ok) {
+        glDispatchCompute(x, y, 1);
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        ok = gl_ok("compute dispatch");
+    }
+    if (ok) {
+        void *p = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, count * sizeof(float), GL_MAP_READ_BIT);
+        if (!p) ok = fail(ERR_GL, "compute readback failed");
+        else {
+            memcpy(out, p, count * sizeof(float));
+            if (!glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)) ok = fail(ERR_GL, "lost compute results");
+        }
+    }
+    glUseProgram(g.program);
+    glDeleteBuffers(2, buffers);
+    return ok && gl_ok("compute readback");
+}

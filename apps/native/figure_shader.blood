@@ -1,0 +1,178 @@
+namespace native
+
+/// One 64-lane group per four texels, one lane per supersample.
+/// See pixfolk.compute_batch for the header, shape records and cell lists.
+priv const FIGURE_COMPUTE: str = """
+    #version 320 es
+    precision highp float;
+    precision highp int;
+    layout(local_size_x=64) in;
+    layout(std430,binding=0) readonly buffer InputData { float a[]; };
+    layout(std430,binding=1) writeonly buffer OutputData { float result[]; };
+    int base, cells, prims;
+    vec3 size, lo, hi;
+    vec3 v(int i) { return vec3(a[i], a[i+1], a[i+2]); }
+    float dp(vec3 x, vec3 y) {
+        precise float d = x.x*y.x + x.y*y.y + x.z*y.z;
+        return d;
+    }
+    float len2(float x, float y) {
+        precise float d = x*x + y*y;
+        return sqrt(d);
+    }
+    float sdf(int i, vec3 p) {
+        int kind = int(a[i]);
+        precise vec3 q = p - v(i+1);
+        float r = a[i+4];
+        if (kind == 3) {
+            vec3 radii = v(i+4);
+            precise vec3 k = q / radii;
+            return (sqrt(dp(k,k))-1.0)*min(min(radii.x,radii.y),radii.z);
+        }
+        if (kind == 4) {
+            vec3 ba = v(i+5);
+            precise float h = clamp(dp(q,ba)/a[i+8],0.0,1.0);
+            q -= ba*h;
+            return sqrt(dp(q,q))-r;
+        }
+        if (kind == 1) {
+            int axis = int(a[i+1]);
+            vec2 b = (axis==0 ? p.yz : axis==1 ? p.xz : p.xy) - vec2(a[i+2],a[i+3]);
+            float radial = len2(b.x,b.y)-r;
+            float along = max(a[i+5]-p[axis],p[axis]-a[i+6]);
+            return len2(max(radial,0.0),max(along,0.0)) + min(max(radial,along),0.0);
+        }
+        if (kind == 2) {
+            float h = a[i+4]-a[i+3], dr = a[i+6]-a[i+5];
+            precise float t = clamp(q.z/h,0.0,1.0);
+            precise float radial = len2(q.x,q.y) - (a[i+5]+dr*t);
+            return max(max(radial*h/len2(h,dr),-q.z),p.z-a[i+4]);
+        }
+        if (kind == 5) q = vec3(dp(q,v(i+8)),dp(q,v(i+11)),dp(q,v(i+14)));
+        q = abs(q)-v(i+5);
+        vec3 b = max(q,0.0);
+        return sqrt(dp(b,b)) + min(max(max(q.x,q.y),q.z),0.0) - r;
+    }
+    // Same outside-grid distance, carves and ordered paint as Field.for_sprites.
+    float field(vec3 p, bool paint) {
+        if (any(lessThan(p,vec3(0))) || any(greaterThanEqual(p,size))) {
+            if (paint) return 0.0;
+            vec3 d = max(max(-p,p-size),0.0);
+            return max(len2(len2(d.x,d.y),d.z),0.05);
+        }
+        ivec3 c = ivec3(p);
+        int cell = cells + (c.z*int(size.y)+c.y)*int(size.x)+c.x;
+        float d = paint ? 0.0 : 1.5-0.87;
+        int end = int(a[cell+1]);
+        for (int j=int(a[cell]); j<end; ++j) {
+            int i = int(a[j]);
+            float s = sdf(i,p), m = a[i+17];
+            if (paint) {
+                if (s<=0.0) d = m;
+            } else d = m==0.0 ? max(d,-s) : min(d,s);
+        }
+        return d;
+    }
+    float march(vec3 o, vec3 d, vec3 inv) {
+        precise vec3 x = (lo-o)*inv, y = (hi-o)*inv;
+        vec3 u = min(x,y), w = max(x,y);
+        precise float t = max(0.0,max(max(u.x,u.y),u.z));
+        float end = min(min(w.x,w.y),w.z);
+        for (int k=0; k<300 && t<=end; ++k) {
+            precise vec3 p = o+d*t;
+            if (p.z < -0.01) break;
+            if ((p.x < -1.0 && d.x<=0.0) || (p.x > size.x+1.0 && d.x>=0.0) ||
+                (p.y < -1.0 && d.y<=0.0) || (p.y > size.y+1.0 && d.y>=0.0) ||
+                (p.z > size.z+1.0 && d.z>=0.0)) break;
+            float s = field(p,false);
+            if (s < 0.004) return t;
+            t += max(s*0.9,0.004);
+        }
+        return -1.0;
+    }
+    shared int ids[64];
+    shared float lights[64], depths[64];
+    shared vec3 inside[64];
+    shared int direct[64];
+    void ray(int lane, int pixel, int width) {
+        int xy = int(a[base+20]);
+        float diff = a[xy+4*(pixel%width)+lane%4];
+        float sum = a[xy+4*width+4*(pixel/width)+(lane/4)%4];
+        vec3 o = vec3((sum+diff)*0.5,(sum-diff)*0.5,size.z);
+        vec3 dn = v(base+12), sun = v(base+16);
+        float t = march(o,dn,v(base+24));
+        if (t<0.0) return;
+        precise vec3 p = o+dn*t;
+        vec3 g;
+        for (int i=0; i<3; ++i) {
+            vec3 e = vec3(0);
+            e[i] = 0.01;
+            g[i] = field(p+e,false) - field(p-e,false);
+        }
+        precise vec3 n = g / max(sqrt(dp(g,g)),0.000001);
+        int id = 0;
+        for (int i=0; i<3 && id==0; ++i) {
+            precise vec3 point = p-n*(i==0 ? 0.02 : i==1 ? 0.15 : 0.4);
+            id = int(field(point,true));
+        }
+        if (id==0) return;
+        bool skin = a[prims+20*(id-1)+18]!=0.0;
+        precise vec3 start = p+n*0.03;
+        bool lit = !skin && dp(n,sun)>0.0 && march(start,sun,v(base+28))<0.0;
+        precise float light = n.z*n.z*(n.z>0.0 ? 1.0 : 0.5)
+                          + n.y*n.y*(n.y>0.0 ? 0.84 : 0.75)
+                          + n.x*n.x*(n.x>0.0 ? 0.68 : 0.75);
+        precise vec3 inner = p-n*0.05;
+        ids[lane] = id;
+        lights[lane] = light*(skin || lit ? 1.0 : 0.75);
+        direct[lane] = lit ? 1 : 0;
+        depths[lane] = (t/a[base+15])/a[base+19];
+        inside[lane] = inner;
+    }
+    // Visit materials in first-hit order and accumulate in ray order.
+    void resolve(int lane, int dst) {
+        int hits=0, best=0, count=0, nearRay=0;
+        bool strong=false, thin=false;
+        float depth=1e30, light=0.0;
+        for (int i=lane; i<lane+16; ++i) {
+            int id = ids[i];
+            if (id==0) continue;
+            int n=0, sunny=0, first=i;
+            precise float total=0.0;
+            for (int j=i; j<lane+16; ++j) {
+                if (ids[j]!=id) continue;
+                ids[j]=0;
+                ++n;
+                total+=lights[j];
+                sunny+=direct[j];
+                if (depths[j]<depths[first]) first=j;
+            }
+            hits+=n;
+            bool fine=n>=3 && a[prims+20*(id-1)+19]!=0.0;
+            bool front=n>=5 || fine;
+            float d=depths[first];
+            if (front ? (!strong || d<depth) : (!strong && (n>count || (n==count && d<=depth)))) {
+                best=id; strong=front; thin=fine; count=n; depth=d; nearRay=first;
+                light=total/float(n)*(2*sunny>=n ? 1.0 : -1.0);
+            }
+        }
+        if (hits<7 && !thin) { result[dst]=0.0; return; }
+        result[dst]=float(best);
+        result[dst+1]=light;
+        result[dst+2]=depth;
+        for (int i=0; i<3; ++i) result[dst+3+i]=inside[nearRay][i];
+    }
+    void main() {
+        base=int(a[gl_WorkGroupID.y]);
+        size=v(base); lo=v(base+4); hi=v(base+8);
+        prims=int(a[base+21]); cells=int(a[base+22]);
+        int lane=int(gl_LocalInvocationIndex);
+        int pixel=4*int(gl_WorkGroupID.x)+lane/16;
+        int width=int(a[base+3]);
+        bool valid=pixel<width*int(a[base+7]);
+        ids[lane]=0;
+        if (valid) ray(lane,pixel,width);
+        barrier();
+        if (valid && lane%16==0) resolve(lane,6*(int(a[base+11])+pixel));
+    }
+    """

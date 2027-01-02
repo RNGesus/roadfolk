@@ -1,0 +1,115 @@
+namespace native
+
+priv fn older_gles(info: platform.GpuInfo) -> bool {
+    info.version.starts_with("OpenGL ES 3.0") || info.version.starts_with("OpenGL ES 3.1")
+}
+
+@tag("gpu")
+test "figure compute: scattered misses cross a batch boundary without rewriting hits" {
+    provide { platform.Gpu, std.sys.MemFs, std.tasks.PoolTasks } {
+        let ctx = platform.Context.headless(32, 32)?
+        defer ctx.close()
+        if older_gles(ctx.gpu_info()) {
+            std.r#test.skip("Figure compute needs OpenGL ES 3.2")
+            return
+        }
+        let cache = BakeCache { folder: "/figures", build: 19 }
+        std.sys.Fs.make_dir_all(cache.folder)?
+        let store: Option<BakeCache> = .Some(cache.clone())
+        // Spread 37 requests over the whole bank. Four hits leave one
+        // full batch of 32 missing jobs and one damaged slot to repair.
+        let all = pixfolk.jobs()
+        let jobs = [all[i * (all.len() - 1) / 36] for i in 0..37u64]
+        let cpu = std.tasks.par_map_dynamic(jobs, 1, { job => job.bake() })
+        let hits = [0u64, 12, 34, 36]
+        for i in hits { write_bake(cache, jobs[i].slot(), MAX_FIGURE_BYTES, cpu[i]) }
+        let before = [std.sys.Fs.stat(cache_path(cache, jobs[i].slot()))? for i in hits]
+        std.sys.Fs.write(cache_path(cache, jobs[35].slot()), [1, 2, 3])?
+
+        let computed: u64 = 0
+        let repaired = compute_figures(ctx, store, jobs, mut computed)?
+        assert computed == 33 && repaired.len() == jobs.len()
+        for i in 0..hits.len() {
+            assert std.sys.Fs.stat(cache_path(cache, jobs[hits[i]].slot()))? == before[i]
+        }
+        let filled = [std.sys.Fs.stat(cache_path(cache, job.slot()))? for job in jobs]
+        computed = 0
+        let warm = compute_figures(ctx, store, jobs, mut computed)?
+        assert computed == 0 && warm.len() == jobs.len()
+        for i in 0..jobs.len() {
+            assert std.sys.Fs.stat(cache_path(cache, jobs[i].slot()))? == filled[i]
+            if !same_baked(cpu[i], repaired[i]) || !same_baked(cpu[i], warm[i]) {
+                std.r#test.fail_msg("Wrong cold or warm result for ${jobs[i]}")
+            }
+        }
+        ctx.check()?
+    }
+}
+
+@tag("gpu")
+@tag("slow")
+@timeout(ms: 180_000)
+test "figure compute: every job matches the CPU pixels, masks and float bits" {
+    let (required, release) = provide { std.sys.Env.Snapshot } {
+        (std.sys.Env.var("ROADFOLK_FULL_FIGURE_CACHE") == .Some("1"), std.sys.Env.var("ROADFOLK_TEST_PROFILE") == .Some("release"))
+    }
+    if !required && !release {
+        std.r#test.skip("Full figure comparison runs in release or with ROADFOLK_FULL_FIGURE_CACHE=1")
+        return
+    }
+    provide { platform.Gpu, std.sys.MemFs, std.tasks.PoolTasks } {
+        let ctx = platform.Context.headless(32, 32)?
+        defer ctx.close()
+        if !required && older_gles(ctx.gpu_info()) {
+            std.r#test.skip("Figure compute needs OpenGL ES 3.2")
+            return
+        }
+        let jobs = pixfolk.jobs()
+        assert jobs.len() == pixfolk.JOB_COUNT
+        let computed: u64 = 0
+        let gpu = compute_figures(ctx, .None, jobs, mut computed)?
+        ctx.check()?
+        assert computed == jobs.len() && gpu.len() == jobs.len()
+        let cpu = std.tasks.par_map_dynamic(jobs, 1, { job => job.bake() })
+        for i in 0..jobs.len() {
+            if !same_baked(cpu[i], gpu[i]) { std.r#test.fail_msg("GPU mismatch for ${jobs[i]}") }
+        }
+    }
+}
+
+@tag("gpu")
+test "figure compute: older GLES rejects a cold GPU request and keeps the CPU cache usable" {
+    provide { platform.Gpu, std.sys.Host } {
+        let ctx = platform.Context.headless(320, 200)?
+        let info = ctx.gpu_info()
+        if !older_gles(info) {
+            ctx.close()
+            if std.sys.Env.var("MESA_GLES_VERSION_OVERRIDE") == .Some("3.0") && info.version.contains("Mesa") {
+                std.r#test.fail_msg("Expected the Mesa ES 3.0 override, got ${info.version}")
+                return
+            }
+            std.r#test.skip("Run with MESA_GLES_VERSION_OVERRIDE=3.0 on Mesa")
+            return
+        }
+        let dir = std.r#test.TempDir.with_prefix("figure-gles")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let env = std.sys.EnvMap.from([("XDG_CACHE_HOME", dir.path().clone())])?
+        let st = provide { std.sys.Env.Fixed(move env) } { open_stage(ctx)? }
+        defer st.ctx.close()
+        // The default studio must still bake the startup wares on ES 3.0.
+        let job = pixfolk.BakeJob.Ware(.Bread)
+        let .Some(cpu) = st.studio.cache.figures else { fail std.NotFound {} }
+        let .Some(hit) = load_figure(cpu, job) else { fail std.NotFound {} }
+        assert same_baked(hit, job.bake())
+        let store = cache_at(dir.join("trial")?, 19)
+        let .Some(cache) = store else { fail std.NotFound {} }
+        let computed: u64 = 0
+        let .Err(err) = try compute_figures(st.ctx, store, [job], mut computed) else {
+            std.r#test.fail_msg("Unsupported GPU request silently succeeded")
+            return
+        }
+        assert err.kind == .Context && err.message.contains("OpenGL ES 3.2")
+        assert computed == 0 && !std.sys.Fs.exists(cache_path(cache, job.slot()))?
+        st.ctx.check()?
+    }
+}

@@ -1,0 +1,42 @@
+namespace native
+
+/// Strict experiment: no job.bake() on this path. Load and validate before
+/// compiling anything, then scatter just the misses back into slot order.
+priv fn compute_figures(ctx: platform.Context, store: Option<BakeCache>, jobs: [pixfolk.BakeJob], mut computed: u64) -> Vec<pixfolk.Baked> needs { platform.Gpu, std.sys.Fs } fails { platform.Error } {
+    let ready: Vec<Option<pixfolk.Baked>> = []
+    let missing: Vec<pixfolk.BakeJob> = []
+    let positions: Vec<u64> = []
+    for job in jobs {
+        let hit: Option<pixfolk.Baked> = if store is .Some(cache) { load_figure(cache, job) } else { .None }
+        if hit.is_none() {
+            positions.push(ready.len())
+            missing.push(job)
+        }
+        ready.push(hit)
+    }
+    if !missing.is_empty() {
+        let shader = ctx.compute_shader(FIGURE_COMPUTE)?
+        defer ctx.destroy_shader(shader)
+        let start: u64 = 0
+        while start < missing.len() {
+            let end = std.num.min(start + 32, missing.len())
+            let batch = pixfolk.compute_batch(missing[start..end])
+            let result: Vec<f32> = Vec.filled(batch.pixels * 6, 0.0)
+            ctx.compute(shader, batch.groups, (end - start).to_u32(), batch.data, mut result)?
+            let baked = batch.paint(result)
+            for i in start..end {
+                let b = std.mem.replace(mut baked[i - start], pixfolk.Baked { bodies: [] })
+                if store is .Some(cache) { write_bake(cache, missing[i].slot(), MAX_FIGURE_BYTES, b) }
+                ready[positions[i]] = .Some(b)
+            }
+            computed += end - start
+            start = end
+        }
+    }
+    let out: Vec<pixfolk.Baked> = Vec.with_capacity(ready.len())
+    for item in mut ready {
+        let .Some(b) = std.mem.take(mut item) else { fail platform.Error { kind: .Gl, message: "Missing figure" } }
+        out.push(b)
+    }
+    out
+}
