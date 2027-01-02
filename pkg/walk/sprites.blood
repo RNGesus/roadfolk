@@ -20,6 +20,10 @@ pub const FLAG_RING: f32 = 4.5
 pub const FLAG_BEARINGS: [f32; 8] = [337.5, 202.5, 22.5, 157.5, 292.5, 247.5, 67.5, 112.5]
 /// How many points across a ware are kept clear of the ground.
 priv const HEM: u64 = 8
+/// The land is felt at each of them and halfway between, as it may fold there.
+priv const FOOTING: u64 = 2 * HEM - 1
+/// Steepest lean of a ware on a slope. Any more skews its pixels out of shape.
+pub const MAX_LEAN: f32 = 0.15
 
 pub fn density(animal: pixfolk.AnimalKind) -> f32 {
     let pixels: f32 = match animal { .Pig => 6.0, .Foal => 4.0, _ => 5.0 }
@@ -162,9 +166,10 @@ pub fn WareSprite.new(im: pixfolk.PixelImage) -> WareSprite {
     for x in 0..under.len() {
         let .Some(y) = under[x] else { continue }
         let high = (im.anchor_y - y.to_f32()) * pixel
-        // A column counts for the points on both sides of it.
-        let k = (x - left).to_f32() / pitch
-        for i in [k.floor().to_u64(), std.num.min(k.ceil().to_u64(), HEM - 1)] { hem[i] = hem[i].min(high) }
+        // A column counts for every point from the one before its left edge to the one after its right.
+        let first = ((x - left).to_f32() / pitch).floor().to_u64()
+        let last = std.num.min(((x + 1 - left).to_f32() / pitch).ceil().to_u64(), HEM - 1)
+        for i in first..=last { hem[i] = hem[i].min(high) }
     }
     WareSprite {
         ends: ((left.to_f32() - im.anchor_x) * pixel, (right.to_f32() - im.anchor_x) * pixel)
@@ -178,61 +183,75 @@ pub fn WareSprite.draw(s: WareSprite, ware: sim.Ware, at: math.Vec3, right: math
     billboard(.Ware(ware), at, right, s.size, s.anchor, FOLK_SCALE / s.density, math.Vec2.ZERO, math.Vec2.ONE, [255, 255, 255])
 }
 
-/// The drawn ground round one flag: land, with a road or path in each listed direction.
+/// The ground round one flag. A finished road keeps to the land, but the path to a building spans
+/// a hollow from edge to edge, above the land under its middle.
+@derive(Copy)
 pub struct Clearing {
     pub at: math.Vec2
-    pub treads: Vec<(math.Vec2, f32)> = []
+    /// From the flag to its building: two steps for a castle.
+    pub path: Option<math.Vec2> = .None
 }
 
 pub fn Clearing.new(world: sim.World, flag: sim.Flag) -> Clearing {
-    let map = world.map
-    let c = Clearing { at: point(map, flag.node).truncate() }
-    for r in flag.roads {
-        let road = world.roads[r]
-        if road.boat.is_some() { continue }
-        let last = road.path.len() - 1
-        let next = if road.path[0] == flag.node { road.path[1] } else { road.path[last - 1] }
-        c.treads.push((live3d.unit2(point(map, next).truncate().sub(c.at)), ROAD_HALF * (if road.donkey.is_some() { BUSY_SCALE } else { 1.0 })))
+    let at = point(world.map, flag.node).truncate()
+    let path: Option<math.Vec2> = .None
+    if flag.building is .Some(b) && world.buildings[b].kind != .DigSite {
+        path = .Some(point(world.map, world.buildings[b].node).truncate().sub(at))
     }
-    if flag.building is .Some(b) {
-        c.treads.push((live3d.unit2(point(map, world.buildings[b].node).truncate().sub(c.at)), PATH_HALF))
-    }
-    c
+    Clearing { at, path }
 }
 
-/// A road through a hollow spans it from edge to edge, above the land under its middle.
 pub fn Clearing.top(c: Clearing, map: sim.Map, p: math.Vec2) -> f32 {
-    let top = grounded(map, p).z
     // By the shore the land goes on down to the bed.
-    if water(map, p) is .Some(z) { top = top.max(z) }
-    for (along, half) in c.treads {
-        let side = perp(along)
-        let across = p.sub(c.at).dot(side)
-        if p.sub(c.at).dot(along) < 0.0 || across.abs() >= half { continue }
-        let a = grounded(map, p.add(side.scale(half - across))).z
-        let b = grounded(map, p.sub(side.scale(half + across))).z
-        top = top.max(a + (b - a) * (half - across) / (2.0 * half))
+    let land = grounded(map, p).z
+    let top = land.max(water(map, p) ?? land) + ROAD_TOP
+    let .Some(path) = c.path else { return top }
+    // Mesh.strip lays it in four flat lengths.
+    let piece = path.scale(0.25)
+    let side = perp(live3d.unit2(path)).scale(PATH_HALF)
+    let t = p.sub(c.at).dot(piece) / piece.dot(piece)
+    let across = p.sub(c.at).dot(side) / (PATH_HALF * PATH_HALF)
+    if t < 0.0 || across.abs() >= 1.0 { return top }
+    let z = PATH_TOP
+    for (sign, share) in [(1.0f32, 0.5 + 0.5 * across), (-1.0, 0.5 - 0.5 * across)] {
+        let edge = c.at.add(side.scale(sign)).add(piece.scale(t.floor()))
+        let (near, far) = (grounded(map, edge).z, grounded(map, edge.add(piece)).z)
+        z += share * (near + (far - near) * (t - t.floor()))
     }
-    top + ROAD_TOP
+    top.max(z)
 }
+
+/// How steeply a ware's underside rises from left to right. Planks and logs are drawn end on, with
+/// the far end higher.
+priv fn WareSprite.skew(s: WareSprite) -> f32 { (s.hem[HEM - 1] - s.hem[0]) / (s.ends.1 - s.ends.0) }
 
 /// Anchor and right axis that stand a ware on the ground at `p`, all of it in sight. The sprite
-/// leans with the slope across it, less what its own underside already rises that way: planks and
-/// logs are drawn end on, with the far end higher.
+/// leans with the slope across it, less what its own underside already rises that way.
 pub fn WareSprite.rest(s: WareSprite, c: Clearing, map: sim.Map, p: math.Vec2, right: math.Vec3) -> (math.Vec3, math.Vec3) {
     let (left, end) = s.ends
-    let along = [0.0f32; 8]
-    let heights = [0.0f32; 8]
-    for i in 0..HEM {
-        along[i] = left + (end - left) * i.to_f32() / (HEM - 1).to_f32()
-        heights[i] = c.top(map, p.add(right.truncate().scale(along[i])))
-    }
-    let slope = (heights[HEM - 1] - heights[0]) / (end - left)
-    let skew = (s.hem[HEM - 1] - s.hem[0]) / (end - left)
-    let lean = slope - slope.clamp(skew.min(0.0), skew.max(0.0))
+    let heights = [0.0f32; 15]
+    let pitch = (end - left) / (FOOTING - 1).to_f32()
+    for i in 0..FOOTING { heights[i] = c.top(map, p.add(right.truncate().scale(left + pitch * i.to_f32()))) }
+    let slope = (heights[FOOTING - 1] - heights[0]) / (end - left)
+    let skew = s.skew()
+    let lean = (slope - slope.clamp(skew.min(0.0), skew.max(0.0))).clamp(-MAX_LEAN, MAX_LEAN)
     let z = std.f32.MIN
-    for i in 0..HEM { z = z.max(heights[i] - s.hem[i] - lean * along[i]) }
+    for i in 0..FOOTING {
+        // The pixels between two points of the hem are no lower than either.
+        let hem = s.hem[i / 2].max(s.hem[(i + 1) / 2])
+        z = z.max(heights[i] - hem - lean * (left + pitch * i.to_f32()))
+    }
     (p.extend(z), right.add(math.Vec3.Z.scale(lean)))
+}
+
+/// Centre, direction and radii of the shadow of a ware at `p`. Under planks and logs it runs back
+/// beneath the far end, which would otherwise look held up.
+priv fn WareSprite.shadow(s: WareSprite, p: math.Vec2, right: math.Vec2) -> (math.Vec2, math.Vec2, math.Vec2) {
+    let half = (s.ends.1 - s.ends.0) * 0.5
+    // The sprites are drawn two pixels across for each one up.
+    let back = perp(right).scale(2.0 * s.skew())
+    (p.add(right.scale((s.ends.0 + s.ends.1) * 0.5)).add(back.scale(0.7 * half)), live3d.unit2(right.add(back)),
+        math.Vec2.new(half * (1.0 + back.dot(back)).sqrt() + 0.6, 1.6))
 }
 
 @derive(Copy)
@@ -384,7 +403,8 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             let sprite = ware(kind)
             let spot = clearing.at.add(axis(FLAG_BEARINGS[i % 8] * (std.f32.PI / 180.0)).scale(FLAG_RING))
             let (pos, right) = sprite.rest(clearing, map, spot, v.right())
-            out.contacts.add(map, pos, v.right().truncate(), WARE_SHADOW, .Apron(ROAD_TOP))
+            let (under, along, radii) = sprite.shadow(spot, v.right().truncate())
+            out.contacts.add(map, under.extend(pos.z), along, radii, .Apron(ROAD_TOP))
             out.draws.push(sprite.draw(kind, pos, right))
         }
     }

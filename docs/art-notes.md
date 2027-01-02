@@ -85,7 +85,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
   Both views use the same twenty ware sprites from the first frame. The lowest visible pixel
   of each load determines where it rests on the donkey’s rack. Goods at a flag lie in a ring
   wide enough for the widest sprite from any angle. Each stands on its own underside and leans
-  only as far as the slope outruns the rise already drawn into planks and logs.
+  only as far as the slope outruns the rise already drawn into planks and logs, and never so far
+  that the pixels skew. Shadows under planks and logs run back beneath the far end.
 - **Named geography in the walk.** Regional ground colours and oak/fir proportions are blended
   across the border, not painted as hard bands. For seed 7, compare the sandy oak shore with
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The

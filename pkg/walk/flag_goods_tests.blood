@@ -46,40 +46,69 @@ test "flag goods: every ware clears its neighbours, the pole and a large buildin
     for i in 0..sim.FLAG_CAPACITY { assert box_distance(bearing(i), site) > live3d.footprint_half(.Large) + reach }
 }
 
-test "flag goods: undersides meet the ground on flat land, slopes, hollows and ridges" {
+/// What the walk draws round a flag, without the pebbles.
+priv fn drawn_ground(w: sim.World, f: u32) -> Vec<Mesh> {
+    let palette = looks(w.map, w.regions())
+    let flag = w.flags[f]
+    let out: Vec<Mesh> = []
+    for id in flag.roads {
+        let path = w.roads[id].path
+        for i in [0u64, path.len() - 1] {
+            if path[i] != flag.node { continue }
+            if joint_at(w, id, i) is .Some(j) { out.push(joint_mesh(j, w.map, palette)) }
+            let m = segment_mesh(w, palette, id, std.num.max(i, 1))
+            m.indices.truncate(SEGMENT_INDICES)
+            out.push(move m)
+        }
+    }
+    if flag.building is .Some(b) {
+        let m = Mesh {}
+        m.strip(w.map, w.buildings[b].node, flag.node, PATH_HALF, PATH_TOP, math.Vec3.ONE)
+        out.push(move m)
+    }
+    out
+}
+
+test "flag goods: every visible corner clears the drawn land, roads and path" {
     let images = [pixfolk.ware(kind) for kind in sim.WARES]
     let sprites = [WareSprite.new(im) for im in images]
-    let flat = laden([0, 0, 0, 0, 0, 0])
-    let level = Clearing.new(flat, flat.flags[flat.hq_flag()])
-    // East, then counterclockwise, as Map.neighbor lists them. The second is an even slope.
+    // East, then counterclockwise, as Map.neighbor lists them: flat, an even slope, a hollow, a
+    // crest, a lopsided ridge and a cliff.
     let even = [2i32, 1, -1, -2, -1, 1]
-    for rises in [[0i32; 6], even, [5; 6], [-5; 6], [0, 1, 1, 0, -7, -7]] {
-        let w = laden(rises)
-        let flag = w.flags[w.hq_flag()]
-        let c = Clearing.new(w, flag)
-        assert !c.treads.is_empty()
-        for turn in 0..16 {
-            let forward = axis(turn.to_f32() * std.f32.TAU / 16.0)
-            let right = perp(forward).scale(-1.0).extend(0.0)
-            for i in 0..sim.FLAG_CAPACITY {
-                let kind = w.goods.vals[w.goods.pos(flag.goods[i])].ware.idx()
-                let s = sprites[kind]
-                let spot = c.at.add(bearing(i))
-                let (at, lean) = s.rest(c, w.map, spot, right)
-                let pixel = FOLK_SCALE / s.density
-                let under = undersides(images[kind])
-                let nearest = std.f32.MAX
-                for x in 0..under.len() {
-                    let .Some(y) = under[x] else { continue }
-                    let p = at.add(lean.scale((x.to_f32() + 0.5 - s.anchor.x) * pixel)).sub(math.Vec3.Z.scale((y.to_f32() - s.anchor.y) * pixel))
-                    nearest = nearest.min(p.z - c.top(w.map, p.truncate()))
-                }
-                // It touches the dirt, neither sunk in nor held up by as much as one pixel.
-                assert nearest > -0.5 * pixel && nearest < pixel
-                if rises == even || rises == [0i32; 6] {
-                    let (base, _) = s.rest(level, flat.map, level.at.add(bearing(i)), right)
-                    let height = at.z - c.top(w.map, spot)
-                    assert height <= base.z - level.top(flat.map, level.at.add(bearing(i))) + pixel
+    for rises in [[0i32; 6], even, [3; 6], [-3; 6], [0, -2, -3, 1, -1, -4], [0, 1, 1, 0, -7, -7]] {
+        for busy in [false, true] {
+            let w = laden(rises)
+            // The castle's flag has both roads and a path.
+            let f = w.hq_flag()
+            for id in w.flags[f].roads.clone() { w.roads[id].donkey = if busy { .Some(0) } else { .None } }
+            let flag = w.flags[f]
+            assert flag.building.is_some() && flag.roads.len() > 1
+            let c = Clearing.new(w, flag)
+            let ground = drawn_ground(w, f)
+            for turn in 0..6 {
+                let forward = axis((turn.to_f32() + 0.2) * std.f32.TAU / 6.0)
+                let right = perp(forward).scale(-1.0).extend(0.0)
+                for i in 0..sim.FLAG_CAPACITY {
+                    let kind = w.goods.vals[w.goods.pos(flag.goods[i])].ware.idx()
+                    let s = sprites[kind]
+                    let spot = c.at.add(bearing(i))
+                    let (at, lean) = s.rest(c, w.map, spot, right)
+                    assert lean.z.abs() <= MAX_LEAN
+                    let pixel = FOLK_SCALE / s.density
+                    let under = undersides(images[kind])
+                    let nearest = std.f32.MAX
+                    for x in 0..under.len() {
+                        let .Some(y) = under[x] else { continue }
+                        for end in [0.0f32, 1.0] {
+                            let p = at.add(lean.scale((x.to_f32() + end - s.anchor.x) * pixel)).sub(math.Vec3.Z.scale((y.to_f32() - s.anchor.y) * pixel))
+                            let top = grounded(w.map, p.truncate()).z
+                            for m in ground { top = top.max(topmost(m, p.truncate()) ?? top) }
+                            nearest = nearest.min(p.z - top)
+                        }
+                    }
+                    assert nearest > -0.01
+                    // Off the tread it stands on the land at road height, within about a pixel.
+                    assert nearest < pixel + 0.06
                 }
             }
         }
@@ -105,13 +134,30 @@ test "flag goods: by the shore they stay out of the water" {
 test "flag goods: the walk draws all eight on their own spots with a shadow each" {
     let w = laden([0, 0, 0, 0, 0, 0])
     let sprites = [WareSprite.new(pixfolk.ware(kind)) for kind in sim.WARES]
-    let v = FolkView { eye: math.Vec3.ZERO, forward: math.Vec2.Y, alpha: 0.5, seconds: 1.0 }
+    let flag = w.flags[w.hq_flag()]
+    let at = point(w.map, flag.node)
+    let v = FolkView { eye: at.add(math.Vec3.new(0.0, -20.0, EYE)), forward: math.Vec2.Y, alpha: 0.5, seconds: 1.0 }
     let bare = laden([0, 0, 0, 0, 0, 0])
     bare.flags[bare.hq_flag()].goods = []
     let full = folk(w, herds.Herds.new(), v, { kind => sprites[kind.idx()] }, { _ => true })
     let empty = folk(bare, herds.Herds.new(), v, { kind => sprites[kind.idx()] }, { _ => true })
     assert full.draws.len() == empty.draws.len() + sim.FLAG_CAPACITY
-    for q in full.draws {
-        if q.texture is .Ware(_) { assert q.vertices[1].z < q.vertices[0].z }
+    assert full.contacts.mesh.vertices.len() == empty.contacts.mesh.vertices.len() + 7 * sim.FLAG_CAPACITY
+    assert full.contacts.mesh.indices.len() == empty.contacts.mesh.indices.len() + 18 * sim.FLAG_CAPACITY
+    // The view looks north, so each sprite lies along X. Flag goods come first, in flag order.
+    assert w.hq_flag() == 0
+    let fans: Vec<math.Vec2> = []
+    for i in 0..sim.FLAG_CAPACITY {
+        let ware = w.goods.vals[w.goods.pos(flag.goods[i])].ware
+        let s = sprites[ware.idx()]
+        let q = full.draws[i]
+        assert q.texture == .Ware(ware)
+        let foot = math.Vec2.new(q.vertices[0].x + s.anchor.x * FOLK_SCALE / s.density, q.vertices[0].y)
+        assert length(foot.sub(at.truncate().add(bearing(i)))) < 0.001
+        let centre = full.contacts.mesh.vertices[7 * i]
+        let fan = math.Vec2.new(centre.x, centre.y)
+        assert length(fan.sub(foot)) < 1.9
+        assert !fans[..].any({ other => length(other.sub(fan)) < 1.0 })
+        fans.push(fan)
     }
 }
