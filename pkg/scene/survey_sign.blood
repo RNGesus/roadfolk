@@ -25,7 +25,7 @@ pub fn sign_outline(inset: f32) -> [math.Vec2; 8] {
 pub fn sign_facets(kind: sim.Deposit, grade: u8, draw: ([(f32, f32, f32); 3], u64, bool) -> ()) {
     for i in 0..grade {
         let (x, height, w, h, depth): (f32, f32, f32, f32, f32) = match grade {
-            1 => (0.0, 9.0, if kind == .Granite { 3.08 } else { 3.78 }, 2.71, 1.0)
+            1 => (0.0, 9.0, 2.10, 1.80, 0.70)
             2 => (if i == 0 { -2.29 } else { 2.29 }, 9.0, 1.73, 1.55, 0.62)
             _ if i == 0 => (0.0, 10.77, 1.72, 1.23, 0.54)
             _ => (if i == 1 { -2.29 } else { 2.29 }, 7.23, 1.72, 1.23, 0.54)
