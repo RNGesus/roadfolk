@@ -120,8 +120,8 @@ differ across it. Use ordinary rings for a continuous subdivided shell.
 position including the origin, unit normal and grain UV. Return RGB
 multipliers for the material. The ink ID, grain, normals and indices stay
 intact. For example, the [tree trunk](tree_wood.blood) sets V to the trunk
-radius at ridges and zero in hollows. Check for later colour overrides
-such as the fir base coat in [conifer](nature.blood).
+radius at ridges and zero in hollows. The trunk and bough painters use the
+base multiplier from `fir_wood` to shade fir bark and branch collars.
 
 ## Nature, animals and yards
 
@@ -624,7 +624,7 @@ pub fn chips(mut g: Geo, mut rng: Rng, at: math.Vec2, along: math.Vec2)
 pub fn chopping_block(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, direction: math.Vec3)
 pub fn grindstone(mut g: Geo, mut rng: Rng, at: math.Vec3, axis: math.Vec3, r: f32)
 pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32)
-pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32)
+pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32, reach: f32 = 1.9)
 pub fn lantern(mut g: Geo, at: math.Vec3, out: math.Vec3) -> math.Vec3
 pub fn plank_stack(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, len: f32, per_row: u64, rows: u64)
 pub fn saw_blade(mut g: Geo, c: math.Vec3, axis: math.Vec3, r: f32, teeth: u64) -> (u64, u64)

@@ -116,19 +116,41 @@ pub fn Boulder.build_ledge(rock: Boulder, mut g: Geo, mut stream: Rng, mat: Mat,
     let apex = ledge_world(peak, ledge_top(peak, h, slope) + rough * rng.range(0.4, 1.2), rock, a, b, h, up)
     let mid = rock.at.add(up.scale((h * 0.45)))
     let seam: Option<(u64, Mat)> = if vein is .Some((dir, ore)) { .Some((ledge_side(dir, a, b), ore)) } else { .None }
+    // The widest nicks catch light. Carry a little of each one around the
+    // corner so facets share a stroke, strongest at the deep chip.
+    let cut = make8({ i => std.f32.clamp((depth[i] / rim - 0.78) * 2.2, 0.0, 1.0) })
+    let wear = make8({ i => std.f32.max(cut[i], 0.56 * std.f32.max(cut[(i + n - 1) % n], cut[(i + 1) % n])) })
+    let (lift, cool): (f32, f32) = match mat {
+        .CoalRock => (0.62, -0.23)
+        .Rock | .RustRock => (0.33, -0.23)
+        _ => (0.0, 0.0)
+    }
+    // At most three bands of eight quads. Stop painting before the inserts and caps.
+    let tints = [[0.0f32; 3]; 48]
     let faces: Vec<([math.Vec3; 3], Mat, f32)> = Vec.new()
-    for (lo, hi, rim) in [(r0[..], r1[..], false), (r1[..], outer[..], false), (outer[..], inner[..], true)] {
+    // Fade the pale lip towards the top and the cool return down to the waist.
+    for (lo, hi, rim, lo_tint, hi_tint) in [
+        (r0[..], r1[..], false, 0.0f32, 0.0f32),
+        (r1[..], outer[..], false, 0.0, cool),
+        (outer[..], inner[..], true, lift, lift * 0.56),
+    ] {
         for i in 0..n {
             if seam is .Some((j, _)) {
                 if !rim && (i + n + 1 - j) % n < 3 { continue }
             }
             let k: u64 = (i + 1) % n
-            for t in [[lo[i], lo[k], hi[k]], [lo[i], hi[k], hi[i]]] {
+            let (left, right) = (wear[i], wear[k])
+            for (t, tint) in [
+                ([lo[i], lo[k], hi[k]], [lo_tint * left, lo_tint * right, hi_tint * right]),
+                ([lo[i], hi[k], hi[i]], [lo_tint * left, hi_tint * right, hi_tint * left]),
+            ] {
+                tints[faces.len()] = tint
                 let shade: f32 = if rim { 1.03 } else { 1.0 }
                 faces.push((t, mat, tone * shade * jitter(mut rng, 0.06)))
             }
         }
     }
+    let shell_faces = faces.len()
     if seam is .Some((j, ore)) {
         let rings: [[math.Vec3]; 3] = [r0[..], r1[..], outer[..]]
         if ore == .Coal { mineral_vein(mut faces, mut rng, rings, j, (mat, tone), ore) } else { mineral_pockets(mut faces, mut rng, rings, j, (mat, tone), ore) }
@@ -143,17 +165,23 @@ pub fn Boulder.build_ledge(rock: Boulder, mut g: Geo, mut stream: Rng, mat: Mat,
         }
     }
     g.one_part({ g =>
-        for (t, material, shade) in faces {
+        for f in 0..faces.len() {
+            let (t, material, shade) = faces[f]
             let nrm = unit3((t[1].sub(t[0])).cross(t[2].sub(t[0])))
             let centre = (t[0].add(t[1]).add(t[2])).div(math.Vec3.splat(3.0))
-            let t: [math.Vec3; 3] = if nrm.dot(centre.sub(mid)) < 0.0 {
+            let order = if nrm.dot(centre.sub(mid)) < 0.0 {
                 nrm = nrm.neg()
-                [t[0], t[2], t[1]]
-            } else { t }
+                [0u64, 2, 1]
+            } else { [0u64, 1, 2] }
+            let t = map3(order, { j => t[j] })
             let u = if a.dot(nrm).abs() > 0.9 { b } else { a }
             let v = unit3(nrm.cross(u))
             let uv: [math.Vec2; 3] = map3(t, { p => math.Vec2.new(p.dot(u), p.dot(v)) })
-            g.face(material, shade, nrm, t, uv)
+            let tint = if f < shell_faces { tints[f] } else { [0.0f32; 3] }
+            g.tinted({ mut part => part.face(material, shade, nrm, t, uv) }, { i, _ =>
+                let w = tint[order[i]]
+                math.Vec3.new(1.0 + w, 1.0 + w * 0.94, 1.0 + w * if w < 0.0 { 0.64 } else { 0.88 })
+            })
         }
     })
     if rock.open && moss is .Some(dir) {
