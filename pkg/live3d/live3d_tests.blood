@@ -465,14 +465,13 @@ test "cargo props keep the caller's random numbers and ink parts in step" {
     let (rng, same) = (Rng.new(7), Rng.new(7))
     barrel(mut g, mut rng, math.Vec3.ZERO, 1.0, 2.2, .Plank)
     for _ in 0..12 { let _ = same.f() }
-    assert g.part == 18
+    assert g.part == 18 && rng.f() == same.f()
     sack(mut g, mut rng, math.Vec3.new(3.0, 0.0, 0.0), 0.9, 1.8)
     for _ in 0..5 { let _ = same.f() }
-    assert g.part == 20
+    assert g.part == 20 && rng.f() == same.f()
     crate_box(mut g, mut rng, math.Vec3.new(6.0, 0.0, 0.0), math.Vec3.X, 1.8)
     for _ in 0..2 { let _ = same.f() }
-    assert g.part == 37
-    assert rng.f() == same.f()
+    assert g.part == 37 && rng.f() == same.f()
     check_mesh(g)
 }
 
