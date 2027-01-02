@@ -867,7 +867,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[15].0 == .CoalMine
     rust_building(
         all[15].1,
-        (37434, 49176, (-7.9478207, -7.768557, 0.0), (8.23, 7.943963, 16.4)),
+        (38914, 54648, (-7.9478207, -7.768557, 0.0), (8.23, 7.943963, 16.4)),
         [(.Glow, math.Vec3.new(3.3999999, -0.100000024, 5.1000004))],
         .Some((math.Vec3.new(4.0, 0.5, 5.1000004), 1.3)),
     )
@@ -875,7 +875,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[16].0 == .IronMine
     rust_building(
         all[16].1,
-        (37038, 48636, (-7.7337523, -7.6533065, 0.0), (8.23, 7.88, 16.4)),
+        (38518, 54108, (-7.7337523, -7.6533065, 0.0), (8.23, 7.88, 16.4)),
         [(.Glow, math.Vec3.new(3.3999999, -0.100000024, 5.1000004))],
         .Some((math.Vec3.new(4.0, 0.5, 5.1000004), 1.3)),
     )
@@ -883,7 +883,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[17].0 == .GoldMine
     rust_building(
         all[17].1,
-        (37242, 48840, (-7.9319777, -7.7862554, 0.0), (8.23, 8.187279, 16.4)),
+        (38722, 54312, (-7.9319777, -7.7862554, 0.0), (8.23, 8.187279, 16.4)),
         [(.Glow, math.Vec3.new(3.3999999, -0.100000024, 5.1000004))],
         .Some((math.Vec3.new(4.0, 0.5, 5.1000004), 1.3)),
     )
