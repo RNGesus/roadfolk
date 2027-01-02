@@ -14,8 +14,9 @@ pub enum Floor {
 }
 
 /// The tread follows the land at one height, through hollows and over ridges.
-pub fn Floor.under(world: sim.World, walker: sim.Walker) -> Floor {
-    let map = world.map
+pub fn Floor.under(world: sim.World, walker: sim.Walker) -> Floor { walker_floor(world.map, walker) }
+
+priv fn walker_floor(map: sim.Map, walker: sim.Walker) -> Floor {
     for n in [walker.pos, walker.stop_node()] {
         if map.road[n].is_none() && !(map.at(n) is .Flag(_)) { return .Land }
     }

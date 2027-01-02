@@ -44,6 +44,11 @@ priv fn even(m: Mesh, half: f32) {
     let wander: f32 = 0.0
     for row in 0..ROAD_ROWS {
         let i = row * ROAD_COLUMNS
+        for start in [i, i + ROAD_ROWS * ROAD_COLUMNS] {
+            let shoulder = live3d.position(m.vertices[start + ROAD_COLUMNS - 1])
+            let rim = live3d.position(m.vertices[start + ROAD_COLUMNS - 2])
+            assert length(shoulder.sub(rim).truncate()) >= 0.699
+        }
         let edge = i + TREAD.len() - 1
         let left = live3d.position(m.vertices[edge]).truncate()
         let right = live3d.position(m.vertices[ROAD_ROWS * ROAD_COLUMNS + edge]).truncate()
