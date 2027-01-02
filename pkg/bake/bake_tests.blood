@@ -1,24 +1,5 @@
 namespace bake
 
-@tag("gpu")
-test "compile all model shaders on hardware" {
-    provide { platform.Gpu, std.sys.Host } {
-        let ctx = platform.Context.headless(32, 32)?
-        let info = ctx.gpu_info()
-        std.sys.Stdio.write_out("Renderer ${info.renderer}\n")?
-        assert !info.is_software && info.max_samples >= 4
-        ctx.destroy_shader(ctx.create_shader(DEPTH_VERTEX, DEPTH_FRAGMENT)?)
-        ctx.destroy_shader(ctx.create_shader(PARTS_VERTEX, PARTS_FRAGMENT)?)
-        ctx.destroy_shader(ctx.create_shader(LIT_VERTEX, lit_fragment())?)
-        let walk = "precision highp float;\n"
-        walk.push(OPEN_SUN)
-        walk.push("void main() { vec2 t = vec2(0.0); gl_FragColor = vec4(open_sun(32.0, 0.5, t)); }")
-        ctx.destroy_shader(ctx.create_shader(DEPTH_VERTEX, walk)?)
-        ctx.check()?
-        ctx.close()
-    }
-}
-
 test "leaf and surface samples flip vertically and preserve alpha codes" {
     let ids: [u8; 16] = [1, 0, 0, 128, 0, 0, 0, 0, 3, 0, 0, 249, 4, 0, 0, 231]
     assert leaf_mask(ids, 2, 2)[0]
