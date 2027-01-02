@@ -236,7 +236,7 @@ priv fn terrain_cells(mut out: Terrain, map: sim.Map, colors: [math.Vec3], first
     }
 }
 
-/// Shared road shoulder and yard edge. Fade from unlit tread to the face's grass and normal.
+/// The worn edge of a yard. Fade from unlit earth to the face's grass and normal.
 pub fn ground_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, color: math.Vec3, fade: f32) -> scene.SceneLitVertex {
     let (grass, normal) = color_at(map, palette, p) ?? (color, math.Vec3.ZERO)
     land_vertex(grounded(map, p, lift), color.lerp(grass, fade), normal.scale(fade))

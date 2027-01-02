@@ -1,9 +1,10 @@
-/// A loft joins equal-sided rings in Z-up model space. Each sample gives a
+/// A loft joins equal-sized rings or open rows in Z-up model space. Each sample gives a
 /// position and grain UV. Faces, indices and axis conversion stay in the kit.
 namespace live3d
 
 pub struct Loft {
     sides: u64
+    wraps: bool = true
     cage: bloodshot.QuadMesh = bloodshot.QuadMesh {}
     start_closed: bool = false
     end_closed: bool = false
@@ -17,9 +18,29 @@ pub fn Loft.new(sides: u64) -> Loft {
     Loft { sides }
 }
 
+/// An open sheet has one fewer quad than samples across each band.
+pub fn Loft.sheet(columns: u64) -> Loft {
+    assert columns >= 2 && columns <= std.u32.MAX.to_u64()
+    Loft { sides: columns, wraps: false }
+}
+
 /// Sample counterclockwise as seen from the tip. Use the same starting
 /// landmark around each ring. The kit wraps the last edge back to the first.
 pub fn Loft.ring(mut l: Loft, sample: u64 -> (math.Vec3, math.Vec2)) {
+    assert l.wraps
+    l.section(sample)
+}
+
+/// Add a row to a sheet. The front normal follows (along row) ×
+/// (towards next row). Both outer edges stay open.
+pub fn Loft.row(mut l: Loft, sample: u64 -> (math.Vec3, math.Vec2)) {
+    assert !l.wraps
+    l.section(sample)
+}
+
+priv fn Loft.edges(l: Loft) -> u64 { if l.wraps { l.sides } else { l.sides - 1 } }
+
+priv fn Loft.section(mut l: Loft, sample: u64 -> (math.Vec3, math.Vec2)) {
     let count = l.cage.positions.len()
     assert !l.end_closed && count + l.sides <= std.u32.MAX.to_u64()
     for i in 0..l.sides {
@@ -30,14 +51,14 @@ pub fn Loft.ring(mut l: Loft, sample: u64 -> (math.Vec3, math.Vec2)) {
     if count == 0 { return }
     let base = count.to_u32()
     let n = l.sides.to_u32()
-    for j in 0u32..n {
+    for j in 0u32..l.edges().to_u32() {
         let a = base + j
         let b = base + (j + 1) % n
         l.cage.push_quad(a - n, b - n, b, a)
     }
 }
 
-/// Sharpen one lengthwise edge between the last two rings. A weight of
+/// Sharpen one lengthwise edge between the last two rings or rows. A weight of
 /// one holds for one subdivision, fractional weights soften the ridge.
 pub fn Loft.ridge(mut l: Loft, corner: u64, weight: f32) {
     assert corner < l.sides && l.cage.positions.len() >= 2 * l.sides
@@ -45,11 +66,11 @@ pub fn Loft.ridge(mut l: Loft, corner: u64, weight: f32) {
     l.cage.crease((i - l.sides).to_u32(), i.to_u32(), weight)
 }
 
-/// Sharpen the perimeter of the most recently added ring.
+/// Sharpen the most recently added ring or row.
 pub fn Loft.rim(mut l: Loft, weight: f32) {
     assert !l.cage.positions.is_empty()
     let base = l.cage.positions.len() - l.sides
-    for j in 0..l.sides {
+    for j in 0..l.edges() {
         l.cage.crease((base + j).to_u32(), (base + (j + 1) % l.sides).to_u32(), weight)
     }
 }
@@ -59,7 +80,7 @@ pub fn Loft.rim(mut l: Loft, weight: f32) {
 pub fn Loft.cap(mut l: Loft, end: LoftEnd) {
     let n = l.sides.to_u32()
     let count = l.cage.positions.len().to_u32()
-    assert n % 2 == 0 && count >= n
+    assert l.wraps && n % 2 == 0 && count >= n
     if end == .Start {
         assert !l.start_closed
         l.start_closed = true

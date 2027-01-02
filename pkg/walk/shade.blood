@@ -248,6 +248,12 @@ void main() {
     float emissive = 0.0;
     float kind = nrm.w;
     if (kind < -0.5) {
+        if (kind < -2.5) {
+            // Worn earth on the level cap, measured across and towards the flag.
+            float edge = abs(uv.x) + 0.42 * (noise(vec3(world.xy * 1.7, 1.0)) - 0.5);
+            float wear = smoothstep(0.0, 3.5, uv.y) * (1.0 - smoothstep(0.48, 1.16, edge));
+            c = mix(c, vec3(179.0, 151.0, 107.0) / 255.0, wear);
+        }
         // The ground and what lies flat on it: lit in the vertex colour, mottled in the plane.
         // Sunlit by its normal, unlit where it has none (a road, a path): a vertex of each in
         // one face (a road's shoulder fading into the grass) blends between the two.
@@ -262,12 +268,16 @@ void main() {
             c *= 1.0 - 0.34 * Day.y * (1.0 - groveLight());
         }
         if (abs(kind + 2.0) < 0.5) {
-            // A footing's dry stone: courses with staggered joints, each stone its own shade.
-            float row = floor(world.z / 0.9);
-            float along = dot(world.xy, vec2(-nrm.y, nrm.x)) / 1.7 + row * 0.5;
-            vec2 cell = vec2(fract(along), fract(world.z / 0.9));
-            float joint = smoothstep(0.0, 0.06, min(cell.x, 1.0 - cell.x)) * smoothstep(0.0, 0.1, min(cell.y, 1.0 - cell.y));
-            c *= (0.62 + 0.38 * joint) * (0.86 + 0.18 * hash(vec3(floor(along), row, 3.0)));
+            // The same fitted courses run down the bevel and the wall.
+            float hewn = noise(world * 2.2) - 0.5;
+            float depth = uv.y + 0.06 * hewn;
+            float row = floor(depth);
+            float along = uv.x + 0.4 * mod(row, 2.0) - 0.2 + 0.03 * hewn;
+            vec2 cell = fract(vec2(along, depth));
+            vec2 edge = min(cell, 1.0 - cell) * vec2(1.9, 0.9);
+            float face = smoothstep(0.008, 0.058, min(edge.x, edge.y));
+            float glint = 1.0 - smoothstep(0.04, 0.1, min(edge.x, cell.y * 0.9));
+            c *= mix(0.59, 1.0 + 0.16 * glint, face) * (0.86 + 0.22 * hash(vec3(floor(along), row, 3.0)) + 0.13 * hewn);
         }
         c *= 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0));
     } else if (length(nrm.xyz) > 0.1) {

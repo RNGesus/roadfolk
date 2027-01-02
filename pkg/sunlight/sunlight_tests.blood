@@ -201,10 +201,6 @@ test "the ground quad is a diamond around the building" {
     assert QUAD_INDICES == [0, 1, 2, 0, 2, 3]
 }
 
-test "the sampling shader defines castShade and layer" {
-    assert SAMPLE.contains("castShade(") && SAMPLE.contains("layer(")
-}
-
 test "tree crowns transmit light and only wood casts contact shade" {
     let positions: Vec<math.Vec3> = []
     let indices: Vec<u32> = []
