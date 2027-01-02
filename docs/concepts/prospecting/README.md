@@ -43,6 +43,21 @@ There is space between the pieces even on the smallest three-clump faces.
 
 ![Four minerals at small, medium and large reserves, each shown on foot and on the map](minerals.png)
 
+### Highlights and shadows on foot
+
+The top row shows the first model. The bottom row uses
+[Bloodshot vertex colours](../../../pkg/live3d/API.md#painting-a-sheet-and-its-end-faces-together)
+on the same corners. The coal catches a blue-grey glint, the iron and gold
+have warmer ridges, and the frame is darker in the cut just inside its lip.
+The last column shows gold at dusk.
+
+![The same boards before and after the paint pass, with coal, iron, gold, granite and gold at dusk](finish.png)
+
+Across all four minerals and four states, including empty, only the
+colours changed. The 12,632 vertices kept their positions, normals, texture
+coordinates, grain and ink IDs. All twelve map examples matched pixel for
+pixel.
+
 ## A working gold mine
 
 These are four points in one seed 7 game. After the survey, a gold mine
