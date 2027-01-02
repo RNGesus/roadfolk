@@ -159,7 +159,8 @@ test "roads, aprons and yards start bare and end as the terrain beside them" {
             let apron = foundation(site, level, w.hq.to_u64(), base(site.map, b), mut platform)
             assert platform.vertices.is_empty()
             let (bare, full) = blends(apron, site.map, level)
-            assert bare > 0 && full == 80
+            // The footpath, then four bands of 40 quads. The two inner rings are bare.
+            assert bare == apron.vertices.len() - 640 + 240 && full == 80
             let (centre, half) = (point(site.map, n).truncate(), live3d.footprint_half(b.size_on(site.map)))
             let inside = 0u64
             for v in apron.vertices {
