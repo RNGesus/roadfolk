@@ -13,7 +13,8 @@ Start with what a player can distinguish at 2.8×. Check the same feature on foo
 | Iron Smelter | [PR #347](https://github.com/RNGesus/roadfolk/pull/347) open | 2 → 4 overall. Alignment review 3 → 4. | [Three versions](https://github.com/RNGesus/roadfolk/blob/6306305b42cdf123f21743aae0b6c9154c3c866f/docs/concepts/bloodshot-foundry/angle.png) · Furnace and chimney turn together 15° toward the camera. Cooler steps, narrow cap and a crowded barrel side. Each pose loses 1,883 vertices and 661 triangles. |
 | Mint | [PR #347](https://github.com/RNGesus/roadfolk/pull/347) open | 2 → 3 → 4 | [Oak press](https://github.com/RNGesus/roadfolk/blob/6306305b42cdf123f21743aae0b6c9154c3c866f/docs/concepts/bloodshot-foundry/mint-pair.mp4), softer relief and sign clearance. All six poses retained, each down 1,788 vertices and 12 triangles. The die still stops 0.23 model units above the blank, as on main. |
 | Sawmill and Quarry | [PR #346](https://github.com/RNGesus/roadfolk/pull/346) open | Sawmill 2 → 4, Quarry 3 → 4 | [Close views](https://github.com/RNGesus/roadfolk/blob/325fd9a6802830b96e6bbf6477b585d07edc9253/docs/concepts/bloodshot-saw-quarry/walk.png) · Cooler blade and strong grain. The gantry is freestanding and its bindings read as brackets. Together +1,136 vertices and +1,522 triangles. |
-| Well and Forester | Well round 2, Forester round 1 | Well 2 → 3, Forester pending | [Baseline](concepts/bloodshot-catalogue/timber.png) · The flared bucket reads at 2.8×. Check the winding and crank socket on foot and the saplings in shade. |
+| Well and Forester | Well passed, Forester finishing touches | Well 2 → 3 → 4, Forester 3 → 4 | [Baseline](concepts/bloodshot-catalogue/timber.png) · The flared bucket reads at 2.8×. Check the planter seam and leaf width in profile before publishing. |
+| Storehouse and mines | Storehouse modelling, mine views captured | Pending | [Storehouse](concepts/bloodshot-catalogue/settlement.png) · [Mines](concepts/bloodshot-catalogue/mines.png) · Check sack folds and the three winding wheels. Granite has no wheel. |
 
 Scores are item 7 out of 5 from blind, independent Opus reviews of the changed forms. Pass requires at least 4 on that item and at least 3 on every other applicable item. An open PR still needs the owner's decision. A blank score means no campaign verdict. **Keep** records a specific feature worth preserving from the initial comparison. **Inspect** flags a question to test before committing to a change. Priority 1 is the next sequence, 2 follows, 3 is a smaller or previously polished detail.
 
@@ -29,8 +30,8 @@ Scores are item 7 out of 5 from blind, independent Opus reviews of the changed f
 | [Fisher](../pkg/live3d/fisher.blood) | Net frame, catch, oars and reeds | #344 covers the hauled boat and net. Keep the land rollers and mooring. Inspect 3 · [Drying fish](concepts/yards/fisher-walk.png) at shoreline distance. |
 | [Sawmill](../pkg/live3d/sawmill.blood) | Planks, logs, blade stand | #346 · Slotted bench, carved log and polished blade. Preserve the [lumber stacks](concepts/donkeys-and-sawmill/sawmill.png). |
 | [Quarry](../pkg/live3d/quarry.blood) | Dressed blocks, mason trestle, stone sled | #346 · Wound drum, continuous rope and twin slings. Keep [fractured faces](concepts/mine-and-quarry/quarry.png) from [#333](https://github.com/RNGesus/roadfolk/pull/333). |
-| [Well](../pkg/live3d/well.blood) | Five bucket heights, trough, pails, barrels | Round 2 · Keep the flared lip. Smooth the kink in the rope leaving the drum, seat the axle ends and check all five heights. |
-| [Forester](../pkg/live3d/forester.blood) | Nursery, potting bench, water butt | Round 1 · Thin stems and sparse flat leaves. Check [sapling silhouettes](concepts/live-forester-closeup.png), soil and planter rims. |
+| [Well](../pkg/live3d/well.blood) | Five bucket heights, trough, pails, barrels | Passed · Rope follows the drum and remains seated on the bail at all five heights. It reads thick and yellow on foot. The roof hides the windlass from the map camera. |
+| [Forester](../pkg/live3d/forester.blood) | Nursery, potting bench, water butt | Round 1 passed · Broader leaves, rooted trunks and raised soil. Recheck the thin leaf edges, planter seams and shaded soil in the nursery. |
 
 ### [Metalworking](concepts/bloodshot-catalogue/metal.png)
 
@@ -69,7 +70,7 @@ The [mine builder](../pkg/live3d/mine.blood) serves all four. Keep [#333's rock 
 
 | Model | Variants and yard | Decision and focus |
 | --- | --- | --- |
-| [Storehouse](../pkg/live3d/storehouse.blood) | Freight cart, sacks and crates | Inspect 1 · Soft folds, tied necks and plank separation in the shaded doorway. Check [shared cargo](concepts/cargo-props/lineup.png) from [#325](https://github.com/RNGesus/roadfolk/pull/325). |
+| [Storehouse](../pkg/live3d/storehouse.blood) | Freight cart, sacks and crates | Round 1 · Soft folds, tied necks and plank separation in the shaded doorway. Check [shared cargo](concepts/cargo-props/lineup.png) from [#325](https://github.com/RNGesus/roadfolk/pull/325). |
 | [WorksOffice](../pkg/live3d/works_office.blood) | Drafting board and bell tower | Inspect 2 · bell silhouette, paper edges, town-facing notice board. The lineup reuses the Storehouse painting. Preserve the office's distinct blue roof. |
 | [Headquarters](../pkg/live3d/castle.blood) | Small legacy HQ and Castle, gate bell | Keep the fitted stone, clear turret spacing and gateway. The [2.8× pair](concepts/bloodshot-catalogue/hq.png) uses the castle twice. Check [both sizes](concepts/headquarters/lineup.png) for slit depth and flag clearance, priority 3. |
 | [Harbour](../pkg/live3d/harbour.blood) | Crane, suspended cargo and landing | Inspect 2 · [Crane rope, hook and dock contact](concepts/harbour/harbour-lineup.png). Use the [harbour target](concepts/harbour/harbour-front.png), independent of the Fisher sprite fallback. |
