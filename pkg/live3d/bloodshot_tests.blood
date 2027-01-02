@@ -128,6 +128,36 @@ test "Bloodshot sheets keep two grain coordinates and one smooth normal at a sea
     }
 }
 
+test "Bloodshot and flat faces share one tint with local corner indices" {
+    let g = Geo.new()
+    let uv = [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y]
+    let points = [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y]
+    g.face(.Oak, 1.0, math.Vec3.Z, points, uv)
+    let before = g.vertices.clone()
+    let mesh = bloodshot.QuadMesh.box(bloodshot.v3(1.0, 2.0, 1.0)).to_mesh(45.0)
+    g.tinted({ mut part =>
+        part.bloodshot_mesh(.Limestone, 0.5, math.Vec3.Z, mesh)
+        part.next_part()
+        part.face(.Iron, 0.75, math.Vec3.Z, points, uv)
+    }, { i, v =>
+        if v.a == 2 { math.Vec3.splat(0.5) }
+        else { [math.Vec3.X, math.Vec3.Y, math.Vec3.Z][i - mesh.positions.len()] }
+    })
+    let start = before.len()
+    let end = start + mesh.positions.len()
+    assert g.vertices.len() == end + 3 && g.part == 2
+    for i in 0..start { assert g.vertices[i] == before[i] }
+    for i in start..end {
+        let v = g.vertices[i]
+        assert v.r == 58 && v.g == 48 && v.b == 37
+    }
+    for i in 0..3 {
+        let v = g.vertices[end + i]
+        assert v.a == 3 && v.nw == Mat.Iron.grain().code()
+        assert [v.r, v.g, v.b] == [[48u8, 0, 0], [0, 46, 0], [0, 0, 49]][i]
+    }
+}
+
 test "Bloodshot tint follows the finished surface and changes only its RGB" {
     let mesh = Loft.branch(6, math.Vec3.X, [(math.Vec3.ZERO, 1.0), (math.Vec3.Z, 0.5)]).mesh(180.0, 1)
     let g = Geo.new()
