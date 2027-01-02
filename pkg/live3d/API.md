@@ -91,8 +91,8 @@ differ across it. Use ordinary rings for a continuous subdivided shell.
 position including the origin, unit normal and grain UV. Return RGB
 multipliers for the material. The ink ID, grain, normals and indices stay
 intact. For example, the [tree trunk](tree_wood.blood) sets V to the trunk
-radius at ridges and zero in hollows. Check for later colour overrides
-such as the fir base coat in [conifer](nature.blood).
+radius at ridges and zero in hollows. The trunk and bough painters use the
+base multiplier from `fir_wood` to shade fir bark and branch collars.
 
 ## Nature, animals and yards
 
