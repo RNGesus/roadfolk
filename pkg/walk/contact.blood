@@ -33,7 +33,7 @@ pub fn Floor.height(f: Floor, z: f32) -> f32 {
 }
 
 /// Sample the six fixed hex spokes. Only the UV ellipse turns with the actor.
-pub fn fan(map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, floor: Floor = .Land) -> [scene.SceneLitVertex; 7] {
+pub fn fan(map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, floor: Floor = .Land, clearing: Option<view Clearing> = .None) -> [scene.SceneLitVertex; 7] {
     let x = STEP * 0.5 / ROW
     let spokes = [math.Vec2.ZERO, math.Vec2.new(2.0 * x, 0.0), math.Vec2.new(x, 1.0), math.Vec2.new(-x, 1.0),
         math.Vec2.new(-2.0 * x, 0.0), math.Vec2.new(-x, -1.0), math.Vec2.new(x, -1.0)]
@@ -42,7 +42,7 @@ pub fn fan(map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, 
     for i in 0..7 {
         let offset = spokes[i].scale(radii.x)
         let xy = at.truncate().add(offset)
-        let (_, z) = surface(map, xy) ?? (0, at.z)
+        let z = if clearing is .Some(c) { c.top(map, xy) } else { (surface(map, xy) ?? (0, at.z)).1 }
         let local = rotate(inverse, offset)
         vertices[i] = scene.SceneLitVertex { x: xy.x, y: xy.y, z: floor.height(z), u: local.x / radii.x, v: local.y / radii.y }
     }
@@ -62,10 +62,10 @@ pub fn Contacts.new(eye: math.Vec2, light: sunlight.Light, alpha: f32 = 0.31, si
 
 /// For static props (trunks, rocks, flags or buildings) pass the model's ground radii.
 /// Buildings with a baked atlas normally use shade_mesh instead.
-pub fn Contacts.add(mut batch: Contacts, map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, floor: Floor = .Land) {
+pub fn Contacts.add(mut batch: Contacts, map: sim.Map, at: math.Vec3, direction: math.Vec2, radii: math.Vec2, floor: Floor = .Land, clearing: Option<view Clearing> = .None) {
     if length(at.truncate().sub(batch.eye)) >= 125.0 || radii.x <= 0.0 || radii.y <= 0.0 || batch.size <= 0.0 { return }
     let start = batch.mesh.vertices.len().to_u32()
-    for v in fan(map, at, direction, radii.scale(batch.size), floor) { batch.mesh.vertices.push(v) }
+    for v in fan(map, at, direction, radii.scale(batch.size), floor, clearing) { batch.mesh.vertices.push(v) }
     for i in 1u32..=6 {
         batch.mesh.indices.push(start)
         batch.mesh.indices.push(start + i)

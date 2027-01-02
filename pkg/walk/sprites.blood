@@ -439,7 +439,8 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             let spot = clearing.at.add(axis(FLAG_BEARINGS[i % 8] * (std.f32.PI / 180.0)).scale(FLAG_RING))
             let (pos, right) = sprite.rest(clearing, map, spot, v.right())
             let (under, along, radii) = sprite.shadow(spot, v.right().truncate())
-            out.contacts.add(map, under.extend(pos.z), along, radii, .Apron(ROAD_TOP))
+            // Clear the same tread, water and path as the sprite, with a small contact lift.
+            out.contacts.add(map, under.extend(pos.z), along, radii, .Apron(0.015), .Some(clearing))
             out.draws.push(sprite.draw(kind, pos, right))
         }
     }

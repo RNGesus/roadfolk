@@ -183,3 +183,34 @@ test "flag goods: the walk draws all eight on their own spots with a shadow each
         fans.push(fan)
     }
 }
+
+test "flag goods: contact corners follow the shore and the footpath across a hollow" {
+    let w = laden([0, 0, 5, -5, 5, -5])
+    let f = w.hq_flag()
+    let flag = w.flags[f]
+    let .Some(east) = w.map.neighbor(flag.node, 0) else { fail NotFound {} }
+    w.map.terrain[east] = .Water
+    // Turn the last plank's long shadow back towards the end of the castle path.
+    w.goods.vals[w.goods.pos(flag.goods[7])].ware = .Plank
+    let v = FolkView { eye: point(w.map, flag.node), forward: axis(-std.f32.PI / 6.0), alpha: 0.5, seconds: 1.0, contact_size: 1.2 }
+    let sprites = [WareSprite.new(pixfolk.ware(kind)) for kind in sim.WARES]
+    let full = folk(w, herds.Herds.new(), v, { kind => sprites[kind.idx()] }, { _ => true })
+    let drawn = drawn_ground(w, f)
+    let path = drawn[drawn.len() - 1]
+    let (wet, hollow) = (false, false)
+    let error = 0.0f32
+    assert f == 0 && flag.building.is_some()
+    for i in 0..7 * sim.FLAG_CAPACITY {
+        let corner = full.contacts.mesh.vertices[i]
+        let p = math.Vec2.new(corner.x, corner.y)
+        let land = grounded(w.map, p).z
+        let lake = water(w.map, p) ?? land
+        let tread = lake.max(land) + ROAD_TOP
+        let path_z = topmost(path, p) ?? land
+        if lake > land + 0.01 && tread > path_z { wet = true }
+        if path_z > tread + 0.01 { hollow = true }
+        error = error.max((corner.z - tread.max(path_z) - 0.015).abs())
+    }
+    assert wet && hollow
+    assert error < 0.001
+}
