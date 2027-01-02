@@ -26,8 +26,8 @@ four times. The body meshes still use 94,513 vertices for the Watchtower and
 ## Map at 2.8×
 
 The map and walk pairs show matching crops from the seed 7 demo at 1280 × 800
-after 9,600 warmup ticks. The earlier build is `e0e3fe56` and the new one is
-`982d1a20`.
+after 9,600 warmup ticks. The earlier build is `4c0b1f1e` and the new one is
+`4f5ca207`.
 
 ![Stone Ring at node 18,5, before and after](map-18,5.png)
 
