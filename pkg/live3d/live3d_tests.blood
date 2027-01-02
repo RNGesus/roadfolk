@@ -242,22 +242,22 @@ test "well keeps its shape and tiled roof as the bucket rises and falls" {
     assert m.emitters.is_empty() && m.pens.is_empty() && m.lamp.is_none()
     assert m.geo.station.is_none() && m.geo.walls.is_empty()
     assert m.geo.vertices.len() == 55794 && m.geo.indices.len() == 81534
-    assert m.geo.part == 431 && m.geo.light_courses.len() == 20 && m.geo.light_bevels.len() == 552
+    assert m.geo.part == 415 && m.geo.light_courses.len() == 20 && m.geo.light_bevels.len() == 552
     assert m.geo.light_faces.is_empty() && m.geo.light_blocks.is_empty()
     let lo = math.Vec3.new(-4.7464337, -6.279993, 0.0)
     let hi = math.Vec3.new(5.7245812, 6.342912, 11.558682)
-    reference_shape(m.geo, lo, hi, 122176524007946, 6336168360340)
+    reference_shape(m.geo, lo, hi, 122180638722174, 6123331123206)
     check_paint(m.geo, .Tile, (175.0, 92.0, 48.0))
-    check_paint(m.geo, .Stone, (191.0, 181.0, 165.0))
-    check_paint(m.geo, .Wood, (105.0, 63.0, 33.0))
-    check_paint(m.geo, .Plain, (93.0, 121.0, 46.0))
+    check_paint(m.geo, .Stone, (190.0, 177.0, 160.0))
+    check_paint(m.geo, .Wood, (112.0, 68.0, 35.0))
+    check_paint(m.geo, .Plain, (94.0, 122.0, 46.0))
     check_paint(m.geo, .Plaster, (255.0, 237.0, 189.0))
-    check_paint(m.geo, .Cloth, (247.0, 207.0, 149.0))
+    check_paint(m.geo, .Cloth, (207.0, 153.0, 90.0))
     check_paint(m.geo, .Rings, (226.0, 170.0, 104.0))
     assert m.poses.len() == 5
     for pose in m.poses {
         assert pose.vertices.len() == 55794 && pose.indices.len() == 81534
-        reference_shape(pose, lo, hi, 122176524007946, 6336168360340)
+        reference_shape(pose, lo, hi, 122180638722174, 6123331123206)
         check_same_paint(m.geo, pose)
     }
     assert bucket_water(m.poses[0]) > WELL_WALL_H && bucket_water(m.poses[4]) < WELL_WALL_H

@@ -62,7 +62,16 @@ priv fn well_build(depth: f32) -> Model {
     }
     let across: (f32, f32) = (WELL_R - thick - 0.12, WELL_R + 0.17)
     let pale: (Mat, f32) = (.Rock, 1.13)
-    coping(mut g, mut rng, pale, c, across, (foot, WELL_WALL_H), 11)
+    // The dry edges catch the light. Leave an uneven damp stain down the throat.
+    g.tinted({ mut rim =>
+        coping(mut rim, mut rng, pale, c, across, (foot, WELL_WALL_H), 11)
+    }, { _, v =>
+        let r = position(v).sub(c).truncate().length()
+        let wet = std.f32.clamp((2.46 - r + 0.14 * (4.0 * v.y + v.x).sin()) * 1.7, 0.0, 1.0)
+        let worn = std.f32.clamp((v.z - foot) / 0.4, 0.0, 1.0)
+        let light = 0.91 + 0.17 * worn - 0.24 * wet + 0.048 * (5.0 * v.x - 3.0 * v.y).sin()
+        math.Vec3.new(light * 1.09, light, light * 0.93)
+    })
     // The water, down the dark shaft.
     let inner: f32 = WELL_R - thick
     disc(mut g, .Water, 0.9, c.add(math.Vec3.Z.scale((WELL_WALL_H - 1.4))), math.Vec3.Z, inner, 22)
@@ -115,11 +124,7 @@ priv fn well_build(depth: f32) -> Model {
     // the right-hand post.
     let axle_z: f32 = 6.8
     let (a0, a1) = (math.Vec3.new(WELL_C.x, -py + 0.5f32, axle_z), math.Vec3.new(WELL_C.x, py + 0.2f32, axle_z))
-    rod(mut g, .Bark, .Endgrain, 1.0, a0, a1, 0.5, 12)
-    for i in -3i64..=3 {
-        let start = math.Vec3.new(WELL_C.x, i.to_f32() * 0.22, axle_z)
-        lathe(mut g, .Sack, 1.12, start, math.Vec3.Y, [(0.53, -0.12), (0.72, -0.06), (0.72, 0.06), (0.53, 0.12)], 12)
-    }
+    rod(mut g, .Plank, .Endgrain, 1.0, a0, a1, 0.5, 12)
     let crank = math.Vec3.new(WELL_C.x, py + 0.65, axle_z)
     rod(mut g, .Iron, .Iron, 1.0, a1, crank, 0.14, 6)
     // Pay out one drum radius of rope per radian of the crank.
@@ -130,16 +135,8 @@ priv fn well_build(depth: f32) -> Model {
     rod(mut g, .Plank, .Plank, 1.0, grip, grip.add(math.Vec3.Y.scale(0.88)), 0.20, 8)
     // The bucket hangs from the outer turn of rope and dips just below the water.
     let bucket = math.Vec3.new(WELL_C.x + 0.72, 0.0, WELL_WALL_H + 0.38 - drop)
-    rope(mut g, .Sack, math.Vec3.new(bucket.x, 0.0, axle_z), bucket.add(math.Vec3.Z.scale(1.72)), 0.12)
-    barrel(mut g, mut rng, bucket, 0.84, 1.24, .Water)
-    let handle: Vec<math.Vec3> = generate_range(0, 6 + 1, {
-        i => let t: f32 = i.to_f32() / 6.0 * std.f32.PI
-        bucket.add(math.Vec3.new(0.0, -0.84 * t.cos(), 1.1 + 0.66 * t.sin()))
-    })
-    for pair_index in 0..handle.len() - 1 {
-        let w = handle[pair_index..pair_index + 2]
-        rod(mut g, .Iron, .Iron, 1.0, w[0], w[1], 0.09, 6)
-    }
+    well_rope(mut g, c.add(math.Vec3.Z.scale(axle_z)), bucket.add(math.Vec3.Z.scale(1.72)))
+    well_bucket(mut g, mut rng, bucket)
     // Field stones, bushes and flowers round the foot, as painted.
     stone(mut g, mut rng, .Rock, math.Vec3.new(4.9, -3.8, 0.0), math.Vec3.new(1.4, 1.2, 0.85), 0.4)
     stone(mut g, mut rng, .Rock, math.Vec3.new(3.6, 5.2, 0.0), math.Vec3.new(1.3, 1.1, 0.75), -0.3)
@@ -160,6 +157,74 @@ priv fn well_build(depth: f32) -> Model {
         well_flower(mut g, math.Vec3.new(x, y, 0.0))
     }
     Model { geo: g, footprint: .Some(.Small), emitters: [], spin: .None, lamp: .None }
+}
+
+priv fn well_hexagon(radius: f32) -> Vec<math.Vec2> {
+    generate_range(0, 6, { i => from_angle(i.to_f32() * std.f32.TAU / 6.0).scale(radius) })
+}
+
+/// Five turns snug against the log, then cross back over them and drop to the bail.
+priv fn well_rope(mut g: Geo, axle: math.Vec3, end: math.Vec3) {
+    let path: Vec<(math.Vec3, f32)> = generate_range(0, 61, { i =>
+        let a = i.to_f32() * std.f32.TAU / 12.0
+        let p = math.Vec3.new(0.61 * a.sin(), (i.to_f32() - 30.0) * 0.022, 0.61 * a.cos())
+        (axle.add(p), 0.0f32)
+    })
+    path.push((axle.add(math.Vec3.new(0.53, 0.45, 0.66)), 0.0))
+    path.push((axle.add(math.Vec3.new(0.87, 0.17, 0.17)), 0.0))
+    path.push((axle.add(math.Vec3.new(0.72, 0.0, -0.46)), 0.0))
+    path.push((end, 0.0))
+    g.tinted({ mut rope =>
+        twisted_sweep(mut rope, .Sack, 1.0, well_hexagon(0.14), math.Vec3.Y, path)
+    }, { _, v =>
+        let p = position(v).sub(axle)
+        let crest = std.f32.clamp((math.Vec2.new(p.x, p.z).length() - 0.58) * 6.0, 0.0, 1.0)
+        math.Vec3.new(0.68 + 0.64 * crest, 0.51 + 0.66 * crest, 0.38 + 0.62 * crest)
+    })
+}
+
+priv fn well_bucket(mut g: Geo, mut rng: Rng, at: math.Vec3) {
+    // One draw per stave, as on the cask, so the surrounding plants and rocks stay put.
+    let pitch = std.f32.TAU / 12.0
+    for i in 0..12 {
+        let shade = jitter(mut rng, 0.12)
+        let stave = Loft.sheet(5)
+        // From the heel up the flared face, over the worn lip and back inside the pail.
+        for (r, z) in [(0.70f32, 0.0f32), (0.75, 0.08), (0.86, 1.16), (0.81, 1.24), (0.68, 1.20), (0.66, 0.98)] {
+            stave.row({ j =>
+                let t = [0.0f32, 0.07, 0.5, 0.93, 1.0][j]
+                let edge = if j == 0 || j == 4 { 0.96f32 } else { 1.0 }
+                let a = (i.to_f32() + t) * pitch
+                let p = from_angle(a + 0.032 * (3.0 * a).sin()).scale(r * edge)
+                (p.extend(z), math.Vec2.new(z, t * 0.45))
+            })
+        }
+        g.bloodshot_tinted(.Plank, at, stave.mesh(1.0), { _, n, uv =>
+            let joint = if uv.y == 0.0 || uv.y == 0.45 { 0.55f32 } else { 1.0 }
+            let warm = if n.z > 0.3 { math.Vec3.new(1.34, 1.44, 1.58) }
+                else { math.Vec3.splat(0.87 + uv.x * 0.34) }
+            warm.scale(joint * shade)
+        })
+    }
+    disc(mut g, .Plank, 0.74, at, math.Vec3.Z.neg(), 0.705, 32)
+    disc(mut g, .Water, 1.0, at.add(math.Vec3.Z.scale(1.1408)), math.Vec3.Z, 0.70, 32)
+    for (r, z) in [(0.76f32, 0.19f32), (0.84, 0.96)] {
+        lathe(mut g, .Iron, 1.53, at.add(math.Vec3.Z.scale(z)), math.Vec3.Z, [
+            (r - 0.055, -0.07), (r + 0.045, -0.05), (r + 0.055, 0.05), (r - 0.045, 0.07),
+        ], 24)
+    }
+    // A single bowed bail, pinned through the upper hoop.
+    let bail = generate_range(0, 11, { i =>
+        let t = i.to_f32() * std.f32.PI / 10.0
+        (at.add(math.Vec3.new(0.0, -0.90 * t.cos(), 0.96 + 0.80 * t.sin())), 0.0f32)
+    })
+    twisted_sweep(mut g, .Iron, 1.65, well_hexagon(0.079), math.Vec3.X, bail)
+    for side in [-1.0f32, 1.0] {
+        let lug = at.add(math.Vec3.new(0.0, side * 0.90, 0.96))
+        let out = math.Vec3.Y.scale(side)
+        rod(mut g, .Iron, .Iron, 1.36, lug.sub(out.scale(0.10)), lug.add(out.scale(0.055)), 0.14, 12)
+        rod(mut g, .Iron, .Steel, 0.83, lug, lug.add(out.scale(0.09)), 0.078, 10)
+    }
 }
 
 /// A daisy on a short stem at `at`.
