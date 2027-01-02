@@ -1,9 +1,8 @@
 /// Finished land roads, as worn earth draped over the terrain.
 ///
-/// Every link between neighbouring nodes runs along the edge between two terrain triangles. Each
-/// half of a segment keeps to its own triangle. A joint at each node fills the triangles between
-/// them from the same vertices and runs on underneath, so no quad crosses a change of grade and
-/// the land cannot show through.
+/// Each half of a segment follows one side of the terrain edge. Its rows
+/// follow the splits at the thirds, and the joint stays in the six small
+/// triangles around its node. No road triangle bridges a change of slope.
 ///
 /// A sheet sinks as it fades: where two roads overlap, depth keeps the more worn of the two.
 namespace walk
@@ -18,6 +17,8 @@ priv const CRUMBLE: f32 = 0.14
 priv const CRUMBLE_LIFT: f32 = 0.112
 priv const RIM_LIFT: f32 = 0.09
 priv const VERGE_LIFT: f32 = 0.045
+/// Leave enough space to fade from the brown rim to grass, even on bends.
+priv const MIN_FADE: f32 = 0.7
 /// A joint lies this far under a road that enters it, and over two that overlap.
 priv const TUCK: f32 = 0.003
 /// Half widths from the centre: the worn stripe, the rut and the plain tread.
@@ -54,7 +55,7 @@ priv fn mottle(p: math.Vec2, salt: u32) -> f32 {
 
 /// A ragged verge, `reach` from the centre on average.
 priv fn fray(p: math.Vec2, reach: f32) -> f32 {
-    reach + 0.45 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
+    reach + 0.34 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
 }
 
 priv fn rim_color(gravel: f32) -> math.Vec3 { rgb(145, 118, 82).lerp(rgb(140, 131, 112), gravel) }
@@ -153,7 +154,6 @@ priv fn joint_mesh(j: Joint, map: sim.Map, palette: [Look]) -> Mesh {
     for face in 0..6 {
         let middle = axis((face.to_f32() + 0.5) * std.f32.PI / 3.0)
         let base = m.vertices.len().to_u32()
-        let (_, normal) = color_at(map, palette, at.add(middle.scale(2.0))) ?? (math.Vec3.ZERO, math.Vec3.ZERO)
         for i in 0..=JOINT_STEPS {
             let d = axis((face.to_f32() + i.to_f32() / JOINT_STEPS.to_f32()) * std.f32.PI / 3.0)
             let (corner, reach) = j.reach(d)
@@ -167,12 +167,13 @@ priv fn joint_mesh(j: Joint, map: sim.Map, palette: [Look]) -> Mesh {
             // A bare bend meets its arms vertex for vertex.
             let (rim, outer) = if j.flag {
                 let rim = worn_to + (RIM - 1.0) * half
-                (rim, (worn_to + fray(at.add(d.scale(1.5)), (VERGE - 1.0) * half)).max(rim + 0.5))
-            } else { (worn_to * RIM, (corner * fray(at, VERGE * half)).max(worn_to * RIM + 0.5 * corner)) }
+                (rim, (worn_to + fray(at.add(d.scale(1.5)), (VERGE - 1.0) * half)).max(rim + MIN_FADE))
+            } else { (worn_to * RIM, (corner * fray(at, VERGE * half)).max(worn_to * RIM + MIN_FADE * corner)) }
             for (x, lift) in [(worn_to + CRUMBLE * corner, if j.flag { RIM_LIFT } else { CRUMBLE_LIFT }), (rim, RIM_LIFT)] {
                 m.vertices.push(land_vertex(grounded(map, at.add(d.scale(x)), lift), c, math.Vec3.ZERO))
             }
-            m.vertices.push(verge(map, palette, at.add(d.scale(outer)), c, normal))
+            let limit = (ROW / 3.0) / d.dot(middle)
+            m.vertices.push(ground_vertex(map, palette, at.add(d.scale(outer.min(limit))), VERGE_LIFT, c, 1.0))
         }
         m.grid(base, JOINT_STEPS + 1, ROAD_COLUMNS + 1)
     }
@@ -197,12 +198,6 @@ priv fn Joint.ground(j: Joint, map: sim.Map, at: math.Vec2, q: math.Vec2, covere
     land_vertex(grounded(map, p, ROAD_TOP + lift), tread_color(p, worn, rut * (1.0 - worn), gravel), math.Vec3.ZERO)
 }
 
-/// The outer edge of a road, in the colour and light of the terrain triangle it lies on.
-priv fn verge(map: sim.Map, palette: [Look], p: math.Vec2, earth: math.Vec3, normal: math.Vec3) -> scene.SceneLitVertex {
-    let (grass, _) = color_at(map, palette, p) ?? (earth, normal)
-    land_vertex(grounded(map, p, VERGE_LIFT), grass, normal)
-}
-
 /// What a segment runs into at one of its nodes.
 @derive(Copy)
 priv struct End {
@@ -224,11 +219,21 @@ priv fn End.blend(end: End, busy: bool, far: f32) -> f32 {
     end.gravel + (own - end.gravel) * ease(JOINT_REACH, 2.0 * JOINT_REACH, far)
 }
 
-/// Distance along a segment of its point in `row`, `x` out from the centre line. Rows lie square
-/// across the road, but for the ends: they follow the next terrain edge.
+/// At each third the two facet boundaries run at 60° to the road.
+/// Both rows meet at the centre line and spread apart towards the verge.
 priv fn station(row: u64, span: f32, x: f32) -> f32 {
     let k = std.num.min(row, ROAD_ROWS - 1 - row)
-    let t = if k == 0 { SLANT * x } else if k == 1 { 1.5 + 0.5 * SLANT * x } else { 3.0 + (span - 6.0) * (k - 2).to_f32() / (ROAD_ROWS - 5).to_f32() }
+    let skew = SLANT * x
+    let third = span / 3.0
+    let t = match k {
+        0 => skew
+        1 => 1.5 + 0.5 * skew
+        2 => 3.0
+        3 => 4.5 - 0.5 * skew
+        4 => third - skew
+        5 => third + skew
+        _ => span * 0.5
+    }
     if row == k { t } else { span - t }
 }
 
@@ -246,7 +251,6 @@ priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Me
     let m = Mesh {}
     for sign in [-1.0f32, 1.0] {
         let side = perp(along).scale(sign)
-        let (_, normal) = color_at(map, palette, a.lerp(b, 0.5).add(side.scale(2.0))) ?? (math.Vec3.ZERO, math.Vec3.ZERO)
         let base = m.vertices.len().to_u32()
         for row in 0..ROAD_ROWS {
             let centre = a.add(along.scale(station(row, span, 0.0)))
@@ -254,8 +258,11 @@ priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Me
             // and verge are ragged on their own.
             let t = station(row, span, 0.0).min(span - station(row, span, 0.0))
             let free = ease(2.6, 5.0, t)
-            let shift = (centre.x * 0.57 + centre.y * 0.84).sin() * 0.045 + (centre.y * 1.74).cos() * 0.04 + 0.10 * (mottle(centre.scale(0.9), 61) - 0.5)
-            let edge = half * (1.0 + sign * shift * free)
+            let wear = (centre.x * 0.57 + centre.y * 0.84).sin() * 0.045 + (centre.y * 1.74).cos() * 0.04 + 0.10 * (mottle(centre.scale(0.9), 61) - 0.5)
+            let shift = half * wear * free
+            // On a slanted row, some of the width lies along the road.
+            let skew = station(row, span, shift) - station(row, span, 0.0)
+            let edge = (half * half - skew * skew).sqrt() + sign * shift
             let ragged = 0.7 * (mottle(centre.scale(0.9), if sign < 0.0 { 67 } else { 71 }) - 0.5) * free
             let rim = edge + (RIM - 1.0) * half * (1.0 + ragged)
             for x in TREAD {
@@ -275,8 +282,12 @@ priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Me
                 let p = a.add(along.scale(station(row, span, d))).add(side.scale(d))
                 m.vertices.push(land_vertex(grounded(map, p, lift), c, math.Vec3.ZERO))
             }
-            let d = (fray(centre, VERGE * half) + edge - half).max(rim + 0.5)
-            m.vertices.push(verge(map, palette, a.add(along.scale(station(row, span, d))).add(side.scale(d)), c, normal))
+            // The two rows at a third meet on the centre line but may
+            // be several units apart at the verge. Sample wear out there.
+            let outer = if row == 0 || row == ROAD_ROWS - 1 { centre }
+                else { a.add(along.scale(station(row, span, VERGE * half))) }
+            let d = (fray(outer, VERGE * half) + edge - half).max(rim + MIN_FADE)
+            m.vertices.push(ground_vertex(map, palette, a.add(along.scale(station(row, span, d))).add(side.scale(d)), VERGE_LIFT, c, 1.0))
         }
         m.grid(base, ROAD_ROWS, ROAD_COLUMNS)
     }

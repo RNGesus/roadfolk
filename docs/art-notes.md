@@ -33,11 +33,11 @@ building themes can be found in [the project history](https://github.com/RNGesus
     cut short at the footprint edge.
   - **Worn yards and road edges in the walk.** A flat building sits on a rounded apron of worn
     earth that frays into the grass (`foundation` and `apron_point` in `pkg/walk/scene_ground.blood`).
-    Roads and flags get a ragged verge with the same blend (`pkg/walk/roads.blood`). Both take
-    their grass from `walk.color_at` and fade the sun term out at their edge so they don't leave
-    a seam.
-  - **[Roads over slopes in the walk](concepts/roads/README.md).** Each half of a segment stays on one terrain triangle and a
-    joint at each node covers the corner, so the tread follows every change of grade. All land
+    Roads and flags get a ragged verge with the same blend (`pkg/walk/roads.blood`). Both end in the
+    terrain's own paint and light (`ground_vertex`), so they don't leave a seam.
+  - **[Roads over slopes in the walk](concepts/roads/README.md).** To follow the
+    [rounded grades](concepts/smooth-ground/README.md), the tread and verge split at the same
+    thirds as the ground beneath them. A joint at each node covers the corner. All land
     roads at a flag share one joint, wider than the road. Wear comes from noise at the place
     itself, so stripes, ruts and scuffs run on across segments. A sheet sinks as it fades: where
     roads overlap, the more worn one shows.
@@ -88,6 +88,9 @@ building themes can be found in [the project history](https://github.com/RNGesus
   across the border, not painted as hard bands. For seed 7, compare the sandy oak shore with
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
   overhead map keeps its existing palette and sprites; press `R` there to toggle region names.
+- **Open ground in the walk.** Meadow, sand, rock, snow and lake each have their own paint, and snow
+  starts at the same height as on the map. Road verges, aprons and yards fade into that paint through
+  `ground_vertex`, so their outer edges don't show ([before and after](concepts/walk-terrain/README.md)).
 - **Landmark ruins** ([ruins.md](ruins.md)). There is one per region outside the seat, modelled from approved
   paintings in `docs/concepts/ruins/`.
   - **Style:** the house kit, a little too tall and too precise next to the settlers' houses.

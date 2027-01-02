@@ -8,6 +8,7 @@ pub fn Mesh.face3(mut m: Mesh, points: [math.Vec3; 4], color: math.Vec3, normal:
     for i in 0..4 {
         v[i] = land_vertex(points[i], color, normal)
         v[i].nw = grain
+        if grain >= 0.0 { v[i].a = 255 }
     }
     m.quad(v)
 }
@@ -32,13 +33,32 @@ priv fn strip_edges(p: math.Vec2, side: math.Vec2) -> (math.Vec2, math.Vec2) {
 }
 
 pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lift: f32, color: math.Vec3) {
-    let a = point(map, from).truncate()
-    let b = point(map, to).truncate()
-    let side = perp(live3d.unit2(b.sub(a))).scale(width)
-    for i in 0..4 {
-        let (xl, xr) = strip_edges(a.lerp(b, i.to_f32() / 4.0), side)
-        let (yl, yr) = strip_edges(a.lerp(b, (i + 1).to_f32() / 4.0), side)
-        m.decal(map, [xl, xr, yr, yl], lift, color)
+    let a = node_xy(map, from)
+    let b = node_xy(map, to)
+    let along = live3d.unit2(b.sub(a))
+    let side = perp(along).scale(width)
+    // Keep approach paths on the same facets as the finished roads.
+    // The castle has two steps between its centre and its flag.
+    let steps = map.dist(from, to)
+    if steps == 0 { return }
+    let span = length(b.sub(a)) / steps.to_f32()
+    for step in 0..steps {
+        let start = a.lerp(b, step.to_f32() / steps.to_f32())
+        let prev = [start; 3]
+        for i in 0..ROAD_ROWS {
+            let t = station(i, span, 0.0)
+            let middle = start.add(along.scale(t))
+            let (left, right) = strip_edges(middle, side)
+            let row = [left, middle, right]
+            for j in [0u64, 2] {
+                if i > 0 && i < ROAD_ROWS - 1 {
+                    let offset = station(i, span, length(row[j].sub(middle))) - t
+                    row[j] = row[j].add(along.scale(offset))
+                }
+            }
+            if i > 0 { for j in 0..2 { m.decal(map, [prev[j], prev[j + 1], row[j + 1], row[j]], lift, color) } }
+            prev = row
+        }
     }
 }
 
@@ -145,18 +165,20 @@ priv fn Mesh.raised_site(mut m: Mesh, map: sim.Map, centre: math.Vec3, half: f32
     }
 }
 
-priv fn apron_point(map: sim.Map, palette: [Look], centre: math.Vec2, half: f32, wear: f32, seed: u32, j: u64, ring: (f32, f32)) -> scene.SceneLitVertex {
+/// Fill dips under the walls, easing back to the hillside at the last ring.
+priv fn apron_fill(dip: f32, f: f32) -> f32 { dip.max(0.0) * (1.0 - ease(1.0, 1.5, f)) }
+
+priv fn apron_point(map: sim.Map, palette: [Look], centre: math.Vec3, half: f32, wear: f32, seed: u32, j: u64, ring: (f32, f32)) -> scene.SceneLitVertex {
     let (f, w) = ring
     let a = j.to_f32() / 40.0 * std.f32.TAU
     let d = axis(a)
     let reach = half / (d.x.abs().pow(4.0) + d.y.abs().pow(4.0)).pow(0.25)
     let rag: f32 = if f > 1.0 { 1.0 + 0.09 * (a * 5.0 + seed.to_f32() * 1.7).sin() + 0.06 * (a * 11.0 + seed.to_f32() * 0.6).cos() } else { 1.0 }
-    let at = centre.add(rotate(axis(MODEL_YAW), d.scale(reach * f * rag)))
-    let earth = rgb(158, 138, 96)
-    let v = ground_vertex(map, palette, at, 0.05, earth, 1.0)
-    let k = w * wear * (0.85 + 0.3 * scene.hash01(seed.wrapping_mul(97).wrapping_add(j.to_u32() * 7 + (f * 10.0).to_u32())))
-    let grass = rgb(v.r, v.g, v.b)
-    land_vertex(live3d.position(v), grass.lerp(earth, k.min(1.0)), live3d.normal(v))
+    let at = centre.truncate().add(rotate(axis(MODEL_YAW), d.scale(reach * f * rag)))
+    let k = wear * (0.85 + 0.3 * scene.hash01(seed.wrapping_mul(97).wrapping_add(j.to_u32() % 40 * 7 + (f * 10.0).to_u32())))
+    let v = worn_vertex(map, palette, at, 0.05, rgb(158, 138, 96), k, (1.0 - w) * (1.0 - w))
+    v.z += apron_fill(centre.z + 0.05 - v.z, f)
+    v
 }
 
 priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3, mut platform: Mesh) -> Mesh {
@@ -169,7 +191,7 @@ priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3, mut
     let half = live3d.footprint_half(b.size_on(map))
     let p = point(map, b.node)
     let ring = rim(map, p.truncate(), half, MODEL_YAW)
-    if at.z > p.z + 0.05 || ring[..].any({ q => q.z < at.z - 0.05 }) {
+    if at.z > p.z + 0.20 || ring[..].any({ q => q.z < at.z - 0.20 }) {
         let gate = live3d.unit2(point(map, flag).sub(p).truncate())
         platform.raised_site(map, at, half, gate, b.node)
     } else {
@@ -180,7 +202,7 @@ priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3, mut
                 let q = [scene.SceneLitVertex { x: 0.0, y: 0.0 }; 4]
                 for k in 0..4 {
                     let col = if k == 1 || k == 2 { j + 1 } else { j }
-                    q[k] = apron_point(map, palette, p.truncate(), half, wear, i.to_u32(), col, rings[r + k / 2])
+                    q[k] = apron_point(map, palette, at, half, wear, i.to_u32(), col, rings[r + k / 2])
                 }
                 m.quad(q)
             }

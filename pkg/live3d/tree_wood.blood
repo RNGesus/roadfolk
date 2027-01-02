@@ -9,7 +9,16 @@ priv struct Root {
     rise: f32
 }
 
+// Base coats relative to Mat.Trunk. Saplings keep just the base coats.
+@derive(Copy)
+priv struct Bark {
+    grown: bool
+    trunk: math.Vec3 = math.Vec3.ONE
+    bough: math.Vec3 = math.Vec3.splat(0.95)
+}
+
 priv fn oak_wood(mut g: Geo, mut rng: Rng, o: OakShape) {
+    let bark = Bark { grown: o.roots }
     let r = o.girth
     let roots: Vec<Root> = []
     // Keep the crown's stream: one turn, three draws per grown root and
@@ -27,18 +36,21 @@ priv fn oak_wood(mut g: Geo, mut rng: Rng, o: OakShape) {
     }
     let lean = from_angle(roots[0].angle + 0.8).extend(0.0).scale(r * 0.30)
     let fork = o.centre - o.rz * 0.75
-    bole(mut g, roots, r, lean, .Some(fork), o.centre - o.rz * 0.3)
+    bole(mut g, bark, roots, r, lean, .Some(fork), o.centre - o.rz * 0.3)
     for k in [-1.0f32, 1.0] {
         let a = rng.range(0.0, 0.5) + if k > 0.0 { 0.3 } else { 1.9 }
         let d = from_angle(a).extend(0.0)
         let elbow = d.scale(o.rx * 0.32).add(math.Vec3.Z.scale(fork - r * 0.34))
-        tree_bough(mut g, d, r * 0.64,
+        tree_bough(mut g, bark, d, r * 0.64,
             lean.neg().scale(0.5).add(math.Vec3.Z.scale(fork - r * (1.83 + k * 0.22))),
             elbow, d.scale(o.rx * 0.47).add(math.Vec3.Z.scale(o.centre)))
     }
 }
 
-priv fn fir_wood(mut g: Geo, tier: Tier, r: f32, b: f32) {
+priv fn fir_wood(mut g: Geo, tier: Tier, b: f32, grown: bool) {
+    let r: f32 = if grown { 1.15 } else { 0.4 }
+    let coat = math.Vec3.new(200.0, 122.0, 67.0).div(rgb_vector(.Trunk))
+    let bark = Bark { grown, trunk: coat, bough: coat }
     // A straighter stem and a low, four-cornered skirt of roots.
     let turn = 0.18 + tier.turn + (tier.reach - 3.4) * 1.3
     let roots: Vec<Root> = []
@@ -46,12 +58,12 @@ priv fn fir_wood(mut g: Geo, tier: Tier, r: f32, b: f32) {
         let a = turn + i.to_f32() * std.f32.PI * 0.5
         roots.push(Root { angle: a, reach: [2.12f32, 1.90, 2.03, 1.81][i], rise: [0.52f32, 0.42, 0.61, 0.49][i] })
     }
-    bole(mut g, roots, r, from_angle(turn).extend(0.0).scale(r * 0.09), .None, tier.z + b)
+    bole(mut g, bark, roots, r, from_angle(turn).extend(0.0).scale(r * 0.09), .None, tier.z + b)
     // Short, upswept branches tucked into alternate lobes of the lowest tier.
     for i in 0..tier.lobes / 2 {
         let a = std.f32.PI * 0.25 + (2.0 * i.to_f32() + tier.turn) * std.f32.TAU / tier.lobes.to_f32()
         let d = from_angle(a + b * 0.36 / tier.reach).extend(0.0)
-        tree_bough(mut g, d, r * 0.28,
+        tree_bough(mut g, bark, d, r * 0.28,
             d.scale(r * 0.48).add(math.Vec3.Z.scale(tier.z - b * 0.59)),
             d.scale(tier.reach * 0.44).add(math.Vec3.Z.scale(tier.z - b * 0.11)),
             d.scale(tier.reach * 0.60).add(math.Vec3.Z.scale(tier.z + b * 0.83)))
@@ -60,7 +72,7 @@ priv fn fir_wood(mut g: Geo, tier: Tier, r: f32, b: f32) {
 
 // Rows ascend from the ground to the knuckles of the roots, the waist,
 // the fork and finally the hidden end in the crown. Leave both ends open.
-priv fn bole(mut g: Geo, roots: [Root], r: f32, lean: math.Vec3, fork: Option<f32>, top: f32) {
+priv fn bole(mut g: Geo, bark: Bark, roots: [Root], r: f32, lean: math.Vec3, fork: Option<f32>, top: f32) {
     let trunk = Loft.new(roots.len() * 3)
     for row in 0..5 {
         if row == 3 && fork.is_none() { continue }
@@ -89,11 +101,29 @@ priv fn bole(mut g: Geo, roots: [Root], r: f32, lean: math.Vec3, fork: Option<f3
             for i in 0..roots.len() { trunk.ridge(i * 3 + 2, 0.68) }
         }
     }
-    g.bloodshot_mesh(.Trunk, 1.0, math.Vec3.ZERO, trunk.mesh(58.0, 1))
+    let honey = rgb_vector(.Hay).lerp(rgb_vector(.Plaster), 0.45).div(rgb_vector(.Trunk))
+    g.bloodshot_tinted(.Trunk, math.Vec3.ZERO, trunk.mesh(58.0, 1), { p, _, uv =>
+        if !bark.grown { return bark.trunk }
+        // After subdivision V is zero in the cleft, half a radius on the
+        // flank and a full radius across the two shoulders and their crest.
+        if uv.y == 0.0 { return bark.trunk.mul(math.Vec3.new(0.52, 0.50, 0.70)) }
+        // Eleven strokes don't line up with either four or five roots.
+        // Drift across the shoulders as they climb, easing off at the toes.
+        let a = p.y.atan2(p.x)
+        let h = p.z / r
+        let stroke = (11.0 * a + (2.0 * a + 1.6 * h).sin() - 0.6).cos()
+        if uv.y < r { return bark.trunk.scale(0.96 + 0.20 * stroke) }
+        let wash = (0.55 + 0.65 * stroke).clamp(0.0, 1.0)
+        bark.trunk.lerp(honey, wash * (0.75 + 0.25 * h.clamp(0.0, 1.0)))
+    })
 }
 
 // The short branches keep their broad facets. Both ends are inset.
-priv fn tree_bough(mut g: Geo, d: math.Vec3, r: f32, base: math.Vec3, elbow: math.Vec3, tip: math.Vec3) {
+priv fn tree_bough(mut g: Geo, bark: Bark, d: math.Vec3, r: f32, base: math.Vec3, elbow: math.Vec3, tip: math.Vec3) {
     let bough = Loft.branch(6, math.Vec3.Z.cross(d), [(base, r), (elbow, r * 0.73), (tip, r * 0.42)])
-    g.bloodshot_mesh(.Trunk, 0.95, math.Vec3.ZERO, bough.mesh(82.0))
+    g.bloodshot_tinted(.Trunk, math.Vec3.ZERO, bough.mesh(82.0), { _, n, _ =>
+        if !bark.grown { return bark.bough }
+        let under = (-n.z * 1.5).clamp(0.0, 1.0)
+        bark.bough.mul(math.Vec3.ONE.lerp(math.Vec3.new(0.73, 0.82, 1.12), under))
+    })
 }
