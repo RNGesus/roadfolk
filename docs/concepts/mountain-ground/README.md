@@ -21,4 +21,4 @@ tools/capture --demo --seed 7 --warmup 19200 --look-at 41,40 --zoom 2.8 --size 1
 ```
 
 The same drawing is in `TERRAIN_FRAG` (`pkg/scene/shaders.blood`) and `terrain` (`web/gpu/map.wgsl`).
-Change both together. First-person walking keeps its plain ground.
+Change both together. The walk draws its own ledges and snow ([walk terrain](../walk-terrain/README.md)).

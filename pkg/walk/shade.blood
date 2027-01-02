@@ -248,6 +248,10 @@ void main() {
     float emissive = 0.0;
     float kind = nrm.w;
     if (kind < -0.5) {
+        // Only the terrain's own faces carry a material (`terrain_cells`).
+        bool terrain = abs(uv.x) > 0.5;
+        if (uv.x > 0.5) c = land(c);
+        else if (terrain) c = lake(c);
         // The ground and what lies flat on it: lit in the vertex colour, mottled in the plane.
         // Sunlit by its normal, unlit where it has none (a road, a path): a vertex of each in
         // one face (a road's shoulder fading into the grass) blends between the two.
@@ -269,7 +273,7 @@ void main() {
             float joint = smoothstep(0.0, 0.06, min(cell.x, 1.0 - cell.x)) * smoothstep(0.0, 0.1, min(cell.y, 1.0 - cell.y));
             c *= (0.62 + 0.38 * joint) * (0.86 + 0.18 * hash(vec3(floor(along), row, 3.0)));
         }
-        c *= 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0));
+        if (!terrain) c *= 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0));
     } else if (length(nrm.xyz) > 0.1) {
         vec3 n = nrm.xyz;
         int k = int(kind + 0.5);
@@ -461,6 +465,7 @@ pub fn scene_fragment() -> str {
     source.push(bake.HIGHLAND_LIGHT)
     source.push(bake.RING_LIGHT)
     ruin_receiver(mut source)
+    source.push(TERRAIN_PAINT)
     tree_sampler(mut source)
     source.push("const int groveSize = ${CASTS * 2};\nuniform vec4 Grove[groveSize];\n")
     source.push(SCENE_FRAGMENT_MAIN)

@@ -84,6 +84,9 @@ building themes can be found in [the project history](https://github.com/RNGesus
   across the border, not painted as hard bands. For seed 7, compare the sandy oak shore with
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
   overhead map keeps its existing palette and sprites; press `R` there to toggle region names.
+- **Open ground in the walk.** Meadow, sand, rock, snow and lake each have their own paint, and snow
+  starts at the same height as on the map. Keep the meadow's washes close to the region's grass colour,
+  which road shoulders and yards fade into ([before and after](concepts/walk-terrain/README.md)).
 - **Landmark ruins** ([ruins.md](ruins.md)). There is one per region outside the seat, modelled from approved
   paintings in `docs/concepts/ruins/`.
   - **Style:** the house kit, a little too tall and too precise next to the settlers' houses.

@@ -18,8 +18,9 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
     for v in mesh.land.vertices {
         assert v.x >= 0.0 && v.x <= 63.5 * STEP && v.y <= 0.0 && v.y >= -63.0 * ROW
         assert v.nz > 0.0 && v.nw == -1.0
+        assert v.u > 0.999 && v.u < 3.001 && v.v >= 0.0 && v.v < 1.001
     }
-    for v in mesh.water.vertices { assert v.nz == 0.0 && v.nw == -1.0 }
+    for v in mesh.water.vertices { assert v.nz == 0.0 && v.nw == -1.0 && v.u == -1.0 }
     for row in [10u32, 11] {
         let a = point(map, map.node(12, row))
         assert a.x == (if row == 10 { 216.0 } else { 225.0 })
@@ -38,6 +39,45 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
         assert (z0 - z1).abs() < 0.002 && n0.dot(n1) > 0.99999
     }
     assert surface(map, math.Vec2.new(-2.0, 30.0)).is_none()
+}
+
+/// The node and all its neighbours are this terrain.
+priv fn amid(map: sim.Map, n: u32, t: sim.Terrain) -> bool {
+    map.terrain[n] == t && map.neighbors(n).items().all({ m => map.terrain[m] == t })
+}
+
+test "only open ground carries a material, and high mountains carry snow" {
+    let w = sim.World.new(7)
+    let map = w.map
+    let palette = looks(map, w.regions())
+    let (peak, turf, shore) = (false, false, false)
+    for n in 0..map.len() {
+        let s = soil(map, palette, n)
+        let around = map.neighbors(n)
+        if amid(map, n, .Mountain) {
+            assert s.height > 0.999 && s.sand == 0.0
+            if map.height[n] >= 22 && around.items().all({ m => map.height[m] >= 22 }) {
+                assert s.height > 1.99
+                peak = true
+            }
+            if map.height[n] <= 17 && around.items().all({ m => map.height[m] <= 17 }) { assert s.height < 1.01 }
+        }
+        if amid(map, n, .Grass) && s.sand == 0.0 {
+            assert s.height == 0.0
+            turf = true
+        }
+        if map.terrain[n] == .Water || around.items().any({ m => map.terrain[m] == .Water }) {
+            assert s.sand > 0.0
+            shore = true
+        }
+    }
+    assert turf && shore
+    // The shader paints any ground with a texcoord, so what lies on the terrain must have none.
+    let road = road_mesh(map, palette, w.flags[0].node, map.neighbors(w.flags[0].node).items()[0], false)
+    for v in road.vertices { assert v.nw == -1.0 && v.u == 0.0 && v.v == 0.0 }
+    let yard = ground_vertex(map, palette, point(map, w.flags[0].node).truncate(), 0.05, math.Vec3.ONE, 1.0)
+    assert yard.u == 0.0 && yard.v == 0.0 && (yard.nz > 0.0)
+    assert peak
 }
 
 test "walk shaders share the bake decoder and match scene, contact and shade uniforms" {

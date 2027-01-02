@@ -7,6 +7,7 @@ pub const ROAD_HALF: f32 = 1.28
 pub const BUSY_SCALE: f32 = 1.27
 pub const ROAD_TOP: f32 = 0.12
 pub const MODEL_YAW: f32 = live3d.MODEL_YAW
+priv const LAKE: math.Vec3 = math.Vec3 { x: 0.20, y: 0.47, z: 0.61 }
 pub const NATURE_SCALE: f32 = STEP / scene.TW * live3d.UNIT
 
 /// CPU output for an indexed walk draw. A model's original part IDs remain in live3d.Geo.
@@ -204,6 +205,40 @@ priv fn land_vertex(p: math.Vec3, rgb: math.Vec3, normal: math.Vec3) -> scene.Sc
     }
 }
 
+/// A node's own colour and how much of each material lies there. The shader paints the
+/// materials (`TERRAIN_PAINT`), so the colour is always the region's grass.
+@derive(Copy)
+priv struct Soil {
+    grass: math.Vec3
+    /// 0 turf, 1 bare rock, 2 deep snow. Going from turf to snow passes through rock.
+    height: f32
+    sand: f32
+}
+
+/// The map's snow line (`scene.terrain_materials`): bare rock up to height 17, all snow from 22.
+priv fn cover(map: sim.Map, n: u32) -> (f32, f32) {
+    match map.terrain[n] {
+        .Water => (0.0, 1.0)
+        .Mountain => (1.0 + ((map.height[n].to_f32() - 17.0) / 5.0).clamp(0.0, 1.0), 0.0)
+        .Grass => (0.0, if map.neighbors(n).items().any({ m => map.terrain[m] == .Water }) { 0.85 } else { 0.0 })
+    }
+}
+
+/// Averaged with the neighbours once, so borders curve between nodes.
+priv fn soil(map: sim.Map, palette: [Look], n: u32) -> Soil {
+    let (height, sand) = cover(map, n)
+    let around = map.neighbors(n)
+    let k = 0.5 / around.items().len().to_f32()
+    height *= 0.5
+    sand *= 0.5
+    for m in around.items() {
+        let (h, s) = cover(map, m)
+        height += h * k
+        sand += s * k
+    }
+    Soil { grass: palette[n].grass.scale((0.94 + scene.hash01(n) * 0.11) / 255.0), height, sand }
+}
+
 pub struct Terrain {
     pub land: Mesh = Mesh {}
     pub water: Mesh = Mesh {}
@@ -211,23 +246,27 @@ pub struct Terrain {
 
 pub fn meshes(map: sim.Map, palette: [Look]) -> Terrain {
     let out = Terrain {}
-    let colors = [tint(map, palette, n) for n in 0..map.len()]
-    terrain_cells(mut out, map, colors, 0, (map.w - 1) * (map.h - 1))
+    let soils = [soil(map, palette, n) for n in 0..map.len()]
+    terrain_cells(mut out, map, soils, 0, (map.w - 1) * (map.h - 1))
     out
 }
 
-priv fn terrain_cells(mut out: Terrain, map: sim.Map, colors: [math.Vec3], first: u32, end: u32) {
+/// Only these vertices carry a texcoord among those tagged as ground: u is 1 to 3 on land
+/// (one more than `Soil.height`) and -1 on water. Roads, yards and footings stay at 0.
+priv fn terrain_cells(mut out: Terrain, map: sim.Map, soils: [Soil], first: u32, end: u32) {
     for cell in first..end {
         let x = cell % (map.w - 1)
         let y = cell / (map.w - 1)
         for t in triangles(map, x, y) {
             let normal = upward(ground(map, t[0]), ground(map, t[1]), ground(map, t[2]))
-            for n in t { out.land.push(land_vertex(ground(map, n), colors[n], normal)) }
+            for n in t {
+                let s = soils[n]
+                out.land.push(scene.SceneLitVertex { u: 1.0 + s.height, v: s.sand, ..land_vertex(ground(map, n), s.grass, normal) })
+            }
             if level(map, t) is .Some(z) {
                 for n in t {
-                    let ripple = 0.95 + scene.hash01(n.wrapping_mul(31)) * 0.08
-                    let rgb = math.Vec3.new(77.0, 148.0, 161.0).scale(1.0 / 255.0).scale(ripple)
-                    out.water.push(land_vertex(point(map, n).truncate().extend(z), rgb, math.Vec3.ZERO))
+                    let v = land_vertex(point(map, n).truncate().extend(z), LAKE, math.Vec3.ZERO)
+                    out.water.push(scene.SceneLitVertex { u: -1.0, ..v })
                 }
             }
         }
