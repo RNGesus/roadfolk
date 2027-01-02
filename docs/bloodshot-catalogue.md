@@ -10,7 +10,7 @@ Start with what a player can distinguish at 2.8×. Check the same feature on foo
 | --- | --- | --- | --- |
 | Bakery and Brewery | [PR #343](https://github.com/RNGesus/roadfolk/pull/343) open | Bakery 2 → 4, Brewery 2 → 4 | [Walk](https://github.com/RNGesus/roadfolk/blob/e8d61ebf953607e422212658f31188cdf3ad28ab/docs/concepts/bloodshot-hearths/close.png) · Clay is warmer and flue more flared than painted. Copper still mottles slightly in shade. |
 | Woodcutter and Fisher | [PR #344](https://github.com/RNGesus/roadfolk/pull/344) open | Woodcutter 2 → 4, Fisher 2 → 4 | [Walk](https://github.com/RNGesus/roadfolk/blob/e18228bf9091ffe353727d5a2d37a126cc07fff9/docs/concepts/bloodshot-timber-and-boat/walk.png) · Bright axe poll and strong splits. Net approaches the window. |
-| Iron Smelter and Mint | Modelling | Pending | [Painting and baseline](concepts/bloodshot-catalogue/metal.png) · Check furnace depth and coin relief, including all work poses. |
+| Iron Smelter and Mint | Round 2 in progress | Iron Smelter 2 → 3, Mint 2 → 3 in round 1 | [Baseline](concepts/bloodshot-catalogue/metal.png) · Both missed the pass threshold. Lower the fire, correct wedge shadows, soften the gold portrait and even out the press legs. |
 
 Scores are item 7 out of 5 from blind, independent Opus reviews of the changed forms. Pass requires at least 4 on that item and at least 3 on every other applicable item. An open PR still needs the owner's decision. A blank score means no campaign verdict. **Keep** records a specific feature worth preserving from the initial comparison. **Inspect** flags a question to test before committing to a change. Priority 1 is the next sequence, 2 follows, 3 is a smaller or previously polished detail.
 
