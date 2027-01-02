@@ -270,3 +270,24 @@ test "mines: shared deposit feeds only one of two nearby mines" {
         assert !b.wants_goods() && b.demand(.Bread) == 0
     }
 }
+
+test "mines: the last load stops new orders while promised meals still arrive" {
+    let w = World.new(7)
+    let id = open_shop(mut w, .CoalMine)?
+    let site = w.buildings[id].node
+    for n in w.nodes_within(site, MINE_RADIUS) { w.map.resource[n] = NO_RESOURCE }
+    w.map.resource[site] = Resource { kind: .Coal, amount: 1 }
+    let stock = stock_sum(w.stored(), FOOD)
+    for _ in 0..4 { w.tick() }
+    let sent = stock_sum(w.buildings[id].incoming, FOOD)
+    assert sent == 2 && stock_sum(w.stored(), FOOD) == stock - sent
+    while w.tick < 800 && w.buildings[id].work_timer == 0 { w.tick() }
+    assert w.buildings[id].exhausted && w.buildings[id].work_timer > 0
+    assert stock_sum(w.buildings[id].incoming, FOOD) == 1
+    let loaded = World.from_bytes(w.to_bytes())?
+    for _ in 0..900 { w.tick(); loaded.tick() }
+    assert w.to_bytes() == loaded.to_bytes() && w.produced.at(.Coal) == 1
+    assert stock_sum(w.stored(), FOOD) == stock - sent
+    assert w.buildings[id].incoming == NO_STOCK && stock_sum(w.buildings[id].stock, FOOD) == sent - 1
+    assert TransportMetrics.new(w).diagnose_building(w, id.to_u64()).is_empty()
+}

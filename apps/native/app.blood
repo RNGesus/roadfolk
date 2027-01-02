@@ -60,7 +60,9 @@ pub fn App.new(args: contracts.Args, detected_scale: f32, with_menu: bool) -> Ap
         app.resume()
     } else if starts {
         app.menu.started(launch)
-        if launch.demo == .Some(.Prospecting) { app.game.show_survey() }
+        if launch.demo == .Some(.Prospecting) {
+            app.game.show_survey(args.look_at.is_none() && !args.palette && !args.stock)
+        }
     }
     app
 }

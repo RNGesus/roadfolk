@@ -159,3 +159,17 @@ test "world metadata and preview-only sessions" {
     fresh.slots.set(SlotInfo.read(.Auto, bytes))
     assert fresh.apply(.Enter, 0.0) is .Load(.Auto)
 }
+
+test "prospecting demo and Back fit a small window" {
+    let m = Menu.new(Options {})
+    assert m.show("demos", 0.0)
+    for (width, height) in [(320.0f32, 240.0f32), (960.0, 540.0), (1280.0, 800.0)] {
+        let .Some(l) = layout(m, Screen { width, height }, measure) else { fail NotFound {} }
+        assert l.buttons.any({ b => b.control == .Demo(.Prospecting) })
+        assert l.buttons.any({ b => b.control == .Back })
+        for b in l.buttons {
+            assert b.rect.y + b.rect.h <= l.panel.y + l.panel.h
+            assert l.hit(b.rect.x + b.rect.w * 0.5, b.rect.y + b.rect.h * 0.5) == .Some(b.control)
+        }
+    }
+}

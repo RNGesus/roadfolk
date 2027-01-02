@@ -108,9 +108,11 @@ pub struct Words {
     pub counts: str = ""
     /// About the node under the mouse.
     pub inspector: Vec<str> = []
-    /// About the dig whose panel is open, and what the button for the next one says.
+    /// The open building, flag or survey sign, and its available action.
     pub site: Vec<str> = []
     pub post: Option<str> = .None
+    /// Prepared with the panel, so a warm map frame can reuse it.
+    pub survey_edge: Vec<u32> = []
     pub pin: str = ""
 }
 
@@ -358,7 +360,12 @@ pub fn Game.settle(mut g: Game) {
             words.post = .Some(r.kind.restoration_step(tier))
         }
     }
-    if g.survey_open is .Some(n) { survey_panel(g, n, mut words) }
+    if g.survey_open is .Some(n) {
+        survey_panel(g, n, mut words)
+        words.survey_edge = if g.words.key is .Some(old) && old.survey == .Some(n) {
+            std.mem.take(mut g.words.survey_edge)
+        } else { scene.survey_edge(g.world, n) }
+    }
     if g.pinned is .Some(n) { words.pin = pin_text(g, n) }
     g.words = words
     // The figures in the bar may have grown.
@@ -410,7 +417,10 @@ pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
     if tool == .Inspect {
         for s in g.world.signs {
             let d = g.node_pos[s.node].sub(at)
-            if d.x.abs() <= scene.SIGN_HALF_WIDTH && d.y >= scene.SIGN_BASE && d.y <= scene.SIGN_TOP { return .Some(s.node) }
+            if d.x.abs() <= scene.SIGN_HALF_WIDTH && d.y >= scene.SIGN_BASE && d.y <= scene.SIGN_TOP {
+                ground = .Some(s.node)
+                break
+            }
         }
     }
     if tool == .Build(.DigSite) || tool == .Inspect || tool == .Demolish {
@@ -418,7 +428,8 @@ pub fn Game.pick(g: Game, mouse: math.Vec2) -> Option<u32> {
         let camera = g.stonework.camera ?? g.view
         let pixel = if camera == g.view { mouse } else { camera.to_screen(at) }
         if hit_stonework(g.stonework, pixel, tool == .Demolish) is .Some(node) {
-            if ground is .Some(n) && g.world.flag_at(n).is_some() && g.node_pos[n].y >= g.node_pos[node].y {
+            if ground is .Some(n) && g.node_pos[n].y >= g.node_pos[node].y &&
+                (g.world.flag_at(n).is_some() || (tool == .Inspect && g.world.survey_at(n).is_some())) {
                 return .Some(n)
             }
             return .Some(walk.dig_hover(g.world, tool, node))
@@ -503,20 +514,21 @@ pub fn Game.close_panels(mut g: Game) {
     g.close_survey()
 }
 
-priv fn Game.close_survey(mut g: Game) {
+pub fn Game.close_survey(mut g: Game) {
     g.survey_open = .None
     g.prospect_press = .None
     g.prospect_due = .None
 }
 
-pub fn Game.show_survey(mut g: Game) {
+pub fn Game.show_survey(mut g: Game, follow: bool = true) {
     if g.world.prospectors.is_empty() {
         g.say("No road to a mountain on this map.")
         return
     }
     let n = g.world.prospectors[0].flag
     g.look_at(n)
-    g.say_for("A prospector is on the way. Inspect the flag to follow the survey.", 7.0)
+    if follow { g.inspect(n) }
+    g.say_for("Inspect the flag to follow the survey. Click a mineral sign to choose a mine.", 7.0)
 }
 
 /// Wait for the rest of the frame's input before acting on a released button.

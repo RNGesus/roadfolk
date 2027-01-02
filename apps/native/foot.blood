@@ -93,6 +93,7 @@ pub fn Game.start_walking(mut g: Game) {
             g.treks[0].player = walk.Walk.enter(g.world, g.regions, g.treks[0].scene.obstacles, g.node_pos, math.Vec2 { x: g.view.cam_x, y: g.view.cam_y })
         }
     }
+    g.close_survey()
     // A map drag can start while the first walk loads. End it at the
     // actual change of view, before the next button event goes to the walk.
     g.drag = .None
@@ -118,6 +119,7 @@ pub fn Game.stop_walking(mut g: Game) {
     if g.tool is .Draft { .. } { g.run(.Tool(.Inspect)) }
     g.words.key = .None
     g.on_foot = false
+    g.close_survey()
     g.look_at(g.treks[0].player.pose.node(g.world.map))
 }
 
@@ -142,7 +144,7 @@ pub fn Game.walk_frame(mut g: Game) -> walk.WalkFrame {
     let input = walk.FrameInput {
         size: g.screen_size(), alpha: g.alpha(), seconds: g.time.to_f32()
         contact_alpha: g.knobs.contact.0, contact_size: g.knobs.contact.1
-        preview: walk.Preview { tool: walk_tool(g.tool), hover: g.hover, road_start: g.road_start, confirming: g.removal.is_some() }
+        preview: walk.Preview { tool: walk_tool(g.tool), hover: g.hover, road_start: g.road_start, confirming: g.removal.is_some(), survey: g.survey_open }
         camera: g.camera
     }
     let pose = g.treks[0].player.pose

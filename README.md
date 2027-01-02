@@ -225,7 +225,8 @@ fields and flags. To step into the walk somewhere other than home, add `--look-a
 | `I` | Toggle the stock panel (also opens when you inspect a finished HQ or storehouse): wares in store, made so far, each ware's stock target (**-**/**+**, Shift for 10) and **Keep all** |
 | `O` | Toggle the Works Office board (once a Works Office is built) |
 | `H` | Pin headquarters (and center on it in map view) |
-| Left click | Use the selected tool or inspect a site. Inspect a connected flag to **Send prospector**, or a mineral sign to select a mine. |
+| Left click | Use the selected tool or inspect a site. Placing an unconnected building switches to the road tool at its flag. |
+| Inspect a flag or mineral sign | **Send prospector** from a connected flag, or select the mine matching a sign. |
 | Right click | Cancel the active tool or road |
 | `Esc` | Close the build palette, cancel the tool/road, or open/close the game menu |
 | `F` | Switch between the overhead map and first person |
@@ -257,15 +258,17 @@ The flag is at (40, 40). You can follow the same prospector from the map and on 
 1. Place a flag within **five steps** of open mountain ground and connect it by land
    to headquarters or a finished storehouse. A building's delivery flag works too.
 2. Put away the road tool with **Esc**. Click the flag and choose **Send prospector**.
-   One prospector at a time leaves for that flag from the nearest reachable warehouse.
+   The dotted boundary shows how far the survey can reach. One prospector at a time
+   leaves for that flag from the nearest reachable warehouse.
    They bring their own pick, so the trip costs no tools.
 3. After reaching the flag, the prospector spends up to **30 game seconds** walking
    between samples and testing the ground. Each test takes three seconds. Inspect the
    flag to follow progress. Cutting the only road or removing the flag ends the trip.
 4. Read the signs for **coal**, **iron ore**, **gold** or **granite**.
    One mark means a small deposit, two mean medium and three mean large.
-   An **X** means the spot is empty. Click a sign to select the matching mine tool,
-   then choose where to build. You can also take a chance on unsurveyed ground.
+   An **X** means the spot is empty. Click a sign to see a mine's reach and choose
+   the matching mine tool, then pick the site yourself. You can also take a
+   chance on unsurveyed ground.
 5. The marks drop as miners work. A sign lasts five game minutes unless you build
    over it. Another trip samples unmarked ground, including spots where signs expired.
 

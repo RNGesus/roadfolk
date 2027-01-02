@@ -284,9 +284,10 @@ pub fn postable_dig(g: Game, site: u32) -> Option<u8> {
     } catch { sim.Refused { .. } => .None }
 }
 
-/// The panel of the selected building, as large as `Words.site` needs.
+/// The panel of the selected building, flag or sign, as large as `Words.site` needs.
 pub fn site_layout(g: Game) -> Option<SitePanel> {
     if (g.site_open.is_none() && g.survey_open.is_none()) || g.words.site.is_empty() { return .None }
+    if g.words.key is .Some(key) && (key.survey != g.survey_open || key.site != g.site_open) { return .None }
     let priority: Option<sim.Priority> = if g.site_open is .Some(site) && g.world.buildings[site].accepts_priority() {
         .Some(g.world.buildings[site].priority)
     } else { .None }

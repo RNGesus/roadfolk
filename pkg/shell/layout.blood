@@ -138,7 +138,7 @@ pub const DEMOS: [(sim.scenario.Scenario, str, str); 6] = [
     (.LongRoad, "Long unsplit road", "Distant cluster over one 10+ step spine road"),
     (.Shortage, "Stock shortage", "Connected sites run HQ out of stone (no Quarry)"),
     (.Economy, "Balanced economy", "Fish, bread, tofu and tools on split roads"),
-    (.Prospecting, "Mountain prospecting", "Follow a prospector and inspect the mineral signs"),
+    (.Prospecting, "Mountain prospecting", "Follow the worker and read the signs"),
 ]
 
 priv fn demos_layout(mut l: Layout, screen: Screen) {
@@ -147,12 +147,14 @@ priv fn demos_layout(mut l: Layout, screen: Screen) {
     let p = panel(screen, bw + 48.0 * s, 552.0 * s)
     l.panel = p
     l.title = "Settlement Demos"
-    l.subtitle = "Try a working settlement or follow a mountain survey on seed 7"
+    l.subtitle = "All demos use seed 7"
     let y = p.y + 104.0 * s
+    // At the minimum display scale leave room for Back below the last demo.
+    let step = (64.0 * s).min((p.h - 160.0 * s) / DEMOS.len().to_f32())
     for (sc, label, detail) in DEMOS {
-        let r = rect(p.x + (p.w - bw) / 2.0, y, bw, 54.0 * s)
+        let r = rect(p.x + (p.w - bw) / 2.0, y, bw, step - 10.0 * s)
         l.buttons.push(Button { rect: r, label: label.clone(), detail: detail.clone(), control: .Demo(sc) })
-        y += 64.0 * s
+        y += step
     }
     l.button(rect(p.x + (p.w - 140.0 * s) / 2.0, y + 6.0 * s, 140.0 * s, 38.0 * s), "Back", .Back)
 }

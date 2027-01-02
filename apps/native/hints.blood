@@ -18,7 +18,13 @@ pub fn Frame.add_hints(mut f: Frame, g: Game) {
         }
     }
     match g.tool {
-        .Inspect | .Draft { .. } => {}
+        .Inspect => if g.survey_open.is_some() {
+            let z = f.view.z()
+            for tile in g.words.survey_edge {
+                f.shapes.push_ellipse(g.screen_of(tile), 1.8 * z, 1.2 * z, SPOT)
+            }
+        }
+        .Draft { .. } => {}
         .Flag => f.add_flag_spots(g)
         .Road => f.add_road_plan(g)
         .Demolish => f.add_removal(g)

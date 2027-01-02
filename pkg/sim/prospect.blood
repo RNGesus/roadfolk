@@ -46,10 +46,8 @@ pub fn World.survey_at(w: World, n: u32) -> Option<Resource> {
 }
 
 pub fn World.prospector_at(w: World, flag: u32) -> Option<view Prospector> {
-    for i in 0..w.prospectors.len() {
-        if w.prospectors[i].flag == flag { return w.prospectors.get_view(i) }
-    }
-    .None
+    let .Some(i) = w.prospectors.find_index({ p => p.flag == flag }) else { return .None }
+    w.prospectors.get_view(i)
 }
 
 priv fn open_sample(m: Map, n: u32) -> bool {
@@ -88,6 +86,10 @@ priv fn next_sample(w: World, flag: u32, from: u32, remaining: u32) -> Option<Tr
     .Some(Trip { target: n, path })
 }
 
+priv fn has_land_road(w: World, flag: u32) -> bool {
+    w.flags[flag].roads.any({ r => w.roads[r].boat.is_none() })
+}
+
 /// This specialist brings their own pick. Unlike a permanent hire they
 /// neither consume tools nor use the transport boats' recruit seats.
 priv fn survey_route(w: World, n: u32) -> Trip fails { Refused } {
@@ -95,7 +97,7 @@ priv fn survey_route(w: World, n: u32) -> Trip fails { Refused } {
     let .Some(flag) = w.flag_at(n) else { fail Refused { why: "Choose a flag" } }
     if w.prospector_at(n).is_some() { fail Refused { why: "A prospector is already assigned here" } }
     let source: Option<Trip> = .None
-    if w.flags[flag].roads.any({ r => w.roads[r].boat.is_none() }) {
+    if has_land_road(w, flag) {
         for b in 0..w.buildings.len().to_u32() {
             if !is_warehouse(w, b) { continue }
             let home = w.flags[w.buildings[b].flag].node
@@ -134,7 +136,7 @@ priv fn reroute_prospectors(mut w: World, cut: Set<u32>) {
     for p in move parties {
         let .Some(flag) = w.flag_at(p.flag) else { continue }
         let .Some(home) = w.flag_at(p.home) else { continue }
-        if w.road_route(p.home, flag, true).is_none() { continue }
+        if !has_land_road(w, flag) || w.road_route(p.home, flag, true).is_none() { continue }
         if p.phase is .ToFlag | .Home && interrupted(mut p.walker, cut) {
             let goal = if p.phase == .ToFlag { flag } else { home }
             let .Some(path) = w.road_route(p.walker.stop_node(), goal, true) else { continue }

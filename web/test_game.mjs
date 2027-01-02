@@ -360,7 +360,7 @@ const cases = {
   },
   async prospecting({ wasm }) {
     const slots = new Map();
-    const page = await openPage("?seed=7&demo=prospecting&warmup=850&agent", { wasm, slots });
+    const page = await openPage("?seed=7&demo=prospecting&look-at=40,40&warmup=850&agent", { wasm, slots });
     const { snapshot, click } = playControls(page);
     const first = await snapshot();
     assert.equal(first.prospectors.length, 0);

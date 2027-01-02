@@ -54,10 +54,19 @@ priv fn mark_connection(mut f: WalkFrame, mut m: Mesh, world: sim.World, kind: s
 
 priv fn placement(mut f: WalkFrame, world: sim.World, preview: Preview, mut bank: Models, seconds: f32) {
     let tool = preview.tool
-    if tool == .Inspect { return }
     let map = world.map
     let eye = f.camera.eye
     let m = Mesh {}
+    if tool == .Inspect {
+        let .Some(n) = preview.survey else { return }
+        let gold = rgb(255, 230, 76)
+        outline(mut m, map, n, gold)
+        for tile in scene.survey_edge(world, n) {
+            m.patch(map, point(map, tile).truncate(), 0.75, 0.2, gold)
+        }
+        f.append(.Placement, move m)
+        return
+    }
     if tool.building().is_some() || tool == .Flag {
         if tool.building() is .Some(k) && k.job() is .Mine { deposit, .. } {
             for s in world.signs {

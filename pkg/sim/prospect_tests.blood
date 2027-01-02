@@ -187,6 +187,9 @@ test "prospecting: damaged references, time budgets and duplicate signs are refu
     bad.prospectors[0].flag = w.map.len()
     assert refusal(bad.to_bytes()).contains("prospector")
     bad = w.clone()
+    bad.prospectors[0].walker = Walker.new(w.flags[1].node)
+    assert refusal(bad.to_bytes()).contains("survey walk")
+    bad = w.clone()
     bad.signs.push(w.signs[0])
     assert refusal(bad.to_bytes()).contains("survey sign")
     bad = w.clone()
@@ -202,4 +205,56 @@ test "prospecting: the demo sends a real survey on different map sizes" {
         for _ in 0..1200 { w.tick() }
         assert !w.signs.is_empty() && w.prospectors.is_empty()
     }
+}
+
+test "prospecting: the nearest finished warehouse sends the worker and removal ends the job" {
+    let w = mountain_road()?
+    let flag = w.flags[1].node
+    let site = for n in w.nodes_within(w.flags[w.hq_flag()].node, 8) {
+        if w.can_place(.Storehouse, n) && w.building_gate(.Storehouse, n) is .Some(gate) && w.map.road[gate].is_some() { break n }
+    } else { fail NotFound {} }
+    w.apply(.PlaceBuilding { kind: .Storehouse, node: site })?
+    let building = w.buildings.len() - 1
+    let gate = w.flags[w.buildings[building].flag].node
+    let old = w.clone()
+    old.apply(.Prospect(flag))?
+    assert old.prospectors[0].home == w.flags[w.hq_flag()].node
+    w.buildings[building].state = .Active
+    w.buildings[building].staffed = true
+    w.apply(.Prospect(flag))?
+    assert w.prospectors[0].home == gate && w.prospectors[0].walker.next == .Some(gate)
+    w.tick()
+    w.apply(.Demolish(site))?
+    assert w.prospectors.is_empty()
+    w.apply(.Prospect(flag))?
+    assert w.prospectors[0].home == w.flags[w.hq_flag()].node
+}
+
+test "prospecting: an alternate land road carries a worker around a cut" {
+    let w = mountain_road()?
+    let flag = w.flags[1].node
+    let start = w.flags[w.hq_flag()].node
+    w.apply(.Prospect(flag))?
+    let cut = w.roads[0].path[1]
+    for _ in 0..STEP_TICKS + 1 { w.tick() }
+    assert w.prospectors[0].walker.next == .Some(cut)
+    w.apply(.BuildRoad { from: start, to: flag })?
+    let detour = w.roads[1].path[1]
+    w.apply(.Demolish(cut))?
+    assert w.prospectors.len() == 1 && w.prospectors[0].walker.next == .Some(detour)
+    check_replay(w)?
+    for _ in 0..900 { w.tick() }
+    assert w.prospectors.is_empty() && !w.signs.is_empty()
+}
+
+test "prospecting: the warehouse's own flag must keep a land road" {
+    let w = mountain_road()?
+    let home = w.flags[w.hq_flag()].node
+    w.apply(.Prospect(home))?
+    for _ in 0..40 { w.tick() }
+    assert w.prospectors.len() == 1 && w.prospectors[0].home == home && w.prospectors[0].testing()
+    w.apply(.Demolish(w.roads[0].path[2]))?
+    assert w.prospectors.is_empty() && !w.try_apply(.Prospect(home))
+    for _ in 0..SURVEY_TICKS { w.tick() }
+    assert w.signs.is_empty()
 }

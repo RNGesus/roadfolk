@@ -1183,6 +1183,7 @@ pub fn World.checksum(w: World) -> u64 {
         h.add(b.output.len())
         h.add(b.work_timer.to_u64())
         h.add(bit(b.staffed))
+        if b.exhausted && b.kind.size() == .Mine { h.add(b.node.to_u64()) }
         if has_dispatch_state(b) {
             // A Low setting among empty construction sites must not hash as padding.
             h.add(b.priority.index() + 1)

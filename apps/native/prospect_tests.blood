@@ -20,6 +20,8 @@ test "prospector UI: inspect a flag, follow the trip, inspect a sign and select 
     click_node(mut g, node)
     assert g.survey_open == .Some(node) && g.site_open.is_none()
     assert g.words.post == .Some("Send prospector")
+    assert g.words.survey_edge.len() == 30
+    for tile in g.words.survey_edge { assert g.world.map.dist(node, tile) == sim.SURVEY_RADIUS }
     let at = survey_button(g)?
     assert hud_hit(g, at, false) == .Some(.Prospect(node))
     click_at(mut g, at, .Left)
@@ -40,7 +42,8 @@ test "prospector UI: inspect a flag, follow the trip, inspect a sign and select 
     assert g.words.site.contains("Nearby signs: 1")
     let position = g.screen_of(sample).sub(math.Vec2.Y.scale(12.0 * g.view.z()))
     click_at(mut g, position, .Left)
-    assert g.survey_open == .Some(sample)
+    assert g.survey_open == .Some(sample) && g.words.survey_edge.len() == 12
+    for tile in g.words.survey_edge { assert g.world.map.dist(sample, tile) == sim.MINE_RADIUS }
     let before = g.world.to_bytes()
     click_at(mut g, survey_button(g)?, .Left)
     assert g.tool == .Build(.IronMine) && g.survey_open.is_none() && g.world.to_bytes() == before
@@ -131,4 +134,25 @@ test "prospector UI: switch views mid-press, order on foot and pick a sign from 
     let later = g.walk_frame()
     assert !later.draws.any({ d => d.pass == .Scenery && d.node == .Some(node) })
     assert g.pick(CENTER) != .Some(node) && describe(g, node)[0] == "Unsurveyed mountain"
+}
+
+test "prospector UI: a stale mine button cannot dispatch to a newly selected flag" {
+    let g = game_of("--seed 7 --demo prospecting --look-at 40,40 --warmup 850 --size 960x540")
+    let flag = g.world.flags[1].node
+    let at = g.screen_of(flag)
+    click_node(mut g, g.world.signs[0].node)
+    let old = survey_button(g)?
+    assert hud_hit(g, old, false) == .Some(.Tool(.Build(.IronMine)))
+    let before = g.world.to_bytes()
+    // Both releases precede the next frame, so the button still reads Choose Iron mine.
+    act(mut g, [
+        .MouseDown { button: .Left, x: at.x, y: at.y }, .MouseUp { button: .Left, x: at.x, y: at.y },
+        .MouseDown { button: .Left, x: old.x, y: old.y }, .MouseUp { button: .Left, x: old.x, y: old.y }
+    ])
+    g.send_survey()
+    assert g.world.to_bytes() == before && g.tool == .Inspect
+    click_node(mut g, flag)
+    click_at(mut g, survey_button(g)?, .Left)
+    g.send_survey()
+    assert g.world.prospectors.len() == 1
 }

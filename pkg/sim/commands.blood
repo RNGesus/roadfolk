@@ -134,12 +134,13 @@ pub fn World.apply(mut w: World, cmd: Command) fails { Refused } {
             let (yard, dig) = check_building(w, kind, node)?
             let road = draft_road(w, kind, node)?
             let site = place_building(mut w, kind, yard, dig)
-            if road.is_empty() { clear_covered_signs(mut w); return }
-            let from = w.buildings[site].flag
-            let to = flag_or_split(mut w, road[road.len() - 1])
-            let path: Vec<u32> = [w.flags[from].node]
-            for n in road { path.push(n) }
-            add_road(mut w, path, from, to)
+            if !road.is_empty() {
+                let from = w.buildings[site].flag
+                let to = flag_or_split(mut w, road[road.len() - 1])
+                let path: Vec<u32> = [w.flags[from].node]
+                for n in road { path.push(n) }
+                add_road(mut w, path, from, to)
+            }
         }
     }
     if cmd is .BuildRoad { .. } | .PlaceFlag(_) | .PlaceBuilding { .. } | .BuildDraft { .. } {
