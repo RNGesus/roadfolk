@@ -81,15 +81,17 @@ priv fn resolve(sc: vox.Scene, groups: [Group], hits: u64) -> Option<Texel> {
         }
     }
     if hits < 7 && !(thin(g.paint.mat) && g.count >= 3) { return .None }
-    let part = std.u64.MAX
+    .Some(Texel { paint: g.paint, light: g.light / g.count.to_f32(), depth: g.depth, part: part_at(sc, g.inside), sunlit: g.sun * 2 >= g.count })
+}
+
+priv fn part_at(sc: vox.Scene, inside: [f32; 3]) -> u64 {
     for i in 0..sc.prims.len() {
         let k = sc.prims.len() - i - 1
-        if sc.prims[k].mat.is_some() && sc.prims[k].sdf.d(g.inside) <= 0.0 {
-            part = k
-            break
+        if sc.prims[k].mat.is_some() && sc.prims[k].sdf.d(inside) <= 0.0 {
+            return k
         }
     }
-    .Some(Texel { paint: g.paint, light: g.light / g.count.to_f32(), depth: g.depth, part, sunlit: g.sun * 2 >= g.count })
+    std.u64.MAX
 }
 
 priv fn sample(f: vox.Field, p: [f32; 3], n: [f32; 3]) -> Option<vox.Paint> {
@@ -99,8 +101,19 @@ priv fn sample(f: vox.Field, p: [f32; 3], n: [f32; 3]) -> Option<vox.Paint> {
     .None
 }
 
-priv fn march_view(sc: vox.Scene, scale: f32, walk: bool) -> Grid {
-    let f = vox.Field.for_sprites(sc)
+priv struct Projection {
+    grid: Grid
+    b: Bounds
+    a: f32
+    rise: f32
+    dl: f32
+    dn: [f32; 3]
+    sun: [f32; 3]
+    cx: f32
+    cy: f32
+}
+
+priv fn project(sc: vox.Scene, scale: f32, walk: bool) -> Projection {
     let a = 4.0 * DENSITY / PX_PER_WORLD / scale
     let hh = MODEL_H * DENSITY / PX_PER_WORLD / scale
     let size = [sc.w.to_f32(), sc.d.to_f32(), sc.h.to_f32()]
@@ -130,6 +143,16 @@ priv fn march_view(sc: vox.Scene, scale: f32, walk: bool) -> Grid {
             if sc.prims[idx].sdf is .Ellipsoid { r, .. } && r[0] > 0.8 { grid.head = .Some(idx) }
         }
     }
+    Projection { grid, b, a, rise, dl, dn, sun, cx, cy }
+}
+
+priv fn march_view(sc: vox.Scene, scale: f32, walk: bool) -> Grid {
+    let f = vox.Field.for_sprites(sc)
+    let v = project(sc, scale, walk)
+    let (b, a, rise, dl, dn, sun, cx, cy) = (v.b, v.a, v.rise, v.dl, v.dn, v.sun, v.cx, v.cy)
+    let size = b.size
+    let grid = v.grid
+    let (width, height, hh) = (grid.width, grid.height, grid.hh)
     let groups: Vec<Group> = Vec.with_capacity(SS * SS)
     for py in 0..height {
         for px in 0..width {

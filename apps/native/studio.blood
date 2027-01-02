@@ -73,6 +73,8 @@ pub struct Studio {
     /// Every figure there is, in `BakeJob.slot()` order.
     priv jobs: Vec<pixfolk.BakeJob>
     priv cache: BakeCaches
+    priv compute: bool
+    priv computed: u64 = 0
     /// Optional GPU snapshots for IndexedDB. These keys are never retired.
     priv snapshots: Vec<(u32, bake.ModelKey)> = []
     priv figure_shelves: Shelves
@@ -103,7 +105,7 @@ priv const SMOOTH: platform.TextureOptions = platform.TextureOptions { mipmaps: 
 priv const CRISP: platform.TextureOptions = platform.TextureOptions { filter: .Crisp, mipmaps: true }
 
 /// Opens the studio with next to nothing in it: `work` still has to bake.
-pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, lineup: bool = false) -> Studio needs { platform.Gpu, std.sys.Fs, std.sys.Env } fails { platform.Error, std.sys.IoError } {
+pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, lineup: bool = false, trial: FigureTrial = .Off) -> Studio needs { platform.Gpu, std.sys.Fs, std.sys.Env } fails { platform.Error, std.sys.IoError } {
     let linen_png = std.sys.Fs.read(std.path.join(root, LINEN_FILE))?
     let bank = bake.ModelBank.new(mut ctx)?
     let mill = bake.MillRenderer.new(mut ctx, linen_png)?
@@ -131,7 +133,8 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         photo: .Some(photo)
         still_at: (math.Vec2.ZERO, math.Vec2.ZERO)
         jobs
-        cache: if std.os.target() == .Linux { open_bake_caches(ctx.gpu_info()) } else { BakeCaches {} }
+        compute: std.os.target() == .Linux && trial == .Gpu
+        cache: if std.os.target() == .Linux { open_bake_caches(ctx.gpu_info(), trial) } else { BakeCaches {} }
         figure_shelves: Shelves { width: SHEET_W, height: FIGURE_ROWS }
         figures: empty_sheet(ctx, SHEET_W, FIGURE_ROWS, CRISP)?
         font: ctx.create_texture(glyphs.width, glyphs.height, glyphs.rgba, platform.TextureOptions { filter: .Crisp })?
@@ -139,9 +142,15 @@ pub fn Studio.open(mut ctx: platform.Context, move root: str, mut art: Art, line
         root
         linen_png
     }
-    for w in sim.WARES {
-        let ware = bake_figure(st.cache.figures, .Ware(w))
-        art.wares.push(st.file_figure(ctx, ware.bodies[0])?)
+    if std.os.target() == .Linux && st.compute {
+        let wares = [pixfolk.BakeJob.Ware(w) for w in sim.WARES]
+        let baked = compute_figures(ctx, st.cache.figures, wares, mut st.computed)?
+        for ware in baked { art.wares.push(st.file_figure(ctx, ware.bodies[0])?) }
+    } else {
+        for w in sim.WARES {
+            let ware = bake_figure(st.cache.figures, .Ware(w))
+            art.wares.push(st.file_figure(ctx, ware.bodies[0])?)
+        }
     }
     if std.os.target() != .Wasm { finish_photo(mut st, ctx, mut art)? }
     st
@@ -449,7 +458,11 @@ priv fn Studio.bake_figures(mut st: Studio, ctx: platform.Context, mut art: Art,
     let batch = st.jobs[done..std.num.min(done + size, st.jobs.len())]
     let web: Option<BakeCache> = if std.os.target() == .Wasm { web_cache("bakes/figures", 0x20000) } else { .None }
     let cache: view Option<BakeCache> = if web.is_some() { web } else { st.cache.figures }
-    let baked = std.tasks.par_map_dynamic(batch, 1, { j => bake_figure(cache, j) })
+    let baked = if std.os.target() == .Linux && st.compute {
+        compute_figures(ctx, cache, batch, mut st.computed)?
+    } else {
+        std.tasks.par_map_dynamic(batch, 1, { j => bake_figure(cache, j) })
+    }
     st.file_figures(ctx, mut art, baked)?
 }
 
@@ -487,10 +500,16 @@ pub fn Studio.finish(mut st: Studio, mut ctx: platform.Context, mut art: Art, w:
     // A synchronous host can supply a complete figure bank. The browser
     // leaves this mount disabled for ordinary captures and benchmarks.
     let cache = if std.os.target() == .Wasm { web_cache("bakes/figures", 0x20000) } else { st.cache.figures.clone() }
-    let (models, baked) = scope {
-        let folk = fork { std.tasks.par_map_dynamic(left, left.len() / FIGURE_CREW + 1, { j => bake_figure(cache, j) }) }
-        let models = try st.finish_models(mut ctx)
-        (models, std.tasks.Task.join_ok(move folk))
+    let (models, baked) = if std.os.target() == .Linux && st.compute {
+        // One current GL context. This deliberately pays for lost overlap.
+        let baked = compute_figures(ctx, cache, left, mut st.computed)?
+        (try st.finish_models(mut ctx), baked)
+    } else {
+        scope {
+            let folk = fork { std.tasks.par_map_dynamic(left, left.len() / FIGURE_CREW + 1, { j => bake_figure(cache, j) }) }
+            let models = try st.finish_models(mut ctx)
+            (models, std.tasks.Task.join_ok(move folk))
+        }
     }
     models?
     st.file_figures(ctx, mut art, baked)?

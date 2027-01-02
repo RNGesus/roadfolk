@@ -1,0 +1,126 @@
+/// Opt-in benchmark mode. Ordinary game and capture runs never select compute.
+namespace native
+
+@derive(Copy)
+priv struct Differences {
+    pixels: u64 = 0
+    changed: u64 = 0
+    alpha: u64 = 0
+    images: u64 = 0
+    metadata: u64 = 0
+    max_delta: u32 = 0
+}
+
+priv fn compare_layer(mut diff: Differences, a: pixfolk.PixelImage, b: pixfolk.PixelImage) {
+    diff.images += 1
+    diff.pixels += a.rgba.len() / 4
+    if a.width != b.width || a.height != b.height ||
+        a.anchor_x.to_bits() != b.anchor_x.to_bits() || a.anchor_y.to_bits() != b.anchor_y.to_bits() ||
+        a.density.to_bits() != b.density.to_bits() { diff.metadata += 1 }
+    if a.rgba.len() != b.rgba.len() { diff.changed += a.rgba.len() / 4; return }
+    for i in 0..a.rgba.len() / 4 {
+        let changed = false
+        for c in 0..4 {
+            let j = i * 4 + c
+            let delta = (a.rgba[j].to_i32() - b.rgba[j].to_i32()).abs().to_u32()
+            if delta == 0 { continue }
+            changed = true
+            diff.max_delta = std.num.max(diff.max_delta, delta)
+            if c == 3 { diff.alpha += 1 }
+        }
+        if changed { diff.changed += 1 }
+    }
+}
+
+priv fn compare_figures(jobs: [pixfolk.BakeJob], cpu: [pixfolk.Baked], gpu: [pixfolk.Baked]) -> bool needs { std.sys.Stdio } {
+    let body = Differences {}
+    let mask_diff = Differences {}
+    let changed: u64 = 0
+    assert jobs.len() == cpu.len() && jobs.len() == gpu.len()
+    for i in 0..jobs.len() {
+        let before = body.changed + mask_diff.changed + body.metadata + mask_diff.metadata
+        assert cpu[i].bodies.len() == gpu[i].bodies.len() && cpu[i].shirt.is_some() == gpu[i].shirt.is_some()
+        for k in 0..cpu[i].bodies.len() { compare_layer(mut body, cpu[i].bodies[k], gpu[i].bodies[k]) }
+        if cpu[i].shirt is .Some(a) && gpu[i].shirt is .Some(b) { compare_layer(mut mask_diff, a, b) }
+        let delta = body.changed + mask_diff.changed + body.metadata + mask_diff.metadata - before
+        if delta > 0 {
+            changed += 1
+            std.sys.Stdio.eprintln("slot=$i diff=$delta ${jobs[i]}")
+        }
+    }
+    std.sys.Stdio.eprintln("jobs=${jobs.len()} differing=$changed")
+    for d in [body, mask_diff] {
+        std.sys.Stdio.eprintln("images=${d.images} pixels=${d.pixels} changed=${d.changed} alpha=${d.alpha} metadata=${d.metadata} max_delta=${d.max_delta}")
+    }
+    changed == 0
+}
+
+priv fn figure_bench(argv: [str], start: u64) -> u8 needs { platform.Gpu, std.sys.Env, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio, Clock } fails { platform.Error, assets.Error, std.sys.IoError, BadScene } {
+    let mode = argv.get(1) ?? ""
+    let modes: Vec<str> = ["cpu", "gpu", "compare", "ready-cpu", "ready-gpu", "staged-cpu", "staged-gpu"]
+    if argv.len() != 2 || !modes.contains(mode) {
+        fail BadScene { why: "--figure-experiment cpu|gpu|compare|ready-cpu|ready-gpu|staged-cpu|staged-gpu" }
+    }
+    let jobs = pixfolk.jobs()
+    let computed: u64 = 0
+    if mode == "cpu" {
+        let cpu = std.tasks.par_map_dynamic(jobs, 1, { j => j.bake() })
+        assert cpu.len() == jobs.len()
+    } else if mode.starts_with("ready-") || mode.starts_with("staged-") {
+        let args = contracts.Args { seed: .Some("7"), width: 1280, height: 720, bench_frames: .Some(1) }
+        provide { SaveStore.Disk("target/figure-experiment/empty", false) } {
+            let app = App.new(args, 1.0, false)
+            app.tune_once(args)?
+            let ctx = platform.Context.headless(args.width, args.height)?
+            let art = Art.new()
+            let studio = Studio.open(mut ctx, assets.find_assets_root()?, mut art, false, if mode.ends_with("-gpu") { .Gpu } else { .Cpu })?
+            let st = Stage { ctx, studio, presenter: Presenter.new(move art) }
+            app.set_scene(args)?
+            let slices: u64 = 0
+            if mode.starts_with("staged-") {
+                // Exercise Session.frame's bake budget headlessly. Keep the
+                // world at tick zero while showing the partial atlas.
+                app.is_loading = true
+                loop {
+                    st.studio.follow(mut st.ctx, mut st.presenter.art, app.game)?
+                    st.studio.work(mut st.ctx, mut st.presenter.art, app.game.world, BAKE_BUDGET)?
+                    slices += 1
+                    if !st.studio.is_working(st.presenter.art) { break }
+                    st.show(mut app)?
+                    st.ctx.check()?
+                }
+            } else { st.prepare(app)? }
+            st.play(mut app, CAPTURE_STEP, .Offline)?
+            st.ctx.finish()
+            let ready = platform.now_ns() - start
+            st.ctx.check()?
+            computed = st.studio.computed
+            let info = st.ctx.gpu_info()
+            std.sys.Stdio.eprintln("${info.renderer} ${info.version} software=${info.is_software}")
+            std.sys.Stdio.write_out("ready_ns=$ready slices=$slices tick=${app.game.world.tick} checksum=${app.game.world.checksum()}\n")?
+            st.ctx.close()
+        }
+    } else {
+        let ctx = platform.Context.headless(32, 32)?
+        let info = ctx.gpu_info()
+        std.sys.Stdio.eprintln("${info.renderer} ${info.version} software=${info.is_software}")
+        let gpu = compute_figures(ctx, .None, jobs, mut computed)?
+        ctx.check()?
+        ctx.close()
+        if mode == "compare" {
+            let cpu = std.tasks.par_map_dynamic(jobs, 1, { j => j.bake() })
+            if !compare_figures(jobs, cpu, gpu) { return 1 }
+        }
+    }
+    std.sys.Stdio.write_out("jobs=${jobs.len()} computed=$computed threads=${std.tasks.Tasks.width()} ns=${platform.now_ns() - start}\n")?
+    0
+}
+
+priv fn run_figure_trial(started: u64) -> u8 needs { platform.Gpu, std.sys.Env, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio, Clock } {
+    return figure_bench(std.os.args(), started) catch {
+        platform.Error { message, .. } => { std.sys.Stdio.eprintln(message); 1 }
+        assets.Error { path, why } => { std.sys.Stdio.eprintln("$path: $why"); 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("${std.sys.IoError { kind, path }}"); 1 }
+        BadScene { why } => { std.sys.Stdio.eprintln(why); 1 }
+    }
+}
