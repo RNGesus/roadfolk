@@ -6,6 +6,9 @@ pub const ROW: f32 = STEP * 0.8660254
 pub const ROAD_HALF: f32 = 1.28
 pub const BUSY_SCALE: f32 = 1.27
 pub const ROAD_TOP: f32 = 0.12
+/// The path from a building to its flag.
+pub const PATH_HALF: f32 = 0.83
+pub const PATH_TOP: f32 = 0.10
 pub const MODEL_YAW: f32 = live3d.MODEL_YAW
 priv const LAKE: math.Vec3 = math.Vec3 { x: 0.20, y: 0.47, z: 0.61 }
 pub const NATURE_SCALE: f32 = STEP / scene.TW * live3d.UNIT

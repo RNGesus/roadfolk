@@ -13,6 +13,17 @@ pub const SPRITE_SCALE: f32 = STEP / scene.TW
 pub const RECRUIT_ID: u32 = 20000
 pub const NEAREST: f32 = 3.5
 pub const PILE_LAYER: f32 = 0.55
+/// Where goods lie round a flagpole, in degrees and filling in this order. The spacing leaves the
+/// widest ware room beside its neighbours and the pole from every camera angle. The first four lie
+/// between the six road directions, and the last on the path to the flag's building.
+pub const FLAG_RING: f32 = 4.5
+pub const FLAG_BEARINGS: [f32; 8] = [337.5, 202.5, 22.5, 157.5, 292.5, 247.5, 67.5, 112.5]
+/// How many points across a ware are kept clear of the ground.
+priv const HEM: u64 = 8
+/// The land is felt at each of them and halfway between, as it may fold there.
+priv const FOOTING: u64 = 2 * HEM - 1
+/// Steepest lean of a ware on a slope. Any more skews its pixels out of shape.
+pub const MAX_LEAN: f32 = 0.15
 
 pub fn density(animal: pixfolk.AnimalKind) -> f32 {
     let pixels: f32 = match animal { .Pig => 6.0, .Foal => 4.0, _ => 5.0 }
@@ -156,10 +167,47 @@ pub struct WareSprite {
     pub anchor: math.Vec2
     pub density: f32
     pub pack_lift: f32
+    /// Left and right ends of what is visible, in walk units from the anchor.
+    pub ends: (f32, f32)
+    /// Height of the lowest visible pixel near each of the evenly spaced points from end to end.
+    pub hem: [f32; 8]
+}
+
+/// The lowest visible pixel in each column, as its lower edge in rows from the top. The shader
+/// discards texels below this alpha.
+priv fn undersides(im: pixfolk.PixelImage) -> Vec<Option<u64>> {
+    let (w, h) = (im.width.to_u64(), im.height.to_u64())
+    [lowest(im, x, w, h) for x in 0..w]
+}
+
+priv fn lowest(im: pixfolk.PixelImage, x: u64, w: u64, h: u64) -> Option<u64> {
+    for j in 0..h { if im.rgba[4 * ((h - 1 - j) * w + x) + 3] >= 115 { return .Some(h - j) } }
+    .None
 }
 
 pub fn WareSprite.new(im: pixfolk.PixelImage) -> WareSprite {
+    let pixel = FOLK_SCALE / im.density
+    let under = undersides(im)
+    let (left, right) = (under.len(), 0u64)
+    for x in 0..under.len() {
+        if under[x].is_some() {
+            left = std.num.min(left, x)
+            right = x + 1
+        }
+    }
+    let hem = [std.f32.MAX; 8]
+    let pitch = (right.to_f32() - left.to_f32()) / (HEM - 1).to_f32()
+    for x in 0..under.len() {
+        let .Some(y) = under[x] else { continue }
+        let high = (im.anchor_y - y.to_f32()) * pixel
+        // A column counts for every point from the one before its left edge to the one after its right.
+        let first = ((x - left).to_f32() / pitch).floor().to_u64()
+        let last = std.num.min(((x + 1 - left).to_f32() / pitch).ceil().to_u64(), HEM - 1)
+        for i in first..=last { hem[i] = hem[i].min(high) }
+    }
     WareSprite {
+        ends: ((left.to_f32() - im.anchor_x) * pixel, (right.to_f32() - im.anchor_x) * pixel)
+        hem
         size: math.Vec2.new(im.width.to_f32(), im.height.to_f32())
         anchor: math.Vec2.new(im.anchor_x, im.anchor_y), density: im.density, pack_lift: im.pack_lift()
     }
@@ -167,6 +215,76 @@ pub fn WareSprite.new(im: pixfolk.PixelImage) -> WareSprite {
 
 pub fn WareSprite.draw(s: WareSprite, ware: sim.Ware, at: math.Vec3, right: math.Vec3) -> Billboard {
     billboard(.Ware(ware), at, right, s.size, s.anchor, FOLK_SCALE / s.density, math.Vec2.ZERO, math.Vec2.ONE, [255, 255, 255])
+}
+
+/// The ground round one flag. A finished road keeps to the land, but the path to a building spans
+/// a hollow from edge to edge, above the land under its middle.
+pub struct Clearing {
+    pub at: math.Vec2
+    /// The path as it is drawn, if there is one.
+    pub path: Vec<[math.Vec3; 4]> = []
+}
+
+pub fn Clearing.new(world: sim.World, flag: sim.Flag) -> Clearing {
+    let c = Clearing { at: point(world.map, flag.node).truncate() }
+    if flag.building is .Some(b) && world.buildings[b].kind != .DigSite {
+        c.path = strip_quads(world.map, world.buildings[b].node, flag.node, PATH_HALF, PATH_TOP)
+    }
+    c
+}
+
+/// Height at `p` of a triangle seen from above, if it lies there.
+priv fn height_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec2) -> Option<f32> {
+    let (u, v, q) = (b.sub(a), c.sub(a), p.sub(a.truncate()))
+    let area = perp(u.truncate()).dot(v.truncate())
+    if area.abs() < 0.000001 { return .None }
+    let s = perp(q).dot(v.truncate()) / area
+    let t = perp(u.truncate()).dot(q) / area
+    if s < -0.0001 || t < -0.0001 || s + t > 1.0001 { return .None }
+    .Some(a.z + s * u.z + t * v.z)
+}
+
+pub fn Clearing.top(c: Clearing, map: sim.Map, p: math.Vec2) -> f32 {
+    // By the shore the land goes on down to the bed.
+    let land = grounded(map, p).z
+    let top = land.max(water(map, p) ?? land) + ROAD_TOP
+    for q in c.path {
+        top = top.max(height_in(q[0], q[1], q[2], p) ?? height_in(q[0], q[2], q[3], p) ?? top)
+    }
+    top
+}
+
+/// How steeply a ware's underside rises from left to right. Planks and logs are drawn end on, with
+/// the far end higher.
+priv fn WareSprite.skew(s: WareSprite) -> f32 { (s.hem[HEM - 1] - s.hem[0]) / (s.ends.1 - s.ends.0) }
+
+/// Anchor and right axis that stand a ware on the ground at `p`, all of it in sight. The sprite
+/// leans with the slope across it, less what its own underside already rises that way.
+pub fn WareSprite.rest(s: WareSprite, c: Clearing, map: sim.Map, p: math.Vec2, right: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let (left, end) = s.ends
+    let heights = [0.0f32; 15]
+    let pitch = (end - left) / (FOOTING - 1).to_f32()
+    for i in 0..FOOTING { heights[i] = c.top(map, p.add(right.truncate().scale(left + pitch * i.to_f32()))) }
+    let slope = (heights[FOOTING - 1] - heights[0]) / (end - left)
+    let skew = s.skew()
+    let lean = (slope - slope.clamp(skew.min(0.0), skew.max(0.0))).clamp(-MAX_LEAN, MAX_LEAN)
+    let z = std.f32.MIN
+    for i in 0..FOOTING {
+        // The pixels between two points of the hem are no lower than either.
+        let hem = s.hem[i / 2].max(s.hem[(i + 1) / 2])
+        z = z.max(heights[i] - hem - lean * (left + pitch * i.to_f32()))
+    }
+    (p.extend(z), right.add(math.Vec3.Z.scale(lean)))
+}
+
+/// Centre, direction and radii of the shadow of a ware at `p`. Under planks and logs it runs back
+/// beneath the far end, which would otherwise look held up.
+priv fn WareSprite.shadow(s: WareSprite, p: math.Vec2, right: math.Vec2) -> (math.Vec2, math.Vec2, math.Vec2) {
+    let half = (s.ends.1 - s.ends.0) * 0.5
+    // The sprites are drawn two pixels across for each one up.
+    let back = perp(right).scale(2.0 * s.skew())
+    (p.add(right.scale((s.ends.0 + s.ends.1) * 0.5)).add(back.scale(0.7 * half)), live3d.unit2(right.add(back)),
+        math.Vec2.new(half * (1.0 + back.dot(back)).sqrt() + 0.6, 1.6))
 }
 
 @derive(Copy)
@@ -311,15 +429,19 @@ priv fn Folk.piles(mut out: Folk, map: sim.Map, b: sim.Building, at: math.Vec3, 
 pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> WareSprite, visible: math.Vec3 -> bool, life: CarrierLife = CarrierLife {}) -> Folk {
     let map = world.map
     let out = Folk { contacts: Contacts.new(v.eye.truncate(), sunlight.Light.at(world.tick), v.contact_alpha, v.contact_size) }
-    let slots = [math.Vec2.ZERO; 8]
-    for spot in scene.FLAG_SPOTS { slots[spot.good] = math.Vec2.new(spot.dx, -spot.dy).scale(SPRITE_SCALE) }
     for flag in world.flags {
         let at = point(map, flag.node)
         if flag.goods.is_empty() || !visible(at) { continue }
+        let clearing = Clearing.new(world, flag)
         for i in 0..flag.goods.len() {
             let kind = world.goods.vals[world.goods.pos(flag.goods[i])].ware
-            let pos = grounded(map, at.truncate().add(slots[i % 8]))
-            out.draws.push(ware(kind).draw(kind, pos, v.right()))
+            let sprite = ware(kind)
+            let spot = clearing.at.add(axis(FLAG_BEARINGS[i % 8] * (std.f32.PI / 180.0)).scale(FLAG_RING))
+            let (pos, right) = sprite.rest(clearing, map, spot, v.right())
+            let (under, along, radii) = sprite.shadow(spot, v.right().truncate())
+            // Clear the same tread, water and path as the sprite, with a small contact lift.
+            out.contacts.add(map, under.extend(pos.z), along, radii, .Apron(0.015), .Some(clearing))
+            out.draws.push(sprite.draw(kind, pos, right))
         }
     }
     for b in world.buildings {

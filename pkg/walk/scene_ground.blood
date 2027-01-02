@@ -32,7 +32,8 @@ priv fn strip_edges(p: math.Vec2, side: math.Vec2) -> (math.Vec2, math.Vec2) {
     (p.sub(side.scale(1.0 + wear)), p.add(side.scale(1.0 - wear)))
 }
 
-pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lift: f32, color: math.Vec3) {
+/// Both halves of each row, drawn and sampled as triangles 0 1 2 and 0 2 3.
+pub fn strip_quads(map: sim.Map, from: u32, to: u32, width: f32, lift: f32) -> Vec<[math.Vec3; 4]> {
     let a = node_xy(map, from)
     let b = node_xy(map, to)
     let along = live3d.unit2(b.sub(a))
@@ -40,11 +41,12 @@ pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lif
     // Keep approach paths on the same facets as the finished roads.
     // The castle has two steps between its centre and its flag.
     let steps = map.dist(from, to)
-    if steps == 0 { return }
+    if steps == 0 { return [] }
+    let out = Vec.with_capacity<[math.Vec3; 4]>(steps.to_u64() * (ROAD_ROWS - 1) * 2)
     let span = length(b.sub(a)) / steps.to_f32()
     for step in 0..steps {
         let start = a.lerp(b, step.to_f32() / steps.to_f32())
-        let prev = [start; 3]
+        let prev = [math.Vec3.ZERO; 3]
         for i in 0..ROAD_ROWS {
             let t = station(i, span, 0.0)
             let middle = start.add(along.scale(t))
@@ -56,10 +58,16 @@ pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lif
                     row[j] = row[j].add(along.scale(offset))
                 }
             }
-            if i > 0 { for j in 0..2 { m.decal(map, [prev[j], prev[j + 1], row[j + 1], row[j]], lift, color) } }
-            prev = row
+            let next = [grounded(map, row[0], lift), grounded(map, row[1], lift), grounded(map, row[2], lift)]
+            if i > 0 { for j in 0..2 { out.push([prev[j], prev[j + 1], next[j + 1], next[j]]) } }
+            prev = next
         }
     }
+    out
+}
+
+pub fn Mesh.strip(mut m: Mesh, map: sim.Map, from: u32, to: u32, width: f32, lift: f32, color: math.Vec3) {
+    for q in strip_quads(map, from, to, width, lift) { m.face3(q, color) }
 }
 
 /// How far a field's bank leans in under its bed, in model units: less than the soil's bevel.
@@ -187,7 +195,7 @@ priv fn foundation(world: sim.World, palette: [Look], i: u64, at: math.Vec3, mut
     let m = Mesh {}
     if b.kind == .DigSite { return m }
     let flag = world.flags[b.flag].node
-    m.strip(map, b.node, flag, 0.83, 0.10, rgb(179, 151, 107))
+    m.strip(map, b.node, flag, PATH_HALF, PATH_TOP, rgb(179, 151, 107))
     let half = live3d.footprint_half(b.size_on(map))
     let p = point(map, b.node)
     let ring = rim(map, p.truncate(), half, MODEL_YAW)
