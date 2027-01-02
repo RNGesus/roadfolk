@@ -33,9 +33,8 @@ building themes can be found in [the project history](https://github.com/RNGesus
     cut short at the footprint edge.
   - **Worn yards and road edges in the walk.** A flat building sits on a rounded apron of worn
     earth that frays into the grass (`foundation` and `apron_point` in `pkg/walk/scene_ground.blood`).
-    Roads and flags get a ragged verge with the same blend (`pkg/walk/roads.blood`). Both take
-    their grass from `walk.color_at` and fade the sun term out at their edge so they don't leave
-    a seam.
+    Roads and flags get a ragged verge with the same blend (`pkg/walk/roads.blood`). Both end in the
+    terrain's own paint and light (`ground_vertex`), so they don't leave a seam.
   - **[Roads over slopes in the walk](concepts/roads/README.md).** Each half of a segment stays on one terrain triangle and a
     joint at each node covers the corner, so the tread follows every change of grade. All land
     roads at a flag share one joint, wider than the road. Wear comes from noise at the place
@@ -89,7 +88,7 @@ building themes can be found in [the project history](https://github.com/RNGesus
   the darker, mixed woods and the cooler grass and stone in the fir-heavy highlands. The
   overhead map keeps its existing palette and sprites; press `R` there to toggle region names.
 - **Open ground in the walk.** Meadow, sand, rock, snow and lake each have their own paint, and snow
-  starts at the same height as on the map. Road shoulders and yards fade into that paint through
+  starts at the same height as on the map. Road verges, aprons and yards fade into that paint through
   `ground_vertex`, so their outer edges don't show ([before and after](concepts/walk-terrain/README.md)).
 - **Landmark ruins** ([ruins.md](ruins.md)). There is one per region outside the seat, modelled from approved
   paintings in `docs/concepts/ruins/`.

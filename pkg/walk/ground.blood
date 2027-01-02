@@ -176,12 +176,7 @@ pub fn nearby_faces(map: sim.Map, node: u32, half: f32, draw: ([math.Vec3; 3]) -
     }
 }
 
-/// The ground's grass colour and smooth normal at `p`, as the terrain interpolates them.
-pub fn color_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<(math.Vec3, math.Vec3)> {
-    let .Some(l) = look_at(map, palette, p) else { return .None }
-    .Some((l.grass, l.normal))
-}
-
+/// The terrain's look at `p`, interpolated as its triangles are.
 priv fn look_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<Look> {
     let .Some(t) = face(map, p) else { return .None }
     let out = Look { grass: math.Vec3.ZERO, fir_share: 0.0, stony: 0.0, sand: 0.0, normal: math.Vec3.ZERO }
@@ -247,4 +242,11 @@ pub fn ground_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, col
     v.u *= fade
     v.v *= fade
     v
+}
+
+/// Trodden ground under a yard: the land's own flat colour worn towards `earth`. `wear` only
+/// tints it. How much of the painted terrain shows is up to `fade`.
+priv fn worn_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, earth: math.Vec3, wear: f32, fade: f32) -> scene.SceneLitVertex {
+    let color = if look_at(map, palette, p) is .Some(l) { flat_color(l).lerp(earth, wear.min(1.0)) } else { earth }
+    ground_vertex(map, palette, p, lift, color, fade)
 }

@@ -259,8 +259,8 @@ fn dab(p: vec2f, dir: vec2f, scale: f32, size: vec2f, pebble: f32, sway: f32, se
 
 fn ledge(c: vec2f) -> f32 { return floor(4.0 * sheet(c * 0.37 + 5.0, 2.0) + 0.6 * chance(c, 7.0)); }
 // The map's broken rock (`crag` in `scene.TERRAIN_BODY`): how far the cell's edge is, how far the ground
-// drops across it, how much that side faces the sun, and the cell's height.
-fn crag(q: vec2f) -> vec4f {
+// drops across it (0 further in than `reach`), how much that side faces the sun, and the cell's height.
+fn crag(q: vec2f, reach: f32) -> vec4f {
     let cell = floor(q);
     var near = 9.0;
     var next = 9.0;
@@ -271,25 +271,33 @@ fn crag(q: vec2f) -> vec4f {
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let c = cell + vec2f(f32(x), f32(y));
-            let h = chance(c, 3.0);
-            let at = c + 0.1 + 0.8 * vec2f(h, fract(h * 57.0));
-            let r = dot(q - at, q - at);
-            if r < near {
-                next = near;
-                other = own;
-                there = here;
-                near = r;
-                own = c;
-                here = at;
-            } else if r < next {
-                next = r;
-                other = c;
-                there = at;
+            // Points keep to the middle of their cells. Skip a cell too far off to matter.
+            let away = max(abs(q - c - 0.5) - 0.4, vec2f(0.0));
+            if dot(away, away) < next {
+                let h = chance(c, 3.0);
+                let at = c + 0.1 + 0.8 * vec2f(h, fract(h * 57.0));
+                let r = dot(q - at, q - at);
+                if r < near {
+                    next = near;
+                    other = own;
+                    there = here;
+                    near = r;
+                    own = c;
+                    here = at;
+                } else if r < next {
+                    next = r;
+                    other = c;
+                    there = at;
+                }
             }
         }
     }
     let height = ledge(own);
-    return vec4f(sqrt(next) - sqrt(near), height - ledge(other), dot(normalize(there - here), normalize(u.sun.xy)), height);
+    let gap = sqrt(next) - sqrt(near);
+    if gap > reach {
+        return vec4f(gap, 0.0, 0.0, height);
+    }
+    return vec4f(gap, height - ledge(other), dot(normalize(there - here), normalize(u.sun.xy)), height);
 }
 
 // `stony` and `sand` are the terrain's cover (`Look`), and `pixel` the ground one pixel covers.
@@ -307,6 +315,23 @@ fn land(v: Scene, tint: vec3f, stony: f32, sand: f32, pixel: f32) -> vec3f {
     }
     let edge = 0.50 * patches + 0.35 * ragged + 0.15 * stroke - 0.5 + 0.13 * bristle;
 
+    // How deep the snow lies. Its colour follows this and never the ledges beneath, whose heights
+    // jump from one to the next.
+    let level = stony - 1.0 + 0.6 * edge;
+    var snow = vec3f(0.0);
+    if level > 0.33 {
+        // Sunlit white over soft blue-grey hollows, a little thinner towards its edge.
+        let drifts = 0.30 * broad + 0.28 * patches + 0.28 * ragged + 0.14 * stroke;
+        snow = mix(vec3f(0.755, 0.795, 0.852), vec3f(0.85, 0.868, 0.885), smoothstep(0.26, 0.66, drifts));
+        snow *= 0.97 + 0.03 * smoothstep(0.40, 0.75, level);
+        // Moonlight would otherwise leave it glowing in the dark.
+        snow *= mix(vec3f(1.0), vec3f(0.97, 0.90, 0.80), u.day.w);
+        // From here on even the highest ledge (`rough` 0.22) is covered.
+        if level > 0.65 {
+            return snow;
+        }
+    }
+
     // Broad washes of sun-dried and lush grass in the region's own colour, and short slanting
     // dabs of the brush, in loose drifts rather than everywhere.
     let warm = smoothstep(0.36, 0.64, 0.5 * broad + 0.5 * patches);
@@ -317,8 +342,10 @@ fn land(v: Scene, tint: vec3f, stony: f32, sand: f32, pixel: f32) -> vec3f {
     if bed < 0.75 && pixel < 0.32 {
         var tuft = dab(p, vec2f(0.89, 0.45), 0.66, vec2f(0.40, 0.055), 0.0, 2.5 * patches, 15.0, pixel);
         grass *= 1.0 + tuft.x * keep(0.40, pixel) * cut(0.46, ragged, 0.08) * mix(-0.09, 0.08, step(0.45, tuft.y));
-        tuft = dab(p, vec2f(0.97, 0.24), 1.7, vec2f(0.36, 0.06), 0.0, 5.0 * patches, 17.0, pixel);
-        grass *= 1.0 + tuft.x * keep(0.18, pixel) * cut(0.47, 0.5 * patches + 0.5 * stroke, 0.08) * mix(-0.09, 0.075, step(0.5, tuft.y));
+        if pixel < 0.15 {
+            tuft = dab(p, vec2f(0.97, 0.24), 1.7, vec2f(0.36, 0.06), 0.0, 5.0 * patches, 17.0, pixel);
+            grass *= 1.0 + tuft.x * keep(0.18, pixel) * cut(0.47, 0.5 * patches + 0.5 * stroke, 0.08) * mix(-0.09, 0.075, step(0.5, tuft.y));
+        }
     }
     var c = grass;
 
@@ -341,11 +368,10 @@ fn land(v: Scene, tint: vec3f, stony: f32, sand: f32, pixel: f32) -> vec3f {
     }
 
     // Snow lies in the hollows of the rock first, and deep enough it hides them.
-    let level = stony - 1.0 + 0.6 * edge;
-    var rough = 0.0;
-    if stony > 0.05 && level < 0.72 {
-        let s = crag(p * vec2f(0.125, 0.15) + 0.35 * vec2f(ragged, patches));
-        rough = (s.w - 1.8) * 0.10;
+    // Below this, turf covers even the highest ledge.
+    if bed > 0.23 {
+        let s = crag(p * vec2f(0.125, 0.15) + 0.35 * vec2f(ragged, patches), 0.20 + soft);
+        let rough = (s.w - 1.8) * 0.10;
         let bare = cut(0.50, bed + rough, 0.015 + 0.3 * soft);
         let drop = clamp(abs(s.y), 0.0, 1.0);
         // Snow fills the cracks before it covers the faces.
@@ -360,17 +386,7 @@ fn land(v: Scene, tint: vec3f, stony: f32, sand: f32, pixel: f32) -> vec3f {
         let turf = 1.0 - smoothstep(0.55, 0.95, stony + 0.5 * edge);
         rock = mix(rock, mix(vec3f(0.30, 0.28, 0.26), grass * 0.85, turf), crack * (0.08 + 0.55 * drop));
         c = mix(c, rock, bare);
-    }
-
-    let deep = level - 0.5 * rough;
-    if deep > 0.40 {
-        // Sunlit white over soft blue-grey hollows, a little thinner towards its edge.
-        let drifts = 0.55 * broad + 0.30 * patches + 0.15 * stroke;
-        var snow = mix(vec3f(0.755, 0.795, 0.852), vec3f(0.85, 0.868, 0.885), smoothstep(0.34, 0.60, drifts));
-        snow *= (0.97 + 0.03 * smoothstep(0.50, 0.75, deep)) * (1.0 + 0.012 * bristle);
-        // Moonlight would otherwise leave it glowing in the dark.
-        snow *= mix(vec3f(1.0), vec3f(0.97, 0.90, 0.80), u.day.w);
-        c = mix(c, snow, smoothstep(0.44, 0.54, deep));
+        c = mix(c, snow, smoothstep(0.44, 0.54, level - 0.5 * rough));
     }
     return c;
 }

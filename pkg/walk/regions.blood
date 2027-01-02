@@ -12,6 +12,13 @@ pub struct Look {
     pub normal: math.Vec3
 }
 
+/// One colour for the whole cover, where the ground is too trodden to paint.
+priv fn flat_color(l: Look) -> math.Vec3 {
+    let shift = l.grass.sub(rgb(138, 164, 88)).scale(0.35)
+    l.grass.lerp(rgb(151, 146, 129).add(shift), l.stony.min(1.0))
+        .lerp(rgb(212, 218, 226), (l.stony - 1.0).max(0.0)).lerp(rgb(184, 168, 122), l.sand)
+}
+
 priv fn profile(kind: sim.RegionKind) -> math.Vec4 {
     match kind {
         .Seat => math.Vec4.new(142.0, 164.0, 88.0, 0.24)

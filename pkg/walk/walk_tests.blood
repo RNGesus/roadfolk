@@ -98,10 +98,31 @@ priv fn blends(mesh: Mesh, map: sim.Map, palette: [Look]) -> (u64, u64) {
     (bare, full)
 }
 
-test "aprons and yards start bare and end as the terrain beside them" {
+test "roads, aprons and yards start bare and end as the terrain beside them" {
     let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
     let map = w.map
     let palette = looks(map, w.regions())
+    let (segments, joints) = (0u64, 0u64)
+    for id in 0..w.roads.len().to_u32() {
+        let path = w.roads[id].path
+        if w.roads[id].boat.is_some() { continue }
+        for i in 0..path.len() {
+            if i > 0 {
+                let m = segment_mesh(w, palette, id, i)
+                // Everything but the verge down each side is bare. The pebbles are as well.
+                assert blends(m, map, palette) == (m.vertices.len() - 2 * ROAD_ROWS, 2 * ROAD_ROWS)
+                segments += 1
+            }
+            if joint_at(w, id, i) is .Some(j) {
+                let m = joint_mesh(j, map, palette)
+                let rim = 6 * (JOINT_STEPS + 1)
+                assert blends(m, map, palette) == (m.vertices.len() - rim, rim)
+                joints += 1
+            }
+        }
+    }
+    assert segments > 20 && joints > 20
     let hq = w.buildings[w.hq]
     // The castle's site, then the same building wherever the ground first needs a raised one.
     let (flat, raised) = (false, false)
@@ -119,13 +140,38 @@ test "aprons and yards start bare and end as the terrain beside them" {
         if platform.vertices.is_empty() { flat = true } else { raised = true }
     }
     assert flat && raised
-    let rim = apron_point(map, palette, point(map, hq.node).truncate(), 4.0, 0.65, 0, 0, (1.5, 0.0))
-    let edge = Mesh {}
-    edge.push(rim)
-    assert blends(edge, map, palette) == (0, 1)
+    // Level sites on turf and on rock, trodden by an active building and fresh.
+    for t in [sim.Terrain.Grass, .Mountain] {
+        for active in [true, false] {
+            let n = 0u32
+            for m in 0..map.len() {
+                let (x, y) = map.xy(m)
+                if x > 4 && y > 4 && x < map.w - 5 && y < map.h - 5 && map.terrain[m] == t { n = m }
+            }
+            assert n > 0
+            for m in 0..map.len() { site.map.height[m] = 10 }
+            site.buildings[w.hq].node = n
+            site.buildings[w.hq].state = if active { w.buildings[w.hq].state } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
+            let b = site.buildings[w.hq]
+            assert b.is_active() == active
+            let level = looks(site.map, site.regions())
+            let platform = Mesh {}
+            let apron = foundation(site, level, w.hq.to_u64(), base(site.map, b), mut platform)
+            assert platform.vertices.is_empty()
+            let (bare, full) = blends(apron, site.map, level)
+            assert bare > 0 && full == 80
+            let (centre, half) = (point(site.map, n).truncate(), live3d.footprint_half(b.size_on(site.map)))
+            let inside = 0u64
+            for v in apron.vertices {
+                if length(live3d.position(v).truncate().sub(centre)) > 0.84 * half { continue }
+                assert live3d.normal(v) == math.Vec3.ZERO && v.u == 0.0 && v.v == 0.0
+                inside += 1
+            }
+            assert inside >= 80
+        }
+    }
     let yard = Placement { cluster: .WoodcutterSawhorse, pos: point(map, hq.node), yaw: 0.0, node: hq.node, seed: 1 }
-    let (_, full) = blends(yard.ground_mesh(map, palette), map, palette)
-    assert full == 20
+    assert blends(yard.ground_mesh(map, palette), map, palette) == (21, 20)
     let f = scene_fragment()
     assert f.contains("kind > -1.5 && uv.x < -0.5") && f.contains("kind > -1.5 && uv.x > 0.0 && lit > 0.001")
 }
