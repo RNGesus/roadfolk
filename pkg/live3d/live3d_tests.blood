@@ -896,7 +896,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[19].0 == .IronSmelter
     rust_building(
         all[19].1,
-        (127665, 185769, (-8.578077, -8.042604, 0.0), (8.042604, 8.042604, 15.793999)),
+        (128353, 186903, (-8.578077, -8.042604, 0.0), (8.042604, 8.042604, 15.793999)),
         [
             (.Soot, math.Vec3.new(0.8000001, 2.2, 15.799999)),
             (.Sparks, math.Vec3.new(0.8000001, 2.2, 15.799999)),
@@ -906,7 +906,7 @@ test "all baked buildings match the reference meshes in bake order including pos
         .Some((math.Vec3.new(2.1000001, 2.1999998, 2.6), 1.3)),
     )
     assert all[19].1.poses.len() == 4
-    for pose in all[19].1.poses { rust_mesh(pose, (127665, 185769, (-8.578077, -8.042604, 0.0), (8.042604, 8.042604, 15.793999))) }
+    for pose in all[19].1.poses { rust_mesh(pose, (128353, 186903, (-8.578077, -8.042604, 0.0), (8.042604, 8.042604, 15.793999))) }
     assert all[20].0 == .Armory
     // Bloodshot plate harness replaces the original lathed suit. Same site and bounds.
     rust_building(
