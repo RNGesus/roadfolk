@@ -84,14 +84,13 @@ pub fn sawmill() -> Model {
     // Just in front of the gable posts, so the log clears them.
     let (bx, bh) = (SAWMILL_X1 + 1.08f32, 1.8f32)
     let mid: f32 = (SAWMILL_Y0 + SAWMILL_Y1) * 0.5
-    bench(mut g, mut rng, math.Vec3.new(bx, mid, 0.0), math.Vec3.Y, wide - 0.6, 2.0, bh)
     let (by, r) = (mid - 1.3f32, 2.8f32)
     let centre = math.Vec3.new(bx - 0.2, by, bh + 1.55)
+    saw_table(mut g, math.Vec3.new(bx, mid, bh), wide - 0.6, centre, jitter(mut rng, 0.05))
     // Turning so the teeth come down onto the log's end at the front, as a saw cuts.
     let blade = saw_blade(mut g, centre, math.Vec3.X.neg(), r, SAWMILL_TEETH)
     let log_r: f32 = 1.0
-    // The log is barked before it goes on the bench: pale fresh wood.
-    rod(mut g, Mat.Plank, Mat.Endgrain, 1.2, math.Vec3.new(bx, by + r * 0.5, bh + log_r), math.Vec3.new(bx, mid + 4.1, bh + log_r), log_r, 10)
+    feed_log(mut g, math.Vec3.new(bx, by + r * 0.5, bh + log_r), mid + 4.1)
     let dust = math.Vec3.new(bx + 0.3, by + r * 0.6, bh + log_r * 1.6)
     // Trodden sawdust under the saw.
     litter(mut g, Mat.Endgrain, 0.85, math.Vec2.new(SAWMILL_X0 + 0.4, SAWMILL_Y0 + 0.4), math.Vec2.new(SAWMILL_X1 + 1.9, SAWMILL_Y1 - 0.4))
@@ -105,4 +104,67 @@ pub fn sawmill() -> Model {
     verge(mut g, mut rng, math.Vec2.new(-4.75, 5.1), 0.76)
     verge(mut g, mut rng, math.Vec2.new(6.45, -6.75), 0.9)
     Model { geo: g, emitters: [(Emit.Smoke, smoke), (Emit.Dust, dust)], spin: .Some(spin), lamp: .None }
+}
+
+// Two heavy rails leave a through slot for the blade. A timber skirt screens
+// the teeth below the table and a short bearing post carries the axle behind.
+priv fn saw_table(mut g: Geo, top: math.Vec3, len: f32, axle: math.Vec3, shade: f32) {
+    let (a, b) = (top.y - len * 0.5, top.y + len * 0.5)
+    let under = top.z - 0.56
+    for (lo, hi) in [(top.x - 1.16, axle.x - 0.17), (axle.x + 0.17, top.x + 1.16)] {
+        block(mut g, .Plank, shade * 0.91, math.Vec3.new(lo, a, under), math.Vec3.new(hi, b, top.z), 0.10)
+    }
+    // Keep the trestle feet and splay. The thicker rails seat over their heads.
+    for (y, splay) in [(a + 0.6, -0.25f32), (b - 0.6, 0.25)] {
+        for side in [-1.0f32, 1.0] {
+            let foot = math.Vec3.new(top.x + side * 0.95, y + splay, 0.0)
+            let head = math.Vec3.new(top.x + side * 0.65, y, top.z - 0.42)
+            strut(mut g, .Oak, foot, head, math.Vec3.X.scale(side), 0.4)
+        }
+        let p = math.Vec3.new(top.x + 1.16, y, top.z - 0.28)
+        rod(mut g, .DarkWood, .Bark, 0.86, p.sub(math.Vec3.X.scale(0.06)), p.add(math.Vec3.X.scale(0.06)), 0.13, 8)
+    }
+    block(mut g, .Oak, 0.96, math.Vec3.new(top.x + 0.33, a + 0.72, 0.18), math.Vec3.new(top.x + 0.61, axle.y + 2.47, under), 0.06)
+    block(mut g, .Oak, 1.0, math.Vec3.new(top.x - 1.08, axle.y - 0.42, top.z), axle.add(math.Vec3.new(-0.41, 0.42, 0.36)), 0.08)
+}
+
+// Scraped lengths of honey-coloured sapwood between the remaining bark.
+// Twist each ridge a little along the feed and nick the shoulders at both cuts.
+priv fn feed_log(mut g: Geo, start: math.Vec3, end_y: f32) {
+    let len = end_y - start.y
+    let sides: u64 = 20
+    let wood = Loft.new(sides)
+    let cuts = [0.0f32, 0.16, 0.90, 1.69, 2.76, 3.32, len - 0.21, len]
+    for i in 0..cuts.len() {
+        wood.ring({ j =>
+            let a = j.to_f32() * std.f32.TAU / sides.to_f32()
+            let end = i == 0 || i == cuts.len() - 1
+            let u = cuts[i] + if end { 0.0f32 } else { 0.12 * (4.0 * a + cuts[i]).sin() }
+            let angle = a + 0.11 * (u * 1.75 + a).sin()
+            let ridge = (a * 7.0 + u).sin()
+            let radius = if end { 0.87f32 } else { 0.99 + 0.061 * ridge + 0.045 * (a * 3.0).cos() }
+            let x = -radius * angle.sin()
+            let z = std.f32.max(-1.0, -radius * angle.cos())
+            (math.Vec3.new(x, u, z), math.Vec2.new(u, a))
+        })
+    }
+    g.bloodshot_tinted(.Plank, start, wood.mesh(26.0), { _, _, uv =>
+        let ridge = (7.0 * uv.y + uv.x).sin()
+        let bark = math.Vec3.new(0.61, 0.49, 0.50)
+        let sap = math.Vec3.new(1.22, 1.41, 1.66)
+        if uv.x == 0.0 || uv.x == len { return sap }
+        bark.lerp(sap, (0.56 - 0.61 * ridge + 0.22 * (uv.x * 2.0).sin()).clamp(0.0, 1.0))
+    })
+    // A branch trimmed close to the bark.
+    let knot = start.add(math.Vec3.Y.scale(2.42))
+    let out = math.Vec3.new(0.84, 0.0, 0.54)
+    rod(mut g, .Bark, .Endgrain, 0.78, knot.add(out.scale(0.74)), knot.add(out.scale(1.10)), 0.22, 9)
+    for i in [0u64, cuts.len() - 1] {
+        let points = generate_range(0, sides, { j =>
+            start.add(wood.control_point(i, if i == 0 { sides - 1 - j } else { j }))
+        })
+        let uv = mapped(points, { p => math.Vec2.new(p.x - start.x + 0.09, p.z - start.z - 0.04) })
+        g.next_part()
+        g.face(.Endgrain, 1.17, if i == 0 { math.Vec3.Y.neg() } else { math.Vec3.Y }, points, uv)
+    }
 }
