@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+binary=$("$(dirname "$0")/build" meshreport.main mesh-report)
+exec "$binary" "$@"

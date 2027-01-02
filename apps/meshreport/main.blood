@@ -1,0 +1,118 @@
+/// One stable line per mesh so ordinary diff can isolate a changed pose or yard.
+namespace meshreport
+
+priv const HELP: str = r"Usage: tools/mesh-report [--geometry-only] MODEL ...
+  MODEL is a building name (Farm, CoalMine, ...), Castle, buildings, trees or ruins.
+  Include multiple names separated by spaces. Use --geometry-only to ignore RGB.
+"
+
+priv struct Problem { why: str }
+
+/// Encode fields explicitly. Native layout and float formatting must not hide
+/// changes to normals, signed zero, ink IDs or the order of the triangles.
+priv fn describe(label: str, g: live3d.Geo, geometry_only: bool) -> str {
+    let count = g.vertices.len()
+    let data: Vec<u8> = Vec.with_capacity(count * 37 + g.indices.len() * 4 + 8)
+    data.push_u32_le(g.part)
+    data.push_u32_le(g.roof_max_z().to_bits())
+    for v in g.vertices {
+        for x in [v.x, v.y, v.z, v.nx, v.ny, v.nz, v.nw, v.u, v.v] { data.push_u32_le(x.to_bits()) }
+        data.push(v.a)
+    }
+    for i in g.indices { data.push_u32_le(i) }
+    let shape = std.enc.hex_32(std.crypto.sha256(data))
+    let line = "$label vertices=$count indices=${g.indices.len()} geometry=$shape"
+    if geometry_only { return line }
+    data.clear()
+    for v in g.vertices {
+        data.push(v.r)
+        data.push(v.g)
+        data.push(v.b)
+    }
+    "$line rgb=${std.enc.hex_32(std.crypto.sha256(data))}"
+}
+
+priv fn label_of(kind: sim.BuildingKind) -> str { std.text.show(kind).replace("BuildingKind.", "") }
+
+priv fn building(kind: sim.BuildingKind, castle: bool, emit: (str, live3d.Geo) -> ()) fails { Problem } {
+    let name = if castle { "Castle" } else { label_of(kind) }
+    let .Some(m) = live3d.building_model(kind, if castle { .Castle } else { .Large }) else { fail Problem { why: "missing $name" } }
+    emit(name, m.geo)
+    for i in 0..m.poses.len() { emit("$name/pose/$i", m.poses[i]) }
+    if kind == .Mill {
+        emit("Mill/rotor", live3d.rotor())
+        emit("Mill/sailcloth", live3d.sailcloth())
+    }
+    if !castle {
+        let yards = live3d.yard_clusters(kind)
+        for i in 0..yards.len() { emit("$name/yard/$i", live3d.yard_model(yards[i])) }
+    }
+}
+
+priv fn select(key: str, emit: (str, live3d.Geo) -> ()) fails { Problem } {
+    let name = std.text.lower(key.replace(" ", ""))
+    match name {
+        "buildings" => {
+            for kind in sim.KINDS { building(kind, false, emit)? }
+            building(.Headquarters, true, emit)?
+        }
+        "castle" => building(.Headquarters, true, emit)?
+        "trees" => {
+            for (species, label, count) in [(live3d.TreeSpecies.Oak, "Oak", live3d.OAKS), (.Pine, "Pine", live3d.PINES)] {
+                for i in 0..=count {
+                    let young = i == count
+                    let id = live3d.tree(species, i, young)
+                    let .Some(m) = live3d.nature_model(id) else { fail Problem { why: "missing tree" } }
+                    emit("$label/$i/map", m.geo)
+                    emit("$label/$i/walk", live3d.walk_tree(species, i, young).geo)
+                }
+            }
+        }
+        "ruins" => {
+            for kind in sim.RUIN_KINDS {
+                for variant in [0u8, 1u8] {
+                    let m = live3d.ruin_model(kind, variant)
+                    let label = "${live3d.ruin_slug(kind)}/$variant"
+                    emit(label, m.geo)
+                    for i in 0..m.floating.len() { emit("$label/piece/$i", m.floating[i].geo) }
+                }
+            }
+        }
+        _ => {
+            for kind in sim.KINDS {
+                if std.text.lower(label_of(kind)) == name {
+                    building(kind, false, emit)?
+                    return
+                }
+            }
+            fail Problem { why: "unknown model '$key'" }
+        }
+    }
+}
+
+priv fn report(args: Vec<str>) -> str fails { Problem } {
+    let lines: Vec<str> = []
+    let geometry_only = args.contains("--geometry-only")
+    for arg in args {
+        if arg != "--geometry-only" {
+            select(arg, { label, g => lines.push(describe(label, g, geometry_only)) })?
+        }
+    }
+    if lines.is_empty() { fail Problem { why: "choose at least one model" } }
+    lines.push("")
+    std.text.join(lines, "\n")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            let help = args.contains("--help") || args.contains("-h")
+            std.sys.Stdio.write_out(if help { HELP } else { report(args)? })?
+            0
+        } catch {
+            Problem { why } => { std.sys.Stdio.eprintln("mesh-report: $why\n$HELP"); 2 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("mesh-report: cannot write report"); 1 }
+        }
+    }
+}

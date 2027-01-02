@@ -1,0 +1,36 @@
+namespace meshreport
+
+test "a paint pass can change only RGB" {
+    let g = live3d.yard_model(.FarmBales)
+    let original = describe("bales", g, false)
+    let geometry = describe("bales", g, true)
+    assert original.starts_with(geometry) && !geometry.contains("rgb=")
+    g.vertices[0].b ^= 1
+    assert describe("bales", g, false) != original
+    assert describe("bales", g, true) == geometry
+    g.vertices[0].a ^= 1
+    assert describe("bales", g, true) != geometry
+    g.vertices[0].a ^= 1
+    g.vertices[0].nw += 1.0
+    assert describe("bales", g, true) != geometry
+    g.vertices[0].nw -= 1.0
+    let first = g.vertices[0]
+    g.vertices[0].x += 1.0
+    assert describe("bales", g, true) != geometry
+    g.vertices[0] = first
+    g.vertices[0].nz += 1.0
+    assert describe("bales", g, true) != geometry
+    g.vertices[0] = first
+    assert describe("bales", g, true) == geometry
+    g.indices.swap(0, 1)
+    assert describe("bales", g, true) != geometry
+}
+
+test "reports include all poses and yard props and reject unmatched selections" {
+    let result = report(["--geometry-only", "well"])?
+    assert result.starts_with("Well vertices=")
+    assert result.contains("Well/pose/4 ") && result.contains("Well/yard/2 ")
+    assert !result.contains("rgb=")
+    assert (try report(["Well", "Typo"])) is .Err(_)
+    assert (try report(["--geometry-only"])) is .Err(_)
+}

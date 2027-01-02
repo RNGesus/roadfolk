@@ -82,6 +82,8 @@ Drive the running game only when a script can't reach the state you need: an unr
 
 For modelling, check the [Bloodshot kit](pkg/live3d/API.md#sculpted-forms) before writing custom vertices and normals. It ships in the workspace. Try rings for shells, open rows for cloth and per-vertex tints for painted folds or ridges. Keep simple kit primitives where they already fit. Run `tools/blood test live3d -k Bloodshot` for the adapter, then check the affected model in both views.
 
+For mesh comparisons, use [`tools/mesh-report`](docs/art-review.md#compare-mesh-data-before-and-after-an-edit) before and after an edit. Add `--geometry-only` to ignore RGB during a paint pass.
+
 Always split gameplay features from art so neither blocks the other, and track the split with GitHub sub-issues.
 
 - **Parent issue with sub-issues.** Keep the feature itself as the parent GitHub issue, and file separate sub-issues for its independent tracks: gameplay/sim work (`enhancement`), each art pass (`art`), and follow-up polish or rewards that can land on their own. Link them with `gh issue create --parent <N>` or `gh issue edit <P> --add-sub-issue <N>` (and `--add-blocked-by` only when there is a real ordering dependency). Close each sub-issue when its PR merges; close the parent once all sub-issues are done.

@@ -1,0 +1,11 @@
+/// Offline mesh comparisons without a rendering context.
+Package {
+    name: "meshreport"
+    entry: "meshreport.main"
+    src: "."
+    caps: [.Stdio, .Env]
+    deps: [
+        Dep { name: "sim" }
+        Dep { name: "live3d" }
+    ]
+}

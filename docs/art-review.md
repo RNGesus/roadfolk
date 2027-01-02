@@ -70,6 +70,33 @@ FFMPEG=/path/to/ffmpeg tools/variants --view "demo&seed=7&walk&look-at=18,9" \
 - The user answers with a name, or "that one, but less of X". The winning values go into `assets/tune.txt`
   and are committed; variant files stay out of the repo.
 
+### Compare mesh data before and after an edit
+
+Use `tools/mesh-report` to check a Bloodshot refactor or a paint pass on
+the CPU. Run the same command on the same host before and after editing.
+
+```sh
+mkdir -p target
+tools/mesh-report Farm CoalMine > target/before.txt
+# Edit the models, then run the comparison.
+tools/mesh-report Farm CoalMine > target/after.txt
+diff -u target/before.txt target/after.txt
+```
+
+Each line identifies one mesh with vertex and index counts and separate
+SHA-256 hashes for geometry and RGB. Geometry includes positions, normals,
+grain codes, UVs, ink IDs, index order, part count and roof height. For an
+RGB-only pass use `--geometry-only` on both runs and expect an empty diff.
+Check the full report too to see which meshes changed colour.
+
+- A building name includes its extra poses and yard props. `buildings` covers
+  all kinds, both headquarters sizes and the Mill rotor and sailcloth.
+- `trees` covers map and walk trees, including saplings. `ruins` covers
+  both accents on flat ground at the initial stage, including floating parts.
+
+The report covers the generated mesh buffers. Check placement, animation,
+lighting, effects and the final look in the game as usual.
+
 ### Compare two models through a full turn
 
 The native turntable uses the walk's meshes and lighting. It prepares each model once

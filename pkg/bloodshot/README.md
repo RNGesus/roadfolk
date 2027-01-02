@@ -69,6 +69,8 @@ tools/blood test --release -k Bloodshot
 The tests cover topology, triangle limits, winding, materials, ink groups,
 roof height, walk occlusion and a native GPU bake. For a game asset, also
 check its [turntable, parts and gameplay views](../../docs/art-review.md).
+Use [`tools/mesh-report`](../../docs/art-review.md#compare-mesh-data-before-and-after-an-edit)
+to compare mesh data across revisions or verify that a tint changed only RGB.
 
 ## Source and updates
 
