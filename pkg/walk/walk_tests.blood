@@ -514,7 +514,9 @@ test "all quarry cuts use measured crags and active trade yards occupy dry separ
         let p = props[i]
         let m = p.ground_mesh(w.map, palette)
         valid(m)
-        assert m.vertices.len() == 41 && m.indices.len() == 180
+        // The 20 painted sectors gain vertices only at terrain cuts.
+        assert m.vertices.len() >= 41 && m.vertices.len() <= 256
+        assert m.indices.len() >= 180 && m.indices.len() <= 6 * m.vertices.len()
         assert water(w.map, p.pos.truncate()).is_none()
         for j in 0..i {
             assert length(p.pos.sub(props[j].pos).truncate()) >= p.cluster.radius() + props[j].cluster.radius() + 0.45

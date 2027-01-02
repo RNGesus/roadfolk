@@ -17,6 +17,8 @@ priv const CRUMBLE: f32 = 0.14
 priv const CRUMBLE_LIFT: f32 = 0.112
 priv const RIM_LIFT: f32 = 0.09
 priv const VERGE_LIFT: f32 = 0.045
+/// Leave enough space to fade from the brown rim to grass, even on bends.
+priv const MIN_FADE: f32 = 0.7
 /// A joint lies this far under a road that enters it, and over two that overlap.
 priv const TUCK: f32 = 0.003
 /// Half widths from the centre: the worn stripe, the rut and the plain tread.
@@ -53,7 +55,7 @@ priv fn mottle(p: math.Vec2, salt: u32) -> f32 {
 
 /// A ragged verge, `reach` from the centre on average.
 priv fn fray(p: math.Vec2, reach: f32) -> f32 {
-    reach + 0.45 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
+    reach + 0.34 * ((p.x * 0.43 + p.y * 0.71).sin() + 0.6 * (p.y * 1.37 - p.x * 0.29).cos())
 }
 
 priv fn rim_color(gravel: f32) -> math.Vec3 { rgb(145, 118, 82).lerp(rgb(140, 131, 112), gravel) }
@@ -165,8 +167,8 @@ priv fn joint_mesh(j: Joint, map: sim.Map, palette: [Look]) -> Mesh {
             // A bare bend meets its arms vertex for vertex.
             let (rim, outer) = if j.flag {
                 let rim = worn_to + (RIM - 1.0) * half
-                (rim, (worn_to + fray(at.add(d.scale(1.5)), (VERGE - 1.0) * half)).max(rim + 0.5))
-            } else { (worn_to * RIM, (corner * fray(at, VERGE * half)).max(worn_to * RIM + 0.5 * corner)) }
+                (rim, (worn_to + fray(at.add(d.scale(1.5)), (VERGE - 1.0) * half)).max(rim + MIN_FADE))
+            } else { (worn_to * RIM, (corner * fray(at, VERGE * half)).max(worn_to * RIM + MIN_FADE * corner)) }
             for (x, lift) in [(worn_to + CRUMBLE * corner, if j.flag { RIM_LIFT } else { CRUMBLE_LIFT }), (rim, RIM_LIFT)] {
                 m.vertices.push(land_vertex(grounded(map, at.add(d.scale(x)), lift), c, math.Vec3.ZERO))
             }
@@ -286,7 +288,11 @@ priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Me
                 let p = a.add(along.scale(station(row, span, d))).add(side.scale(d))
                 m.vertices.push(land_vertex(grounded(map, p, lift), c, math.Vec3.ZERO))
             }
-            let d = (fray(centre, VERGE * half) + edge - half).max(rim + 0.5)
+            // The two rows at a third meet on the centre line but may
+            // be several units apart at the verge. Sample wear out there.
+            let outer = if row == 0 || row == ROAD_ROWS - 1 { centre }
+                else { a.add(along.scale(station(row, span, VERGE * half))) }
+            let d = (fray(outer, VERGE * half) + edge - half).max(rim + MIN_FADE)
             m.vertices.push(verge(map, palette, a.add(along.scale(station(row, span, d))).add(side.scale(d)), c))
         }
         m.grid(base, ROAD_ROWS, ROAD_COLUMNS)
