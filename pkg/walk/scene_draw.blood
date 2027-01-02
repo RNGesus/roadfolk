@@ -56,8 +56,8 @@ priv fn resident(mut f: WalkFrame, at: math.Vec3, a: Architecture, kind: sim.Bui
     }
 }
 
-priv fn shadow(mut f: WalkFrame, pass: Pass, map: sim.Map, at: math.Vec3, node: u32, yard: f32, bank: Models, id: u64, scale: f32 = 1.0) {
-    let receiver = shade_mesh(f.viewpoint.light, bank.shades[id].half * scale, at, MODEL_YAW, yard, map, .Some(node))
+priv fn shadow(mut f: WalkFrame, pass: Pass, map: sim.Map, at: math.Vec3, node: u32, yard: f32, bank: Models, id: u64, scale: f32 = 1.0, raised: bool = false) {
+    let receiver = shade_mesh(f.viewpoint.light, bank.shades[id].half * scale, at, MODEL_YAW, yard, map, .Some(node), raised)
     let mesh_id = f.store(move receiver)
     f.draws.push(InstanceParams { pass, mesh_id, surface: .Shadow(id), blend: .Alpha, depth_write: false, node: .Some(node) })
 }
@@ -69,7 +69,8 @@ priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, mut dot
         if !f.visible(point(map, b.node)) { continue }
         let (p, footing_id, model) = s.layout.sites[i]
         let node = b.node
-        if !s.layout.meshes[footing_id - LAYOUT_BASE].indices.is_empty() {
+        let raised = !s.layout.meshes[footing_id - LAYOUT_BASE].indices.is_empty()
+        if raised {
             f.draws.push(InstanceParams { pass: .Buildings, mesh_id: footing_id, node: .Some(node), footing: .Some(p) })
         }
         let .Some(id) = model else { continue }
@@ -81,7 +82,7 @@ priv fn draw_sites(mut f: WalkFrame, world: sim.World, mut s: WalkScene, mut dot
         let c = sunlight.condition(world, b)
         let d = InstanceParams { pass: .Buildings, mesh_id: a.at(angle), node: .Some(node), model: transform, lighting: .Building, condition: c }
         if whole {
-            shadow(mut f, .Buildings, map, p, node, half, s.models, a.shade)
+            shadow(mut f, .Buildings, map, p, node, half, s.models, a.shade, 1.0, raised)
         } else { d.cut = a.height * b.build_fraction() }
         if b.is_active() {
             if a.lamp is .Some((lamp, strength)) {

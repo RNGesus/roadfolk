@@ -83,7 +83,7 @@ test "contact spokes follow terrain while only UV rotates, with culling and reba
     assert batch.mesh.vertices.len() == 21 && batch.mesh.indices.len() == 54
     assert batch.mesh.vertices[14].z == at.z + 1.0
     valid(batch.mesh)
-    let shadow = shade_mesh(light, 24.0, at, MODEL_YAW, 8.0, w.map, .Some(n))
+    let shadow = shade_mesh(light, 24.0, at, MODEL_YAW, 8.0, w.map, .Some(n), true)
     valid(shadow)
     assert shadow.vertices[0].nz < 0.0 && shadow.vertices[4].nz > 0.0
     assert shadow.vertices[4].nw == 0.0

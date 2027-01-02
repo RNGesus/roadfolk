@@ -173,6 +173,51 @@ test "yard mats clear the mine road crease and fade below the road shoulder" {
     }
 }
 
+test "earth apron shadows clear the fill and cross the walls without a step" {
+    let sites: u64 = 0
+    let (bakery, smelter) = (false, false)
+    for seed in [7u64, 11, 23] {
+        let w = sim.World.new(seed)
+        let _ = sim.scenario.build_demo_economy(mut w)
+        let palette = looks(w.map, w.regions())
+        for i in 0..w.buildings.len() {
+            let b = w.buildings[i]
+            let at = base(w.map, b)
+            let platform = Mesh {}
+            let apron = foundation(w, palette, i, at, mut platform)
+            if !platform.indices.is_empty() || apron.vertices.is_empty() { continue }
+            let half = live3d.footprint_half(b.size_on(w.map))
+            let shadow = shade_mesh(sunlight.Light.at(9603), 1.8 * half, at, MODEL_YAW, half, w.map, .Some(b.node))
+            // Sample the actual triangles, including the ragged outer rings.
+            // The approach path has no normals and runs beyond the apron.
+            for t in 0..apron.indices.len() / 3 {
+                if apron.vertices[apron.indices[3 * t]].nz == 0.0 { continue }
+                let v = [live3d.position(apron.vertices[apron.indices[3 * t + j]]) for j in 0..3]
+                let (a, m, c) = (v[0], v[1], v[2])
+                for p in [a, m, c, a.lerp(m, 0.5), m.lerp(c, 0.5), c.lerp(a, 0.5), a.add(m).add(c).scale(1.0 / 3.0)] {
+                    let .Some(z) = topmost(shadow, p.truncate()) else { fail NotFound {} }
+                    assert z > p.z + 0.01
+                }
+            }
+            // A flat quad over a lower hillside leaves a slit at eye level.
+            for side in 0..4 {
+                for j in 0..24 {
+                    let d = rotate(axis(MODEL_YAW), CORNERS[side].lerp(CORNERS[(side + 1) % 4], j.to_f32() / 24.0))
+                    let .Some(inside) = topmost(shadow, at.truncate().add(d.scale(half - 0.01))) else { fail NotFound {} }
+                    let .Some(outside) = topmost(shadow, at.truncate().add(d.scale(half + 0.01))) else { fail NotFound {} }
+                    assert (inside - outside).abs() < 0.005
+                }
+            }
+            // A positive extent would discard the shadow inside the square.
+            for v in shadow.vertices { assert v.nz <= 0.0 }
+            sites += 1
+            bakery = bakery || seed == 7 && b.kind == .Bakery && b.node == w.map.node(32, 28)
+            smelter = smelter || seed == 11 && b.kind == .IronSmelter && b.node == w.map.node(33, 28)
+        }
+    }
+    assert sites == 28 && bakery && smelter
+}
+
 test "a faded fisher yard cannot cut through its neighbour's worn centre" {
     let w = sim.World.new(7)
     let _ = sim.scenario.build_demo_economy(mut w)

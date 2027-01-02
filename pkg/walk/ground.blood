@@ -238,20 +238,24 @@ pub fn sunk(map: sim.Map, p: math.Vec3, radius: f32) -> math.Vec3 {
     p.truncate().extend(z)
 }
 
-pub fn nearby_faces(map: sim.Map, node: u32, half: f32, draw: ([math.Vec3; 3]) -> ()) {
+/// Optional fill gives the level and half width of a raised patch of earth.
+pub fn nearby_faces(map: sim.Map, node: u32, half: f32, draw: ([math.Vec3; 3]) -> (), fill: Option<(f32, f32)> = .None) {
     let (cx, cy) = map.xy(node)
     let at = node_xy(map, node)
     let reach = half * 1.41421356
     let r = (reach / ROW).ceil().to_u32() + 1
     let limit = reach + STEP * 0.6
+    let (level, width) = fill ?? (std.f32.MIN, 0.0)
+    let fill_limit = width * 1.41421356 + STEP * 0.6
     for y in cy.saturating_sub(r)..std.num.min(cy + r, map.h - 1) {
         for x in cx.saturating_sub(r)..std.num.min(cx + r, map.w - 1) {
             for t in triangles(map, x, y) {
                 let delta = node_xy(map, t[0]).add(node_xy(map, t[1])).add(node_xy(map, t[2])).scale(1.0 / 3.0).sub(at)
-                if delta.dot(delta) >= limit * limit { continue }
+                let d2 = delta.dot(delta)
+                if d2 >= limit * limit { continue }
                 let k = [knot(map, t[0]), knot(map, t[1]), knot(map, t[2])]
-                // A flat receiver needs no subdivisions, even for large shadows.
-                if k[0].at.z == k[1].at.z && k[0].at.z == k[2].at.z {
+                // Below an earth apron the fill can bend even a flat receiver.
+                if (k[0].at.z >= level || d2 >= fill_limit * fill_limit) && k[0].at.z == k[1].at.z && k[0].at.z == k[2].at.z {
                     draw([k[0].at, k[1].at, k[2].at])
                     continue
                 }

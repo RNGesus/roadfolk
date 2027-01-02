@@ -164,6 +164,9 @@ priv fn Mesh.raised_site(mut m: Mesh, map: sim.Map, centre: math.Vec3, half: f32
     }
 }
 
+/// Fill dips under the walls, easing back to the hillside at the last ring.
+priv fn apron_fill(dip: f32, f: f32) -> f32 { dip.max(0.0) * (1.0 - ease(1.0, 1.5, f)) }
+
 priv fn apron_point(map: sim.Map, palette: [Look], centre: math.Vec3, half: f32, wear: f32, seed: u32, j: u64, ring: (f32, f32)) -> scene.SceneLitVertex {
     let (f, w) = ring
     let a = j.to_f32() / 40.0 * std.f32.TAU
@@ -173,9 +176,7 @@ priv fn apron_point(map: sim.Map, palette: [Look], centre: math.Vec3, half: f32,
     let at = centre.truncate().add(rotate(axis(MODEL_YAW), d.scale(reach * f * rag)))
     let earth = rgb(158, 138, 96)
     let v = ground_vertex(map, palette, at, 0.05, earth, 1.0)
-    // Fill shallow dips under the walls with packed earth, then blend
-    // back to the hillside before the frayed edge of the yard.
-    v.z += (centre.z + 0.05 - v.z).max(0.0) * (1.0 - ease(1.0, 1.5, f))
+    v.z += apron_fill(centre.z + 0.05 - v.z, f)
     let k = w * wear * (0.85 + 0.3 * scene.hash01(seed.wrapping_mul(97).wrapping_add(j.to_u32() * 7 + (f * 10.0).to_u32())))
     let grass = rgb(v.r, v.g, v.b)
     land_vertex(live3d.position(v), grass.lerp(earth, k.min(1.0)), live3d.normal(v))
