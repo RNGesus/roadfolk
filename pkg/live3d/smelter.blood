@@ -1,12 +1,11 @@
 namespace live3d
 
-// The iron smelter: a squat stone furnace drawing in over stepped shoulders to a tall stack, its
-// arched mouth raised on steps to the front and roaring with fire, a tiled stone hall behind it, and a coal shed leaning against the hall to the left, as in
-// the painting it replaces.
+// The iron smelter: a squat stone furnace drawing in over sloping shoulders to a tall stack, its
+// arched mouth raised on steps and banked with coals. A tiled hall stands behind it, with a
+// coal shed leaning against the hall on the left.
 //
 // What it shows follows what it does (smelts iron ore with coal): coal heaped in the shed, ore
-// piled by the furnace mouth, the fire roaring in it, and finished iron bars stacked by the
-// barrels.
+// piled by the furnace mouth, the fire pulsing in it, and finished iron bars beside the steps.
 // The hall, in model units around the node: the ridge runs along y.
 priv const SMELTER_X0: f32 = -7.2
 priv const SMELTER_X1: f32 = -1.6
@@ -20,6 +19,8 @@ priv const SMELTER_FX1: f32 = 3.4
 priv const SMELTER_FY0: f32 = -0.9
 priv const SMELTER_FY1: f32 = 5.3
 priv const SMELTER_FH: f32 = 6.6
+priv const SMELTER_TURN: f32 = std.f32.PI / 12.0
+priv const HEARTH_LIP: f32 = 0.16
 
 /// The size of the roof tiles against the usual ones: about those of the headquarters' turrets,
 /// small enough for these short slopes to show their courses.
@@ -66,54 +67,98 @@ priv fn smelter_build(frame: u64) -> Model {
     roof.build_finer(mut g, mut rng, SMELTER_TILES)
     roof.gable_end(mut g, mut rng, 1.0)
     roof.gable_end(mut g, mut rng, -1.0)
-    // The furnace: coursed stone with big corner stones, a stepped course on top, the arched
-    // mouth in front.
+    // Lay the same bonded courses as the hall, then draw them in around the hearth.
+    let c = math.Vec2.new((SMELTER_FX0 + SMELTER_FX1) * 0.5, (SMELTER_FY0 + SMELTER_FY1) * 0.5)
     let faces: [(Frame, f32); 3] = [
         (Frame.new(math.Vec3.new(SMELTER_FX1, SMELTER_FY0, 0.0), math.Vec3.Y, math.Vec3.X), SMELTER_FY1 - SMELTER_FY0),
         (Frame.new(math.Vec3.new(SMELTER_FX1, SMELTER_FY1, 0.0), math.Vec3.X.neg(), math.Vec3.Y), SMELTER_FX1 - SMELTER_FX0),
         (Frame.new(math.Vec3.new(SMELTER_FX0, SMELTER_FY0, 0.0), math.Vec3.X, math.Vec3.Y.neg()), SMELTER_FX1 - SMELTER_FX0),
     ]
     // The arch ends on a bed, so the course over it runs right across the front.
-    let (mu, mz, mw, mh) = (1.2f32, 1.2f32, 3.8f32, 3.9f32)
+    let (mu, mz, mw, mh) = (1.05f32, 1.2f32, 4.1f32, 3.9f32)
     let mouth = arched_hole(mu, mz, mw, mh)
     let walls: [(Frame, f32, Vec<Hole>); 3] = map3([0u64, 1, 2], { i => (faces[i].0, faces[i].1, []) })
     walls[0].2.push(mouth)
+    let body = g.vertices.len()
+    let marks = g.walls.len()
     masonry(mut g, mut rng, walls, (0.0, SMELTER_FH), Mat.Limestone)
-    // The top: a cornice of slabs, then two courses stepping in to the foot of the stack, as the
-    // painted furnace's shoulders draw in to its chimney.
+    let wall = math.Vec2.new(SMELTER_FX1, SMELTER_FY1).sub(c)
+    let foot = math.Vec2.new(2.71, 3.32)
+    let batter = math.Vec2.new(0.035, 0.062)
+    furnace_stones(mut g, body, c, wall, foot, batter, 0.0)
+    // The turn draws the shed-side wall away from the hall. Stretch its rear
+    // stones into the hall, keeping the bond and the same number of courses.
+    let stretch = 1.8f32
+    for i in body..g.vertices.len() {
+        let v = g.vertices[i]
+        if v.x < 0.0 && v.y < c.y {
+            v.x *= stretch
+            v.nx /= stretch
+            let n = unit3(normal(v))
+            set_normal(mut v, n)
+            g.vertices[i] = v
+        }
+    }
+    // Keep the bond and random stream of the three courses. Each now slopes to
+    // meet the foot of the next, with a small lip below the chimney.
     let entries = [(0.25f32, SMELTER_FH, SMELTER_FH + 0.6f32), (-0.5f32, SMELTER_FH + 0.6f32, SMELTER_FH + 1.4f32), (-1.1f32, SMELTER_FH + 1.4f32, SMELTER_FH + 2.2f32)]
     for k in 0..entries.len() {
+        let start = g.vertices.len()
         let (out, z0, z1) = entries[k]
         let tone = jitter(mut rng, 0.03)
-        // The pointing of the steps reaches down into the course below, or light shows through
-        // the bed. That of the cornice would hang out over the wall.
-        let foot: f32 = if k == 0 { z0 } else { z0 - 0.1 }
-        core(mut g, Mat.Limestone, smelter_build_plan(out), (foot, z1 - 0.1))
         let (at, turned) = (smelter_build_plan(out), k % 2 == 1)
+        core(mut g, Mat.Limestone, at, (z0 - 0.08, z1))
         course(mut g, mut rng, (Mat.Limestone, tone, 1.7), at, (z0, z1), 1.0, turned)
+        furnace_stones(mut g, start, c, wall.add(math.Vec2.splat(out)), math.Vec2.new(2.6, 3.0), math.Vec2.new(0.38, 0.52), SMELTER_FH)
     }
-    // The mouth, raised on steps, the fire roaring in it: embers heaped on the hearth and the
-    // back of the firebox glowing.
     let mouth_f = faces[0].0
-    arched_opening(mut g, mut rng, mouth_f, mu, mz, mw, mh, 2.2, Mat.Limestone, SMELTER_FH)
-    // The firebox is lined with firebrick that the fire lights from inside (the lamp), a glowing
-    // seam of embers along the back.
-    mouth_f.boxed(mut g, Mat.Ore, 0.8, (mu, mu + mw), (mz, mz + mh), (-2.15, -2.05), 0.0)
-    mouth_f.boxed(mut g, Mat.Ember, 0.6, (mu + 0.5, mu + mw - 0.5), (mz, mz + 1.0), (-2.05, -1.95), 0.0)
-    steps(mut g, mut rng, mouth_f, mu - 0.7, mu + mw + 0.7, 3, mz / 3.0, 0.7)
+    let arch = g.vertices.len()
+    let spring = mz + mh - mw * 0.5
+    g.tinted({ mut ring =>
+        arch_ring(mut ring, mut rng, mouth_f, mu, mz, mw, mh, Mat.Limestone, SMELTER_FH)
+    }, { _, v =>
+        // Carry the reflected fire up the inner arris and fade across each stone.
+        let radial = math.Vec2.new(v.y - c.y, std.f32.max(v.z - spring, 0.0))
+        let rim = 1.0 - smoothstep(0.0, 0.48, radial.length() - mw * 0.5)
+        let heat = rim * (1.0 - 0.54 * smoothstep(mz, mz + mh, v.z))
+        math.Vec3.new(1.03 + 0.38 * heat, 0.98 - 0.47 * heat, 0.94 - 0.80 * heat)
+    })
+    furnace_stones(mut g, arch, c, wall, foot, batter, 0.0)
+    smelter_hearth(mut g, mouth_f, mu + mw * 0.5, mz, mw * 0.5, mh)
+    smelter_steps(mut g, mut rng, mouth_f, mu, mw, mz + HEARTH_LIP)
     let fire_at = mouth_f.at(mu + mw * 0.5, mz, -1.45)
     fire(mut g, mut rng, mouth_f, fire_at, frame)
-    // Pokers and tongs leant on the arch.
-    for (u, lean) in [(mu + mw + 0.9, 0.5f32), (mu + mw + 1.4, 0.8)] {
-        let foot = mouth_f.at(u, 0.05, 1.1)
-        let top = mouth_f.at(u - lean, 3.6, 0.43)
-        rod(mut g, Mat.Iron, Mat.Iron, 1.0, foot, top, 0.09, 5)
-        rod(mut g, Mat.Iron, Mat.Iron, 1.0, foot, foot.add(unit3(top.sub(foot)).scale(0.6)).add(mouth_f.u.scale(0.3)), 0.08, 4)
-    }
-    // The stack, rising from the stepped top in two stages, each capped like a chimney.
-    let c = math.Vec2.new((SMELTER_FX0 + SMELTER_FX1) * 0.5, (SMELTER_FY0 + SMELTER_FY1) * 0.5)
+    // Lean the tongs and a shorter poker against the spring of the arch.
+    let jaws = g.vertices.len()
+    tongs(mut g, Frame.new(math.Vec3.ZERO, mouth_f.u, mouth_f.n), math.Vec3.ZERO, 3.6)
+    let lean = math.Quat.from_axis_angle(unit3(math.Vec3.new(-0.5, 1.0, 0.0)), -0.32)
+    pose(mut g, jaws, lean, mouth_f.at(mu + mw + 0.68, 3.485, 0.19))
+    let toe = mouth_f.at(mu + mw + 0.77, 0.05, 1.1)
+    rod(mut g, .Iron, .Steel, 1.35, toe, mouth_f.at(mu + mw + 0.22, 3.04, 0.28), 0.08, 5)
+    rod(mut g, .Iron, .Steel, 1.35, toe, toe.add(math.Vec3.new(0.0, 0.30, 0.37)), 0.07, 4)
+    // The lower shaft flares into the stone shoulders.
+    let shaft = g.vertices.len()
     chimney(mut g, mut rng, c, SMELTER_FH + 2.2, 11.4, 2.9, Mat.Limestone)
+    furnace_stones(mut g, shaft, c, math.Vec2.splat(1.45), math.Vec2.splat(1.62), math.Vec2.splat(0.12), SMELTER_FH + 2.2)
+    let neck = g.vertices.len()
     let stack = chimney(mut g, mut rng, c, 11.8, 15.4, 2.3, Mat.Limestone)
+    furnace_stones(mut g, neck, c, math.Vec2.splat(1.15), math.Vec2.splat(1.26), math.Vec2.splat(0.04), 11.8)
+    // Turn the oven, fittings and chimney together about the stack's centre.
+    let turn = math.Quat.from_rotation_z(SMELTER_TURN)
+    let offset = c.extend(0.0).sub(turn.mul_vec3(c.extend(0.0)))
+    pose(mut g, body, turn, offset)
+    for i in marks..g.walls.len() {
+        // The shed-side courses run along +X. Extend their marked spans too.
+        if g.walls[i].u == math.Vec3.X {
+            let (a, b) = g.walls[i].us
+            let x = g.walls[i].o.x
+            g.walls[i].us = (a + std.f32.min(x + a, 0.0) * (stretch - 1.0), b + std.f32.min(x + b, 0.0) * (stretch - 1.0))
+        }
+        g.walls[i].o = turn.mul_vec3(g.walls[i].o).add(offset)
+        g.walls[i].u = turn.mul_vec3(g.walls[i].u)
+    }
+    let glow = turn.mul_vec3(fire_at).add(offset)
+    let lamp = turn.mul_vec3(mouth_f.at(mu + mw * 0.5, mz + 1.4, -1.3)).add(offset)
     // The coal shed, built against the hall's long wall beside the furnace: two plank side
     // walls under a tiled lean-to hung from the wall, its front on posts, coal heaped inside.
     let (sx0, sx1, sy0, sy1) = (SMELTER_X1, 5.0f32, SMELTER_Y0, -1.2f32)
@@ -178,58 +223,198 @@ priv fn smelter_build(frame: u64) -> Model {
         let p = math.Vec3.new(sx1 - 0.3 + (k % 2).to_f32() * 0.5, sy0 + 1.2 + k.to_f32() * 0.7, 0.2)
         stone(mut g, mut rng, Mat.Coal, p, math.Vec3.splat(0.5), k.to_f32() * 1.3)
     }
-    // Ore piled by the shed, iron bars stacked beside barrels at the right.
+    // Ore piled by the shed.
     for k in 0..7 {
         let a: f32 = k.to_f32() * 2.2
         let p = math.Vec3.new(6.3 + a.cos() * 0.75, -1.9 + a.sin() * 0.85, if k == 6 { 0.5 } else { 0.0 })
         stone(mut g, mut rng, Mat.Ore, p, math.Vec3.new(0.75, 0.65, 0.55), a)
     }
+    // Stack the bars alongside the left edge of the steps, clear of the treads.
+    let bars = g.vertices.len()
     for row in 0..3 {
         for k in 0..(4 - row) {
-            let o = math.Vec3.new(4.4 + k.to_f32() * 0.55 + row.to_f32() * 0.27, 2.4, row.to_f32() * 0.32)
-            cuboid(mut g, Mat.Iron, jitter(mut rng, 0.08) * 1.25, o, math.Vec3.X.scale(0.45), math.Vec3.Y.scale(1.8), math.Vec3.Z.scale(0.3), 0.06)
+            let o = math.Vec3.new(4.4, -1.95 + k.to_f32() * 0.55 + row.to_f32() * 0.27, row.to_f32() * 0.32)
+            cuboid(mut g, Mat.Iron, jitter(mut rng, 0.08) * 1.25, o, math.Vec3.X.scale(1.8), math.Vec3.Y.scale(0.45), math.Vec3.Z.scale(0.3), 0.06)
         }
     }
-    barrel(mut g, mut rng, math.Vec3.new(5.4, 6.1, 0.0), 1.0, 2.2, Mat.Plank)
-    barrel(mut g, mut rng, math.Vec3.new(3.2, 6.6, 0.0), 0.95, 2.1, Mat.Water)
+    pose(mut g, bars, turn, offset)
+    barrel(mut g, mut rng, math.Vec3.new(4.9, 6.75, 0.0), 1.0, 2.2, Mat.Plank)
+    barrel(mut g, mut rng, math.Vec3.new(2.2, 6.98, 0.0), 0.95, 2.1, Mat.Water)
     bush(mut g, mut rng, math.Vec3.new(SMELTER_X0 + 0.6, SMELTER_Y1 - 0.1, 0.0), 1.2)
     Model {
         geo: g,
-        emitters: [(Emit.Soot, stack), (Emit.Sparks, stack), (Emit.Glow, stack.sub(math.Vec3.Z.scale(0.2))), (Emit.Glow, fire_at.add(math.Vec3.Z.scale(0.6)))],
-        lamp: .Some((mouth_f.at(mu + mw * 0.5, mz + 1.4, -1.3), 1.3)),
+        emitters: [(Emit.Soot, stack), (Emit.Sparks, stack), (Emit.Glow, stack.sub(math.Vec3.Z.scale(0.2))), (Emit.Glow, glow.add(math.Vec3.Z.scale(0.6)))],
+        lamp: .Some((lamp, 1.3)),
     }
 }
 
-/// The fire on the hearth at `hearth`, in the mouth `f` looks out of: a bed of coal glowing
-/// through, and tongues of flame, each red-orange outside, orange within and yellow-white at
-/// its heart, leaning a little towards the mouth. `frame` (0..[`FIRE_FRAMES`]) sets how they lick.
+/// Round the corners and taper each band of stone without separating its joints.
+/// Transform face normals with the cofactor of the same curve.
+priv fn furnace_stones(mut g: Geo, start: u64, c: math.Vec2, plan: math.Vec2, foot: math.Vec2, slope: math.Vec2, z: f32) {
+    // Ease the broad shoulders more than the small stones around the flue.
+    let curve = std.f32.min(1.0, foot.x / 2.6)
+    let (a, b) = (0.17 * curve, 0.12 * curve)
+    for i in start..g.vertices.len() {
+        let v = g.vertices[i]
+        // Cool grey patches, with the old pale stone showing through on worn edges.
+        let wear = 0.84 + 0.20 * mottle_hash(position(v), 0.0) + 0.06 * v.nz
+        v.r = channel(v.r, wear * 0.95)
+        v.g = channel(v.g, wear * 0.98)
+        v.b = channel(v.b, wear * 1.12)
+        // Leave the foundation square.
+        if v.z <= 1.9 {
+            g.vertices[i] = v
+            continue
+        }
+        let transition = 3.4f32
+        let t = std.f32.min((v.z - 1.9) / transition, 1.0)
+        let blend = t * t * (3.0 - 2.0 * t)
+        let rate = 6.0 * t * (1.0 - t) / transition
+        let q = position(v).truncate().sub(c).div(plan)
+        // Keep the chimney caps just proud of the shaft. A broad overhang
+        // puts whole corners of the upper stones into shadow.
+        if z > SMELTER_FH {
+            if q.x.abs() > 1.0 {
+                q.x = q.x * 0.35 + q.x.signum() * 0.65
+                v.nx /= 0.35
+            }
+            if q.y.abs() > 1.0 {
+                q.y = q.y * 0.35 + q.y.signum() * 0.65
+                v.ny /= 0.35
+            }
+        }
+        let half = foot.sub(slope.scale(v.z - z))
+        let corner = math.Vec2.new(1.0 - a * q.y * q.y, 1.0 - b * q.x * q.x)
+        let rounded = half.mul(corner)
+        let size = plan.lerp(rounded, blend)
+        let cross = -2.0 * blend * q.x * q.y
+        let dx = math.Vec3.new(size.x, cross * b * half.y, 0.0).scale(1.0 / plan.x)
+        let dy = math.Vec3.new(cross * a * half.x, size.y, 0.0).scale(1.0 / plan.y)
+        // In the transition the stones lean with the changing blend as well as the taper.
+        let change = rounded.sub(plan).scale(rate).sub(slope.mul(corner).scale(blend))
+        let dz = change.mul(q).extend(1.0)
+        let n = dy.cross(dz).scale(v.nx).add(dz.cross(dx).scale(v.ny)).add(dx.cross(dy).scale(v.nz))
+        set_normal(mut v, unit3(n))
+        set_position(mut v, c.add(q.mul(size)).extend(v.z))
+        g.vertices[i] = v
+    }
+}
+
+/// Three courses of granite, the top flush with the hearth. Like the kit
+/// steps, draw one split per course and three variations per block.
+priv fn smelter_steps(mut g: Geo, mut rng: Rng, f: Frame, u: f32, width: f32, sill: f32) {
+    let run = 0.84f32
+    let rise = sill / 3.0
+    // The raised opening has its own ground-level approach at the steps.
+    g.mark(Frame.new(f.at(0.0, 0.0, run), f.u, f.n), (u, u + width), (0.0, sill), true, "steps")
+    for i in 0..3 {
+        let inset = 0.12 + 0.06 * i.to_f32()
+        let split = u + width * rng.range(0.37, 0.63)
+        let base = rise * i.to_f32()
+        for (lo, hi) in [(u + inset, split), (split, u + width - inset)] {
+            let joint = rng.range(0.005, 0.015)
+            let front = run * (3 - i).to_f32() + rng.range(-0.025, 0.025)
+            let shade = 1.12 * jitter(mut rng, 0.055)
+            let edges = [f.u.scale(hi - lo - 2.0 * joint), math.Vec3.Z.scale(rise), f.n.scale(front)]
+            g.tinted({ mut step =>
+                hewn(mut step, .Granite, shade, f.at(lo + joint, base, 0.0), edges)
+            }, { _, v =>
+                let depth = position(v).sub(f.o).dot(f.n)
+                let heat = smoothstep(0.65, sill, v.z) * (1.0 - smoothstep(0.0, 1.5, depth))
+                let wear = 0.78 + 0.17 * smoothstep(0.0, rise, v.z) + 0.15 * mottle_hash(position(v), 0.0)
+                math.Vec3.new(1.0 + 0.68 * heat, 1.0 + 0.11 * heat, 1.05 - 0.48 * heat).scale(wear)
+            })
+        }
+    }
+}
+
+/// A firebrick vault, soot-dark at the crown, with a hot bevel inside the arch.
+priv fn smelter_hearth(mut g: Geo, f: Frame, mid: f32, z: f32, r: f32, h: f32) {
+    g.tinted({ mut back =>
+        f.boxed(mut back, .Ore, 1.0, (mid - r, mid + r), (z, z + h), (-2.15, -2.05), 0.0)
+    }, { _, v =>
+        let heat = 1.0 - (v.z - z) / h
+        math.Vec3.new(0.26 + 0.65 * heat, 0.22 + 0.45 * heat, 0.23 + 0.12 * heat)
+    })
+    for i in 0..4 {
+        let u = mid - r + i.to_f32() * r * 0.5
+        f.boxed(mut g, .Limestone, 0.83, (u, u + r * 0.5), (z - 0.20, z + HEARTH_LIP), (-2.10, 0.0), 0.05)
+    }
+    let vault = Loft.sheet(14)
+    for (depth, radius) in [(-2.10f32, r), (-0.83, r - 0.14), (-0.41, r - 0.15), (-0.27, r + 0.20)] {
+        vault.row({ j =>
+            let angle = std.f32.clamp(j.to_f32() - 1.0, 0.0, 11.0) * std.f32.PI / 11.0
+            let rise = if j == 0 || j == 13 { 0.0f32 } else { h - r + radius * angle.sin() }
+            (f.at(mid - radius * angle.cos(), z + rise, depth), math.Vec2.new(angle, depth))
+        })
+    }
+    g.bloodshot_tinted(.Ore, math.Vec3.ZERO, vault.mesh(32.0), { p, _, uv =>
+        let heat = std.f32.max(0.0, 1.0 - (uv.y + 0.25).abs() * 0.65) * (1.0 - (p.z - z) / h)
+        math.Vec3.new(0.21 + 0.58 * heat, 0.25 + 0.51 * heat, 0.34 + 0.4 * heat)
+    })
+    g.one_part({ g => smelter_coals(mut g, f, mid, z) })
+}
+
+/// A broken bank of clinker. The face towards the fire still glows.
+priv fn smelter_coals(mut g: Geo, f: Frame, mid: f32, z: f32) {
+    for (u, depth, lift) in [
+        (-1.41f32, -0.36f32, 0.58f32), (-1.0, -0.12, 0.26), (-0.67, -0.22, 0.41),
+        (-0.13, -0.04, 0.22), (0.34, -0.13, 0.31), (0.80, -0.33, 0.51), (1.32, -0.21, 0.35),
+    ] {
+        let lump = Loft.new(6)
+        for (height, size) in [(0.0f32, 0.87f32), (0.48, 1.0), (1.0, 0.56)] {
+            lump.ring({ j =>
+                let a = j.to_f32() * std.f32.TAU / 6.0 + u * 1.7
+                let xy = math.Vec2.new(0.32 * a.cos(), 0.30 * a.sin()).scale(size)
+                (xy.extend(lift * height + xy.x * 0.22), xy)
+            })
+        }
+        lump.cap(.End)
+        let at = f.at(mid + u, z + 0.09, depth)
+        g.bloodshot_tinted(.Ember, at, lump.mesh(25.0), { p, n, uv =>
+            let hot = std.f32.clamp(0.38 - uv.x + (p.z - z) * 0.90 + n.z * 0.24 - 0.12 * u.abs(), 0.0, 1.0)
+            math.Vec3.new(0.13 + hot, 0.13 + hot * hot, 0.32 + hot * hot)
+        })
+    }
+}
+
+/// Banked embers with short, curling bursts of heat. Keep the twelve stones
+/// on the yard's stream so the rest of the building stays put.
 priv fn fire(mut g: Geo, mut rng: Rng, f: Frame, hearth: math.Vec3, frame: u64) {
-    lathe(mut g, Mat.Ember, 0.7, hearth, math.Vec3.Z, [(1.35, 0.0), (1.2, 0.2), (0.7, 0.38), (0.0, 0.45)], 14)
+    let bed = hearth.add(f.n.scale(0.27))
+    lathe(mut g, .Ember, 0.78, bed, math.Vec3.Z, [(1.35, 0.12), (1.23, 0.37), (0.0, 0.56)], 14)
     for k in 0..12 {
-        let a: f32 = k.to_f32() * 2.4
-        let r: f32 = 0.4 + 1.2 * ((k % 4).to_f32() / 3.0)
-        let p = hearth.add(f.u.scale((a.cos() * r))).add(f.n.scale((a.sin() * r * 0.6))).add(math.Vec3.Z.scale((0.4 - r * 0.2)))
-        let mat = if k % 4 == 0 { Mat.Coal } else { Mat.Ember }
-        stone(mut g, mut rng, mat, p, math.Vec3.splat(0.42), a)
+        let a = k.to_f32() * 2.4
+        let r = 0.4 + 0.4 * (k % 4).to_f32()
+        let p = bed.add(f.u.scale(a.cos() * r)).add(f.n.scale(a.sin() * r * 0.57)).add(math.Vec3.Z.scale(0.44 - r * 0.15))
+        let mat = if k % 3 == 0 { Mat.Blaze } else { Mat.Ember }
+        stone(mut g, mut rng, mat, p, math.Vec3.new(0.47, 0.43, 0.33), a)
     }
     g.one_part({ g =>
-        // A white-hot heart low in the fire, the brightest thing on the map.
-        let heart: [(f32, f32); 4] = [(1.15, 0.0), (1.25, 0.35), (0.9, 0.85), (0.0, 1.2)]
-        lathe(mut g, Mat.Blaze, 1.0, hearth.add(f.n.scale(0.3)).add(math.Vec3.Z.scale(0.25)), math.Vec3.Z, heart, 12)
-        let entries = [(-1.3f32, 1.9f32), (-0.65, 2.8), (0.0, 3.5), (0.65, 2.7), (1.3, 2.0)]
-        for i in 0..entries.len() {
-            let (du, h) = entries[i]
-            // Each tongue rises and falls and sways a little from frame to frame.
-            let w: f32 = ((i * 7 + frame * 3) % 5).to_f32() / 4.0
-            let h: f32 = h * (0.82 + 0.36 * w)
-            let sway: f32 = (((i + frame) % 3).to_f32() - 1.0) * 0.16
-            let axis = unit3(math.Vec3.Z.add(f.u.scale(sway)).add(f.n.scale(0.1)))
-            let base = hearth.add(f.u.scale(du)).add(math.Vec3.Z.scale(0.3))
-            for (mat, shade, k, out) in [(Mat.Flame, 1.0f32, 1.0f32, 0.0f32), (Mat.Ember, 0.85, 0.74, 0.24), (Mat.Blaze, 1.0, 0.5, 0.42)] {
-                let (r, h) = (0.72 * k, h * (0.55 + 0.45 * k))
-                let profile: [(f32, f32); 5] = [(r * 0.85, 0.0), (r, h * 0.25), (r * 0.8, h * 0.5), (r * 0.42, h * 0.76), (0.0, h)]
-                lathe(mut g, mat, shade, base.add(f.n.scale(out)), axis, profile, 10)
+        let pockets = [
+            (-1.24f32, 0.76f32, 0.41f32, 0.25f32), (-0.71, 1.57, 0.53, 0.46),
+            (-0.08, 0.92, 0.48, -0.22), (0.43, 1.23, 0.60, 0.27), (1.16, 0.68, 0.43, -0.30),
+        ]
+        for i in 0..pockets.len() {
+            let (u, rise, spread, lean) = pockets[i]
+            let pulse = [0.0f32, 1.0, 0.35, -0.7][(frame + i) % FIRE_FRAMES]
+            let height = rise * (1.0 + 0.23 * pulse)
+            let base = bed.add(f.u.scale(u)).add(math.Vec3.Z.scale(0.37 + 0.05 * pulse))
+            let flame = Loft.new(8)
+            for (t, scale) in [(0.0f32, 1.0f32), (0.28, 0.90), (0.57, 0.57), (0.81, 0.24), (1.0, 0.035)] {
+                let width = spread * scale
+                let curl = t * (lean + 0.18 * pulse) - 1.8 * lean * t * (1.0 - t)
+                flame.ring({ j =>
+                    let a = j.to_f32() * std.f32.TAU / 8.0
+                    let p = math.Vec3.new(a.cos() * width + 0.38 * t, a.sin() * width + curl, height * t)
+                    (p, math.Vec2.new(a.cos(), t + 0.09 * a.sin()))
+                })
             }
+            flame.cap(.End)
+            g.bloodshot_tinted(.Blaze, base, flame.mesh(180.0), { _, _, uv =>
+                let hot = std.f32.clamp(1.04 - uv.y + 0.18 * uv.x + 0.08 * pulse, 0.0, 1.0)
+                math.Vec3.new(0.28 + hot * 1.38, 0.10 + 0.78 * hot * hot, 0.06 + 1.45 * hot * hot)
+            })
         }
     })
 }
