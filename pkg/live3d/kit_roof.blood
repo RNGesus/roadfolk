@@ -502,27 +502,28 @@ priv fn thatch_ridge(mut g: Geo, mut rng: Rng, top: math.Vec3, r: math.Vec3, hal
     let around: u64 = 2 * RIDGE_ROLL.len() - 1
     let sheet = Loft.sheet(around)
     // Both ends are cut raked, the crown furthest out.
-    let ends: [Vec<math.Vec3>; 2] = [[], []]
+    let neg_end = Vec.with_capacity<math.Vec3>(around)
+    let pos_end = Vec.with_capacity<math.Vec3>(around)
     for s in straw {
         let end = s.a.abs() == len
-        let line: Vec<math.Vec3> = []
-        for j in 0..around {
+        // Grain runs over the ridge, from lip to lip.
+        sheet.row({ j =>
             let p = ridge_roll(side, j, s, 0.0)
             let rake: f32 = if s.drop > 0.0 { (1.5 - p.z) * 0.09 } else { 0.0 }
-            line.push(p.add(r.scale(if s.a < 0.0 { s.a + rake } else { s.a - rake })))
-        }
-        // Grain runs over the ridge, from lip to lip.
-        sheet.row({ j => (top.add(line[j]), math.Vec2.new(j.to_f32() * 0.36, s.a * 0.32)) })
-        if end { ends[if s.a < 0.0 { 0 } else { 1 }] = line }
+            let local = p.add(r.scale(if s.a < 0.0 { s.a + rake } else { s.a - rake }))
+            if end {
+                if s.a < 0.0 { neg_end.push(local) } else { pos_end.push(local) }
+            }
+            (top.add(local), math.Vec2.new(j.to_f32() * 0.36, s.a * 0.32))
+        })
     }
     g.bloodshot_tinted(.Thatch, math.Vec3.ZERO, sheet.mesh(50.0), { point, _, _ =>
         let p = point.sub(top)
         let s = straw_at(straw, p.dot(r))
         honey(std.f32.clamp(s.pale * 1.5 - 0.35, 0.0, 1.0), (0.84 + 0.16 * smoothstep(0.0, 0.7, s.crown)) * (0.86 + 0.1 * smoothstep(-0.1, 0.9, p.z)))
     })
-    for (line, out) in [(ends[0].clone(), r.neg()), (ends[1].clone(), r)] {
-        ridge_end(mut g, top, side, out, line, len)
-    }
+    ridge_end(mut g, top, side, r.neg(), neg_end, len)
+    ridge_end(mut g, top, side, r, pos_end, len)
     let round: Vec<math.Vec2> = mapped([0u64, 1, 2, 3, 4, 5], { i => from_angle(i.to_f32() / 6.0 * std.f32.TAU).scale(0.13) })
     for j in [3u64, around - 4] {
         let at = top.add(ridge_roll(side, j, Strand { a: 0.0, crown: 0.8, reach: 0.0, pale: 0.5, drop: 0.0 }, 0.05))
