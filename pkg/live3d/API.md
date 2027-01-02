@@ -555,7 +555,7 @@ pub fn chips(mut g: Geo, mut rng: Rng, at: math.Vec2, along: math.Vec2)
 pub fn chopping_block(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, direction: math.Vec3)
 pub fn grindstone(mut g: Geo, mut rng: Rng, at: math.Vec3, axis: math.Vec3, r: f32)
 pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32)
-pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32)
+pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32, reach: f32 = 1.9)
 pub fn lantern(mut g: Geo, at: math.Vec3, out: math.Vec3) -> math.Vec3
 pub fn plank_stack(mut g: Geo, mut rng: Rng, at: math.Vec3, dir: math.Vec3, len: f32, per_row: u64, rows: u64)
 pub fn saw_blade(mut g: Geo, c: math.Vec3, axis: math.Vec3, r: f32, teeth: u64) -> (u64, u64)

@@ -304,45 +304,74 @@ pub fn workbench(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), depth: f32, 
     f.boxed(mut g, .Plank, 0.85, (u.0 + 0.1, u.1 - 0.1), (0.7, 0.98), (0.15, depth - 0.15), 0.05)
 }
 
-/// A hammer, its handle from `a` along `dir` (`len` long), its head across `side`, `size` times
-/// the usual.
-pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32, size: f32 = 1.0) {
+/// A hammer, its handle from `a` along `dir` (`len` long), its head across `side`.
+pub fn hammer(mut g: Geo, a: math.Vec3, dir: math.Vec3, side: math.Vec3, len: f32) {
     let d = unit3(dir)
     let s = unit3(side)
     let t = unit3(d.cross(s))
-    rod(mut g, .Plank, .Plank, 0.95, a, a.add(d.scale(len)), 0.11 * size, 6)
+    rod(mut g, .Plank, .Plank, 0.95, a, a.add(d.scale(len)), 0.11, 6)
     let head = a.add(d.scale((len - 0.1)))
     cuboid(
         mut g,
         .Steel,
         0.8,
-        head.sub(s.scale(0.5 * size)).sub(d.scale(0.22 * size)).sub(t.scale(0.22 * size)),
-        s.scale(size),
-        d.scale(0.46 * size),
-        t.scale(0.44 * size),
+        head.sub(s.scale(0.5)).sub(d.scale(0.22)).sub(t.scale(0.22)),
+        s.scale(1.0),
+        d.scale(0.46),
+        t.scale(0.44),
         0.06,
     )
 }
 
 /// Tools hanging from a peg rail on a wall: a hammer, a hand saw, tongs, then hammers again,
-/// along `u` of `f`, the rail at height `z`.
-pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32) {
+/// along `u` of `f`, the rail at height `z`. None hangs lower than `z + 0.34 - reach`.
+pub fn hanging_tools(mut g: Geo, mut rng: Rng, f: Frame, u: (f32, f32), z: f32, reach: f32 = 1.9) {
     f.boxed(mut g, .Oak, 0.9, u, (z, z + 0.34), (0.0, 0.22), 0.05)
     let n = std.f32.max(((u.1 - u.0) / 1.0).floor(), 1.0).to_u64()
     for i in 0..n {
         let x: f32 = u.0 + (i.to_f32() + 0.5) * (u.1 - u.0) / n.to_f32()
-        let len: f32 = 1.6 + if i % 2 == 0 { rng.range(0.0, 0.3) } else { 0.15 }
+        let less: f32 = if i % 2 == 0 { rng.range(0.0, 0.3) } else { 0.0 }
         match i % 4 {
-            1 => hand_saw(mut g, f, math.Vec3.new(x, z - 0.12, 0.34), len + 0.2)
-            2 => tongs(mut g, f, math.Vec3.new(x, z - 0.12, 0.34), len + 0.2)
-            _ => hammer(mut g, f.at(x, z - 0.2 - len, 0.34), math.Vec3.Z, f.u, len, 1.2)
+            // The grip hooks over one peg.
+            1 => {
+                peg(mut g, f, x, z, 0.52)
+                hand_saw(mut g, f, math.Vec3.new(x, z + 0.34, 0.34), reach)
+            }
+            // The jaws close over one peg.
+            2 => {
+                peg(mut g, f, x, z, 0.52)
+                tongs(mut g, f, math.Vec3.new(x, z + 0.30, 0.34), reach - 0.04 - less)
+            }
+            // Two pegs carry the head, one each side of the handle.
+            _ => {
+                for dx in [-0.38f32, 0.30] { peg(mut g, f, x + dx, z, 0.76) }
+                cross_peen(mut g, f.at(x, z + 0.50, 0.52), math.Vec3.Z, f.u, reach + 0.16 - less, 1.0)
+            }
         }
     }
 }
 
+// A peg in the rail at height `z`, reaching `d` out from the wall. Its top is at `z + 0.21`.
+priv fn peg(mut g: Geo, f: Frame, x: f32, z: f32, d: f32) {
+    rod(mut g, .DarkWood, .DarkWood, 1.0, f.at(x, z + 0.12, 0.18), f.at(x, z + 0.12, d), 0.09, 6)
+}
+
+/// A smith's cross-peen hammer, the middle of its head at `head` and its handle running `len`
+/// down against `up`: a broad bright face at one end of `across`, drawn down to a wedge at the other.
+priv fn cross_peen(mut g: Geo, head: math.Vec3, up: math.Vec3, across: math.Vec3, len: f32, size: f32) {
+    let d = unit3(up)
+    let s = unit3(across)
+    rod(mut g, .Plank, .Plank, 0.95, head.sub(d.scale(len)), head.add(d.scale(0.38 * size)), 0.13 * size, 8)
+    let shape = [(-0.62f32, 0.27f32, 0.23f32), (-0.55, 0.32, 0.28), (-0.34, 0.32, 0.28), (-0.20, 0.25, 0.22), (0.20, 0.29, 0.26), (0.62, 0.11, 0.24)]
+    let sections: Vec<Section> = mapped(shape, { p =>
+        Section { centre: head.add(s.scale(p.0 * size)), roll: 0.0, half: math.Vec2.new(p.1, p.2).scale(size), cut: 0.05 }
+    })
+    twisted_bevel_sweep(mut g, .Steel, 1.08, d, sections)
+}
+
 /// A hand saw hung by its grip, `top` its upper middle in `f`'s coordinates (along, up, out):
 /// an open wooden grip over a broad steel blade, its toothed edge raked in to a narrow toe.
-pub fn hand_saw(mut g: Geo, f: Frame, top: math.Vec3, len: f32) {
+priv fn hand_saw(mut g: Geo, f: Frame, top: math.Vec3, len: f32) {
     let (x, z, d) = (top.x, top.y, top.z)
     let heel: f32 = z - 0.58
     g.one_part({ g =>
@@ -378,7 +407,7 @@ priv fn saw_face(mut g: Geo, f: Frame, side: f32, points: [math.Vec3]) {
 
 /// Blacksmith's tongs hung jaws up, `top` the tip of the jaws in `f`'s coordinates (along, up,
 /// out): two bowed jaws meeting over the rivet, and the long reins spreading below it.
-pub fn tongs(mut g: Geo, f: Frame, top: math.Vec3, len: f32) {
+priv fn tongs(mut g: Geo, f: Frame, top: math.Vec3, len: f32) {
     let r: f32 = 0.085
     let bar: [math.Vec2; 4] = [math.Vec2.new(-r, -r), math.Vec2.new(r, -r), math.Vec2.new(r, r), math.Vec2.new(-r, r)]
     g.one_part({ g =>

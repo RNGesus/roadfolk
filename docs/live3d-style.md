@@ -194,7 +194,7 @@ that failed and a checklist are in [painting-to-model.md](painting-to-model.md).
   open bays shallow (the toolmaker closes the back of its bay with a partition and keeps its
   deep building), or bring the work forward (an arm of its bench and the tool board behind it
   stand 1 to 2.6 units in, on the left), hang what the bay shows low (the tool board tops out at
-  4.6), keep it to the left of the back wall (the near side wall hides the right), and light it
+  4.5), keep it to the left of the back wall (the near side wall hides the right), and light it
   with a `Model.lamp`. Leave floor clear in front and to the right, so the bay stays deep.
 - **Place a bay's goods for both cameras.** A point `d` behind the opening shows on the map `d`
   further right and 0.8 `d` higher than from the street. In the armory the right jamb hides the
