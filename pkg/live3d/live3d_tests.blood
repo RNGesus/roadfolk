@@ -203,25 +203,25 @@ test "bakery matches Rust with zero through four sacks" {
     }
     assert station.at.distance(math.Vec3.new(5.5, -5.08, 0.54)) < 0.00001
     assert station.outward == math.Vec3.X
-    assert m.geo.vertices.len() == 75270 && m.geo.indices.len() == 109782
+    assert m.geo.vertices.len() == 75446 && m.geo.indices.len() == 110046
     assert m.geo.part == 501 && m.geo.walls.len() == 93
     assert (m.geo.roof_max_z() - 13.217909).abs() < 0.00001
     assert m.geo.light_courses.len() == 16 && m.geo.light_bevels.len() == 668
     assert m.geo.light_faces.len() == 81 && m.geo.light_blocks.len() == 105
     let lo = math.Vec3.new(-6.722833, -8.47, 0.0)
     let hi = math.Vec3.new(8.053144, 8.063967, 14.131908)
-    reference(m.geo, lo, hi, 301567505259786, 13159958836141, 30939226)
+    reference(m.geo, lo, hi, 303725945324946, 13224440922701, 30974378)
     let sums: [(u64, u64, u64); 5] = [
-        (301567505259786, 13159958836141, 30939226),
-        (314251717921512, 13360737587122, 31110754),
-        (327199132385808, 13564733481604, 31283344),
-        (340412000387874, 13771970076835, 31456911),
-        (353892573662910, 13982470930063, 31637776),
+        (303725945324946, 13224440922701, 30974378),
+        (316471948798656, 13425684432130, 31145906),
+        (329481799444056, 13630149917316, 31318496),
+        (342757748996346, 13837860935507, 31492063),
+        (356302049190726, 14048841043951, 31672928),
     ]
     assert m.poses.len() == 5
     for i in 0..5 {
-        assert m.poses[i].vertices.len() == 75270 + 429 * i
-        assert m.poses[i].indices.len() == 109782 + 1620 * i
+        assert m.poses[i].vertices.len() == 75446 + 429 * i
+        assert m.poses[i].indices.len() == 110046 + 1620 * i
         assert (bakery_phase(i.to_u32()) * 5.0).to_u64() == i
         reference(m.poses[i], lo, hi, sums[i].0, sums[i].1, sums[i].2)
     }
@@ -275,7 +275,7 @@ test "shared foot greenery is identical across poses" {
     }
     assert all.len() == 2
     assert all[0].0 == .Bakery && all[1].0 == .Well
-    assert all[0].1.geo.vertices.len() == 76271 && all[0].1.geo.indices.len() == 111297
+    assert all[0].1.geo.vertices.len() == 76447 && all[0].1.geo.indices.len() == 111561
     assert all[1].1.geo.vertices.len() == 56572 && all[1].1.geo.indices.len() == 82728
     for (kind, m) in all {
         let n: u64 = if kind == .Bakery { 1001 } else { 778 }
@@ -452,12 +452,12 @@ test "wall workshop and yard kit in Rust draw order" {
     chips(mut g, mut rng, math.Vec2.ZERO, math.Vec2.X)
     shrub(mut g, mut rng, o, 1.6)
     moss(mut g, mut rng, o, y, 1.6)
-    assert g.vertices.len() == 33634
-    assert g.indices.len() == 46410
+    assert g.vertices.len() == 33730
+    assert g.indices.len() == 46554
     assert g.part == 472 && g.walls.len() == 8 && g.light_faces.len() == 670
     let low = math.Vec3.new(-4.55, -4.55, -2.6599998)
     let high = math.Vec3.new(6.21, 12.0, 7.0)
-    reference(g, low, high, 24000203250726, 2532400191880, 12810933)
+    reference(g, low, high, 24215660758086, 2544583433992, 12826485)
 }
 
 test "cargo props keep the caller's random numbers and ink parts in step" {
@@ -558,6 +558,36 @@ test "a plank door is closed between its boards, and its random numbers and ink 
     assert hi.distance(math.Vec3.new(-0.34, 1.0 + DOOR_W, 0.3 + DOOR_H)) < 0.00002
     // Behind the faces of the boards on either side, so it only shows in the gaps.
     assert back.x < lo.x - 0.01 && front.x > hi.x + 0.05
+}
+
+test "every shutter hinge runs into the side of its jamb, below the bevel" {
+    let (f, u, z, w, h) = (Frame.new(math.Vec3.ZERO, math.Vec3.Y, math.Vec3.X), 3.0f32, 2.0f32, 2.0f32, 2.5f32)
+    let posts = Geo.new()
+    frame(mut posts, f, u, z, w, h, false)
+    let g = Geo.new()
+    shutters(mut g, mut Rng.new(7), f, u, z, w, h)
+    // Three boards and two rails to a shutter, left then right: a part's ink ID is its number plus one.
+    for (post, rails, side) in [(2u8, [5u8, 6], -1.0f32), (3, [10, 11], 1.0)] {
+        // The jamb's flat side, towards the shutter: how far along it stands and how far out it goes.
+        let (face, out) = (0.0f32, -1.0f32)
+        for v in posts.vertices {
+            if v.a == post && normal(v).y * side > 0.99 { face = v.y; out = std.f32.max(out, v.x) }
+        }
+        assert out < 0.1
+        for rail in rails {
+            let (root, joined, metal) = (Vec<math.Vec3>.new(), false, 0u64)
+            for v in g.vertices {
+                if v.a != rail || v.nw != Mat.Iron.grain().code() { continue }
+                metal += 1
+                if (face - v.y) * side > 0.02 && v.x < out - 0.02 { root.push(position(v)) }
+            }
+            // From inside the jamb the same straight edge runs out past the back of the pin.
+            for v in g.vertices {
+                if v.a == rail && v.x > 0.2 { joined = joined || root.any({ p => p.y == v.y && p.z == v.z }) }
+            }
+            assert metal > 0 && joined
+        }
+    }
 }
 
 test "windows side by side show different shelves, and every shelf fits its room" {
@@ -730,26 +760,26 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[0].0 == .Bakery
     rust_building(
         all[0].1,
-        (76271, 111297, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)),
+        (76447, 111561, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)),
         [(.Smoke, math.Vec3.new(0.4000001, -1.0, 14.137909)), (.Glow, math.Vec3.new(1.7219721, 5.8970847, 3.15))],
         .Some((math.Vec3.new(1.7219721, 5.8970847, 3.4), 0.58)),
     )
     assert all[0].1.poses.len() == 5
-    rust_mesh(all[0].1.poses[0], (76271, 111297, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
-    rust_mesh(all[0].1.poses[1], (76700, 112917, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
-    rust_mesh(all[0].1.poses[2], (77129, 114537, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
-    rust_mesh(all[0].1.poses[3], (77558, 116157, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
-    rust_mesh(all[0].1.poses[4], (77987, 117777, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
+    rust_mesh(all[0].1.poses[0], (76447, 111561, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
+    rust_mesh(all[0].1.poses[1], (76876, 113181, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
+    rust_mesh(all[0].1.poses[2], (77305, 114801, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
+    rust_mesh(all[0].1.poses[3], (77734, 116421, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
+    rust_mesh(all[0].1.poses[4], (78163, 118041, (-6.722833, -8.47, 0.0), (8.053144, 8.063967, 14.131908)))
     assert all[1].0 == .Forester
-    rust_building(all[1].1, (52417, 75069, (-7.17, -6.35471, 0.0), (6.22818, 6.566166, 11.421572)), [], .None)
+    rust_building(all[1].1, (52593, 75333, (-7.17, -6.35471, 0.0), (6.22818, 6.566166, 11.421572)), [], .None)
     assert all[1].1.poses.len() == 0
     assert all[2].0 == .Woodcutter
-    rust_building(all[2].1, (44492, 63984, (-7.4857454, -6.8881454, 0.0), (6.695096, 6.8881454, 11.922393)), [], .None)
+    rust_building(all[2].1, (44668, 64248, (-7.4857454, -6.8881454, 0.0), (6.695096, 6.8881454, 11.922393)), [], .None)
     assert all[2].1.poses.len() == 0
     assert all[3].0 == .Sawmill
     rust_building(
         all[3].1,
-        (60446, 87948, (-8.042604, -8.687589, -0.023619175), (7.6324906, 8.042604, 12.080189)),
+        (60582, 88152, (-8.042604, -8.687589, -0.023619175), (7.6324906, 8.042604, 12.080189)),
         [(.Smoke, math.Vec3.new(-5.0, -0.70000005, 12.086189)), (.Dust, math.Vec3.new(5.58, -2.7199996, 3.4))],
         .None,
     )
@@ -757,24 +787,24 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[4].0 == .Toolmaker
     rust_building(
         all[4].1,
-        (55638, 80460, (-7.510751, -8.076063, 0.0), (8.02446, 7.5798063, 12.61101)),
+        (55870, 80808, (-7.510751, -8.076063, 0.0), (8.02446, 7.5798063, 12.61101)),
         [(.Sparks, math.Vec3.new(5.6, -4.2, 3.4)), (.Glow, math.Vec3.new(2.35, -4.4249997, 4.0))],
         .Some((math.Vec3.new(2.35, -3.8249998, 4.0), 1.5)),
     )
     assert all[4].1.poses.len() == 0
     assert all[5].0 == .Storehouse
-    rust_building(all[5].1, (77692, 117147, (-8.042604, -7.766466, 0.0), (7.5995913, 8.042604, 12.800875)), [], .None)
+    rust_building(all[5].1, (78020, 117639, (-8.042604, -7.766466, 0.0), (7.5995913, 8.042604, 12.800875)), [], .None)
     assert all[5].1.poses.len() == 0
     assert all[6].0 == .Quarry
     rust_building(all[6].1, (24129, 32313, (-6.8881454, -6.8881454, 0.0), (6.8881454, 6.8881454, 10.25)), [], .None)
     assert all[6].1.poses.len() == 0
     assert all[7].0 == .Fisher
-    rust_building(all[7].1, (44183, 62997, (-6.97, -7.482652, 0.0), (6.8881454, 6.059837, 11.539639)), [], .None)
+    rust_building(all[7].1, (44263, 63117, (-6.97, -7.482652, 0.0), (6.8881454, 6.059837, 11.539639)), [], .None)
     assert all[7].1.poses.len() == 0
     assert all[8].0 == .WildSoybeanGatherer
     rust_building(
         all[8].1,
-        (65908, 122646, (-7.0160522, -6.8881454, 0.0), (6.3435907, 5.62, 13.133999)),
+        (66084, 122910, (-7.0160522, -6.8881454, 0.0), (6.3435907, 5.62, 13.133999)),
         [(.Smoke, math.Vec3.new(-1.9, -1.6, 13.14)), (.Glow, math.Vec3.new(3.24, -5.69, 5.0))],
         .Some((math.Vec3.new(4.04, -5.69, 5.0), 0.8)),
     )
@@ -786,7 +816,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[10].0 == .Farm
     rust_building(
         all[10].1,
-        (96002, 151215, (-10.957385, -11.182959, -0.029999971), (10.7, 10.504993, 11.028471)),
+        (96410, 151827, (-10.957385, -11.182959, -0.029999971), (10.7, 10.504993, 11.028471)),
         [],
         .Some((math.Vec3.new(-3.5000002, -4.0, 3.0), 0.9)),
     )
@@ -794,7 +824,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[11].0 == .SoybeanFarm
     rust_building(
         all[11].1,
-        (73104, 108078, (-7.792605, -7.792605, 0.0), (7.660505, 7.792605, 9.548126)),
+        (73392, 108510, (-7.792605, -7.792605, 0.0), (7.660505, 7.792605, 9.548126)),
         [],
         .Some((math.Vec3.new(-1.1, -2.2, 3.2), 0.68)),
     )
@@ -802,7 +832,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[12].0 == .TofuPress
     rust_building(
         all[12].1,
-        (94094, 137688, (-8.042604, -8.576937, -0.026186792), (8.042604, 8.042604, 11.611223)),
+        (94230, 137892, (-8.042604, -8.576937, -0.026186792), (8.042604, 8.042604, 11.611223)),
         [(.Smoke, math.Vec3.new(-4.2000003, -0.6, 11.617224))],
         .Some((math.Vec3.new(2.4, -3.3, 3.5), 0.75)),
     )
@@ -810,13 +840,13 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[13].0 == .Brewery
     rust_building(
         all[13].1,
-        (89892, 134520, (-8.4858675, -8.17, -0.0220273), (8.042604, 8.042604, 13.07329)),
+        (90124, 134868, (-8.4858675, -8.17, -0.0220273), (8.042604, 8.042604, 13.07329)),
         [(.Smoke, math.Vec3.new(-2.3, -1.8, 13.07929)), (.Steam, math.Vec3.new(0.8, 4.4, 7.0)), (.Glow, math.Vec3.new(2.3000002, 4.3, 0.8))],
         .None,
     )
     assert all[13].1.poses.len() == 0
     assert all[14].0 == .DonkeyBreeder
-    rust_building(all[14].1, (49350, 71985, (-8.485581, -8.17, -0.029999971), (8.042604, 8.042604, 10.084472)), [], .None)
+    rust_building(all[14].1, (49622, 72393, (-8.485581, -8.17, -0.029999971), (8.042604, 8.042604, 10.084472)), [], .None)
     assert all[14].1.poses.len() == 0
     assert all[15].0 == .CoalMine
     rust_building(
@@ -868,7 +898,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     // Bloodshot plate harness replaces the original lathed suit. Same site and bounds.
     rust_building(
         all[20].1,
-        (83696, 126648, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
+        (84024, 127140, (-8.27, -8.5882225, -0.021680811), (8.042604, 8.042604, 12.7646675)),
         [(.Smoke, math.Vec3.new(-5.1, -4.7, 12.770668))],
         .Some((math.Vec3.new(3.0, -2.0, 2.2), 1.3)),
     )
@@ -876,17 +906,17 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[21].0 == .Mint
     rust_building(
         all[21].1,
-        (81024, 117318, (-8.27, -8.286098, -0.020707574), (8.554506, 8.042604, 13.535357)),
+        (81104, 117438, (-8.27, -8.286098, -0.020707574), (8.554506, 8.042604, 13.535357)),
         [(.Smoke, math.Vec3.new(-5.3, -4.8, 13.541358))],
         .Some((math.Vec3.new(1.9, -1.7, 5.6000004), 0.8)),
     )
     assert all[21].1.poses.len() == 6
-    rust_mesh(all[21].1.poses[0], (81024, 117318, (-8.27, -8.286098, -0.020707574), (8.554506, 8.042604, 13.535357)))
-    rust_mesh(all[21].1.poses[1], (81024, 117318, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
-    rust_mesh(all[21].1.poses[2], (81104, 117438, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
-    rust_mesh(all[21].1.poses[3], (81184, 117558, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
-    rust_mesh(all[21].1.poses[4], (81104, 117438, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
-    rust_mesh(all[21].1.poses[5], (81024, 117318, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
+    rust_mesh(all[21].1.poses[0], (81104, 117438, (-8.27, -8.286098, -0.020707574), (8.554506, 8.042604, 13.535357)))
+    rust_mesh(all[21].1.poses[1], (81104, 117438, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
+    rust_mesh(all[21].1.poses[2], (81184, 117558, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
+    rust_mesh(all[21].1.poses[3], (81264, 117678, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
+    rust_mesh(all[21].1.poses[4], (81184, 117558, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
+    rust_mesh(all[21].1.poses[5], (81104, 117438, (-8.27, -8.286098, -0.020707574), (8.042604, 8.042604, 13.535357)))
     assert all[22].0 == .Headquarters
     rust_building(
         all[22].1,
@@ -898,7 +928,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     assert all[23].0 == .WorksOffice
     rust_building(
         all[23].1,
-        (61660, 89778, (-7.087215, -6.8881454, 0.0), (6.8881454, 6.255227, 21.115843)),
+        (61988, 90270, (-7.087215, -6.8881454, 0.0), (6.8881454, 6.255227, 21.115843)),
         [(.Glow, math.Vec3.new(3.75, 4.7, 5.35))],
         .Some((math.Vec3.new(3.75, 4.7, 5.35), 0.68)),
     )
@@ -920,7 +950,7 @@ test "large site headquarters and mill tower match Rust, with the laced sails' o
     }
     assert tower.footprint == .Some(.Medium) && tower.spin.is_none()
     rust_building(hq, (400302, 589158, (-10.485744, -11.2019825, 0.0), (9.392332, 9.520823, 33.419994)), [(.Smoke, math.Vec3.new(-6.8, 3.8, 12.799999))], .None)
-    rust_building(tower, (107570, 157452, (-7.172508, -7.942376, 0.0), (7.9265985, 8.052814, 28.066978)), [], .None)
+    rust_building(tower, (107938, 158004, (-7.172508, -7.942376, 0.0), (7.9265985, 8.052814, 28.066978)), [], .None)
     let wood = rotor()
     let linen = sailcloth()
     rust_mesh(wood, (3104, 4656, (-1.8, -11.35, -11.35), (1.28, 11.35, 11.35)))

@@ -53,9 +53,20 @@ priv fn strap(mut g: Geo, f: Frame, u: (f32, f32), z: f32, d: f32) {
 }
 
 /// An iron ring hanging from its plate at `u`, `z` on a door whose boards face out at depth `d`.
+/// Its bevelled rim catches the light, as the straps' edges do.
 priv fn ring_pull(mut g: Geo, f: Frame, u: f32, z: f32, d: f32) {
     f.boxed(mut g, .Iron, 1.0, (u - 0.1, u + 0.1), (z, z + 0.4), (d - 0.05, d + 0.05), 0.0)
-    lathe(mut g, .Iron, 1.5, f.at(u, z + 0.02, d + 0.05), f.n, [(0.2, 0.0), (0.2, 0.08), (0.11, 0.08), (0.11, 0.0)], 10)
+    // Turned in bands, or the shading runs smoothly over the edges and the rim is lost.
+    g.one_part({ g =>
+        for (shade, a, b) in [
+            (1.2f32, (0.2f32, 0.0f32), (0.2f32, 0.05f32)),
+            (2.0, (0.2, 0.05), (0.17, 0.08)),
+            (1.4, (0.17, 0.08), (0.11, 0.08)),
+            (1.2, (0.11, 0.08), (0.11, 0.0)),
+        ] {
+            lathe(mut g, .Iron, shade, f.at(u, z + 0.02, d + 0.05), f.n, [a, b], 10)
+        }
+    })
 }
 
 /// The hole an [`arched_door`] at `u0`, `z0`, `w` wide and `h` to its crown needs in the wall
@@ -176,8 +187,9 @@ pub fn room(mut g: Geo, f: Frame, u: f32, z: f32, w: f32, h: f32) {
     stand_at(mut g, f, u, top, w)
 }
 
-/// Windows side by side stand at least this far apart and at most twice as far (see
-/// [`back_wall`]), so stepping the shelves along a wall by it never repeats a neighbour's.
+/// Windows side by side stand at least this far apart and at most twice as far on buildings of
+/// the present sizes ([`back_wall`] lays three at most), so stepping the shelves along a wall by
+/// it never repeats a neighbour's. A wall much over 18 long would need a longer step.
 priv const SHELF_STEP: f32 = 4.6
 
 /// Which shelf stands behind a window at `u`, `z` of a wall: one of three, and whether it is
@@ -271,12 +283,14 @@ priv fn sash(mut g: Geo, f: Frame, u0: f32, z0: f32, w: f32, h: f32, shared_left
 }
 
 /// Two plank shutters swung open against the wall either side of an opening. Each rail ends at
-/// the jamb in an iron leaf round a pin.
+/// the jamb in an iron leaf round a pin, held by a tang let into the side of the jamb.
 pub fn shutters(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h: f32) {
     let sw: f32 = w * 0.5
     let leaf: f32 = sw * 0.24
     for (a, b, left) in [(u0 - 0.32f32 - sw, u0 - 0.36f32, true), (u0 + w + 0.36f32, u0 + w + 0.32f32 + sw, false)] {
         let (rail, iron, pin) = if left { ((a, b - leaf), (b - leaf, b), b) } else { ((a + leaf, b), (a, a + leaf), a) }
+        // Hidden behind the pin from the front, and deep enough to meet the jamb below its bevel.
+        let tang = if left { (pin - 0.01, pin + 0.065) } else { (pin - 0.065, pin + 0.01) }
         let boards: i64 = 3
         let bw: f32 = (b - a) / boards.to_f32()
         for i in 0..boards {
@@ -288,6 +302,7 @@ pub fn shutters(mut g: Geo, mut rng: Rng, f: Frame, u0: f32, z0: f32, w: f32, h:
             g.one_part({ g =>
                 f.boxed(mut g, .Plank, 0.85, rail, (z, z + 0.18), (0.24, 0.32), 0.0)
                 f.boxed(mut g, .Iron, 0.85, iron, (z - 0.01, z + 0.19), (0.23, 0.335), 0.03)
+                f.boxed(mut g, .Iron, 0.85, tang, (z - 0.01, z + 0.19), (-0.02, 0.25), 0.0)
                 lathe(mut g, .Iron, 1.0, f.at(pin, z - 0.05, 0.25), math.Vec3.Z, [(0.0, 0.0), (0.07, 0.0), (0.07, 0.28), (0.0, 0.28)], 6)
             })
         }
