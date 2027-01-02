@@ -156,3 +156,38 @@ test "prospector UI: a stale mine button cannot dispatch to a newly selected fla
     g.send_survey()
     assert g.world.prospectors.len() == 1
 }
+
+test "prospector UI: double clicking Choose mine does not build beneath the button" {
+    let g = game_of("--seed 7 --demo prospecting --look-at 40,40 --warmup 850 --size 960x540")
+    click_node(mut g, g.world.signs[0].node)
+    let at = survey_button(g)?
+    let site = spot(g, 4) { n => g.world.can_place(.IronMine, n) }
+    // Put a legal site directly behind the button.
+    let offset = g.screen_of(site).sub(at).scale(1.0 / g.view.z())
+    g.view.cam_x += offset.x
+    g.view.cam_y += offset.y
+    let before = g.world.to_bytes()
+    click_at(mut g, at, .Left)
+    assert g.tool == .Build(.IronMine) && g.pick(at) == .Some(site)
+    click_at(mut g, at, .Left)
+    assert g.world.to_bytes() == before && g.tool == .Build(.IronMine)
+    // Move away and come back to build deliberately.
+    act(mut g, [.MouseMove { x: 100.0, y: 200.0 }])
+    click_at(mut g, at, .Left)
+    assert g.world.buildings[g.world.buildings.len() - 1].node == site
+}
+
+test "prospector UI: leaving the walk invalidates the previous sign button" {
+    let g = game_of("--seed 7 --demo prospecting --look-at 40,40 --warmup 850 --size 960x540 --walk")
+    let flag = g.world.flags[1].node
+    g.click(g.world.signs[0].node)
+    g.settle()
+    let old = survey_button(g)?
+    assert g.on_foot && hud_hit(g, old, false) == .Some(.Tool(.Build(.IronMine)))
+    g.stop_walking()
+    g.click(flag)
+    // The map hasn't drawn the new flag panel yet.
+    assert hud_hit(g, old, false).is_none()
+    g.settle()
+    assert hud_hit(g, survey_button(g)?, false) == .Some(.Prospect(flag))
+}

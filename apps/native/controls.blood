@@ -59,6 +59,7 @@ pub fn Game.note(mut g: Game, event: platform.Event) {
         }
         _ => {}
     }
+    if g.mine_choice is .Some(at) && g.mouse.distance(at) > DRAG_START * g.view.ui { g.mine_choice = .None }
 }
 
 /// What the player did, after `note` has seen it.
@@ -181,6 +182,7 @@ priv fn Game.button_down(mut g: Game, button: platform.MouseButton) {
             }
             return
         }
+        if g.tool is .Build(_) && g.mine_choice.is_some() { return }
         // The road tool draws from the flag the button went down on.
         if g.tool == .Road && g.road_start.is_none() && g.pick(g.mouse) is .Some(n) && g.world.flag_at(n).is_some() {
             drag.road = true

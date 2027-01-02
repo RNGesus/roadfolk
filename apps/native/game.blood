@@ -160,6 +160,8 @@ pub struct Game {
     pub survey_open: Option<u32> = .None
     priv prospect_press: Option<u32> = .None
     priv prospect_due: Option<u32> = .None
+    /// A double click on a sign’s mine button must not build on the ground behind it.
+    priv mine_choice: Option<math.Vec2> = .None
     pub chain: Chain = Chain {}
     /// The player asked for the menu.
     pub wants_menu: bool = false
@@ -515,6 +517,7 @@ pub fn Game.close_panels(mut g: Game) {
 }
 
 pub fn Game.close_survey(mut g: Game) {
+    g.mine_choice = .None
     g.survey_open = .None
     g.prospect_press = .None
     g.prospect_due = .None
@@ -556,7 +559,9 @@ pub fn Game.run(mut g: Game, action: Action) {
             g.palette_open = false
             g.office_open = false
             g.site_open = .None
+            let from_sign = g.survey_open.is_some() && tool is .Build(_)
             g.close_survey()
+            if from_sign { g.mine_choice = .Some(g.mouse) }
         }
         .Palette => {
             g.palette_open = !g.palette_open
