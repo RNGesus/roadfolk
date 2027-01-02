@@ -55,7 +55,7 @@ The full comparison uses every job returned by `pixfolk.jobs()`, bypassing the c
 
 The compatibility test opens a normal studio on ES 3.0 or 3.1, verifies a CPU-baked ware and checks that an explicit cold GPU request fails without publishing a file. It skips on newer contexts. Handoff runs it again in a separate process with Mesa limited to ES 3.0.
 
-Hosted CI skips GPU tests. To include them in scheduled and manual CI on `main`, set the repository variable `ROADFOLK_GPU_RUNNER` to the label of a trusted self-hosted Linux runner with hardware Mesa ES 3.2, the pinned Blood toolchain and native build dependencies. The job stays disabled while the variable is unset.
+Hosted CI skips GPU tests. To include them in manual CI on `main`, set the repository variable `ROADFOLK_GPU_RUNNER` to the label of a trusted self-hosted Linux runner with hardware Mesa ES 3.2, the pinned Blood toolchain and native build dependencies. The job stays disabled while the variable is unset.
 
 ## Reproduce
 

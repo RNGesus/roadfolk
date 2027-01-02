@@ -67,11 +67,15 @@ comparing runs. Use `--slowest 5` to check for new bottlenecks.
 |---|---|---|
 | Local quick | Debug, skip `slow` | Check and lint, hardware EGL for quick GPU cases |
 | Game PR | Debug and release, skip `gpu,slow` | Web ABI, scripted play and a smoke frame |
-| Nightly or manual | Debug and release, skip only `gpu` on hosted runners | Extra simulation seeds and full gameplay captures |
-| Nightly or manual on trusted hardware | Debug and release, select `gpu` on `main` | Full figure comparison in release and a separate Mesa ES 3.0 check |
+| Local nightly task | Full native handoff on the latest `main` | Hardware EGL, full figure comparison and Mesa ES 3.0 compatibility |
+| Manual GitHub CI | Debug and release, skip only `gpu` on hosted runners | Extra simulation seeds and full gameplay captures |
+| Manual GitHub CI on trusted hardware | Debug and release, select `gpu` on `main` | Full figure comparison in release and a separate Mesa ES 3.0 check |
 
-The [GPU job](../.github/workflows/ci.yml) needs the [self-hosted runner label](experiments/igpu-figures.md#regression-checks)
-in `ROADFOLK_GPU_RUNNER`. Without it, GPU coverage is skipped. Hosted captures use
+The local T3 task runs at 03:00 Berlin time in an isolated checkout. It runs
+`tools/blood handoff --fresh` and reports failures in GitHub issues.
+
+The manual [GPU job](../.github/workflows/ci.yml) needs the [self-hosted runner label](experiments/igpu-figures.md#regression-checks)
+in `ROADFOLK_GPU_RUNNER`. Without it, GitHub skips GPU tests. Hosted captures use
 software rendering and cannot establish hardware pixel parity. Before release,
 run the full native handoff on a GPU host.
 
@@ -90,7 +94,7 @@ Keep a fast example when expanding a sweep.
 
 Two uncached debug runs on 2 January 2027 at `7a8e84ff` found five more cases
 above the cutoff. The first run excluded GPU tests and the second included them.
-The following cases now run nightly on hosted CI.
+The local nightly task and manual CI runs include these cases.
 
 | Change at risk | Regression the extended fixture checks | Debug range |
 |---|---|---:|

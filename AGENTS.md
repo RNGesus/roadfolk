@@ -31,7 +31,7 @@ Before asking the user, check the relevant child’s latest replies and pending 
 For read-only reviews and before marking a change ready, use
 [evidence-review](.agents/skills/evidence-review/SKILL.md) for separate
 correctness and simplicity passes. Use focused quick cases for the relevant risks below.
-Leave slow coverage to nightly CI and flag any missing hardware coverage in the handoff.
+Leave slow coverage to the local nightly task and flag any missing hardware coverage in the handoff.
 
 - **Simulation, dispatch and placement:** check determinism by replaying the same seed and commands with and without a mid-job save/reload. Compare save bytes and checksums, but also check derived sites, reservations and promised deliveries: a portal can move before the checksum changes. For changes to world generation or save interpretation, verify compatibility by continuing an older save.
 - **Launch modes and saving:** use isolated saves. Check that failed resumes and previews cannot overwrite a good slot through manual save, autosave, quit or browser page exit. Then start or load a real game and verify it saves normally.
