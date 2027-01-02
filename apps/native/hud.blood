@@ -36,7 +36,7 @@ priv fn Frame.add_markers(mut f: Frame, g: Game) {
     let z = g.view.z()
     let ds = g.view.scale
     if g.hover is .Some(n) { f.add_marker(g.screen_of(n), 5.0 * z, 1.5 * ds, HOVER_RING) }
-    let start = g.road_start
+    let start = if g.survey_open.is_some() { g.survey_open } else { g.road_start }
     if start.is_none() && g.tool == .Build(.DigSite) && g.hover is .Some(n) { start = g.world.building_gate(.DigSite, n) }
     if start is .Some(n) { f.add_marker(g.screen_of(n), 7.0 * z, 2.0 * ds, START_RING) }
     if g.pinned is .Some(n) {
@@ -345,7 +345,7 @@ priv fn is_warning(line: str) -> bool {
 
 /// What is under the mouse.
 priv fn Frame.add_inspector(mut f: Frame, g: Game) {
-    if g.words.inspector.is_empty() { return }
+    if g.words.inspector.is_empty() || (g.survey_open.is_some() && g.hover == g.survey_open) { return }
     let s = g.view.ui
     f.add_lines(g, g.words.inspector, if g.palette_open { palette_layout(g).rect.right() + 10.0 * s } else { 10.0 * s }, g.view.screen_h)
 }
@@ -369,7 +369,7 @@ priv fn Frame.add_lines(mut f: Frame, g: Game, lines: [str], x: f32, top: f32) {
 
 /// Read the sign just above its face, leaving the mouse and pick ray alone.
 priv fn Frame.add_board(mut f: Frame, g: Game) {
-    if g.tool != .Inspect || g.palette_open || g.stock_open || g.office_open || g.site_open.is_some() { return }
+    if g.tool != .Inspect || g.palette_open || g.stock_open || g.office_open || g.site_open.is_some() || g.survey_open.is_some() { return }
     let trek = g.treks[0]
     if trek.player.travel_menu() || trek.player.pose.sailing { return }
     let .Some(w) = f.walk else { return }

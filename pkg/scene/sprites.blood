@@ -20,6 +20,9 @@ pub enum SpriteKind {
     Worker
     /// A worker walking in to a finished building.
     Recruit
+    Prospector
+    /// The marked mountain node.
+    SurveySign
 }
 
 /// A field worker busy at the spot. The item's `frame` is then a frame of the work pose (0 to 2).
@@ -258,6 +261,19 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
         }
         if view.sees(p.x, p.y, 20.0) { out.push(DrawItem { x: p.x, y: p.y, depth: p.y * z + 0.2, ..item }) }
     }
+    for s in w.signs {
+        let p = node_pos[s.node]
+        if view.sees(p.x, p.y, SIGN_TOP) {
+            out.push(DrawItem { kind: .SurveySign, id: s.node, x: p.x, y: p.y, depth: p.y * z })
+        }
+    }
+    for i in 0..w.prospectors.len() {
+        let k = w.prospectors[i]
+        let p = walker_position(k.walker, node_pos, alpha)
+        if !view.sees(p.x, p.y, 20.0) { continue }
+        let (facing, frame) = walker_pose(k.walker, node_pos, alpha, k.flag)
+        out.push(DrawItem { kind: .Prospector, id: i.to_u32(), x: p.x, y: p.y, depth: p.y * z + 0.2, appearance: k.appearance, facing, frame })
+    }
     for i in 0..w.recruits.len() {
         let r: view sim.Recruit = w.recruits[i]
         let p = walker_position(r.walker, node_pos, alpha)
@@ -279,7 +295,7 @@ pub fn collect_sprites(w: sim.World, node_pos: [math.Vec2], view: View, alpha: f
 }
 
 /// What stands on nodes comes before whoever walks past at the same depth.
-priv fn rank(k: SpriteKind) -> u64 { if k is .Tree | .Rock | .Field | .Flag | .Building { 0 } else { k.index() } }
+priv fn rank(k: SpriteKind) -> u64 { if k is .Tree | .Rock | .Field | .Flag | .Building | .SurveySign { 0 } else { k.index() } }
 
 priv fn is_before(a: DrawItem, b: DrawItem) -> bool {
     if a.depth != b.depth { return a.depth < b.depth }

@@ -1,0 +1,260 @@
+namespace sim
+
+/// Seed 7 has all four minerals around this clear mountain shoulder.
+priv fn mountain_road() -> World fails { Refused } {
+    let w = World.new(7)
+    w.apply(.BuildRoad { from: w.flags[w.hq_flag()].node, to: w.map.node(41, 40) })?
+    w
+}
+
+priv fn survey_agrees(w: World, loaded: World) {
+    assert w.checksum() == loaded.checksum() && w.to_bytes() == loaded.to_bytes()
+    assert same_ruins(w.ruins, loaded.ruins) && w.portals() == loaded.portals()
+    assert w.reserved == loaded.reserved && buildings_agree(loaded) && roads_agree(loaded) && goods_agree(loaded)
+    for i in 0..w.buildings.len() { assert w.buildings[i].incoming == loaded.buildings[i].incoming }
+}
+
+test "prospecting: the road, each test and the return survive a mid-step reload" {
+    let w = mountain_road()?
+    let twin = mountain_road()?
+    let flag = w.flags[1].node
+    let before = w.map.resource.clone()
+    let tools = w.stored().at(.Tools)
+    w.apply(.Prospect(flag))?
+    twin.apply(.Prospect(flag))?
+    let route = w.roads[0].path.clone()
+    let next: u64 = 0
+    let last = w.prospectors[0].walker.pos
+    let sampled: u32 = 0
+    let kinds = Set.new<Deposit>()
+    let grades = Set.new<u8>()
+    let seen = Set.new<u32>()
+    let returning = false
+    for _ in 0..900 {
+        if w.prospectors.is_empty() { break }
+        let p = w.prospectors[0]
+        if p.phase == .ToFlag {
+            assert w.signs.is_empty() && p.remaining == SURVEY_TICKS
+            if p.walker.pos != last {
+                assert p.walker.pos == route[next]
+                next += 1
+            }
+        }
+        if p.phase == .Home { returning = true }
+        if p.testing() { sampled += 1 }
+        last = p.walker.pos
+        if w.tick == 13 || w.tick == 95 || w.tick == 300 || (returning && p.walker.step == 3) {
+            twin = World.from_bytes(twin.to_bytes())?
+            survey_agrees(w, twin)
+        }
+        let old = w.signs.len()
+        w.tick()
+        twin.tick()
+        if w.signs.len() != old {
+            assert sampled == SAMPLE_TICKS
+            sampled = 0
+            let s = w.signs[old]
+            assert s.planted == w.tick && s.node == last && seen.insert(s.node)
+            assert w.map.dist(s.node, flag) <= SURVEY_RADIUS && w.map.terrain[s.node] == .Mountain
+            assert w.map.at(s.node) == .None && w.map.road[s.node].is_none() && !w.ruins.blocks(s.node)
+            let .Some(r) = w.survey_at(s.node) else { fail NotFound {} }
+            let _ = kinds.insert(r.kind)
+            let _ = grades.insert(r.grade())
+            survey_agrees(w, twin)
+        }
+    }
+    assert next + 1 == route.len() && returning && w.prospectors.is_empty()
+    assert w.signs.len() > 3 && kinds.len() == 4 && grades.len() == 3
+    assert w.tick < 900 && w.map.resource == before && w.stored().at(.Tools) == tools
+    assert !w.reserved.contains(true)
+    survey_agrees(w, twin)
+    let more = w.signs.len()
+    w.apply(.Prospect(flag))?
+    for _ in 0..900 { w.tick() }
+    assert w.signs.len() > more && w.prospectors.is_empty()
+}
+
+test "prospecting: invalid orders are atomic and a water crossing is not a land road" {
+    let w = World.new(7)
+    let n = w.map.node(41, 40)
+    let start = w.flags[w.hq_flag()].node
+    assert !w.try_apply(.Prospect(n)) && !w.try_apply(.Prospect(std.u32.MAX))
+    w.apply(.PlaceFlag(n))?
+    let before = w.to_bytes()
+    assert !w.try_apply(.Prospect(n)) && w.to_bytes() == before
+    w.apply(.BuildRoad { from: start, to: n })?
+    let plain = w.clone()
+    for t in disc(plain.map, start, SURVEY_RADIUS) { plain.map.terrain[t] = .Grass }
+    assert !plain.try_apply(.Prospect(start))
+    w.apply(.Prospect(n))?
+    let sent = w.to_bytes()
+    assert !w.try_apply(.Prospect(n)) && w.to_bytes() == sent
+    let sea = shipping_world()?
+    for _ in 0..3000 { sea.tick() }
+    assert sea.roads[1].open()
+    let end = sea.flags[sea.roads[1].ends[1]].node
+    assert why_not(mut sea, .Prospect(end)).contains("land")
+}
+
+test "prospecting: road splits, simultaneous surveys and removing a flag or connection" {
+    let w = mountain_road()?
+    let flag = w.flags[1].node
+    let mid = w.roads[0].path[7]
+    w.apply(.Prospect(flag))?
+    for _ in 0..13 { w.tick() }
+    w.apply(.PlaceFlag(mid))?
+    assert w.prospectors.len() == 1
+    let cut = w.clone()
+    cut.apply(.Demolish(cut.roads[0].path[2]))?
+    assert cut.prospectors.is_empty() && cut.signs.is_empty()
+    w.apply(.Prospect(mid))?
+    for _ in 0..250 { w.tick() }
+    assert w.prospectors.len() == 2 && w.signs.len() >= 3
+    let signs = w.signs.clone()
+    w.apply(.Demolish(flag))?
+    assert w.prospector_at(flag).is_none() && w.prospector_at(mid).is_some() && w.signs == signs
+    check_replay(w)?
+    for _ in 0..700 { w.tick() }
+    let used = Set.new<u32>()
+    for s in w.signs { assert used.insert(s.node) }
+    assert w.prospectors.is_empty() && w.signs.len() > signs.len() && !w.reserved.contains(true)
+}
+
+test "prospecting: signs track depletion, expire and never block construction" {
+    let w = mountain_road()?
+    let flag = w.flags[1].node
+    w.apply(.Prospect(flag))?
+    for _ in 0..900 { w.tick() }
+    let first = w.signs[0]
+    for (amount, level) in [(11u8, 3u8), (10, 3), (9, 2), (8, 2), (7, 1), (1, 1), (0, 0)] {
+        w.map.resource[first.node] = if amount == 0 { NO_RESOURCE } else { Resource { kind: .Iron, amount } }
+        assert w.survey_at(first.node) is .Some(r) && r.grade() == level
+    }
+    let .Some(site) = w.signs.view_of().find({ s => w.can_place(.GoldMine, s.node) && s.node != first.node }) else { fail NotFound {} }
+    let n = site.node
+    w.apply(.PlaceBuilding { kind: .GoldMine, node: n })?
+    assert w.survey_at(n).is_none()
+    w.apply(.Demolish(n))?
+    assert w.survey_at(n).is_none()
+    w.tick = first.planted + SIGN_TICKS - 1
+    let loaded = World.from_bytes(w.to_bytes())?
+    assert loaded.survey_at(first.node) == .Some(NO_RESOURCE)
+    loaded.tick()
+    assert loaded.survey_at(first.node).is_none() && !loaded.signs.is_empty()
+    assert loaded.map.resource[first.node] == NO_RESOURCE
+}
+
+test "prospecting: a mine built during sampling takes precedence" {
+    let w = mountain_road()?
+    w.apply(.Prospect(w.flags[1].node))?
+    for _ in 0..600 {
+        if w.prospectors[0].testing() && w.can_place(.IronMine, w.prospectors[0].walker.pos) { break }
+        w.tick()
+    }
+    let n = w.prospectors[0].walker.pos
+    w.apply(.PlaceBuilding { kind: .IronMine, node: n })?
+    check_replay(w)?
+    for _ in 0..900 { w.tick() }
+    assert !w.signs.is_empty() && w.survey_at(n).is_none() && w.map.at(n) is .Building(_)
+}
+
+test "prospecting: continue a pre-survey game with a live dig, portals and deliveries" {
+    provide { std.sys.Host } {
+        let slot = std.sys.Fs.read("$FIXTURES/dig-economy-0c73355.sav")?
+        let w = World.from_bytes(world_part(slot))?
+        assert w.prospectors.is_empty() && w.signs.is_empty() && w.portals().len() == 2
+        let flags = [f.node for f in w.flags]
+        for n in flags { if w.try_apply(.Prospect(n)) { break } }
+        assert w.prospectors.len() == 1
+        for _ in 0..187 { w.tick() }
+        let loaded = World.from_bytes(w.to_bytes())?
+        survey_agrees(w, loaded)
+        for _ in 0..900 { w.tick(); loaded.tick() }
+        assert !w.signs.is_empty() && w.prospectors.is_empty()
+        survey_agrees(w, loaded)
+    }
+}
+
+test "prospecting: damaged references, time budgets and duplicate signs are refused" {
+    let w = mountain_road()?
+    w.apply(.Prospect(w.flags[1].node))?
+    for _ in 0..180 { w.tick() }
+    assert !w.signs.is_empty() && w.prospectors[0].testing()
+    let bad = w.clone()
+    bad.prospectors[0].remaining = 0
+    assert refusal(bad.to_bytes()).contains("sample")
+    bad = w.clone()
+    bad.prospectors[0].flag = w.map.len()
+    assert refusal(bad.to_bytes()).contains("prospector")
+    bad = w.clone()
+    bad.prospectors[0].walker = Walker.new(w.flags[1].node)
+    assert refusal(bad.to_bytes()).contains("survey walk")
+    bad = w.clone()
+    bad.signs.push(w.signs[0])
+    assert refusal(bad.to_bytes()).contains("survey sign")
+    bad = w.clone()
+    bad.signs[0].planted = w.tick + 1
+    assert refusal(bad.to_bytes()).contains("survey sign")
+}
+
+test "prospecting: the demo sends a real survey on different map sizes" {
+    for size in MAP_SIZES {
+        let w = World.with_size(7, size)
+        let _ = sim.scenario.build_scenario(mut w, .Prospecting)
+        assert w.prospectors.len() == 1 && w.signs.is_empty()
+        for _ in 0..1200 { w.tick() }
+        assert !w.signs.is_empty() && w.prospectors.is_empty()
+    }
+}
+
+test "prospecting: the nearest finished warehouse sends the worker and removal ends the job" {
+    let w = mountain_road()?
+    let flag = w.flags[1].node
+    let site = for n in w.nodes_within(w.flags[w.hq_flag()].node, 8) {
+        if w.can_place(.Storehouse, n) && w.building_gate(.Storehouse, n) is .Some(gate) && w.map.road[gate].is_some() { break n }
+    } else { fail NotFound {} }
+    w.apply(.PlaceBuilding { kind: .Storehouse, node: site })?
+    let building = w.buildings.len() - 1
+    let gate = w.flags[w.buildings[building].flag].node
+    let old = w.clone()
+    old.apply(.Prospect(flag))?
+    assert old.prospectors[0].home == w.flags[w.hq_flag()].node
+    w.buildings[building].state = .Active
+    w.buildings[building].staffed = true
+    w.apply(.Prospect(flag))?
+    assert w.prospectors[0].home == gate && w.prospectors[0].walker.next == .Some(gate)
+    w.tick()
+    w.apply(.Demolish(site))?
+    assert w.prospectors.is_empty()
+    w.apply(.Prospect(flag))?
+    assert w.prospectors[0].home == w.flags[w.hq_flag()].node
+}
+
+test "prospecting: an alternate land road carries a worker around a cut" {
+    let w = mountain_road()?
+    let flag = w.flags[1].node
+    let start = w.flags[w.hq_flag()].node
+    w.apply(.Prospect(flag))?
+    let cut = w.roads[0].path[1]
+    for _ in 0..STEP_TICKS + 1 { w.tick() }
+    assert w.prospectors[0].walker.next == .Some(cut)
+    w.apply(.BuildRoad { from: start, to: flag })?
+    let detour = w.roads[1].path[1]
+    w.apply(.Demolish(cut))?
+    assert w.prospectors.len() == 1 && w.prospectors[0].walker.next == .Some(detour)
+    check_replay(w)?
+    for _ in 0..900 { w.tick() }
+    assert w.prospectors.is_empty() && !w.signs.is_empty()
+}
+
+test "prospecting: the warehouse's own flag must keep a land road" {
+    let w = mountain_road()?
+    let home = w.flags[w.hq_flag()].node
+    w.apply(.Prospect(home))?
+    for _ in 0..40 { w.tick() }
+    assert w.prospectors.len() == 1 && w.prospectors[0].home == home && w.prospectors[0].testing()
+    w.apply(.Demolish(w.roads[0].path[2]))?
+    assert w.prospectors.is_empty() && !w.try_apply(.Prospect(home))
+    for _ in 0..SURVEY_TICKS { w.tick() }
+    assert w.signs.is_empty()
+}

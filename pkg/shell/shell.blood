@@ -361,7 +361,7 @@ pub fn Menu.apply(mut m: Menu, control: Control, now: f64) -> Action {
         .Enter => return m.enter(page)
         .Demo(sc) if page == .Demos => {
             let launch = Launch.new("7", sim.DEFAULT_MAP_SIZE, .Some(sc))
-            launch.warmup = 3000
+            if sc != .Prospecting { launch.warmup = 3000 }
             return .Start(launch)
         }
         .Random(on) if page == .New => { m.new_game.random = on }

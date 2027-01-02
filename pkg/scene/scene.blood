@@ -27,6 +27,15 @@ pub fn node_positions(map: sim.Map) -> Vec<math.Vec2> {
     out
 }
 
+/// Dots at the outermost tiles of a flag survey. A selected mineral sign
+/// instead shows where a matching mine would still be in reach.
+pub fn survey_edge(w: sim.World, node: u32) -> Vec<u32> {
+    let radius = if w.flag_at(node).is_some() { sim.SURVEY_RADIUS } else { sim.MINE_RADIUS }
+    let ring = sim.disc(w.map, node, radius)
+    ring.retain { n => w.map.dist(n, node) == radius }
+    ring
+}
+
 /// The camera over the map.
 @derive(Copy, Eq)
 pub struct View {

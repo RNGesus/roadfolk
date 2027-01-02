@@ -1,0 +1,35 @@
+/// Dimensions also define the pickable face in first person. Stakes
+/// clear automatically for construction and are never solid obstacles.
+namespace live3d
+
+pub const SIGN_HALF_WIDTH: f32 = 1.65
+pub const SIGN_BASE: f32 = 1.5
+pub const SIGN_TOP: f32 = 4.4
+
+pub fn survey_sign(mineral: sim.Deposit, grade: u8) -> Geo {
+    let g = Geo.new()
+    block(mut g, .Oak, 1.0, math.Vec3.new(-0.2, -0.18, -0.65), math.Vec3.new(0.2, 0.18, SIGN_BASE), 0.04)
+    block(mut g, .DarkWood, 1.0, math.Vec3.new(-SIGN_HALF_WIDTH, -0.2, SIGN_BASE), math.Vec3.new(SIGN_HALF_WIDTH, 0.2, SIGN_TOP), 0.08)
+    let stone: Mat = match mineral { .Iron => .Ore, .Gold => .Gold, .Coal => .Coal, _ => .Granite }
+    for side in [-1.0f32, 1.0] {
+        let y = side * 0.25
+        if grade == 0 {
+            for dx in [-0.9f32, 0.9] {
+                rod(mut g, .Bone, .Bone, 1.0, math.Vec3.new(dx, y, 2.0), math.Vec3.new(-dx, y, 3.9), 0.14, 6)
+            }
+            continue
+        }
+        if grade == 1 {
+            block(mut g, stone, 1.3, math.Vec3.new(-0.88, y - 0.05, 2.24), math.Vec3.new(0.88, y + 0.05, 3.66), 0.08)
+            continue
+        }
+        let h = if grade == 3 { 2.35f32 } else { 2.95 }
+        for x in [-0.7f32, 0.7] {
+            block(mut g, stone, 1.3, math.Vec3.new(x - 0.52, y - 0.05, h - 0.44), math.Vec3.new(x + 0.52, y + 0.05, h + 0.44), 0.08)
+        }
+        if grade == 3 {
+            block(mut g, stone, 1.3, math.Vec3.new(-0.52, y - 0.05, 3.1), math.Vec3.new(0.52, y + 0.05, 3.98), 0.08)
+        }
+    }
+    g
+}

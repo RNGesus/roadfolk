@@ -242,3 +242,52 @@ test "recruits: a nearer storehouse wins only if it can supply the tool" {
         assert copy.buildings[source].stock.at(.Tools) == stock - 1
     }
 }
+
+test "mines: shared deposit feeds only one of two nearby mines" {
+    let w = World.new(7)
+    // Two free mine sites straddle one marked coal deposit.
+    for r in mut w.map.resource { if r.kind == .Coal { r = NO_RESOURCE } }
+    w.map.resource[87] = Resource { kind: .Coal, amount: 1 }
+    w.signs.push(SurveySign { node: 87, planted: 0 })
+    for node in [86u32, 88] {
+        let i = w.buildings.len()
+        w.apply(.PlaceBuilding { kind: .CoalMine, node })?
+        w.buildings[i].state = .Active
+        staff(mut w, i)
+        w.buildings[i].stock = Stock.of([(.Bread, 2)])
+        assert w.deposit_left(node, .Coal) == 1
+    }
+    let cycle = BuildingKind.CoalMine.cycle_ticks() ?? 0
+    assert cycle > 0
+    for _ in 0..(cycle + 4) { w.tick() }
+    let loaded = World.from_bytes(w.to_bytes())?
+    for _ in 0..(cycle + 4) { w.tick(); loaded.tick() }
+    assert w.to_bytes() == loaded.to_bytes() && w.checksum() == loaded.checksum()
+    assert w.survey_at(87) == .Some(NO_RESOURCE)
+    assert w.produced.at(.Coal) == 1 && w.buildings[1].stock.at(.Bread) + w.buildings[2].stock.at(.Bread) == 3
+    for b in w.buildings[1..] {
+        assert b.exhausted && w.deposit_left(b.node, .Coal) == 0
+        assert !b.wants_goods() && b.demand(.Bread) == 0
+    }
+}
+
+test "mines: the last load stops new orders while promised meals still arrive" {
+    let w = World.new(7)
+    let id = open_shop(mut w, .CoalMine)?
+    let site = w.buildings[id].node
+    for n in w.nodes_within(site, MINE_RADIUS) { w.map.resource[n] = NO_RESOURCE }
+    w.map.resource[site] = Resource { kind: .Coal, amount: 1 }
+    let stock = stock_sum(w.stored(), FOOD)
+    for _ in 0..4 { w.tick() }
+    let sent = stock_sum(w.buildings[id].incoming, FOOD)
+    assert sent == 2 && stock_sum(w.stored(), FOOD) == stock - sent
+    while w.tick < 800 && w.buildings[id].work_timer == 0 { w.tick() }
+    assert w.buildings[id].exhausted && w.buildings[id].work_timer > 0
+    assert stock_sum(w.buildings[id].incoming, FOOD) == 1
+    let loaded = World.from_bytes(w.to_bytes())?
+    for _ in 0..900 { w.tick(); loaded.tick() }
+    assert w.to_bytes() == loaded.to_bytes() && w.produced.at(.Coal) == 1
+    assert stock_sum(w.stored(), FOOD) == stock - sent
+    assert w.buildings[id].incoming == NO_STOCK && stock_sum(w.buildings[id].stock, FOOD) == sent - 1
+    assert TransportMetrics.new(w).diagnose_building(w, id.to_u64()).is_empty()
+}

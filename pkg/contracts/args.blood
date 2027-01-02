@@ -8,7 +8,7 @@ pub const HELP: str = """
     Game:
       -h, --help             Show this help
       --demo [NAME]          Start with a built demo (economy, disconnected, long-road,
-                             bottleneck, shortage; default: economy)
+                             bottleneck, shortage, prospecting. Default is economy)
       --seed TEXT            Start on a map seeded by a number or word (default: 42)
       --map-size N           Start on an N×N map: 64, 96 or 128 (default: 64)
       --continue             Load the most recent save
@@ -383,7 +383,7 @@ priv fn apply(mut args: Args, flag: str, mut it: Input) fails { Bad } {
                 args.demo = .Some(.Economy)
                 return
             }
-            let .Some(s) = sim.scenario.Scenario.parse(name) else { fail wants(flag, "one of: economy, disconnected, long-road, bottleneck, shortage") }
+            let .Some(s) = sim.scenario.Scenario.parse(name) else { fail wants(flag, "one of: economy, disconnected, long-road, bottleneck, shortage, prospecting") }
             args.demo = .Some(s)
         }
         _ => fail Bad { why: "unknown argument \"$flag\"" }

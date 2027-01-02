@@ -43,7 +43,7 @@ test "args: a bare --demo is the economy, whatever follows" {
     let r = parse("--demo --stock")
     assert r.args.demo == .Some(.Economy) && r.args.stock
     assert parse("--demo -h").args.help
-    for (name, s) in [("economy", sim.scenario.Scenario.Economy), ("disconnected", .Disconnected), ("long-road", .LongRoad), ("bottleneck", .Bottleneck), ("shortage", .Shortage)] {
+    for (name, s) in [("economy", sim.scenario.Scenario.Economy), ("disconnected", .Disconnected), ("long-road", .LongRoad), ("bottleneck", .Bottleneck), ("shortage", .Shortage), ("prospecting", .Prospecting)] {
         assert parse("--demo $name").args.demo == .Some(s)
     }
 }

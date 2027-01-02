@@ -14,6 +14,7 @@ const games = {
   "tune": { name: "tune" },
   "walkCapture": { name: "walkCapture" },
   "demolition": { name: "demolition" },
+  "prospecting": { name: "prospecting" },
   "draft": { name: "draft" },
   "tofu": { name: "tofu" },
   "capture:dig": { name: "capture", search: "?seed=7&dig-stage=3,4&look-at=56,44&zoom=3" },

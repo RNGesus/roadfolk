@@ -9,6 +9,7 @@ namespace sim
 @derive(Copy, Show)
 priv enum HistoryStep {
     Flag(i32, i32)
+    Prospect(u64)
     Road(u64, i32, i32)
     Place(BuildingKind, i32, i32)
     Auto(BuildingKind)
@@ -30,7 +31,8 @@ priv fn draw_kind(mut t: std.Tape) -> BuildingKind {
 }
 
 priv fn draw_step(mut t: std.Tape) -> HistoryStep {
-    let tag = t.pick(39)
+    let tag = t.pick(40)
+    if tag == 39 { return .Prospect(t.pick(64)) }
     if tag >= 36 { return .Draft(draw_kind(mut t), t.int_span(-12, 12).to_i32(), t.int_span(-12, 12).to_i32()) }
     if tag >= 30 { return .Demolish(tag % 3, t.pick(64)) }
     if tag < 9 {
@@ -68,8 +70,8 @@ priv struct StartWorld {
 priv fn draw_start(mut t: std.Tape) -> StartWorld {
     let seed: u64 = t.draw()
     let size = MAP_SIZES[std.num.max(7, t.pick(10)) - 7]
-    let demos: [sim.scenario.Scenario; 5] = [.Economy, .Disconnected, .LongRoad, .Bottleneck, .Shortage]
-    let start = StartWorld { seed, size, demo: if t.bool() { .Some(demos[t.pick(5)]) } else { .None } }
+    let demos: [sim.scenario.Scenario; 6] = [.Economy, .Disconnected, .LongRoad, .Bottleneck, .Shortage, .Prospecting]
+    let start = StartWorld { seed, size, demo: if t.bool() { .Some(demos[t.pick(demos.len())]) } else { .None } }
     t.show("start", start)
     start
 }
@@ -109,6 +111,7 @@ priv fn all_wares(w: World) -> Stock {
 priv fn promised(mut w: World, cmd: Command) -> bool {
     let expected: Option<bool> = match cmd {
         .PlaceFlag(n) => .Some(w.can_place_flag(n))
+        .Prospect(n) => .Some((try w.check_prospect(n)).is_ok())
         .PlaceBuilding { kind, node: n } => .Some(w.can_place(kind, n))
         .BuildRoad { from, to } => .Some(w.find_road_path(from, to).is_some())
         .Demolish(n) => .Some((try w.demolition_at(n)).is_ok())
@@ -125,6 +128,7 @@ priv fn promised(mut w: World, cmd: Command) -> bool {
     if !accepted { return w.to_bytes() == before }
     match cmd {
         .PlaceFlag(n) => w.flag_at(n).is_some()
+        .Prospect(n) => w.prospector_at(n).is_some()
         .Demolish(n) => w.map.at(n) == .None && w.map.road[n].is_none() && all_wares(w) == supply
         .PlaceBuilding { kind, node: n } => w.buildings.len() == buildings + 1 &&
             w.buildings[buildings].kind == kind && w.buildings[buildings].node == n
@@ -158,6 +162,7 @@ priv fn play_step(mut w: World, step: HistoryStep, check: bool = false) -> bool 
     let hq = w.buildings[w.hq].node
     let cmd: Command = match step {
         .Flag(x, y) => .PlaceFlag(shifted(w.map, hq, x, y))
+        .Prospect(i) => .Prospect(w.flags[i % w.flags.len()].node)
         .Road(i, x, y) => {
             if w.flags.is_empty() { return true }
             .BuildRoad { from: w.flags[i % w.flags.len()].node, to: shifted(w.map, hq, x, y) }

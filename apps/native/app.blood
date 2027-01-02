@@ -60,6 +60,9 @@ pub fn App.new(args: contracts.Args, detected_scale: f32, with_menu: bool) -> Ap
         app.resume()
     } else if starts {
         app.menu.started(launch)
+        if launch.demo == .Some(.Prospecting) {
+            app.game.show_survey(args.look_at.is_none() && !args.palette && !args.stock)
+        }
     }
     app
 }
@@ -181,7 +184,9 @@ pub fn App.apply(mut app: App, move action: shell.Action) needs { SaveStore, Clo
             app.game.reset(launch.world())
             app.game.view.zoom = app.menu.options.zoom
             app.menu.started(launch)
-            if launch.demo is .Some(.Economy) {
+            if launch.demo == .Some(.Prospecting) {
+                app.game.show_survey()
+            } else if launch.demo is .Some(.Economy) {
                 app.game.say("Demo economy: baseline settlement running — build a Works office (B -> Logistics) or press F to walk.")
             } else if launch.demo is .Some(scenario) {
                 app.game.say("${scenario.title()}: click the Works office to view the settlement issue overview (F to walk).")
@@ -290,6 +295,7 @@ pub fn App.update(mut app: App, dt: f64, is_live: bool) needs { SaveStore, Clock
             if is_live { app.game.glide(dt.to_f32()) } else { app.game.stand(dt.to_f32()) }
             app.game.await_walk()
             app.game.build_draft()
+            app.game.send_survey()
             app.game.advance(dt, app.menu.options.quiet_greetings)
             app.game.discover()
             if app.menu.tick_autosave(dt, app.game.paused) && app.autosave() { app.tell("Autosaved", 2.0) }

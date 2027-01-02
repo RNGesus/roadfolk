@@ -729,6 +729,34 @@ test "draft: a farm is laid out and connected on foot at the first attempt" {
     }
 }
 
+test "prospector UI: the menu demo starts at departure and resumes its second test from a real slot" {
+    provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
+        ClockHand.set(1_700_000_000_000_000_000)
+        let app = App.new(args_of("--size 960x540"), 1.0, true)
+        choose(mut app, .Open(.Demos))
+        choose(mut app, .Demo(.Prospecting))
+        assert app.game.world.prospectors.len() == 1 && app.game.world.prospectors[0].phase == .ToFlag
+        assert app.game.survey_open == .Some(app.game.world.prospectors[0].flag)
+        assert app.game.words.site.contains("Prospector on the road")
+        for _ in 0..180 { app.game.step() }
+        live_key(mut app, .Escape)
+        assert app.game.survey_open.is_none() && app.menu.mode() == .Play
+        live_key(mut app, .Escape)
+        choose(mut app, .Open(.Save))
+        live(mut app, [.Char(79), .Char(114), .Char(101)])
+        choose(mut app, .Enter)
+        let .Some(slot) = SaveStore.read("slot1.sav") else { fail NotFound {} }
+        let saved = contracts.decode_save(slot)?.world
+        assert saved.signs.len() == 1 && saved.prospectors[0].testing()
+        let resumed = App.new(args_of("--continue"), 1.0, true)
+        assert resumed.menu.mode() == .Play && resumed.game.world.to_bytes() == saved.to_bytes()
+        for _ in 0..800 { app.game.step(); resumed.game.step() }
+        while resumed.game.world.tick < app.game.world.tick { resumed.game.step() }
+        assert resumed.game.world.to_bytes() == app.game.world.to_bytes()
+        assert resumed.game.world.prospectors.is_empty() && resumed.game.world.signs.len() > saved.signs.len()
+    }
+}
+
 test "menu: pages, starting a demo, saving, loading and deleting" {
     provide { Clock.Mock, SaveStore.Memory, Clipboard.Memory } {
         ClockHand.set(1_700_000_000_000_000_000)

@@ -161,7 +161,7 @@ priv fn sight(session: native.Session) -> page.Sight {
         node_pos: g.node_pos
         view: g.view
         page: session.app.menu.page
-        panel: if is_travelling { "travel" } else if g.palette_open { "palette" } else if g.stock_open { "stock" } else if g.office_open { "office" } else if g.site_open.is_some() { "site" } else { "none" }
+        panel: if is_travelling { "travel" } else if g.palette_open { "palette" } else if g.stock_open { "stock" } else if g.office_open { "office" } else if g.site_open.is_some() { "site" } else if g.survey_open.is_some() { "survey" } else { "none" }
         tool: native.walk_tool(g.tool)
         hover: g.hover
         pin: g.pinned
@@ -191,7 +191,15 @@ priv fn buttons(g: native.Game) -> Vec<(page.Button, math.Vec2)> {
         }
     }
     if native.site_layout(g) is .Some(panel) {
-        if panel.post is .Some(r) { out.push((.PostDig, r.center())) }
+        if panel.post is .Some(r) {
+            let at = r.center()
+            match native.hud_hit(g, at, false) {
+                .Some(.PostDig(_)) => out.push((.PostDig, at))
+                .Some(.Prospect(_)) => out.push((.Prospect, at))
+                .Some(.Tool(.Build(k))) => out.push((.Build(k), at))
+                _ => {}
+            }
+        }
         if panel.priority.is_some() {
             for level in sim.PRIORITIES { out.push((.Priority(level), panel.choice(level, g.view.ui).center())) }
         }

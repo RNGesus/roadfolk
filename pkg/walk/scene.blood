@@ -50,6 +50,7 @@ pub struct Preview {
     pub hover: Option<u32> = .None
     pub road_start: Option<u32> = .None
     pub confirming: bool = false
+    pub survey: Option<u32> = .None
 }
 
 @derive(Copy)

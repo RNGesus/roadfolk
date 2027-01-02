@@ -1,0 +1,31 @@
+/// Ground-anchored marker on the same depth layer as road flags.
+namespace scene
+
+pub const SIGN_HALF_WIDTH: f32 = 6.0
+pub const SIGN_BASE: f32 = 4.0
+pub const SIGN_TOP: f32 = 14.0
+
+pub fn Mesh.push_survey_sign(mut m: Mesh, foot: math.Vec2, z: f32, mineral: sim.Deposit, grade: u8) {
+    let wood = Rgba { r: 98, g: 57, b: 33 }
+    m.push_rect(foot.x - z, foot.y - SIGN_BASE * z, 2.0 * z, SIGN_BASE * z, wood)
+    m.push_rect(foot.x - SIGN_HALF_WIDTH * z, foot.y - SIGN_TOP * z, 2.0 * SIGN_HALF_WIDTH * z, (SIGN_TOP - SIGN_BASE) * z, wood)
+    if grade == 0 {
+        for d in [-3.0f32, 3.0] { m.push_line(above(foot, z, d, 12.0), above(foot, z, -d, 6.0), z, WHITE) }
+        return
+    }
+    let colour = match mineral {
+        .Coal => Rgba { r: 33, g: 33, b: 44 }
+        .Iron => Rgba { r: 225, g: 95, b: 50 }
+        .Gold => Rgba { r: 255, g: 207, b: 50 }
+        _ => Rgba { r: 214, g: 210, b: 208 }
+    }
+    if grade == 1 {
+        m.push_ellipse(above(foot, z, 0.0, 9.0), 3.3 * z, 2.8 * z, colour)
+        return
+    }
+    let h = if grade == 3 { 7.0f32 } else { 9.0 }
+    for dx in [-2.5f32, 2.5] {
+        m.push_ellipse(above(foot, z, dx, h), 1.9 * z, 1.6 * z, colour)
+    }
+    if grade == 3 { m.push_ellipse(above(foot, z, 0.0, 11.0), 1.9 * z, 1.6 * z, colour) }
+}

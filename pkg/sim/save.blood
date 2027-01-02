@@ -16,6 +16,7 @@
 /// 5. Delivery preferences and missed assignments for buildings with non-default dispatch state.
 /// 6. Transport boats under construction or in service and their outstanding plank orders.
 /// 7. Cosmetic draw counter, then rolls in building and carrier order (format 2 only).
+/// 8. Prospectors on assignment, then survey signs in planting order (format 2 only).
 namespace sim
 
 /// Only the current writer and one previous reader. See docs/save-migrations.md.
@@ -462,7 +463,8 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
     let boats = w.roads.count({ road => road.boat.is_some() })
     let priorities = w.buildings.count(has_dispatch_state)
     // A lone starting HQ reproduces its only draw from the world seed.
-    let looks = w.next_appearance > 1 || w.buildings.len() > 1 || !w.carriers.is_empty()
+    let surveys = !w.prospectors.is_empty() || !w.signs.is_empty()
+    let looks = w.next_appearance > 1 || w.buildings.len() > 1 || !w.carriers.is_empty() || surveys
     let shipping = boats > 0 || looks
     let dispatching = priorities > 0 || shipping
     let recruiting = !w.recruits.is_empty() || dispatching
@@ -532,6 +534,26 @@ priv fn write_sections(mut out: Vec<u8>, w: World) {
         for b in w.buildings { out.push(b.appearance.roll) }
         for c in w.carriers { out.push(c.appearance.roll) }
     }
+    if surveys { write_surveys(mut out, w) }
+}
+
+priv fn write_surveys(mut out: Vec<u8>, w: World) {
+    put(mut out, w.prospectors.len())
+    for p in w.prospectors {
+        put32(mut out, p.flag)
+        put32(mut out, p.home)
+        put_walker(mut out, p.walker)
+        out.push(p.appearance.roll)
+        put32(mut out, p.remaining)
+        match p.phase {
+            .ToFlag => out.push(0)
+            .Sample { node, work } => { put_tagged(mut out, 1, node); put32(mut out, work) }
+            .BackToFlag => out.push(2)
+            .Home => out.push(3)
+        }
+    }
+    put(mut out, w.signs.len())
+    for s in w.signs { put32(mut out, s.node); put(mut out, s.planted) }
 }
 
 // ----------------------------------------------------------------- reading
@@ -890,6 +912,7 @@ priv fn read_world(mut r: SaveReader) -> (World, Vec<(u64, u32)>) fails { LoadEr
         w.carriers[i].appearance = if looks { Appearance { roll: r.byte()? } } else { draw_appearance(mut w) }
     }
     validate_world(w)?
+    if looks && r.more() { read_surveys(mut r, mut w)? }
     (w, hunts)
 }
 
@@ -984,6 +1007,77 @@ priv fn read_boats(mut r: SaveReader, mut w: World) fails { LoadError } {
         if ordered[road] >= BOAT_PLANKS - b.planks { fail corrupt("boat order") }
         ordered[road] += 1
         w.goods.vals[i].boat_order = .Some(road)
+    }
+}
+
+/// Every step of a survey is on dry ground, ending at the phase's
+/// destination. Construction can take a tile after a walk was planned.
+priv fn survey_walk(map: Map, k: Walker, goal: u32) -> bool {
+    let at = k.pos
+    if k.next is .Some(n) {
+        if map.dist(at, n) != 1 || map.terrain[n] == .Water { return false }
+        at = n
+    } else if k.step != 0 || !k.ahead().is_empty() { return false }
+    for n in k.ahead() {
+        if map.dist(at, n) != 1 || map.terrain[n] == .Water { return false }
+        at = n
+    }
+    at == goal
+}
+
+/// Section 8. The flag references are map nodes, independent of the order
+/// of the flags. Only read them after validating the underlying world.
+priv fn read_surveys(mut r: SaveReader, mut w: World) fails { LoadError } {
+    let count = r.count()?
+    if count > w.flags.len() { fail corrupt("prospectors") }
+    let assigned = Set.new<u32>()
+    let taken = Set.new<u32>()
+    for _ in 0..count {
+        let flag = r.num()?
+        let home = r.num()?
+        let walker = r.walker()?
+        let appearance = Appearance { roll: r.byte()? }
+        let remaining = r.num()?
+        if flag >= w.map.len() || home >= w.map.len() || w.flag_at(flag).is_none() ||
+            !assigned.insert(flag) || !walker_ok(walker, w.map.len().to_u64()) || remaining > SURVEY_TICKS {
+            fail corrupt("prospector")
+        }
+        let .Some(f) = w.flag_at(home) else { fail corrupt("prospector home") }
+        let .Some(b) = w.flags[f].building else { fail corrupt("prospector home") }
+        if !is_warehouse(w, b) { fail corrupt("prospector home") }
+        let phase: SurveyPhase = match r.byte()? {
+            0 => .ToFlag
+            1 => {
+                let node = r.num()?
+                let work = r.num()?
+                if node >= w.map.len() || w.map.terrain[node] != .Mountain || w.map.dist(flag, node) > SURVEY_RADIUS ||
+                    !taken.insert(node) || work == 0 || work > SAMPLE_TICKS || work.saturating_add(walker.ticks_left()) > remaining {
+                    fail corrupt("sample")
+                }
+                .Sample { node, work }
+            }
+            2 => .BackToFlag
+            3 => .Home
+            _ => fail corrupt("survey phase")
+        }
+        let goal = match phase {
+            .ToFlag | .BackToFlag => flag
+            .Sample { node, .. } => node
+            .Home => w.map.neighbor(home, NW) ?? home
+        }
+        if !survey_walk(w.map, walker, goal) || (phase == .ToFlag && remaining != SURVEY_TICKS) { fail corrupt("survey walk") }
+        w.prospectors.push(Prospector { flag, home, walker, appearance, phase, remaining })
+    }
+    let signs = r.count()?
+    if signs > w.map.len() || (count == 0 && signs == 0) { fail corrupt("survey signs") }
+    let previous: u64 = 0
+    for _ in 0..signs {
+        let node = r.num()?
+        let planted = r.word()?
+        if node >= w.map.len() || !open_sample(w.map, node) || !taken.insert(node) ||
+            planted < previous || planted > w.tick || w.tick - planted >= SIGN_TICKS { fail corrupt("survey sign") }
+        w.signs.push(SurveySign { node, planted })
+        previous = planted
     }
 }
 

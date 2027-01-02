@@ -154,6 +154,29 @@ async function until(page, ok, seconds, what) {
   }
 }
 
+function playControls(page) {
+  const snapshot = async () => {
+    const pending = window.roadfolk.fullState();
+    await page.next();
+    return await pending;
+  };
+  const key = (code, label) => {
+    window.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { code, key: label, repeat: false }));
+    window.dispatchEvent(Object.assign(new Event("keyup", { cancelable: true }), { code, key: label }));
+  };
+  const move = ({ x, y }) =>
+    window.dispatchEvent(Object.assign(new Event("mousemove"), { clientX: x, clientY: y }));
+  const mouseEvent = (type, point) => Object.assign(new Event(type, { cancelable: true }), {
+    button: 0, clientX: point.x, clientY: point.y,
+  });
+  const click = point => {
+    move(point);
+    page.canvas.dispatchEvent(mouseEvent("mousedown", point));
+    window.dispatchEvent(mouseEvent("mouseup", point));
+  };
+  return { snapshot, key, move, mouseEvent, click };
+}
+
 const cases = {
   // What the captures must not do, so that they can't pass by never saving anywhere.
   async play({ wasm }) {
@@ -335,28 +358,40 @@ const cases = {
     page.leave();
     return search + " reports both soybean sources and a working tofu press";
   },
+  async prospecting({ wasm }) {
+    const slots = new Map();
+    const page = await openPage("?seed=7&demo=prospecting&look-at=40,40&warmup=850&agent", { wasm, slots });
+    const { snapshot, click } = playControls(page);
+    const first = await snapshot();
+    assert.equal(first.prospectors.length, 0);
+    assert.deepEqual(new Set(first.signs.map(s => s.grade)), new Set([1, 2, 3]));
+    assert.deepEqual(new Set(first.signs.map(s => s.mineral)), new Set(["Gold", "Iron", "Coal", "Granite"]));
+    const flag = first.roads.paths[0].ends[1];
+    click(window.roadfolk.screen(...flag));
+    const open = await snapshot();
+    assert.equal(open.panel, "survey");
+    assert(open.prospectTarget && !open.postDigTarget);
+    click(open.prospectTarget);
+    const sent = await snapshot();
+    assert.equal(sent.prospectors.length, 1);
+    assert.deepEqual(sent.prospectors[0].flag, flag);
+    assert.equal(sent.prospectors[0].phase, "road");
+    assert(!sent.prospectTarget);
+    page.leave();
+    assert(slots.has(AUTOSAVE));
+    const resumed = await openPage("?continue&agent", { wasm, slots });
+    const loaded = await playControls(resumed).snapshot();
+    assert.deepEqual(loaded.signs, first.signs);
+    assert.equal(loaded.prospectors.length, 1);
+    assert.deepEqual(loaded.prospectors[0].flag, flag);
+    assert(loaded.tick >= sent.tick);
+    resumed.leave();
+    return "a flag dispatch and completed survey signs survive page exit and Continue";
+  },
   async demolition({ wasm }) {
     const search = "?seed=7&agent";
     const page = await openPage(search, { wasm, slots: new Map() });
-    const snapshot = async () => {
-      const pending = window.roadfolk.fullState();
-      await page.next();
-      return await pending;
-    };
-    const key = (code, label) => {
-      window.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { code, key: label, repeat: false }));
-      window.dispatchEvent(Object.assign(new Event("keyup", { cancelable: true }), { code, key: label }));
-    };
-    const move = ({ x, y }) =>
-      window.dispatchEvent(Object.assign(new Event("mousemove"), { clientX: x, clientY: y }));
-    const mouseEvent = (type, point) => Object.assign(new Event(type, { cancelable: true }), {
-      button: 0, clientX: point.x, clientY: point.y,
-    });
-    const click = point => {
-      move(point);
-      page.canvas.dispatchEvent(mouseEvent("mousedown", point));
-      window.dispatchEvent(mouseEvent("mouseup", point));
-    };
+    const { snapshot, key, move, mouseEvent, click } = playControls(page);
     let state = await snapshot();
     assert.equal(state.mode, "map");
     assert.equal(state.panel, "none");

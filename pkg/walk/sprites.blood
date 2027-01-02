@@ -480,6 +480,18 @@ pub fn folk(world: sim.World, herd: herds.Herds, v: FolkView, ware: sim.Ware -> 
             out.figure(world, v, w.walker, id, variant, pixfolk.Trade.of(w.kind), shirt, w.carrying, false, ware, visible)
         }
     }
+    for p in world.prospectors {
+        let variant = pixfolk.body_variant(p.appearance)
+        if p.testing() {
+            let a = actor(map, p.walker, p.flag, v.forward, v.alpha)
+            if !visible(a.at) || length(a.at.sub(v.eye).truncate()) < NEAREST { continue }
+            out.contacts.boots(map, a.at)
+            let cells = pixfolk.work_cells(pixfolk.SAMPLE_POSE, variant, a.direction, pixfolk.sample_frame(p))
+            for quad in settler(cells, a.at, v.right(), pixfolk.PROSPECTOR_SHIRT) { out.draws.push(quad.clone().standing(a.at)) }
+        } else {
+            out.figure(world, v, p.walker, p.flag, variant, pixfolk.PROSPECTOR, pixfolk.PROSPECTOR_SHIRT, .None, false, ware, visible)
+        }
+    }
     for r in world.recruits {
         let kind = world.buildings[r.building].kind
         let variant = pixfolk.body_variant(world.buildings[r.building].appearance)

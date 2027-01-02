@@ -314,6 +314,17 @@ priv fn WalkScene.compose(mut s: WalkScene, world: sim.World, pose: WalkPose, in
     draw_sites(mut f, world, mut s, mut scratch.dots)
     draw_yards(mut f, world, s.layout, mut s.models)
     draw_scenery(mut f, world.map, s.layout, s.obstacles, mut s.models, input.seconds, mut scratch)
+    // Each mineral and grade shares one model. Reading the live stakes
+    // here keeps them independent of terrain and building bake revisions.
+    for sign in world.signs {
+        let node = sign.node
+        let p = point(world.map, node)
+        if !f.visible(p) { continue }
+        let r = world.map.resource[node]
+        let ids = s.models.get(.SurveySign { mineral: r.kind, grade: r.grade() })
+        if ids.shade is .Some(id) { shadow(mut f, .Scenery, world.map, p, node, 0.0, s.models, id) }
+        f.draws.push(InstanceParams { pass: .Scenery, mesh_id: ids.mesh, model: model_at(p, MODEL_YAW), lighting: .Scenery, node: .Some(node) })
+    }
     draw_ruins(mut f, world, mut s.models, input.seconds, mut scratch.dots, knob)
     landmarks(mut s.models, mut f, mut scratch.dots)
     draw_portals(mut f, world, mut s.models, mut scratch.dots, knob)

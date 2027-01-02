@@ -18,7 +18,13 @@ pub fn Frame.add_hints(mut f: Frame, g: Game) {
         }
     }
     match g.tool {
-        .Inspect | .Draft { .. } => {}
+        .Inspect => if g.survey_open.is_some() {
+            let z = f.view.z()
+            for tile in g.words.survey_edge {
+                f.shapes.push_ellipse(g.screen_of(tile), 1.8 * z, 1.2 * z, SPOT)
+            }
+        }
+        .Draft { .. } => {}
         .Flag => f.add_flag_spots(g)
         .Road => f.add_road_plan(g)
         .Demolish => f.add_removal(g)
@@ -69,27 +75,6 @@ priv fn Frame.add_flag_spots(mut f: Frame, g: Game) {
     }
 }
 
-priv fn deposit_color(d: sim.Deposit, alpha: u8) -> scene.Rgba {
-    let c: (u8, u8, u8) = match d {
-        .Coal => (30, 30, 34)
-        .Iron => (190, 95, 60)
-        .Gold => (250, 205, 60)
-        .Granite => (225, 225, 230)
-        .Fish => (200, 235, 255)
-        .None => (0, 0, 0)
-    }
-    scene.Rgba { r: c.0, g: c.1, b: c.2, a: alpha }
-}
-
-/// What a building of this kind is after underground or in the water.
-priv fn wanted_deposit(kind: sim.BuildingKind) -> Option<sim.Deposit> {
-    match kind.job() {
-        .Mine { deposit, .. } => .Some(deposit)
-        .Field { task: .Fish, .. } => .Some(.Fish)
-        _ => .None
-    }
-}
-
 priv fn Frame.add_building_spots(mut f: Frame, g: Game, kind: sim.BuildingKind) {
     let z = f.view.z()
     let m: view sim.Map = g.world.map
@@ -102,7 +87,14 @@ priv fn Frame.add_building_spots(mut f: Frame, g: Game, kind: sim.BuildingKind) 
         }
         return
     }
-    let wanted = wanted_deposit(kind)
+    if kind.job() is .Mine { deposit, .. } {
+        for s in g.world.signs {
+            if m.resource[s.node].kind == deposit {
+                push_ring(mut f.shapes, g.screen_of(s.node), 8.0 * z, 4.0 * z, 1.5 * z, SPOT)
+                if f.shapes.vertices.len() > PLENTY { f.under.take_shapes(mut f.shapes) }
+            }
+        }
+    }
     for n in 0..m.len() {
         let p = g.node_pos[n]
         if !f.view.sees(p.x, p.y, 10.0) { continue }
@@ -114,9 +106,9 @@ priv fn Frame.add_building_spots(mut f: Frame, g: Game, kind: sim.BuildingKind) 
             f.shapes.push_ellipse(dot, 3.1 * z, 2.5 * z, scene.Rgba { r: 37, g: 64, b: 16 })
             f.shapes.push_ellipse(dot, 2.1 * z, 1.5 * z, SOY_PATCH)
         }
-        if wanted.is_some() && lies.kind != .None && m.at(n) == .None {
+        if kind == .Fisher && lies.kind == .Fish && m.at(n) == .None {
             let r = (1.0 + lies.amount.to_f32() * 0.22) * z
-            f.shapes.push_ellipse(at, r, r, deposit_color(lies.kind, if wanted == .Some(lies.kind) { 242 } else { 89 }))
+            f.shapes.push_ellipse(at, r, r, scene.Rgba { r: 200, g: 235, b: 255, a: 242 })
         }
         if g.world.can_place(kind, n) { push_size_icon(mut f.shapes, at, z, kind.size()) }
         if f.shapes.vertices.len() > PLENTY { f.under.take_shapes(mut f.shapes) }

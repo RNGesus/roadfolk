@@ -41,6 +41,7 @@ pub enum Button {
     MoreStock(sim.Ware)
     Build(sim.BuildingKind)
     PostDig
+    Prospect
     Priority(sim.Priority)
 }
 
@@ -202,6 +203,23 @@ priv fn snapshot(s: Sight, is_full: bool, focus: Option<walk.Focus>, plan: Optio
     } else { out.push("\"camera\":{\"x\":${s.view.cam_x},\"y\":${s.view.cam_y},\"zoom\":${s.view.zoom}}") }
     push_roads(mut out, s, routes.dist, is_full)
     push_stock(mut out, w)
+    if !w.signs.is_empty() || !w.prospectors.is_empty() {
+        let parties: Vec<str> = []
+        for p in w.prospectors {
+            let phase = match p.phase {
+                .ToFlag => "road"
+                .Sample { .. } => if p.testing() { "testing" } else { "walking" }
+                .BackToFlag | .Home => "returning"
+            }
+            parties.push("{\"flag\":${tile(w, p.flag)},\"tile\":${tile(w, p.walker.pos)},\"phase\":\"$phase\",\"remainingTicks\":${p.remaining}}")
+        }
+        let signs: Vec<str> = []
+        for sign in w.signs {
+            let r = w.map.resource[sign.node]
+            signs.push("{\"tile\":${tile(w, sign.node)},\"mineral\":\"${bare("${r.kind}")}\",\"grade\":${r.grade()}}")
+        }
+        out.push("\"prospectors\":${list(parties)},\"signs\":${list(signs)}")
+    }
     if s.page.is_none() { push_buttons(mut out, s) }
     if plan is .Some(json) { out.push("\"podPlan\":$json") }
     out.push("\"buildings\":${list([building(w, i, routes.dist) for i in 0..w.buildings.len()])}")
@@ -419,6 +437,7 @@ priv fn push_buttons(mut out: Vec<str>, s: Sight) {
             .Build(kind) => build.push("\"${bare("$kind")}\":${point(at)}")
             .Priority(level) => priority.push("\"${level.label()}\":${point(at)}")
             .PostDig => out.push("\"postDigTarget\":${point(at)}")
+            .Prospect => out.push("\"prospectTarget\":${point(at)}")
         }
     }
     if !priority.is_empty() { out.push("\"priorityTargets\":${object(priority)}") }

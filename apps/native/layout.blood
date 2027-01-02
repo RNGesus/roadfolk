@@ -264,7 +264,7 @@ pub fn OfficePanel.row(p: OfficePanel, i: u64, s: f32) -> Rect {
 pub struct SitePanel {
     pub rect: Rect
     pub close: Rect
-    /// The button for the next dig, once it can be posted.
+    /// Context action for a restoration, flag or mineral sign.
     pub post: Option<Rect> = .None
     pub priority: Option<sim.Priority> = .None
 }
@@ -284,12 +284,14 @@ pub fn postable_dig(g: Game, site: u32) -> Option<u8> {
     } catch { sim.Refused { .. } => .None }
 }
 
-/// The panel of the selected building, as large as `Words.site` needs.
+/// The panel of the selected building, flag or sign, as large as `Words.site` needs.
 pub fn site_layout(g: Game) -> Option<SitePanel> {
-    let .Some(site) = g.site_open else { return .None }
-    if g.words.site.is_empty() { return .None }
-    let b = g.world.buildings[site]
-    let priority: Option<sim.Priority> = if b.accepts_priority() { .Some(b.priority) } else { .None }
+    if (g.site_open.is_none() && g.survey_open.is_none()) || g.words.site.is_empty() { return .None }
+    let .Some(key) = g.words.key else { return .None }
+    if key.survey != g.survey_open || key.site != g.site_open { return .None }
+    let priority: Option<sim.Priority> = if g.site_open is .Some(site) && g.world.buildings[site].accepts_priority() {
+        .Some(g.world.buildings[site].priority)
+    } else { .None }
     let s = g.view.ui
     let lines = g.words.site.view_of()
     let close_w = text_width("Close", s) + 20.0 * s
@@ -376,7 +378,13 @@ pub fn hud_hit(g: Game, m: math.Vec2, big: bool) -> Option<Action> {
         if p.priority.is_some() {
             for level in sim.PRIORITIES { if p.choice(level, s).has(m) { return .Some(.Priority(level)) } }
         }
-        if p.post is .Some(b) && g.site_open is .Some(site) && b.has(m) { return .Some(.PostDig(site)) }
+        if p.post is .Some(b) && b.has(m) {
+            if g.site_open is .Some(site) { return .Some(.PostDig(site)) }
+            if g.survey_open is .Some(n) {
+                if g.world.flag_at(n).is_some() { return .Some(.Prospect(n)) }
+                if signed_mine(g.world, n) is .Some(k) { return .Some(.Tool(.Build(k))) }
+            }
+        }
         return .None
     }
     if pin_layout(g) is .Some(p) && p.clear.has(m) { return .Some(.ClearPin) }

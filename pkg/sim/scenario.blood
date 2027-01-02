@@ -24,8 +24,7 @@ pub const DEMO: [sim.BuildingKind; 17] = [
     .SoybeanFarm,
 ]
 
-/// Named scripted demo setups: the default balanced economy plus four transport-stress layouts
-/// designed to trigger Works Office diagnostics and delivery performance metrics.
+/// Named scripted setups for the economy, transport diagnostics and mountain surveying.
 @derive(Copy, Eq, Show)
 pub enum Scenario {
     /// Balanced economy with short, split roads (`DEMO_SEGMENT` steps).
@@ -38,6 +37,8 @@ pub enum Scenario {
     Bottleneck
     /// Connected sites with well-split roads whose combined stone demand exceeds HQ stock (no Quarry).
     Shortage
+    /// One road up the mountain, with a prospector already on the way.
+    Prospecting
 }
 
 /// Human-readable label for session titles and headless headers.
@@ -48,6 +49,7 @@ pub fn Scenario.title(s: Scenario) -> str {
         .LongRoad => "Demo: long unsplit road"
         .Bottleneck => "Demo: bottleneck junction"
         .Shortage => "Demo: stock shortage"
+        .Prospecting => "Mountain prospecting"
     }
 }
 
@@ -58,6 +60,7 @@ pub fn Scenario.parse(text: str) -> Option<Scenario> {
         "long-road" | "longroad" | "long_road" => .Some(.LongRoad)
         "bottleneck" | "jam" => .Some(.Bottleneck)
         "shortage" => .Some(.Shortage)
+        "prospecting" => .Some(.Prospecting)
         _ => .None
     }
 }
@@ -70,6 +73,25 @@ pub fn build_scenario(mut w: sim.World, s: Scenario) -> Vec<u32> {
         .LongRoad => build_long_road_demo(mut w)
         .Bottleneck => build_bottleneck_demo(mut w)
         .Shortage => build_shortage_demo(mut w)
+        .Prospecting => { mountain_demo(mut w); [] }
+    }
+}
+
+/// Pick an open stretch of the starting mountain. Run ordinary commands
+/// so the demo shows the same route, timing and discoveries as live play.
+priv fn mountain_demo(mut w: sim.World) {
+    let from = w.flags[w.hq_flag()].node
+    let candidates: Vec<Candidate> = []
+    for node in w.nodes_within(w.buildings[w.hq].node, 14) {
+        if w.map.terrain[node] != .Mountain || !w.can_place_flag(node) { continue }
+        let score = count_near(w.map, node, sim.SURVEY_RADIUS) { n => w.map.terrain[n] == .Mountain && w.map.at(n) == .None }
+        candidates.push(Candidate { score, node })
+    }
+    for c in best_first(candidates, TRIES) {
+        if w.try_apply(.BuildRoad { from, to: c.node }) {
+            let _ = w.try_apply(.Prospect(c.node))
+            return
+        }
     }
 }
 
