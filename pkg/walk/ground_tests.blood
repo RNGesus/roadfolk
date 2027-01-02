@@ -18,8 +18,8 @@ test "walk heights, shading and picks follow the drawn facets on both row pariti
         let up = math.Vec3.ZERO
         for j in 0..3 { up = up.add(live3d.normal(mesh.vertices[mesh.indices[i * 3 + j]])) }
         assert normal.dot(live3d.unit3(up)) > 0.9999
-        let (_, verge) = color_at(w.map, palette, p.truncate()) ?? (math.Vec3.ZERO, math.Vec3.ZERO)
-        assert normal.dot(verge) > 0.99999
+        let .Some(verge) = look_at(w.map, palette, p.truncate()) else { fail NotFound {} }
+        assert normal.dot(verge.normal) > 0.99999
         if w.map.is_interior(n) && water(w.map, p.truncate()).is_none() {
             let pose = WalkPose { pos: p.truncate(), focus: p.truncate() }
             let eye = pose.eye(w.map)
@@ -189,9 +189,10 @@ test "earth apron shadows clear the fill and cross the walls without a step" {
             let half = live3d.footprint_half(b.size_on(w.map))
             let shadow = shade_mesh(sunlight.Light.at(9603), 1.8 * half, at, MODEL_YAW, half, w.map, .Some(b.node))
             // Sample the actual triangles, including the ragged outer rings.
-            // The approach path has no normals and runs beyond the apron.
-            for t in 0..apron.indices.len() / 3 {
-                if apron.vertices[apron.indices[3 * t]].nz == 0.0 { continue }
+            // The approach precedes the four apron bands and runs beyond them.
+            let bands = 4 * 40 * 2
+            let end = apron.indices.len() / 3
+            for t in end - bands..end {
                 let v = [live3d.position(apron.vertices[apron.indices[3 * t + j]]) for j in 0..3]
                 let (a, m, c) = (v[0], v[1], v[2])
                 for p in [a, m, c, a.lerp(m, 0.5), m.lerp(c, 0.5), c.lerp(a, 0.5), a.add(m).add(c).scale(1.0 / 3.0)] {
@@ -233,8 +234,8 @@ test "a faded fisher yard cannot cut through its neighbour's worn centre" {
     for i in 0..2 {
         for v in mats[i].vertices {
             let xy = math.Vec2.new(v.x, v.y)
-            let .Some((grass, _)) = color_at(w.map, palette, xy) else { fail NotFound {} }
-            let rgb = grass.scale(255.0)
+            let .Some(l) = look_at(w.map, palette, xy) else { fail NotFound {} }
+            let rgb = l.grass.scale(255.0)
             if v.r != rgb.x.to_u8() || v.g != rgb.y.to_u8() || v.b != rgb.z.to_u8() { continue }
             let ground = grounded(w.map, xy).z
             assert v.z < ground + VERGE_LIFT

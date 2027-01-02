@@ -7,6 +7,7 @@ pub const ROAD_HALF: f32 = 1.28
 pub const BUSY_SCALE: f32 = 1.27
 pub const ROAD_TOP: f32 = 0.12
 pub const MODEL_YAW: f32 = live3d.MODEL_YAW
+priv const LAKE: math.Vec3 = math.Vec3 { x: 0.20, y: 0.47, z: 0.61 }
 pub const NATURE_SCALE: f32 = STEP / scene.TW * live3d.UNIT
 
 /// CPU output for an indexed walk draw. A model's original part IDs remain in live3d.Geo.
@@ -81,7 +82,7 @@ pub fn point(map: sim.Map, n: u32) -> math.Vec3 {
     else { ground(map, n) }
 }
 
-priv fn Knot.normal(k: Knot) -> math.Vec3 { live3d.unit3(k.slope.neg().extend(1.0)) }
+priv fn node_normal(map: sim.Map, n: u32) -> math.Vec3 { live3d.unit3(knot(map, n).slope.neg().extend(1.0)) }
 
 /// Cubic Hermite at one third of an edge. Limit each tangent to avoid
 /// overshooting a terrace. Both faces sharing the edge use only its ends.
@@ -195,7 +196,7 @@ pub fn water(map: sim.Map, p: math.Vec2) -> Option<f32> {
 
 priv fn normal_at(map: sim.Map, tri: [(u32, f32); 3]) -> math.Vec3 {
     let sum = math.Vec3.ZERO
-    for (n, w) in tri { sum = sum.add(knot(map, n).normal().scale(w)) }
+    for (n, w) in tri { sum = sum.add(node_normal(map, n).scale(w)) }
     live3d.unit3(sum)
 }
 
@@ -271,32 +272,37 @@ pub fn nearby_faces(map: sim.Map, node: u32, half: f32, draw: ([math.Vec3; 3]) -
     }
 }
 
-pub fn tint(map: sim.Map, palette: [Look], n: u32) -> math.Vec3 {
-    let grass = palette[n].grass
-    let shift = grass.sub(math.Vec3.new(138.0, 164.0, 88.0)).scale(0.35)
-    let rgb = match map.terrain[n] {
-        .Water => math.Vec3.new(146.0, 146.0, 104.0)
-        .Mountain => math.Vec3.new(151.0, 146.0, 129.0).add(shift)
-        .Grass => {
-            let neighbours = map.neighbors(n)
-            if neighbours.items().any({ m => map.terrain[m] == .Water }) { math.Vec3.new(177.0, 177.0, 117.0).add(shift) } else { grass }
-        }
+/// Use the same weights for the terrain thirds and the paint along a verge.
+priv fn blend_look(palette: [Look], t: [(u32, f32)]) -> Look {
+    let out = Look { grass: math.Vec3.ZERO, fir_share: 0.0, stony: 0.0, sand: 0.0, normal: math.Vec3.ZERO }
+    for (n, w) in t {
+        let l = palette[n]
+        out.grass = out.grass.add(l.grass.scale(w))
+        out.fir_share += l.fir_share * w
+        out.stony += l.stony * w
+        out.sand += l.sand * w
+        out.normal = out.normal.add(l.normal.scale(w))
     }
-    rgb.scale(1.0 / 255.0).scale(0.94 + scene.hash01(n) * 0.11)
+    out.normal = live3d.unit3(out.normal)
+    out
 }
 
-pub fn color_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<(math.Vec3, math.Vec3)> {
+priv fn look_at(map: sim.Map, palette: [Look], p: math.Vec2) -> Option<Look> {
     let .Some(t) = face(map, p) else { return .None }
-    let rgb = math.Vec3.ZERO
-    for (n, w) in t { rgb = rgb.add(tint(map, palette, n).scale(w)) }
-    .Some((rgb, normal_at(map, t)))
+    .Some(blend_look(palette, t))
+}
+
+/// The terrain's look at `p`. Its texcoord holds the cover: u is 1 to 3 on land (one more than
+/// `Look.stony`), v the sand. A road, yard or footing of its own colour stays at 0.
+priv fn terrain_vertex(p: math.Vec3, l: Look) -> scene.SceneLitVertex {
+    scene.SceneLitVertex { a: 255, u: 1.0 + l.stony, v: l.sand, ..land_vertex(p, l.grass, l.normal) }
 }
 
 priv fn land_vertex(p: math.Vec3, rgb: math.Vec3, normal: math.Vec3) -> scene.SceneLitVertex {
     let c = rgb.scale(255.0)
     scene.SceneLitVertex {
         x: p.x, y: p.y, z: p.z, r: c.x.to_u8(), g: c.y.to_u8(), b: c.z.to_u8()
-        nx: normal.x, ny: normal.y, nz: normal.z, nw: -1.0
+        a: 0, nx: normal.x, ny: normal.y, nz: normal.z, nw: -1.0
     }
 }
 
@@ -307,26 +313,20 @@ pub struct Terrain {
 
 /// The corner and its six outgoing thirds are shared by adjoining faces.
 /// Only the centre of each patch needs a vertex of its own.
+@derive(Copy)
 priv struct LandNode {
     knot: Knot
-    color: math.Vec3
-    normal: math.Vec3
     indices: [u32; 7] = [std.u32.MAX; 7]
-}
-
-priv fn land_node(map: sim.Map, palette: [Look], n: u32) -> LandNode {
-    let k = knot(map, n)
-    LandNode { knot: k, color: tint(map, palette, n), normal: k.normal() }
 }
 
 pub fn meshes(map: sim.Map, palette: [Look]) -> Terrain {
     let out = Terrain {}
-    let nodes = [land_node(map, palette, n) for n in 0..map.len()]
-    terrain_cells(mut out, map, mut nodes, 0, (map.w - 1) * (map.h - 1))
+    let nodes = [LandNode { knot: knot(map, n) } for n in 0..map.len()]
+    terrain_cells(mut out, map, palette, mut nodes, 0, (map.w - 1) * (map.h - 1))
     out
 }
 
-priv fn terrain_cells(mut out: Terrain, map: sim.Map, mut nodes: Vec<LandNode>, first: u32, end: u32) {
+priv fn terrain_cells(mut out: Terrain, map: sim.Map, palette: [Look], mut nodes: Vec<LandNode>, first: u32, end: u32) {
     for cell in first..end {
         let x = cell % (map.w - 1)
         let y = cell / (map.w - 1)
@@ -334,40 +334,52 @@ priv fn terrain_cells(mut out: Terrain, map: sim.Map, mut nodes: Vec<LandNode>, 
             let p = patch([nodes[t[0]].knot, nodes[t[1]].knot, nodes[t[2]].knot])
             let ids = [0u32; 10]
             let dir: u64 = if t[1] == t[0] + 1 { 0 } else { 1 }
-            let color = math.Vec3.ZERO
-            let normal = math.Vec3.ZERO
+            let third: f32 = 1.0 / 3.0
             for i in 0..3 {
                 let a = t[i]
                 let b = t[(i + 1) % 3]
-                color = color.add(nodes[a].color)
-                normal = normal.add(nodes[a].normal)
                 for (n, other, slot, j) in [(a, a, 0u64, 3 * i), (a, b, 1 + dir, 3 * i + 1), (b, a, 1 + (dir + 3) % 6, 3 * i + 2)] {
                     if nodes[n].indices[slot] == std.u32.MAX {
                         nodes[n].indices[slot] = out.land.vertices.len().to_u32()
-                        let rgb = nodes[n].color.lerp(nodes[other].color, 1.0 / 3.0)
-                        let up = nodes[n].normal.lerp(nodes[other].normal, 1.0 / 3.0)
-                        out.land.vertices.push(land_vertex(p[j], rgb, live3d.unit3(up)))
+                        let l = if n == other { palette[n] } else { blend_look(palette, [(n, 2.0 * third), (other, third)]) }
+                        out.land.vertices.push(terrain_vertex(p[j], l))
                     }
                     ids[j] = nodes[n].indices[slot]
                 }
                 dir = (dir + 2) % 6
             }
             ids[9] = out.land.vertices.len().to_u32()
-            out.land.vertices.push(land_vertex(p[9], color.scale(1.0 / 3.0), live3d.unit3(normal)))
+            let centre = blend_look(palette, [(t[0], third), (t[1], third), (t[2], third)])
+            out.land.vertices.push(terrain_vertex(p[9], centre))
             for f in FACES { for i in f { out.land.indices.push(ids[i]) } }
             if level(map, t) is .Some(z) {
                 for n in t {
-                    let ripple = 0.95 + scene.hash01(n.wrapping_mul(31)) * 0.08
-                    let rgb = math.Vec3.new(77.0, 148.0, 161.0).scale(1.0 / 255.0).scale(ripple)
-                    out.water.push(land_vertex(nodes[n].knot.at.truncate().extend(z), rgb, math.Vec3.ZERO))
+                    let v = land_vertex(nodes[n].knot.at.truncate().extend(z), LAKE, math.Vec3.ZERO)
+                    out.water.push(scene.SceneLitVertex { u: -1.0, ..v })
                 }
             }
         }
     }
 }
 
-/// The worn edge of a yard. Fade from unlit earth to the face's grass and normal.
+/// Shared road shoulder and yard edge, from bare `color` at `fade` 0 to the terrain itself at 1.
+/// Ground alpha carries the fade independently of the lighting normal. Premultiply the cover
+/// by that same byte fraction so interpolation gives no weight to bare corners.
 pub fn ground_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, color: math.Vec3, fade: f32) -> scene.SceneLitVertex {
-    let (grass, normal) = color_at(map, palette, p) ?? (color, math.Vec3.ZERO)
-    land_vertex(grounded(map, p, lift), color.lerp(grass, fade), normal.scale(fade))
+    let at = grounded(map, p, lift)
+    let .Some(l) = look_at(map, palette, p) else { return land_vertex(at, color, math.Vec3.ZERO) }
+    let alpha = (255.0 * fade).round().to_u8()
+    let weight = alpha.to_f32() / 255.0
+    let v = terrain_vertex(at, Look { grass: color.lerp(l.grass, weight), normal: l.normal.scale(weight), ..l })
+    v.a = alpha
+    v.u *= weight
+    v.v *= weight
+    v
+}
+
+/// Trodden ground under a yard: the land's own flat colour worn towards `earth`. `wear` only
+/// tints it. How much of the painted terrain shows is up to `fade`.
+priv fn worn_vertex(map: sim.Map, palette: [Look], p: math.Vec2, lift: f32, earth: math.Vec3, wear: f32, fade: f32) -> scene.SceneLitVertex {
+    let color = if look_at(map, palette, p) is .Some(l) { flat_color(l).lerp(earth, wear.min(1.0)) } else { earth }
+    ground_vertex(map, palette, p, lift, color, fade)
 }

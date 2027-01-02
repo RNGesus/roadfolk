@@ -1,9 +1,22 @@
 namespace walk
 
+/// What the walk needs to know about a node's ground.
 @derive(Copy)
 pub struct Look {
+    /// The region's grass. `TERRAIN_PAINT` tints everything else from it.
     pub grass: math.Vec3
     pub fir_share: f32
+    /// 0 turf, 1 bare rock, 2 deep snow. Going from turf to snow passes through rock.
+    pub stony: f32
+    pub sand: f32
+    pub normal: math.Vec3
+}
+
+/// One colour for the whole cover, where the ground is too trodden to paint.
+priv fn flat_color(l: Look) -> math.Vec3 {
+    let shift = l.grass.sub(rgb(138, 164, 88)).scale(0.35)
+    l.grass.lerp(rgb(151, 146, 129).add(shift), l.stony.min(1.0))
+        .lerp(rgb(212, 218, 226), (l.stony - 1.0).max(0.0)).lerp(rgb(184, 168, 122), l.sand)
 }
 
 priv fn profile(kind: sim.RegionKind) -> math.Vec4 {
@@ -16,7 +29,16 @@ priv fn profile(kind: sim.RegionKind) -> math.Vec4 {
     }
 }
 
-/// Feather both grass colour and tree mix twice across region borders.
+/// The map's snow line (`scene.terrain_materials`): bare rock up to height 17, all snow from 22.
+priv fn cover(map: sim.Map, n: u32) -> (f32, f32) {
+    match map.terrain[n] {
+        .Water => (0.0, 1.0)
+        .Mountain => (1.0 + ((map.height[n].to_f32() - 17.0) / 5.0).clamp(0.0, 1.0), 0.0)
+        .Grass => (0.0, if map.neighbors(n).items().any({ m => map.terrain[m] == .Water }) { 0.85 } else { 0.0 })
+    }
+}
+
+/// Feather both grass colour and tree mix twice across region borders, and the cover once.
 pub fn looks(map: sim.Map, regions: sim.Regions) -> Vec<Look> {
     let field = [profile(regions.place(regions.at(n)).kind) for n in 0..map.len()]
     for _ in 0..2 {
@@ -29,7 +51,20 @@ pub fn looks(map: sim.Map, regions: sim.Regions) -> Vec<Look> {
         }
         field = next
     }
-    [Look { grass: v.truncate(), fir_share: v.w } for v in field]
+    let covers = [cover(map, n) for n in 0..map.len()]
+    let out: Vec<Look> = Vec.with_capacity(field.len())
+    for n in 0..map.len() {
+        let (stony, sand) = (covers[n].0 * 0.5, covers[n].1 * 0.5)
+        let around = map.neighbors(n)
+        let k = 0.5 / around.items().len().to_f32()
+        for m in around.items() {
+            stony += covers[m].0 * k
+            sand += covers[m].1 * k
+        }
+        let grass = field[n].truncate().scale((0.94 + scene.hash01(n) * 0.11) / 255.0)
+        out.push(Look { grass, fir_share: field[n].w, stony, sand, normal: node_normal(map, n) })
+    }
+    out
 }
 
 pub struct Banner {

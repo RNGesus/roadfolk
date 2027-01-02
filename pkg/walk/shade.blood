@@ -93,6 +93,7 @@ uniform highp vec4 Day;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
 varying lowp float seen;
+varying highp float paintFade;
 varying highp vec3 world;
 varying highp vec3 pos;
 varying highp vec4 nrm;
@@ -126,11 +127,14 @@ void main() {
     gl_Position = Projection * p;
     distanceToEye = gl_Position.w;
     albedo = color0.rgb / 255.0;
+    paintFade = color0.a / 255.0;
     seen = Occluded > 0.5 ? color0.a / 255.0 : 1.0;
     // The normal turned into the ground frame (models are turned and evenly scaled), and the
     // material's grain kept in w.
     vec3 n = normal.xyz;
     nrm = vec4(length(n) > 0.1 ? normalize(mat3(Model) * n) : vec3(0.0), normal.w);
+    // Ground normals are already in world space and fade the sunlight at worn edges.
+    if (normal.w < -0.5) nrm = normal;
     if (Occluded > 3.5 && Occluded < 4.5) {
         float code = floor(normal.w / 16.0);
         float sun = mix(treeLight(code, Condition.x), treeLight(code, Condition.y), Condition.z);
@@ -163,6 +167,7 @@ pub fn scene_vertex() -> str {
 }
 
 priv const SCENE_FRAGMENT_HEADER: str = r"#version 100
+#extension GL_OES_standard_derivatives : require
 precision highp float;
 uniform sampler2D Texture;
 uniform float Cut;
@@ -183,6 +188,7 @@ uniform vec4 Ghost;
 varying highp vec2 uv;
 varying lowp vec3 albedo;
 varying lowp float seen;
+varying highp float paintFade;
 varying highp vec3 world;
 varying highp vec3 pos;
 varying highp vec4 nrm;
@@ -214,6 +220,7 @@ float treeCast(sampler2D sheet, float row, vec2 p, float bearing, float slope) {
 
 priv const SCENE_FRAGMENT_MAIN: str = r"
 uniform sampler2D TreeSheet;
+float mottled() { return 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0)); }
 float groveLight() {
     vec2 along = normalize(Sun.xy);
     float shade = 0.0;
@@ -233,6 +240,8 @@ float groveLight() {
     return 1.0 - shade * (1.0 - smoothstep(65.0, 155.0, distanceToEye));
 }
 void main() {
+    vec2 spread = fwidth(world.xy);
+    float pixel = max(spread.x, spread.y);
     vec3 haze = mix(mix(vec3(0.80,0.86,0.83), vec3(1.0,0.70,0.48), Day.z), vec3(0.20,0.26,0.41), Day.w);
     if (nrm.w > 10.5 && nrm.w < 11.5) {
         gl_FragColor = vec4(mix(vec3(0.204, 0.118, 0.078), haze, smoothstep(45.,160.,distanceToEye) * Haze), 1.0);
@@ -258,6 +267,19 @@ void main() {
         // Sunlit by its normal, unlit where it has none (a road, a path): a vertex of each in
         // one face (a road's shoulder fading into the grass) blends between the two.
         float lit = clamp(length(nrm.xyz), 0.0, 1.0);
+        // Cover is premultiplied by ground alpha. Blending different normals shortens them even on fully painted land.
+        float painted = 0.0;
+        if (kind > -1.5 && uv.x < -0.5) {
+            painted = 1.0;
+            c = lake(c, pixel);
+        } else if (kind > -1.5 && uv.x > 0.0 && paintFade > 0.001) {
+            // The fade runs into grass green, so cut it short on bare rock and snow.
+            float stony = uv.x / paintFade - 1.0;
+            painted = smoothstep(0.0, 0.9 - 0.5 * clamp(stony, 0.0, 1.0), paintFade);
+            vec3 cover = land(c, stony, uv.y / paintFade, pixel);
+            if (painted < 1.0) c *= mottled();
+            c = mix(c, cover, painted);
+        }
         if (lit > 0.001) c *= mix(1.0, 0.70 + 0.36 * max(0.0, dot(nrm.xyz / lit, Sun)), lit);
         if (Ruin.w > 0.0 && abs(kind + 2.0) > 0.5) {
             c *= 1.0 - 0.36 * Day.y * Ruin.w * (1.0 - ruinLight(vec3(0.,0.,1.)));
@@ -279,7 +301,7 @@ void main() {
             float glint = 1.0 - smoothstep(0.04, 0.1, min(edge.x, cell.y * 0.9));
             c *= mix(0.59, 1.0 + 0.16 * glint, face) * (0.86 + 0.22 * hash(vec3(floor(along), row, 3.0)) + 0.13 * hewn);
         }
-        c *= 0.88 + 0.16 * noise(vec3(world.xy * 0.24, 0.0)) + 0.10 * noise(vec3(world.xy * 4.0, 0.0));
+        if (painted == 0.0) c *= mottled();
     } else if (length(nrm.xyz) > 0.1) {
         vec3 n = nrm.xyz;
         int k = int(kind + 0.5);
@@ -471,6 +493,7 @@ pub fn scene_fragment() -> str {
     source.push(bake.HIGHLAND_LIGHT)
     source.push(bake.RING_LIGHT)
     ruin_receiver(mut source)
+    source.push(TERRAIN_PAINT)
     tree_sampler(mut source)
     source.push("const int groveSize = ${CASTS * 2};\nuniform vec4 Grove[groveSize];\n")
     source.push(SCENE_FRAGMENT_MAIN)

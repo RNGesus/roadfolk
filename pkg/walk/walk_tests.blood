@@ -18,9 +18,10 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
     assert !mesh.water.vertices.is_empty()
     for v in mesh.land.vertices {
         assert v.x >= 0.0 && v.x <= 63.5 * STEP && v.y <= 0.0 && v.y >= -63.0 * ROW
-        assert v.nz > 0.0 && v.nw == -1.0
+        assert v.nz > 0.0 && v.nw == -1.0 && v.a == 255
+        assert v.u > 0.999 && v.u < 3.001 && v.v >= 0.0 && v.v < 1.001
     }
-    for v in mesh.water.vertices { assert v.nz == 0.0 && v.nw == -1.0 }
+    for v in mesh.water.vertices { assert v.nz == 0.0 && v.nw == -1.0 && v.u == -1.0 }
     for row in [10u32, 11] {
         let a = point(map, map.node(12, row))
         assert a.x == (if row == 10 { 216.0 } else { 225.0 })
@@ -42,11 +43,188 @@ test "odd row terrain follows both diagonals and has continuous heights and smoo
     assert surface(map, math.Vec2.new(-2.0, 30.0)).is_none()
 }
 
+/// The node and all its neighbours are this terrain.
+priv fn amid(map: sim.Map, n: u32, t: sim.Terrain) -> bool {
+    map.terrain[n] == t && map.neighbors(n).items().all({ m => map.terrain[m] == t })
+}
+
+test "mountains, turf and shores carry their cover, and high ground carries snow" {
+    let w = sim.World.new(7)
+    let map = w.map
+    let palette = looks(map, w.regions())
+    let (peak, turf, shore) = (false, false, false)
+    for n in 0..map.len() {
+        let s = palette[n]
+        let around = map.neighbors(n)
+        if amid(map, n, .Mountain) {
+            assert s.stony > 0.999 && s.sand == 0.0
+            if map.height[n] >= 22 && around.items().all({ m => map.height[m] >= 22 }) {
+                assert s.stony > 1.99
+                peak = true
+            }
+            if map.height[n] <= 17 && around.items().all({ m => map.height[m] <= 17 }) { assert s.stony < 1.01 }
+        }
+        if amid(map, n, .Grass) && s.sand == 0.0 {
+            assert s.stony == 0.0
+            turf = true
+        }
+        if map.terrain[n] == .Water || around.items().any({ m => map.terrain[m] == .Water }) {
+            assert s.sand > 0.0
+            shore = true
+        }
+    }
+    assert turf && shore
+    assert peak
+}
+
+test "interpolated terrain cover and verge fade ignore bends in the smooth normal" {
+    let w = sim.World.new(7)
+    let palette = looks(w.map, w.regions())
+    let nodes = triangles(w.map, 12, 10)[0]
+    let normals = [math.Vec3.new(0.8, 0.0, 0.6), math.Vec3.new(-0.8, 0.0, 0.6), math.Vec3.Z]
+    let rock = [0.2f32, 0.6, 1.0]
+    let sand = [0.8f32, 0.4, 0.0]
+    for i in 0..3 {
+        let n = nodes[i]
+        palette[n] = Look { normal: normals[i], stony: rock[i], sand: sand[i], ..palette[n] }
+    }
+    // A land face, a bare road corner and a partly worn apron ring.
+    for fades in [[1.0f32, 1.0, 1.0], [1.0, 1.0, 0.0], [1.0 / 3.0, 2.0 / 3.0, 1.0]] {
+        for weights in [[1.0f32 / 3.0; 3], [0.25, 0.5, 0.25], [0.5, 0.125, 0.375]] {
+            let (fade, stony, beach) = (0.0f32, 0.0f32, 0.0f32)
+            let (uv, up) = (math.Vec2.ZERO, math.Vec3.ZERO)
+            let expected = 0.0f32
+            for i in 0..3 {
+                let p = node_xy(w.map, nodes[i])
+                let v = ground_vertex(w.map, palette, p, 0.0, math.Vec3.ZERO, fades[i])
+                let k = weights[i] * fades[i]
+                expected += k
+                stony += k * rock[i]
+                beach += k * sand[i]
+                uv = uv.add(math.Vec2.new(v.u, v.v).scale(weights[i]))
+                up = up.add(live3d.normal(v).scale(weights[i]))
+                fade += weights[i] * v.a.to_f32() / 255.0
+            }
+            assert up.length() < expected - 0.01
+            assert (fade - expected).abs() < 0.00001
+            assert (uv.x / fade - 1.0 - stony / expected).abs() < 0.00001
+            assert (uv.y / fade - beach / expected).abs() < 0.00001
+        }
+    }
+}
+
+/// Ground alpha weights both cover coordinates, including at the cuts in a yard.
+priv fn blends(mesh: Mesh, map: sim.Map, palette: [Look]) -> (u64, u64) {
+    let (bare, full) = (0u64, 0u64)
+    for v in mesh.vertices {
+        if v.nw != -1.0 { continue }
+        let fade = v.a.to_f32() / 255.0
+        if fade == 0.0 {
+            assert live3d.normal(v) == math.Vec3.ZERO
+            assert v.u == 0.0 && v.v == 0.0
+            bare += 1
+            continue
+        }
+        let l = look_at(map, palette, math.Vec2.new(v.x, v.y)) ?? palette[0]
+        assert live3d.normal(v).sub(l.normal.scale(fade)).length() < 0.00001
+        assert (v.u - fade * (1.0 + l.stony)).abs() < 0.002 && (v.v - fade * l.sand).abs() < 0.002
+        if v.a == 255 {
+            let there = terrain_vertex(live3d.position(v), l)
+            assert v.r == there.r && v.g == there.g && v.b == there.b
+            full += 1
+        }
+    }
+    (bare, full)
+}
+
+test "roads, aprons and yards start bare and end as the terrain beside them" {
+    let w = sim.World.new(7)
+    let _ = sim.scenario.build_demo_economy(mut w)
+    let map = w.map
+    let palette = looks(map, w.regions())
+    let (segments, joints) = (0u64, 0u64)
+    for id in 0..w.roads.len().to_u32() {
+        let path = w.roads[id].path
+        if w.roads[id].boat.is_some() { continue }
+        for i in 0..path.len() {
+            if i > 0 {
+                let m = segment_mesh(w, palette, id, i)
+                // Everything but the verge down each side is bare. The pebbles are as well.
+                assert blends(m, map, palette) == (m.vertices.len() - 2 * ROAD_ROWS, 2 * ROAD_ROWS)
+                segments += 1
+            }
+            if joint_at(w, id, i) is .Some(j) {
+                let m = joint_mesh(j, map, palette)
+                let rim = 6 * (JOINT_STEPS + 1)
+                assert blends(m, map, palette) == (m.vertices.len() - rim, rim)
+                joints += 1
+            }
+        }
+    }
+    assert segments > 20 && joints > 20
+    let hq = w.buildings[w.hq]
+    // The castle's site, then the same building wherever the ground first needs a raised one.
+    let (flat, raised) = (false, false)
+    let site = w.clone()
+    for n in 0..map.len() {
+        let (x, y) = map.xy(n)
+        if x < 4 || y < 4 || x > map.w - 5 || y > map.h - 5 || (flat && raised) { continue }
+        site.buildings[w.hq].node = n
+        let platform = Mesh {}
+        let apron = foundation(site, palette, w.hq.to_u64(), base(map, site.buildings[w.hq]), mut platform)
+        let (_, full) = blends(apron, map, palette)
+        assert full > 0 || !platform.vertices.is_empty()
+        // A raised site keeps its own stone and cap, whatever its texcoord is for.
+        for v in platform.vertices { assert v.nw <= -2.0 }
+        if platform.vertices.is_empty() { flat = true } else { raised = true }
+    }
+    assert flat && raised
+    // Level sites on turf and on rock, trodden by an active building and fresh.
+    for t in [sim.Terrain.Grass, .Mountain] {
+        for active in [true, false] {
+            let n = 0u32
+            for m in 0..map.len() {
+                let (x, y) = map.xy(m)
+                if x > 4 && y > 4 && x < map.w - 5 && y < map.h - 5 && map.terrain[m] == t { n = m }
+            }
+            assert n > 0
+            for m in 0..map.len() { site.map.height[m] = 10 }
+            site.buildings[w.hq].node = n
+            site.buildings[w.hq].state = if active { w.buildings[w.hq].state } else { .Construction { delivered: sim.NO_STOCK, progress: 0 } }
+            let b = site.buildings[w.hq]
+            assert b.is_active() == active
+            let level = looks(site.map, site.regions())
+            let platform = Mesh {}
+            let apron = foundation(site, level, w.hq.to_u64(), base(site.map, b), mut platform)
+            assert platform.vertices.is_empty()
+            let (bare, full) = blends(apron, site.map, level)
+            // The footpath, then four bands of 40 quads. The two inner rings are bare.
+            assert bare == apron.vertices.len() - 640 + 240 && full == 80
+            let (centre, half) = (point(site.map, n).truncate(), live3d.footprint_half(b.size_on(site.map)))
+            let inside = 0u64
+            for v in apron.vertices {
+                if length(live3d.position(v).truncate().sub(centre)) > 0.84 * half { continue }
+                assert live3d.normal(v) == math.Vec3.ZERO && v.u == 0.0 && v.v == 0.0
+                inside += 1
+            }
+            assert inside >= 80
+        }
+    }
+    let yard = Placement { cluster: .WoodcutterSawhorse, pos: point(map, hq.node), yaw: 0.0, node: hq.node, seed: 1 }
+    // Cutting the mat at facet edges can add vertices along both rings.
+    let mat = yard.ground_mesh(map, palette)
+    let (inner, outer) = blends(mat, map, palette)
+    assert inner >= 21 && outer >= 20
+    let f = scene_fragment()
+    assert f.contains("kind > -1.5 && uv.x < -0.5") && f.contains("kind > -1.5 && uv.x > 0.0 && paintFade > 0.001")
+}
+
 test "walk shaders share the bake decoder and match scene, contact and shade uniforms" {
     let v = scene_vertex()
     let f = scene_fragment()
     assert v.contains(bake.OPEN_SUN) && v.contains(bake.LEAF_FRAME)
     assert f.contains(bake.PAINT_NOISE) && f.contains(bake.RING_LIGHT)
+    assert v.contains("paintFade = color0.a / 255.0") && f.contains("uv.x / paintFade") && f.contains("uv.y / paintFade")
     assert f.contains("float lit = clamp(length(nrm.xyz)") && f.contains("if (tex.a < 0.45) discard;")
     assert CONTACT_VERTEX.contains("gl_Position.z -= 0.003;") && CONTACT_FRAGMENT.contains("Strength * fade")
     assert SHADE_VERTEX.contains("projectionUV = normal.xyz") && shade_fragment().contains(sunlight.SAMPLE)

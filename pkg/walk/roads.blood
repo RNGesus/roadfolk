@@ -173,7 +173,7 @@ priv fn joint_mesh(j: Joint, map: sim.Map, palette: [Look]) -> Mesh {
                 m.vertices.push(land_vertex(grounded(map, at.add(d.scale(x)), lift), c, math.Vec3.ZERO))
             }
             let limit = (ROW / 3.0) / d.dot(middle)
-            m.vertices.push(verge(map, palette, at.add(d.scale(outer.min(limit))), c))
+            m.vertices.push(ground_vertex(map, palette, at.add(d.scale(outer.min(limit))), VERGE_LIFT, c, 1.0))
         }
         m.grid(base, JOINT_STEPS + 1, ROAD_COLUMNS + 1)
     }
@@ -196,12 +196,6 @@ priv fn Joint.ground(j: Joint, map: sim.Map, at: math.Vec2, q: math.Vec2, covere
     let lift: f32 = if covered == 0 { 0.0 } else if over > 1 && covered > 1 { TUCK } else { -TUCK }
     let p = at.add(q)
     land_vertex(grounded(map, p, ROAD_TOP + lift), tread_color(p, worn, rut * (1.0 - worn), gravel), math.Vec3.ZERO)
-}
-
-/// The outer edge of a road, in the colour and light of the terrain triangle it lies on.
-priv fn verge(map: sim.Map, palette: [Look], p: math.Vec2, earth: math.Vec3) -> scene.SceneLitVertex {
-    let (grass, normal) = color_at(map, palette, p) ?? (earth, math.Vec3.ZERO)
-    land_vertex(grounded(map, p, VERGE_LIFT), grass, normal)
 }
 
 /// What a segment runs into at one of its nodes.
@@ -293,7 +287,7 @@ priv fn segment_mesh(world: sim.World, palette: [Look], road: u32, i: u64) -> Me
             let outer = if row == 0 || row == ROAD_ROWS - 1 { centre }
                 else { a.add(along.scale(station(row, span, VERGE * half))) }
             let d = (fray(outer, VERGE * half) + edge - half).max(rim + MIN_FADE)
-            m.vertices.push(verge(map, palette, a.add(along.scale(station(row, span, d))).add(side.scale(d)), c))
+            m.vertices.push(ground_vertex(map, palette, a.add(along.scale(station(row, span, d))).add(side.scale(d)), VERGE_LIFT, c, 1.0))
         }
         m.grid(base, ROAD_ROWS, ROAD_COLUMNS)
     }

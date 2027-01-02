@@ -439,7 +439,7 @@ pub fn SceneBuild.step(mut b: SceneBuild, max_verts: u64) -> bool {
             let end = std.num.min(map.len().to_u64(), b.nodes.len() + budget)
             for i in b.nodes.len()..end {
                 let n = i.to_u32()
-                b.nodes.push(land_node(map, b.scene.palette, n))
+                b.nodes.push(LandNode { knot: knot(map, n) })
                 let kind = match map.at(n) {
                     .Tree(age) => tree_kind(n, age, b.scene.palette)
                     .Rock(amount) => stone_kind(n, amount)
@@ -451,7 +451,7 @@ pub fn SceneBuild.step(mut b: SceneBuild, max_verts: u64) -> bool {
         }
         let cells = (map.w - 1) * (map.h - 1)
         let end = std.num.min(cells, b.cell + std.num.max(1, budget.to_u32() / 26))
-        terrain_cells(mut b.terrain, map, mut b.nodes, b.cell, end)
+        terrain_cells(mut b.terrain, map, b.scene.palette, mut b.nodes, b.cell, end)
         b.cell = end
         if end == cells {
             let terrain = std.mem.replace(mut b.terrain, Terrain {})
