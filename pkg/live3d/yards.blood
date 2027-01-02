@@ -721,6 +721,21 @@ priv fn forester_nursery() -> Geo {
         }
     }
     tuft_ring(mut g, mut rng, [math.Vec2.new(-2.2, -1.6), math.Vec2.new(2.66, 1.03)])
+    // Bank a low mound around each of the six roots above the trough fill.
+    let soil = math.Vec3.new(0.0, 0.0, 0.77)
+    let bed = Loft.sheet(13)
+    let own = own_stream(soil)
+    for y in [-1.0f32, 0.0, 1.0] {
+        bed.row({ i =>
+            let x = i.to_f32() * 0.5 - 3.0
+            let rise = if i % 2 == 1 { 0.11f32 } else { 0.025 }
+            let z = own.range(0.025, 0.05) + rise * (1.0 - y * y)
+            (math.Vec3.new(x, y, z), math.Vec2.new(x, y))
+        })
+    }
+    g.bloodshot_tinted(.Soil, soil, bed.mesh(22.0), { p, _, uv =>
+        math.Vec3.splat(1.35 + 5.5 * (p.z - soil.z) - 0.4 * uv.y.abs())
+    })
     g
 }
 
