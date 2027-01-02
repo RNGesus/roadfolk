@@ -282,7 +282,7 @@ test("handoff shares matching inputs and invalidates receipts before a failed re
   for (const file of ["assets/a", "fixtures/b", "docs/concepts/ruins/tower-front.png"]) put(join(root, file), "one");
   const script = join(root, "tools/blood");
   put(script, `#!/bin/sh
-echo "$*:$BLOOD_TEST_TIMEOUT_MS" >> "$LOG"
+echo "$*:$BLOOD_TEST_TIMEOUT_MS:$MESA_GLES_VERSION_OVERRIDE" >> "$LOG"
 if [ "$FAIL_STEP" = "$1" ]; then exit 13; fi
 if [ "$EDIT" = "$1" ]; then echo edit >> assets/a; fi
 `);
@@ -293,10 +293,13 @@ if [ "$EDIT" = "$1" ]; then echo edit >> assets/a; fi
   put(join(other, ".git"), `gitdir: ${root}/.git\n`);
   env.DISPLAY = ":fixture";
   delete env.BLOOD_TEST_TIMEOUT_MS;
+  delete env.MESA_GLES_VERSION_OVERRIDE;
   const run = (dir, ...flags) => command(["--cli", dir, "handoff", ...flags], dir);
   const first = run(root);
   assert.equal(first.status, 0, first.stderr);
-  const steps = "check:300000\nlint:300000\ntest --all-reaching:300000\ntest --all-reaching --release:300000\n";
+  const steps = "check:300000:\nlint:300000:\ntest --all-reaching:300000:\n" +
+    "test --all-reaching --release:300000:\n" +
+    "test native --release -k figure compute: older GLES:300000:3.0\n";
   assert.equal(read(env.LOG), steps);
   env.CI = "true";
   assert.equal(run(root).status, 0);

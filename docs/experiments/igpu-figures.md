@@ -41,6 +41,22 @@ The explicit `compare` mode bypasses the cache and exits unsuccessfully on any m
 
 An independent release build from a Git archive of the base produced identical serialized figure payloads in all 568 slots, excluding the first eight checksum bytes which depend on the build and GPU. This held for the first pair of each startup mode and both cache fills. Interrupting a staged run after 248 slots left 320 jobs to compute. Truncating slot 331 in the recovered bank caused exactly one more job to run, then a warm rerun dispatched zero. All recovered payloads matched the base. Forcing ES 3.0 with `MESA_GLES_VERSION_OVERRIDE=3.0` made the GPU command fail explicitly.
 
+## Regression checks
+
+These tests need a Linux hardware EGL context. The first uses 37 requests spread across the bank. Four existing entries surround 32 missing entries and one corrupt entry. It checks slot order, CPU equality, preservation of hits and a second pass with zero computation or writes.
+
+```sh
+tools/blood test native -k "figure compute: scattered"
+ROADFOLK_FULL_FIGURE_CACHE=1 tools/blood test native --release -k "figure compute: every job"
+MESA_GLES_VERSION_OVERRIDE=3.0 tools/blood test native --release -k "figure compute: older GLES"
+```
+
+The full comparison uses every job returned by `pixfolk.jobs()`, bypassing the cache. Local release tests run it automatically on ES 3.2. It carries both `gpu` and `slow` tags. Setting `ROADFOLK_FULL_FIGURE_CACHE=1` explicitly requires compute support and also enables the sweep outside the local release profile.
+
+The compatibility test opens a normal studio on ES 3.0 or 3.1, verifies a CPU-baked ware and checks that an explicit cold GPU request fails without publishing a file. It skips on newer contexts. Handoff runs it again in a separate process with Mesa limited to ES 3.0.
+
+Hosted CI skips GPU tests. To include them in scheduled and manual CI on `main`, set the repository variable `ROADFOLK_GPU_RUNNER` to the label of a trusted self-hosted Linux runner with hardware Mesa ES 3.2, the pinned Blood toolchain and native build dependencies. The job stays disabled while the variable is unset.
+
 ## Reproduce
 
 From the checkout root, resolve the binary once. Use a fresh directory on the same filesystem for each series. The commands below prime Mesa separately from Roadfolk, alternate order, and leave all samples available for inspection.

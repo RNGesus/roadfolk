@@ -7,7 +7,9 @@ idle while timing. Don't compare the timing line as part of the simulation outpu
 
 Run `tools/blood handoff` at the checkout root. It runs `tools/blood check`,
 `tools/blood lint`, `tools/blood test --all-reaching` and
-`tools/blood test --all-reaching --release` in order. The default timeout is
+`tools/blood test --all-reaching --release` in order. It then repeats the
+[figure compatibility test](experiments/igpu-figures.md#regression-checks)
+in a separate process with Mesa limited to OpenGL ES 3.0. The default timeout is
 300 seconds per test. With no display it uses `xvfb-run -a` when available.
 An ordinary test command never consults a handoff result.
 

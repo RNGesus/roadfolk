@@ -88,7 +88,14 @@ fn checks(b: Build) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.
         let code = inherit(mut cmd)?
         if code != 0 { return code }
     }
-    0
+    // Mesa reads its version override at context creation. Keep the
+    // compatibility check out of both normal GPU suites' environments.
+    let args: Vec<str> = ["tools/blood", "test", "native", "--release", "-k", "figure compute: older GLES"]
+    std.sys.Stdio.write_out("+ MESA_GLES_VERSION_OVERRIDE=3.0 ${std.text.join(args, " ")}\n")?
+    let cmd = std.sys.argv_command(args)
+    cmd.env = .Some(override(env, "MESA_GLES_VERSION_OVERRIDE", "3.0"))
+    cmd.cwd = b.root.clone()
+    inherit(mut cmd)?
 }
 
 fn handoff(b: Build, fresh: bool) -> u8
