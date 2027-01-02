@@ -65,22 +65,68 @@ pub fn storehouse() -> Model {
     roof.gable_end(mut g, mut rng, -1.0)
     let ridge = roof.ridge_z()
     chimney(mut g, mut rng, math.Vec2.new(STOREHOUSE_X0 + 2.2, STOREHOUSE_Y1 - 2.4), ridge - 2.8, ridge + 1.6, 2.2, Mat.Limestone)
-    // Sacks heaped inside the doorway, more waiting by the steps.
-    sack(mut g, mut rng, storehouse_inside(0.9, 1.6, front, door_u, door_z), 0.95, 1.9)
-    sack(mut g, mut rng, storehouse_inside(2.6, 1.9, front, door_u, door_z), 1.0, 2.0)
-    sack(mut g, mut rng, storehouse_inside(1.8, 2.6, front, door_u, door_z).add(math.Vec3.Z.scale(0.1)), 0.9, 1.8)
-    sack(mut g, mut rng, math.Vec3.new(STOREHOUSE_X1 + 1.5, STOREHOUSE_Y0 + 1.2, 0.0), 1.0, 1.9)
-    sack(mut g, mut rng, math.Vec3.new(STOREHOUSE_X1 + 2.0, STOREHOUSE_Y0 + 2.8, 0.0), 0.9, 1.7)
-    // Crates stacked along the long wall.
-    crate_box(mut g, mut rng, math.Vec3.new(2.4, STOREHOUSE_Y1 + 1.5, 0.0), math.Vec3.X, 2.6)
-    crate_box(mut g, mut rng, math.Vec3.new(-0.5, STOREHOUSE_Y1 + 1.5, 0.0), math.Vec3.new(1.0, 0.08, 0.0), 2.5)
-    crate_box(mut g, mut rng, math.Vec3.new(1.0, STOREHOUSE_Y1 + 1.4, 2.6), math.Vec3.new(1.0, -0.1, 0.0), 2.3)
-    // The small one at the stack's far end, clear of the steps (by the front corner it stood in
-    // front of them).
-    crate_box(mut g, mut rng, math.Vec3.new(-3.1, STOREHOUSE_Y1 + 1.3, 0.0), math.Vec3.new(1.0, 0.3, 0.0), 2.0)
+    // One sack tucked up behind the pair at the threshold. Keep the crown of the arch open.
+    storehouse_sack(mut g, mut rng, front.at(door_u + 0.98, door_z, -1.04), 0.91, 1.85, -0.56)
+    storehouse_sack(mut g, mut rng, front.at(door_u + 2.58, door_z, -1.78), 0.9, 2.06, 1.2)
+    storehouse_sack(mut g, mut rng, front.at(door_u + 1.51, door_z + 1.23, -1.63), 0.92, 1.68, 2.5)
+    storehouse_sack(mut g, mut rng, math.Vec3.new(STOREHOUSE_X1 + 1.5, STOREHOUSE_Y0 + 1.2, 0.0), 0.96, 2.2, -1.24)
+    storehouse_sack(mut g, mut rng, math.Vec3.new(STOREHOUSE_X1 + 2.0, STOREHOUSE_Y0 + 2.8, 0.0), 0.93, 1.8, 0.7)
+    // The top crate is sun-bleached, the boxes beneath it progressively darker along the wall.
+    storehouse_crate(mut g, mut rng, math.Vec3.new(2.4, STOREHOUSE_Y1 + 1.5, 0.0), 0.0, 2.6, 1.12)
+    storehouse_crate(mut g, mut rng, math.Vec3.new(-0.5, STOREHOUSE_Y1 + 1.5, 0.0), 0.08, 2.5, 1.01)
+    storehouse_crate(mut g, mut rng, math.Vec3.new(1.0, STOREHOUSE_Y1 + 1.4, 2.6), -0.1, 2.3, 1.22)
+    storehouse_crate(mut g, mut rng, math.Vec3.new(-3.1, STOREHOUSE_Y1 + 1.3, 0.0), 0.3, 2.0, 0.95)
     shrub(mut g, mut rng, math.Vec3.new(STOREHOUSE_X0 + 1.0, STOREHOUSE_Y1 + 1.6, 0.0), 1.8)
     shrub(mut g, mut rng, math.Vec3.new(STOREHOUSE_X1 + 0.9, STOREHOUSE_Y0 - 0.2, 0.0), 1.3)
     Model { geo: g, emitters: [], spin: .None, lamp: .None }
 }
 
-priv fn storehouse_inside(u: f32, d: f32, front: Frame, door_u: f32, door_z: f32) -> math.Vec3 { front.at(door_u + u, door_z, -d) }
+priv fn storehouse_crate(mut g: Geo, mut rng: Rng, at: math.Vec3, skew: f32, size: f32, light: f32) {
+    g.tinted({ mut part =>
+        crate_box(mut part, mut rng, at, math.Vec3.new(1.0, skew, 0.0), size)
+    }, { _, v =>
+        let height = (v.z - at.z) / size
+        math.Vec3.new(1.12, 1.29, 1.39).scale(light * (0.92 + 0.12 * height))
+    })
+}
+
+/// A broad foot, a sloping tuck where the load has settled and long gathers under the cord.
+/// Twist each tuck towards a different side, keeping the gathers aligned with the tied mouth.
+priv fn storehouse_sack(mut g: Geo, mut rng: Rng, at: math.Vec3, r: f32, h: f32, turn: f32) {
+    sack_with_body(mut g, mut rng, at, r, h, { mut part, tie, first, shade =>
+        let bag = Loft.new(tie.len())
+        let pitch = std.f32.TAU / tie.len().to_f32()
+        // Height, radius, depth of the gathers, pinch at the low fold.
+        for (z, width, gather, tuck) in [
+            (0.0f32, 0.855f32, 0.0f32, 0.0f32),
+            (0.13, 1.075, 0.0, 0.0),
+            (0.205, 1.04, 0.01, 0.134),
+            (0.29, 1.045, 0.02, 0.0),
+            (0.45, 0.98, 0.07, 0.0),
+            (0.6, 0.83, 0.22, 0.0),
+            (0.72, 0.56, 0.265, 0.0),
+        ] {
+            bag.ring({ i =>
+                let a = pitch * i.to_f32()
+                let side = a - turn
+                let crease = if (i + first) % FOLD_COLUMNS == 0 { 1.0 + 0.28 * side.sin() } else { -0.29 }
+                let pinch = square(std.f32.max(side.cos(), 0.0))
+                let radius = r * width * (1.0 + 0.07 * (side * 3.0).sin() - gather * crease - tuck * pinch)
+                let angle = a + (0.7 - z) * turn.sin() * 0.65
+                let rise = if z == 0.0 { 0.0 } else { (0.08 - z * 0.08) * side.sin() }
+                let p = math.Vec3.new(radius * angle.cos(), radius * angle.sin(), h * (z + rise))
+                (at.add(p), math.Vec2.new(pitch * (i + first).to_f32(), z))
+            })
+        }
+        bag.ring({ i => (tie[i], math.Vec2.new(pitch * (i + first).to_f32(), 0.815)) })
+        bag.cap(.Start)
+        // Lift the cloth on the raised loading floor just inside the arch.
+        let light: f32 = if at.z > 0.0 { 1.065 } else { 1.0 }
+        part.bloodshot_tinted(.Sack, math.Vec3.ZERO, bag.mesh(105.0), { _, n, uv =>
+            let crease = (uv.x * SACK_FOLDS.to_f32()).cos() * std.f32.clamp((uv.y - 0.32) * 3.0, 0.0, 1.0)
+            let tone = shade * (1.0 + 0.05 * n.z - 0.245 * crease)
+            math.Vec3.new(1.055, 0.99, 0.95).scale(tone * light)
+        })
+        true
+    })
+}

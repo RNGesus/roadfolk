@@ -485,6 +485,9 @@ test "cargo props keep the caller's random numbers and ink parts in step" {
     crate_box(mut g, mut rng, math.Vec3.new(6.0, 0.0, 0.0), math.Vec3.X, 1.8)
     for _ in 0..2 { let _ = same.f() }
     assert g.part == 37 && rng.f() == same.f()
+    storehouse_sack(mut g, mut rng, math.Vec3.new(9.0, 0.0, 0.0), 0.93, 1.8, 0.7)
+    for _ in 0..5 { let _ = same.f() }
+    assert g.part == 39 && rng.f() == same.f()
     check_mesh(g)
 }
 
@@ -806,7 +809,7 @@ test "all baked buildings match the reference meshes in bake order including pos
     )
     assert all[4].1.poses.len() == 0
     assert all[5].0 == .Storehouse
-    rust_building(all[5].1, (78020, 117639, (-8.042604, -7.766466, 0.0), (7.5995913, 8.042604, 12.800875)), [], .None)
+    rust_building(all[5].1, (78076, 118149, (-8.042604, -7.766466, 0.0), (7.594055, 8.042604, 12.800875)), [], .None)
     assert all[5].1.poses.len() == 0
     assert all[6].0 == .Quarry
     rust_building(all[6].1, (24129, 32313, (-6.8881454, -6.8881454, 0.0), (6.8881454, 6.8881454, 10.25)), [], .None)
