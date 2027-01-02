@@ -114,38 +114,17 @@ priv fn kettle(mut g: Geo, mut rng: Rng) -> (math.Vec3, math.Vec3) {
     // The hearth top, and the copper kettle sitting in it: a fat pot, a rolled rim, a domed lid.
     block(mut g, Mat.Limestone, 0.95, math.Vec3.new(c.x - s - 0.2, c.y - s - 0.2, h), math.Vec3.new(c.x + s + 0.2, c.y + s + 0.2, h + 0.35), BEVEL)
     let base = c.extend(h + 0.3)
-    let r: f32 = s * 0.88
+    let r: f32 = s * 0.91
+    beaten_copper(mut g, base, r)
     let first = g.vertices.len()
-    // The pot and its onion dome, one beaten skin, over a rolled seam.
+    let seam: f32 = 0.54
     lathe(
         mut g,
         Mat.Copper,
-        1.0,
-        base,
-        math.Vec3.Z,
-        [
-            (r * 0.8, 0.0),
-            (r * 0.95, 0.35),
-            (r, 0.8),
-            (r * 0.99, 1.2),
-            (r * 0.96, 1.6),
-            (r * 0.89, 2.05),
-            (r * 0.78, 2.5),
-            (r * 0.62, 2.95),
-            (r * 0.42, 3.3),
-            (r * 0.25, 3.55),
-            (0.3, 3.85),
-        ],
-        40,
-    )
-    let (seam, proud) = (1.2f32, r * 0.99f32)
-    lathe(
-        mut g,
-        Mat.Copper,
-        0.82,
+        0.88,
         base.add(math.Vec3.Z.scale(seam)),
         math.Vec3.Z,
-        [(proud - 0.02, -0.16), (proud + 0.09, -0.1), (proud + 0.12, 0.0), (proud + 0.09, 0.1), (proud - 0.02, 0.16)],
+        [(r - 0.12, -0.20), (r + 0.09, -0.16), (r + 0.17, -0.06), (r + 0.16, 0.06), (r + 0.09, 0.15), (r - 0.08, 0.19)],
         40,
     )
     // The swan neck: up from the dome, over and down into the brewhouse wall, bending smoothly.
@@ -157,49 +136,99 @@ priv fn kettle(mut g: Geo, mut rng: Rng) -> (math.Vec3, math.Vec3) {
         math.Vec3.new(c.x - 0.9, BREWERY_Y1 + 1.1, base.z + 3.65),
         math.Vec3.new(c.x - 0.9, BREWERY_Y1 - 0.1, base.z + 3.65),
     ]
-    let path: Vec<(math.Vec3, f32)> = generate_range(0, 14 + 1, { i =>
-        // De Casteljau, over all six.
-        let t: f32 = i.to_f32() / 14.0
+    let (steps, sides) = (16u64, 14u64)
+    let pipe = Loft.new(sides)
+    for i in 0..=steps {
+        // The last two points of De Casteljau give the tangent for the round section.
+        let t = i.to_f32() / steps.to_f32()
         let p: [math.Vec3; 6] = bend
-        for rev in 1..p.len() {
+        for rev in 1..p.len() - 1 {
             let n = p.len() - rev
             for k in 0..n {
                 p[k] = p[k].lerp(p[k + 1], t)
             }
         }
-        (p[0], 0.0)
-    })
-    let round_profile: Vec<math.Vec2> = generate_range(0, 12, { i => from_angle(i.to_f32() / 12.0 * std.f32.TAU).scale(0.29) })
-    twisted_sweep(mut g, Mat.Copper, 0.95, round_profile, math.Vec3.X, path)
-    // Collars where it leaves the dome and where it enters the wall.
+        let centre = p[0].lerp(p[1], t)
+        let tangent = unit3(p[1].sub(p[0]))
+        let v = unit3(tangent.cross(math.Vec3.X))
+        let u = v.cross(tangent)
+        pipe.ring({ j =>
+            let d = from_angle(j.to_f32() * std.f32.TAU / sides.to_f32()).scale(0.29)
+            (centre.add(u.scale(d.x)).add(v.scale(d.y)), d)
+        })
+    }
+    g.bloodshot_mesh(.Copper, 0.95, math.Vec3.ZERO, pipe.mesh(75.0))
+    // Both collars turn in far enough to overlap the curving pipe.
     let wall = math.Vec3.new(c.x - 0.9, BREWERY_Y1, base.z + 3.65)
     for (at, axis, wide) in [(base.add(math.Vec3.Z.scale(3.72f32)), math.Vec3.Z, 0.46f32), (wall.sub(math.Vec3.Y.scale(0.02f32)), math.Vec3.Y, 0.52f32)] {
-        lathe(mut g, Mat.Copper, 0.82, at, axis, [(0.0, 0.0), (wide, 0.0), (wide, 0.14), (0.3, 0.24)], 16)
+        lathe(mut g, Mat.Copper, 0.82, at, axis, [(0.0, 0.0), (wide, 0.0), (wide, 0.14), (0.33, 0.24), (0.16, 0.24)], 16)
     }
     burnish(mut g, first)
     // Rivets round the seam.
     for i in 0..16 {
         let out = round(i.to_f32() / 16.0 * std.f32.TAU)
-        let at = base.add(math.Vec3.Z.scale(seam)).add(out.scale((proud + 0.11)))
-        ball(mut g, Mat.Gold, 0.95, at, 0.075, 1.0)
+        let at = base.add(math.Vec3.Z.scale(seam)).add(out.scale(r + 0.12))
+        lathe(mut g, Mat.Copper, 0.96, at, out, [(0.088, 0.0), (0.079, 0.052), (0.0, 0.073)], 8)
     }
     (fire.add(math.Vec3.Z.scale(0.3)), base.add(math.Vec3.Z.scale(4.1)))
 }
 
-/// Polishes the copper laid from vertex `first` on. The renderer gives metal one small glint, and
-/// plain copper under it reads as fired clay; real polish mirrors its surroundings. So each
-/// point takes the tone of what it would mirror: a broad pale sweep towards the sun, a thin one
-/// of sky on the far side, bright sky on top and the dark yard underneath.
+/// The beaten belly rises almost straight, then turns in over a broad shoulder
+/// to the socket under the pipe. Keep both fittings round and true.
+priv fn beaten_copper(mut g: Geo, base: math.Vec3, r: f32) {
+    // Radius, height and how much the hammer can move this course.
+    let courses: [(f32, f32, f32); 21] = [
+        (r - 0.14, 0.0, 0.0), (r, 0.54, 0.0),
+        (r - 0.03, 0.77, 0.25), (r, 1.02, 1.0), (r, 1.25, 1.0),
+        (r, 1.47, 1.0), (r - 0.01, 1.67, 1.0),
+        (r - 0.03, 1.85, 1.0), (r - 0.07, 2.03, 1.0), (r - 0.13, 2.19, 1.0),
+        (r - 0.22, 2.34, 1.0), (r - 0.35, 2.50, 1.0), (r - 0.51, 2.64, 1.0),
+        (1.49, 2.77, 0.9), (1.26, 2.89, 0.85),
+        (0.96, 3.00, 0.62), (0.62, 3.10, 0.0),
+        (0.57, 3.16, 0.0), (0.56, 3.26, 0.0), (0.40, 3.34, 0.0), (0.40, 3.78, 0.0),
+    ]
+    let sides: u64 = 48
+    let shell = Loft.new(sides)
+    for i in 0..courses.len() {
+        let (radius, z, work) = courses[i]
+        shell.ring({ j =>
+            let k = (i * sides + j).to_u32()
+            let angle = (j.to_f32() + work * 0.32 * (hash01(k) - 0.5)) * std.f32.TAU / sides.to_f32()
+            let dent = work * (hash01(k + 3000) - 0.5)
+            let width = radius + 0.009 * dent + work * 0.007 * (angle * 5.0 + z).sin()
+            let height = z + work * 0.024 * (hash01(k + 2000) - 0.5)
+            (from_angle(angle).scale(width).extend(height), math.Vec2.new(dent, z))
+        })
+    }
+    let (sun, sky) = (from_angle(0.52), from_angle(1.52))
+    g.bloodshot_tinted(.Copper, base, shell.mesh(48.0), { p, n, uv =>
+        // Paint the reflections by azimuth and course height so hammer marks
+        // break up the copper without breaking the highlight into glints.
+        let radial = unit2(math.Vec2.new(p.x - base.x, p.y - base.y))
+        let (dent, z) = (uv.x, uv.y)
+        let spot = radial.dot(sun) - 0.25 * (z - 2.30) * (z - 2.30)
+        let rim = radial.dot(sky) - 0.08 * (z - 2.03) * (z - 2.03)
+        let glint = smoothstep(0.967, 1.0, spot) + 0.24 * smoothstep(0.968, 1.0, rim)
+        let wash = 0.03 * (4.0 * p.y - 2.7 * p.x + 1.5 * p.z).sin() + 0.14 * dent
+        let socket = smoothstep(2.5, 3.1, z) - smoothstep(3.10, 3.22, z)
+        let lift = 0.08 * smoothstep(0.7, 1.55, z) - 0.17 * socket
+        let foot = 0.62 + 0.38 * smoothstep(0.05, 0.5, z)
+        let tone = foot * (0.68 + wash + lift + 0.18 * smoothstep(0.3, 0.95, n.dot(VIEW)))
+        math.Vec3.new(tone + 0.30 * glint, tone + 0.045 + 0.64 * glint, 0.54 * tone + 1.90 * glint)
+    })
+}
+
+/// The smooth fittings reflect a thin streak of sun and sky over the dark yard.
 priv fn burnish(mut g: Geo, first: u64) {
     let sun = unit3(math.Vec3.new(0.86, 0.16, 0.48))
     let sky = unit3(math.Vec3.new(-0.05, 0.94, 0.34))
     for vi in first..g.vertices.len() {
         let v = g.vertices[vi]
         let n = normal(v)
-        let under: f32 = 1.0 - burnish_smooth(-0.55, 0.12, n.z)
-        let edge: f32 = 1.0 - burnish_smooth(0.0, 0.5, n.dot(VIEW))
-        let shine: f32 = burnish_smooth(0.84, 0.97, n.dot(sun)) + 0.4 * burnish_smooth(0.93, 0.99, n.dot(sky))
-        let warm: f32 = 0.3 * burnish_smooth(0.45, 0.95, n.z)
+        let under: f32 = 1.0 - smoothstep(-0.55, 0.12, n.z)
+        let edge: f32 = 1.0 - smoothstep(0.0, 0.5, n.dot(VIEW))
+        let shine: f32 = smoothstep(0.92, 0.99, n.dot(sun)) + 0.4 * smoothstep(0.93, 0.99, n.dot(sky))
+        let warm: f32 = 0.3 * smoothstep(0.45, 0.95, n.z)
         let k: f32 = (1.08 - 0.42 * under) * (1.0 - 0.22 * edge)
         let colors = [v.r, v.g, v.b]
         let entries: [(f32, f32); 3] = [(250.0, 255.0), (176.0, 206.0), (84.0, 122.0)]
@@ -207,7 +236,7 @@ priv fn burnish(mut g: Geo, first: u64) {
             let (gold, light) = entries[c]
             let base: f32 = colors[c].to_f32() * k
             let base: f32 = base + (gold - base) * warm
-            colors[c] = std.f32.clamp((base + (light - base) * std.f32.min(shine, 1.0) * 0.7), 0.0, 255.0).to_u8()
+            colors[c] = std.f32.clamp((base + (light - base) * std.f32.min(shine, 1.0) * 0.48), 0.0, 255.0).to_u8()
         }
         v.r = colors[0]
         v.g = colors[1]
@@ -301,11 +330,6 @@ priv fn hops(mut g: Geo, mut rng: Rng, at: math.Vec3, h: f32) {
         }
         prev = p
     }
-}
-
-priv fn burnish_smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = std.f32.clamp(((x - a) / (b - a)), 0.0, 1.0)
-    t * t * (3.0 - 2.0 * t)
 }
 
 priv fn rack_lay(mut g: Geo, mut rng: Rng, y: f32, z: f32, at: math.Vec3, r: f32, len: f32) {
