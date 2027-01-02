@@ -33,10 +33,14 @@ building themes can be found in [the project history](https://github.com/RNGesus
     cut short at the footprint edge.
   - **Worn yards and road edges in the walk.** A flat building sits on a rounded apron of worn
     earth that frays into the grass (`foundation` and `apron_point` in `pkg/walk/scene_ground.blood`).
-    Roads get a ragged shoulder that blends from earth into the local grass colour, and flag
-    circles get a round patch with the same blend (`road_mesh`, `fray` and `ground_vertex` in
-    `pkg/walk`). Both take their grass from `walk.color_at` and fade the sun term out at their
-    edge so they don't leave a seam.
+    Roads and flags get a ragged verge with the same blend (`pkg/walk/roads.blood`). Both take
+    their grass from `walk.color_at` and fade the sun term out at their edge so they don't leave
+    a seam.
+  - **[Roads over slopes in the walk](concepts/roads/README.md).** Each half of a segment stays on one terrain triangle and a
+    joint at each node covers the corner, so the tread follows every change of grade. All land
+    roads at a flag share one joint, wider than the road. Wear comes from noise at the place
+    itself, so stripes, ruts and scuffs run on across segments. A sheet sinks as it fades: where
+    roads overlap, the more worn one shows.
 - **Surfaces.** Moss and ochre roof tiles are mottled per tile (dark, sunny and patchy tiles,
   some bare), with a weaker tile-edge shine than clay. Stone and timber darken near the
   ground (`grime` in both the map and walk shaders). Mine and quarry crags are faceted rock
